@@ -30,7 +30,8 @@
     "lint:fix": "eslint --fix .",
     "test": "vitest --run",
     "test:watch": "vitest",
-    "test:types": "vue-tsc --noEmit"
+    "test:types": "vue-tsc --noEmit",
+    "test:fresh-app": "scripts/check-fresh-app.sh"
   },
   "dependencies": {
     "@nuxt/kit": "^4.6.4",
