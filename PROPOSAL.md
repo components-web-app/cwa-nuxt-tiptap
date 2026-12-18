@@ -67,7 +67,7 @@ New:
 | In edit mode the HTML stays until the editor says it is ready, then goes in the same render | No blank frame |
 | `field="intro"` reads, edits and co-edits `intro`, never `html` | The new `field` prop |
 | `config`, `noMenu`, `extensions` and `toStoredHtml` each do their job | These props have no tests today |
-| The module fails the build without `@cwa/nuxt`, naming what to add | A clear error |
+| The build fails on an `@cwa/nuxt` older than this package needs, naming both versions | A clear error |
 | After the manifest hook, no chunk lists the editor in `dynamicImports`, and its chunk is `adminOnly` | No prefetch for visitors |
 | A built playground page preloads no TipTap, ProseMirror or Yjs chunk | The same, on real output |
 | A packed install in a fresh app builds, type-checks strict and not strict, and holds one `yjs` | What npm users get works |

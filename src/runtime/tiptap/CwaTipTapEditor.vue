@@ -175,7 +175,7 @@ import { ANSWER_MS, acquireYSession } from '../co-editing/y-session'
 import { htmlEdit, yjsContent } from './y-seed'
 import { createCollaborationState } from '../co-editing/y-state'
 import type { YSyncData } from '../co-editing/y-sync'
-import { useCwa, useCwaInlineEditor, useCwaRealtime } from '#imports'
+import { CwaResourceTypes, useCwa, useCwaInlineEditor, useCwaRealtime } from '#imports'
 import type { HtmlEditorProps } from '../html-field/html-editor'
 
 // The menu buttons. Hiding one only removes it from the menus: the extension stays registered (pastes, shortcuts).
@@ -453,7 +453,7 @@ async function startSession(focus: boolean) {
     others: () => live.value.length > 0,
     html: () => html.value,
     ...yjsContent(schema, parseOptions),
-    state: doc => createCollaborationState($cwa.cwaFetch.fetch, { iri: () => published, isPageData: () => $cwa.resources.getResourceTypeFromIri(published) === 'PAGE_DATA', field: props.field, encode: () => Y.encodeStateAsUpdate(doc) }),
+    state: doc => createCollaborationState($cwa.cwaFetch.fetch, { iri: () => published, isPageData: () => $cwa.resources.getResourceTypeFromIri(published) === CwaResourceTypes.PAGE_DATA, field: props.field, encode: () => Y.encodeStateAsUpdate(doc) }),
     outside: isOutside,
   })
   session.value = held
