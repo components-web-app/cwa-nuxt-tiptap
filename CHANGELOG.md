@@ -4,6 +4,8 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## [Unreleased]
 
+## [0.1.0-alpha.1] - 2026-12-18
+
 ### Added
 
 - `<CwaHtmlField>` shows a component's HTML to visitors and swaps in the TipTap editor in edit mode, for any field [#1](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/1)

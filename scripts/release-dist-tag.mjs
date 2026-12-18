@@ -10,8 +10,20 @@ export function distTagFor(version, publishedVersions) {
   return hasStable ? preRelease.split('.')[0] : 'latest'
 }
 
+export function publishedVersions(view) {
+  try {
+    return [JSON.parse(view())].flat()
+  }
+  catch (error) {
+    if (error.stdout && JSON.parse(error.stdout).error?.code === 'E404') {
+      return []
+    }
+    throw error
+  }
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [name, version] = process.argv.slice(2)
-  const published = JSON.parse(execFileSync('npm', ['view', name, 'versions', '--json'], { encoding: 'utf8' }) || '[]')
-  process.stdout.write(`${distTagFor(version, [published].flat())}\n`)
+  const published = publishedVersions(() => execFileSync('npm', ['view', name, 'versions', '--json'], { encoding: 'utf8' }))
+  process.stdout.write(`${distTagFor(version, published)}\n`)
 }
