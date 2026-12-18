@@ -1,0 +1,11 @@
+node_modules
+dist
+.nuxt
+.output
+.env
+coverage
+*.log
+.DS_Store
+.idea
+/.claude/
+/HANDOVER.md

@@ -1,0 +1,14 @@
+packages:
+  - playground
+shamefullyHoist: true
+strictPeerDependencies: false
+allowBuilds:
+  '@parcel/watcher': true
+  esbuild: true
+  sharp: true
+  unrs-resolver: true
+  vue-demi: true
+overrides:
+  vite: ^8.3.7
+minimumReleaseAgeExclude:
+  - '@cwa/nuxt'

@@ -1,0 +1,5 @@
+{
+  "extends": "./.nuxt/tsconfig.json",
+  "compilerOptions": { "skipLibCheck": true },
+  "exclude": ["dist", "node_modules", "playground", "**/*.spec.ts"]
+}
