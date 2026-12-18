@@ -30,18 +30,29 @@
     "lint:fix": "eslint --fix .",
     "test": "vitest --run",
     "test:watch": "vitest",
-    "test:types": "vue-tsc --noEmit"
+    "test:types": "vue-tsc --noEmit",
+    "test:fresh-app": "scripts/check-fresh-app.sh"
   },
   "dependencies": {
-    "@nuxt/kit": "^4.6.4"
+    "@nuxt/kit": "^4.6.4",
+    "@tiptap/core": "^3.35.2",
+    "@tiptap/extension-collaboration": "^3.35.2",
+    "@tiptap/extension-link": "^3.35.2",
+    "@tiptap/extensions": "^3.35.2",
+    "@tiptap/pm": "^3.35.2",
+    "@tiptap/starter-kit": "^3.35.2",
+    "@tiptap/vue-3": "^3.35.2",
+    "@tiptap/y-tiptap": "^3.3.2",
+    "y-protocols": "^1.0.7",
+    "yjs": "^13.6.33"
   },
   "peerDependencies": {
-    "@cwa/nuxt": "^2.0.0-alpha.59",
+    "@cwa/nuxt": "^2.0.0-alpha.60",
     "nuxt": "^4.6.4",
     "vue": "^3.5.0"
   },
   "devDependencies": {
-    "@cwa/nuxt": "^2.0.0-alpha.59",
+    "@cwa/nuxt": "^2.0.0-alpha.60",
     "@nuxt/eslint-config": "^1.17.0",
     "@nuxt/module-builder": "^1.0.4",
     "@nuxt/schema": "^4.7.1",
@@ -50,9 +61,11 @@
     "eslint": "^10.17.0",
     "happy-dom": "^21.0.4",
     "nuxt": "^4.7.1",
+    "ofetch": "^1.5.1",
     "typescript": "^6.0.3",
     "unbuild": "^3.6.1",
     "vitest": "^5.1.2",
+    "vitest-axe": "^0.1.0",
     "vitest-environment-nuxt": "^2.0.0",
     "vue": "^3.5.47",
     "vue-tsc": "3.3.11"

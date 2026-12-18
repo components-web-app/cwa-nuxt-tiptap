@@ -1,0 +1,64 @@
+// @vitest-environment nuxt
+import { describe, expect, test, vi } from 'vitest'
+import { computed, markRaw, nextTick, reactive, ref } from 'vue'
+import { mockNuxtImport } from '@nuxt/test-utils/runtime'
+import { useCwaHtmlField } from './useCwaHtmlField'
+
+const LIVE = '/component/html_contents/1'
+const DRAFT = '/component/html_contents/1-draft'
+
+const cwa = vi.hoisted(() => ({ current: undefined as unknown }))
+const resourceModel = vi.hoisted(() => vi.fn())
+
+mockNuxtImport('useCwa', () => () => cwa.current)
+mockNuxtImport('useCwaResourceModel', () => resourceModel.mockImplementation(() => ({ model: ref() })))
+
+function selected({ iri, current, forced, editing = true }: { iri: string, current?: string, forced?: boolean, editing?: boolean }) {
+  const admin = { isEditing: editing, resourceStackManager: { currentIri: ref(current), forcePublishedVersion: ref(forced), redrawFocus: vi.fn() } }
+  cwa.current = { admin, resources: { findPublishedComponentIri: (at: string) => computed(() => ({ [DRAFT]: LIVE, [LIVE]: LIVE } as Record<string, string>)[at]) } }
+  return useCwaHtmlField(ref(iri)).disableEditor.value
+}
+
+describe('useCwaHtmlField: when the reference editor can be typed into (#606)', () => {
+  test('a draft and its live version are one component while the selection catches up', () => {
+    expect([selected({ iri: LIVE, current: DRAFT }), selected({ iri: DRAFT, current: LIVE })]).toEqual([false, false])
+  })
+
+  test('the draft stays read-only while the admin has chosen to edit the published version', () => {
+    expect([selected({ iri: DRAFT, current: LIVE, forced: true }), selected({ iri: LIVE, current: LIVE, forced: true })]).toEqual([true, false])
+  })
+
+  test('another component, nothing selected or edit mode off keeps it read-only', () => {
+    expect([
+      selected({ iri: LIVE, current: '/component/html_contents/2' }),
+      selected({ iri: LIVE }),
+      selected({ iri: LIVE, current: LIVE, editing: false }),
+    ]).toEqual([true, true, true])
+  })
+})
+
+describe('useCwaHtmlField: the field it edits', () => {
+  test.each([[undefined, 'html'], ['intro', 'intro']])('given %s, edits %s', (field, edited) => {
+    cwa.current = { admin: { isEditing: false, resourceStackManager: { currentIri: ref(), forcePublishedVersion: ref(), redrawFocus: vi.fn() } }, resources: { findPublishedComponentIri: () => ref() } }
+    const iri = ref(LIVE)
+    resourceModel.mockClear()
+
+    useCwaHtmlField(iri, field)
+
+    expect(resourceModel.mock.calls).toEqual([[iri, edited]])
+  })
+})
+
+describe('useCwaHtmlField: when the editor is ready', () => {
+  test('leaving edit mode makes it not ready again, so the HTML stays on screen the next time', async () => {
+    const admin = reactive({ isEditing: true, resourceStackManager: markRaw({ currentIri: ref(), forcePublishedVersion: ref(), redrawFocus: vi.fn() }) })
+    cwa.current = { admin, resources: { findPublishedComponentIri: () => ref() } }
+    const { editorReady } = useCwaHtmlField(ref(LIVE))
+    editorReady.value = true
+
+    admin.isEditing = false
+    await nextTick()
+
+    expect(editorReady.value).toBe(false)
+  })
+})

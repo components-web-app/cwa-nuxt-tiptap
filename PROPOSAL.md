@@ -1,6 +1,6 @@
 # Proposal: the CWA rich-text editor as a package
 
-Status: the plan, names, tests and order of work were agreed on 2026-12-18. The two imports under "What it imports from `@cwa/nuxt`" are still to be agreed.
+Status: agreed on 2026-12-18.
 
 ## Why
 
@@ -25,7 +25,7 @@ modules: ['@cwa/nuxt', '@cwa/nuxt-tiptap']
 | `<CwaTipTapEditor>` | The editor alone, for a site's own component. Today's `TipTapHtmlEditor`, always loaded lazily |
 | `useCwaHtmlField(iri, field?)` | The model, when the editor is disabled, and when it is ready. Today's `useHtmlField` |
 
-The editor's props stay as the template has them: `config`, `noMenu`, `extensions`, `toStoredHtml`. `HeadingId`, `Language` and the Yjs files stay internal. There are no module options until something needs one.
+The editor's props are `config` and `noMenu`. A site's own `extensions` and `toStoredHtml` go in an optional `app/tiptap.config.ts`, wrapped in `defineCwaTipTapConfig`. The module finds it by name in the app and its layers, and only the editor imports it, so it never reaches visitors. `HeadingId`, `Language` and the Yjs files stay internal. There are no module options until something needs one.
 
 ## What moves
 
@@ -37,11 +37,37 @@ The editor's props stay as the template has them: `config`, `noMenu`, `extension
 
 1. **Plain CSS instead of Tailwind classes** for the menus, the placeholder and the editor, because an app's Tailwind does not read `node_modules`. The menus get square corners, as the rest of the admin has.
 2. **The module does the build settings**, so a site adds nothing to its `nuxt.config.ts`.
-3. **One copy of Yjs and ProseMirror:** TipTap and Yjs are the package's dependencies, and the module dedupes them. A site passing its own `extensions` imports them from its own `@tiptap/*`, on the same major.
+3. **One copy of Yjs and ProseMirror:** TipTap and Yjs are the package's dependencies, and a site removes its own. The module does not dedupe them, as that would make a site's older copy win. A site with its own `extensions` imports from a `@tiptap/*` version that resolves to the same single copy.
 
-## What it imports from `@cwa/nuxt`
+## Who installs it
 
-No change to `@cwa/nuxt` is needed. Besides `#imports` and `#cwa/composables/*`, the editor keeps its two existing imports: `NEW_RESOURCE_IRI` from `#cwa/storage/stores/resources/state`, and `getResourceTypeFromIri` and `CwaResourceTypes` from `#cwa/resources/resource-utils`. The minimum version is 2.0.0-alpha.59.
+`@cwa/nuxt` never requires this package. The `rich-text` theme component brings it in, and `html-content` and `question` need `rich-text`, so the CLI adds it with them.
+
+## Touch screens
+
+A phone shows its own copy and paste menu on selected text, where our floating menu would be. The formatting buttons go in the manager bar instead, in a panel that slides up over the tab content. A title and a close button replace the tabs; the status icons and Publish stay.
+
+- **`@cwa/nuxt` provides** `useCwaManagerPanel`, the bar's height and motion, keeping the keyboard open when a button is tapped, a compact button with a pressed state, and shared screen flags (including touch). It is being built; code against it only once its final API is released.
+- **This package provides** the panel's component, with its buttons, their actions and the Link, Language and Text style views, and decides when it is shown: on touch, while the text or a field inside the panel has focus.
+- The floating menus are hidden exactly while the panel is in use on touch, and stay for a mouse.
+
+To try on a real phone: the bar hides while the page scrolls, so a new line may make the buttons blink.
+
+## Needed first in `@cwa/nuxt`
+
+The editor reads two internals today: `NEW_RESOURCE_IRI` (a component not added yet) and `getResourceTypeFromIri` with `CwaResourceTypes` (whether the resource is page data). `@cwa/nuxt` makes them public first, as `$cwa.resources.isNewResource(iri)`, `$cwa.resources.getResourceTypeFromIri(iri)` and the auto-imported `CwaResourceTypes`, and the release with them is this package's minimum version. There are no deep imports.
+
+## Layers
+
+TipTap plugs into the HTML field, so another editor could take its place later. Each folder has one job, and the first two never import TipTap or ProseMirror:
+
+| Folder in `src/runtime/` | Holds |
+|---|---|
+| `html-field/` | `<CwaHtmlField>`, `useCwaHtmlField`, and the types of the props and `ready` event any editor must have |
+| `co-editing/` | The Yjs sync, session and stored state. The session is given two functions by the editor: one makes a starting document from HTML, one says whether a document shows some HTML |
+| `tiptap/` | `<CwaTipTapEditor>`, those two functions, the extensions, the menus and the popovers |
+
+Only one file in `html-field/` names the TipTap editor. There is no registry or option for choosing an editor until there is a second one. A field's stored Yjs state belongs to the editor that wrote it, so changing editor must start that state again from the HTML.
 
 ## Proposed tests
 
@@ -54,12 +80,14 @@ New:
 | `<CwaHtmlField>` renders only the HTML for a visitor, and the server sends it | Visitors never mount the editor |
 | In edit mode the HTML stays until the editor says it is ready, then goes in the same render | No blank frame |
 | `field="intro"` reads, edits and co-edits `intro`, never `html` | The new `field` prop |
-| `config`, `noMenu`, `extensions` and `toStoredHtml` each do their job | These props have no tests today |
-| The module fails the build without `@cwa/nuxt`, naming what to add | A clear error |
+| `config` and `noMenu` each do their job, and so do `extensions` and `toStoredHtml` from `tiptap.config.ts` | None of these had tests |
+| The build fails on an `@cwa/nuxt` older than this package needs, naming both versions | A clear error |
 | After the manifest hook, no chunk lists the editor in `dynamicImports`, and its chunk is `adminOnly` | No prefetch for visitors |
 | A built playground page preloads no TipTap, ProseMirror or Yjs chunk | The same, on real output |
 | A packed install in a fresh app builds, type-checks strict and not strict, and holds one `yjs` | What npm users get works |
-| No source file imports `#cwa/` outside `#cwa/composables/` and the two files above | No other deep import |
+| No source file imports `#cwa/` outside `#cwa/composables/` | Public API only |
+| No file in `html-field/` or `co-editing/` imports `@tiptap/*` or ProseMirror | Another editor can reuse them |
+| The HTML field works with a stand-in editor that has only the agreed props and event | The same, in use |
 | A page template's `transformHtml` changes what visitors see, never what the editor loads or saves | Heading ids keep working and are not stored |
 
 The browser scenarios (two admins typing, carets, drafts) stay in `cwa-nuxt-module`, whose playground then installs this package in place of its own copy.
@@ -82,7 +110,7 @@ The component keeps its props, wiring and template. The `y-*.ts` files stay as t
 
 ## Order of work
 
-1. Move the files and specs here unchanged, green.
+1. Move the files and specs here unchanged but for the new `@cwa/nuxt` methods, green.
 2. `<CwaHtmlField>`, the `field` prop, CSS and build settings, each test first.
 3. The migration guide in the README, CI, then the first alpha through staged publishing, as `@cwa/nuxt` does. Sites can start switching.
 4. Split the editor, then a second alpha before the beta. Nothing public changes.
