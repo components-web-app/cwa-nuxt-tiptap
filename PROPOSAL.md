@@ -1,6 +1,6 @@
 # Proposal: the CWA rich-text editor as a package
 
-Status: the plan, names, tests and order of work were agreed on 2026-12-18. The two imports under "What it imports from `@cwa/nuxt`" are still to be agreed.
+Status: agreed on 2026-12-18.
 
 ## Why
 
@@ -39,9 +39,9 @@ The editor's props stay as the template has them: `config`, `noMenu`, `extension
 2. **The module does the build settings**, so a site adds nothing to its `nuxt.config.ts`.
 3. **One copy of Yjs and ProseMirror:** TipTap and Yjs are the package's dependencies, and the module dedupes them. A site passing its own `extensions` imports them from its own `@tiptap/*`, on the same major.
 
-## What it imports from `@cwa/nuxt`
+## Needed first in `@cwa/nuxt`
 
-No change to `@cwa/nuxt` is needed. Besides `#imports` and `#cwa/composables/*`, the editor keeps its two existing imports: `NEW_RESOURCE_IRI` from `#cwa/storage/stores/resources/state`, and `getResourceTypeFromIri` and `CwaResourceTypes` from `#cwa/resources/resource-utils`. The minimum version is 2.0.0-alpha.59.
+The editor reads two internals today: `NEW_RESOURCE_IRI` (a component not added yet) and `getResourceTypeFromIri` with `CwaResourceTypes` (whether the resource is page data). `@cwa/nuxt` gives them public methods on `$cwa.resources` first, and the release with them is this package's minimum version. There are no deep imports.
 
 ## Proposed tests
 
@@ -59,7 +59,7 @@ New:
 | After the manifest hook, no chunk lists the editor in `dynamicImports`, and its chunk is `adminOnly` | No prefetch for visitors |
 | A built playground page preloads no TipTap, ProseMirror or Yjs chunk | The same, on real output |
 | A packed install in a fresh app builds, type-checks strict and not strict, and holds one `yjs` | What npm users get works |
-| No source file imports `#cwa/` outside `#cwa/composables/` and the two files above | No other deep import |
+| No source file imports `#cwa/` outside `#cwa/composables/` | Public API only |
 | A page template's `transformHtml` changes what visitors see, never what the editor loads or saves | Heading ids keep working and are not stored |
 
 The browser scenarios (two admins typing, carets, drafts) stay in `cwa-nuxt-module`, whose playground then installs this package in place of its own copy.
@@ -82,7 +82,7 @@ The component keeps its props, wiring and template. The `y-*.ts` files stay as t
 
 ## Order of work
 
-1. Move the files and specs here unchanged, green.
+1. Move the files and specs here unchanged but for the new `@cwa/nuxt` methods, green.
 2. `<CwaHtmlField>`, the `field` prop, CSS and build settings, each test first.
 3. The migration guide in the README, CI, then the first alpha through staged publishing, as `@cwa/nuxt` does. Sites can start switching.
 4. Split the editor, then a second alpha before the beta. Nothing public changes.
