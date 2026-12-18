@@ -989,6 +989,149 @@ describe('CwaTipTapEditor: one click into the text (#648)', () => {
   })
 })
 
+describe('CwaTipTapEditor: keys pressed before the editor is ready', () => {
+  async function selecting(html = '<p>Hello there</p>', offset = 5) {
+    const mounted = await mountEditor(html, { disabled: true })
+    const box = mounted.wrapper.element as HTMLElement
+    box.setAttribute('tabindex', '0')
+    box.focus()
+    document.getSelection()!.collapse(mounted.editor().view.dom.querySelector('p:last-of-type')!.firstChild!, offset)
+    api.latency.ms = 40
+    await mounted.wrapper.setProps({ disabled: false })
+    const editable = () => vi.waitFor(() => expect([mounted.editor().isEditable, mounted.editor().isFocused]).toEqual([true, true]))
+    return { ...mounted, box, editable }
+  }
+
+  function press(key: string, options: KeyboardEventInit = {}) {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options })
+    document.activeElement!.dispatchEvent(event)
+    return event
+  }
+
+  test('letters are typed once, in order, where the text was clicked, and saved, and an early space never scrolls the page', async () => {
+    const { editor, editable, writes } = await selecting()
+
+    const pressed = [' ', 'm', 'y'].map(key => press(key))
+    await editable()
+
+    expect(pressed.every(event => event.defaultPrevented)).toBe(true)
+    await vi.waitFor(() => expect(writes.at(-1)).toBe('<p>Hello my there</p>'))
+    expect(editor().state.selection.from).toBe(9)
+  })
+
+  test('once the editor is ready, keys are its own again', async () => {
+    const { editor, editable } = await selecting()
+    press('!')
+    await editable()
+
+    expect(press('?').defaultPrevented).toBe(false)
+    expect(editor().getHTML()).toBe('<p>Hello! there</p>')
+  })
+
+  test.each([
+    ['Enter splits the paragraph', '<p>Hello there</p>', 5, ['Enter', 'x'], '<p>Hello</p><p>x there</p>'],
+    ['Backspace deletes the character before the caret', '<p>Hello there</p>', 5, ['Backspace', 'x'], '<p>Hellx there</p>'],
+    ['Backspace deletes a whole emoji', '<p>Hi 👩‍👧 there</p>', 8, ['Backspace'], '<p>Hi  there</p>'],
+    ['Backspace at the start of a paragraph joins it to the one before', '<p>One</p><p>Two</p>', 0, ['Backspace'], '<p>OneTwo</p>'],
+    ['Markdown shortcuts work', '<p>Title</p>', 0, ['#', ' '], '<h1>Title</h1><p></p>'],
+  ])('%s', async (_, html, offset, keys, expected) => {
+    const { editor, editable } = await selecting(html, offset)
+
+    keys.forEach(key => press(key))
+    await editable()
+
+    expect(editor().getHTML()).toBe(expected)
+  })
+
+  test('a component selected from the keyboard takes them too, at the start of its text', async () => {
+    const { editor, editable } = await selecting()
+    document.getSelection()!.removeAllRanges()
+
+    press('x')
+    await editable()
+
+    expect(editor().getHTML()).toBe('<p>xHello there</p>')
+  })
+
+  test('a key held down is typed once, so the Enter that selected the component never adds lines', async () => {
+    const { editor, editable } = await selecting()
+
+    press('x')
+    press('x', { repeat: true })
+    await editable()
+
+    expect(editor().getHTML()).toBe('<p>Hellox there</p>')
+  })
+
+  test('shortcuts and keys that type nothing are left alone', async () => {
+    const { editor, editable } = await selecting()
+
+    const pressed = [press('s', { metaKey: true }), press('s', { ctrlKey: true }), press('f', { altKey: true }), press('Escape'), press('Tab')]
+    await editable()
+
+    expect(pressed.some(event => event.defaultPrevented)).toBe(false)
+    expect(editor().getHTML()).toBe('<p>Hello there</p>')
+  })
+
+  test('after moving to another field, its keys are its own and nothing is typed here', async () => {
+    const { editor } = await selecting()
+    const other = document.body.appendChild(document.createElement('input'))
+
+    press('x')
+    other.focus()
+    const there = press('y')
+    await vi.waitFor(() => expect(editor().isEditable).toBe(true))
+    await wait(20)
+
+    expect(there.defaultPrevented).toBe(false)
+    expect(document.activeElement).toBe(other)
+    expect(editor().getHTML()).toBe('<p>Hello there</p>')
+  })
+
+  test('after deselecting, keys are the page\'s again and nothing is typed', async () => {
+    const { wrapper, editor, writes } = await selecting()
+
+    press('x')
+    await wrapper.setProps({ disabled: true })
+    await wait(10)
+    const after = press('y')
+    await wait(100)
+
+    expect(after.defaultPrevented).toBe(false)
+    expect(editor().getHTML()).toBe('<p>Hello there</p>')
+    expect(writes).toEqual([])
+  })
+
+  test.each([['later', 40], ['first', 0]])('only the text that was clicked takes them and the focus, not another field of the same component that is ready %s', async (_, latency) => {
+    const other = await mountEditor('<p>Other</p>', { name: 'me too', disabled: true, props: { field: 'summary' } })
+    const { box, editor, editable } = await selecting()
+    const component = document.body.appendChild(document.createElement('div'))
+    component.tabIndex = 0
+    component.append(other.wrapper.element, box)
+    component.focus()
+    document.getSelection()!.collapse(editor().view.dom.querySelector('p')!.firstChild!, 5)
+    api.latency.ms = latency
+    await other.wrapper.setProps({ disabled: false })
+
+    press('x')
+    await editable()
+    await vi.waitFor(() => expect(other.editor().isEditable).toBe(true))
+
+    expect([editor().getHTML(), other.editor().getHTML()]).toEqual(['<p>Hellox there</p>', '<p>Other</p>'])
+  })
+
+  test('another admin typing meanwhile keeps their text too', async () => {
+    const other = await mountEditor('<p>Hello there</p>', { name: 'other' })
+    const { editor, editable } = await selecting()
+
+    press('x')
+    other.editor().commands.insertContentAt(end(other.editor()), '!')
+    await editable()
+
+    await vi.waitFor(() => expect([editor().getHTML(), other.editor().getHTML()]).toEqual(Array(2).fill('<p>Hellox there!</p>')))
+  })
+})
+
 describe('CwaTipTapEditor: cursors (#435)', () => {
   test('sends its cursor inside the Yjs event while it has focus, and none once it loses it, with no selection events', async () => {
     const { editor } = await mountEditor()

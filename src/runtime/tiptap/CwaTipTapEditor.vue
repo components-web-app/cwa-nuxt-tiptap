@@ -170,6 +170,7 @@ import BubbleMenuButton from './BubbleMenuButton.vue'
 import { applyRemoteContent, sameContent } from './remote-content'
 import { mergeConfigs } from './config'
 import { HeadingId } from './heading-id'
+import { holdKeys } from './held-keys'
 import { Language } from './language'
 import { createCursorChannel, YRemoteCursors } from './y-cursors'
 import { ANSWER_MS, acquireYSession } from '../co-editing/y-session'
@@ -224,6 +225,7 @@ const ready = ref(false)
 const heard = ref(0)
 const senders = new Map<string, { name: string, colour: string }>()
 let cursorChannel: Shared['channel'] | undefined
+let keys: ReturnType<typeof holdKeys> | undefined
 let stopHearing: (() => void) | undefined
 let settleTimer: ReturnType<typeof setTimeout> | undefined
 let bound = false
@@ -331,9 +333,14 @@ function focusTaken() {
   return !!active && active !== document.body && !(dom && active.contains(dom))
 }
 
-function build(shared?: Shared, wantsFocus = false) {
+function besideClicked() {
+  const clicked = document.getSelection()?.anchorNode?.parentElement?.closest('.ProseMirror')
+  return !!clicked && clicked !== editorElement() && document.activeElement !== document.body && !!document.activeElement?.contains(clicked)
+}
+
+function build(shared?: Shared, wantsFocus = false, pressed?: ReturnType<typeof holdKeys>) {
   const previous = editor.value
-  const focus = wantsFocus && !focusTaken()
+  const focus = wantsFocus && !focusTaken() && !besideClicked()
   const caret = focus ? caretIn(previous) : undefined
   let rendered = !shared
   const editable = !props.disabled && (!!shared || alone.value)
@@ -354,7 +361,9 @@ function build(shared?: Shared, wantsFocus = false) {
       if (focus && !focusTaken()) {
         created.commands.setTextSelection(caret ?? created.state.selection)
         created.view.focus()
+        pressed?.typeInto(created.view)
       }
+      pressed?.stop()
     },
     onUpdate: ({ editor: changed, transaction }) => {
       if (!rendered || !editable) {
@@ -432,6 +441,8 @@ function endSession() {
   stopHearing = undefined
   clearTimeout(settleTimer)
   clearTimeout(unanswered?.timer)
+  keys?.stop()
+  keys = undefined
   unanswered = undefined
   holding = typed = false
   const deleted = draftDeleted()
@@ -446,6 +457,7 @@ function endSession() {
 
 async function startSession(focus: boolean) {
   endSession()
+  keys = focus ? holdKeys(() => !focusTaken()) : undefined
   const published = $cwa.resources.findPublishedComponentIri(props.iri).value ?? props.iri
   const held = acquireYSession($cwa, `${published}#${props.field}`, {
     send: data => send(event, data),
@@ -462,7 +474,7 @@ async function startSession(focus: boolean) {
     return
   }
   stopHearing = stop
-  build({ doc: held.doc, channel: createCursorChannel(cursor => held.sync.setCursor(cursor)) }, focus)
+  build({ doc: held.doc, channel: createCursorChannel(cursor => held.sync.setCursor(cursor)) }, focus, keys)
   showRemoteCursors()
   holding = !sameContent(editor.value!, html.value)
   await held.ready
