@@ -69,6 +69,12 @@ describe('CwaHtmlField', () => {
     expect(editor().props('model')).toBe(state.model)
   })
 
+  test('gives transformHtml an empty string for an empty field', () => {
+    const { wrapper } = show({ editing: false, data: {}, provide: { transformHtml: (html: string) => html.replace('', '<p>Nothing yet</p>') } })
+
+    expect(wrapper.find('p').text()).toBe('Nothing yet')
+  })
+
   test('passes the prose class and any other attribute to the editor', () => {
     const { editor } = show({ editing: true, props: { 'proseClass': 'prose', 'data-mine': 'yes' } })
 

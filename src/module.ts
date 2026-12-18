@@ -7,7 +7,7 @@ import { keepEditorFromVisitors } from './build/visitor-chunks'
 export default defineNuxtModule({
   meta: {
     name: '@cwa/nuxt-tiptap',
-    compatibility: { nuxt: '>=4.6.0' },
+    compatibility: { nuxt: '>=4.6.4' },
   },
   moduleDependencies: {
     '@cwa/nuxt': { version: '>=2.0.0-alpha.60' },
@@ -21,6 +21,10 @@ export default defineNuxtModule({
     addImports({ name: 'useCwaHtmlField', from: resolve('./runtime/html-field/useCwaHtmlField') })
     addImports({ name: 'defineCwaTipTapConfig', from: resolve('./runtime/tiptap/config') })
     addTipTapConfig(nuxt, resolve('./runtime/tiptap/config'))
-    nuxt.hook('build:manifest', manifest => keepEditorFromVisitors(manifest, relative(nuxt.options.srcDir, editor)))
+    nuxt.hooks.beforeEach(({ name, args }) => {
+      if (name === 'build:manifest') {
+        keepEditorFromVisitors(args[0], relative(nuxt.options.srcDir, editor))
+      }
+    })
   },
 })

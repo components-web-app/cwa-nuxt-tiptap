@@ -17,7 +17,7 @@ export default defineNuxtConfig({
 })
 ```
 
-There are no module options.
+There are no module options. If your site turns auto-imports off, import `useCwaHtmlField` and `defineCwaTipTapConfig` from `#imports`.
 
 ## Use
 
@@ -38,7 +38,38 @@ To change the HTML visitors see, such as adding ids to headings, a page template
 
 ### Your own component
 
-`useCwaHtmlField(iri, field)` returns `resourceModel`, `disableEditor` and `editorReady`. Pass the first two to the editor as `model` and `disabled`, along with the same `iri` and `field`. Always use `<LazyCwaTipTapEditor>` inside `v-if="$cwa.admin.isEditing"`, so visitors don't load it.
+Use the editor on its own when you need different markup around it. Always use the `Lazy` tag inside `v-if="$cwa.admin.isEditing"`: without `Lazy`, visitors download the editor. Keep your HTML on screen until the editor says it is ready.
+
+```vue
+<template>
+  <LazyCwaTipTapEditor
+    v-if="$cwa.admin.isEditing"
+    :model="resourceModel"
+    :iri="iri"
+    field="intro"
+    :disabled="disableEditor"
+    :hidden="!editorReady"
+    editor-classes="prose"
+    @ready="editorReady = true"
+  />
+  <div
+    v-if="!$cwa.admin.isEditing || !editorReady"
+    ref="container"
+    v-cwa-html="html"
+    class="prose"
+  />
+</template>
+
+<script setup lang="ts">
+const props = defineProps<{ iri: string }>()
+const $cwa = useCwa()
+const { resourceModel, disableEditor, editorReady } = useCwaHtmlField(toRef(props, 'iri'), 'intro')
+
+const container = ref<HTMLElement | null>(null)
+const html = computed(() => $cwa.resources.getResource(props.iri).value?.data?.intro ?? '')
+const { vCwaHtml } = useCwaHtmlContent(container, html)
+</script>
+```
 
 ### Your own TipTap extensions
 
@@ -53,26 +84,26 @@ export default defineCwaTipTapConfig({
 })
 ```
 
-Both settings are optional. `toStoredHtml` changes the HTML before it is saved, and the editor must read the result back as the same document. Extensions from your app and its layers are all used; for `toStoredHtml`, your app's wins.
+Both settings are optional, and apply to every field on the site. `toStoredHtml` changes the HTML before it is saved, and the editor must read the result back as the same document. Extensions from your app and its layers are all used; for `toStoredHtml`, your app's wins.
 
 Two copies of TipTap break the editor, so keep your extension packages on the same version as this one's. `pnpm why @tiptap/core` should list one version.
 
 ## Move from the copied editor
 
 1. Install the package and add the module, as above.
-2. Delete your copies, where you have them:
-   - `app/tiptap/`
-   - `app/components/TipTapHtmlEditor.vue`, `app/components/TipTap/BubbleMenuButton.vue` and `app/components/HtmlField.vue`
-   - `app/composables/useHtmlField.ts` or `app/composables/useCustomHtmlComponent.ts`
-   - in `nuxt.config.ts`, the TipTap and Yjs entries in `optimizeDeps.include` and the `build:manifest` hook for `TipTapHtmlEditor.vue`
+2. Delete your copies, in your app or in its components layer (`themes/components/app/`):
+   - `tiptap/co-editing.ts`, `heading-id.ts`, `language.ts` and every `y-*.ts`. Keep any extensions of your own
+   - `components/TipTapHtmlEditor.vue`, `components/TipTap/BubbleMenuButton.vue` and `components/HtmlField.vue`
+   - `composables/useHtmlField.ts` or `composables/useCustomHtmlComponent.ts`
+   - the editor's build settings: the TipTap and Yjs entries in `optimizeDeps.include`, and the `build:manifest` hook for `TipTapHtmlEditor.vue`. In a components layer they are in `.config/rich-text/nuxt.config.ts`
 3. Rename what your components use:
 
    | Before | Now |
    |---|---|
    | `<HtmlField>` | `<CwaHtmlField>` |
-   | `<LazyTipTapHtmlEditor>` | `<LazyCwaTipTapEditor>` |
+   | `<TipTapHtmlEditor>`, `<LazyTipTapHtmlEditor>` | `<LazyCwaTipTapEditor>` |
    | `useHtmlField(iri)`, `useCustomHtmlComponent(iri)` | `useCwaHtmlField(iri)` |
-   | the `extensions` and `to-stored-html` props | `app/tiptap.config.ts` |
+   | the `extensions` and `to-stored-html` props | `app/tiptap.config.ts`, for every field |
 
 4. Pass `prose-class="prose max-w-none"` where you relied on the old `<HtmlField>` default.
 5. Remove `yjs`, `y-protocols` and every `@tiptap/*` package from your `package.json`, except those your own extensions import. Then install again.
