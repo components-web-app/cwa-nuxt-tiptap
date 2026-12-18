@@ -106,8 +106,11 @@ Two copies of TipTap break the editor, so keep your extension packages on the sa
    | the `extensions` and `to-stored-html` props | `app/tiptap.config.ts`, for every field |
 
 4. Pass `prose-class="prose max-w-none"` where you relied on the old `<HtmlField>` default.
-5. Remove `yjs`, `y-protocols` and every `@tiptap/*` package from your `package.json`, except those your own extensions import. Then install again.
-6. Run `pnpm why yjs` and `pnpm why @tiptap/core`. Each should list one version.
+5. Check each field's buttons, as older copies had other defaults:
+   - The quote and numbered list buttons are off. If your copy showed them, pass `:config="{ blockquote: true }"` or `:config="{ orderedList: true }"`.
+   - The language button is on. Where a field allows only some buttons, add `language: false`.
+6. Remove `yjs`, `y-protocols` and every `@tiptap/*` package from your `package.json`, except those your own extensions import. Then install again.
+7. Run `pnpm why yjs` and `pnpm why @tiptap/core`. Each should list one version.
 
 If your service worker leaves out chunks marked `adminOnly`, keep that: the editor is still marked. Stored text and co-editing state need no change.
 
