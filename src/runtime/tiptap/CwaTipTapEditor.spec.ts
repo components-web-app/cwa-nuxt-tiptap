@@ -16,10 +16,14 @@ import { FIELD, seedUpdate } from './y-seed'
 import { htmlHash } from '../co-editing/y-state'
 import { NEW_RESOURCE_IRI } from '#cwa/storage/stores/resources/state'
 import { useCwaHtmlField } from '../html-field/useCwaHtmlField'
+import type { CwaTipTapConfig } from './config'
 import CwaTipTapEditor from './CwaTipTapEditor.vue'
 import { axe } from '../../../test/utils/axe'
 import { getResourceTypeFromIri } from '#cwa/resources/resource-utils'
 import { CwaServices } from '#cwa/cwa-services'
+
+const siteConfigs = vi.hoisted(() => [] as CwaTipTapConfig[])
+vi.mock('#build/cwa-tiptap-config', () => ({ default: siteConfigs }))
 
 const LIVE = '/component/html_contents/1'
 const DRAFT = '/component/html_contents/1-draft'
@@ -211,6 +215,7 @@ function end(editor: Editor) {
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 afterEach(() => {
+  siteConfigs.length = 0
   mounted.splice(0).forEach(wrapper => wrapper.unmount())
   realtime.registry!.tabs.splice(0).forEach((gone) => {
     gone.live = false
@@ -378,14 +383,16 @@ describe('CwaTipTapEditor: what a site can change', () => {
     const KeepClass = Extension.create({ name: 'keepClass', addGlobalAttributes: () => [{ types: ['paragraph'], attributes: { class: { default: null } } }] })
     const html = '<p class="lead">Hello</p>'
     const without = await mountEditor(html, { disabled: true })
-    const alone = await mountEditor(html, { disabled: true, props: { extensions: [KeepClass] } })
-    const shared = await mountEditor(html, { props: { extensions: [KeepClass] } })
+    siteConfigs.push({ extensions: [KeepClass] })
+    const alone = await mountEditor(html, { disabled: true })
+    const shared = await mountEditor(html)
 
     expect([without, alone, shared].map(({ editor }) => editor().getHTML())).toEqual(['<p>Hello</p>', html, html])
   })
 
   test('toStoredHtml rewrites what is saved, and an empty editor still saves nothing', async () => {
-    const { editor, stored } = await mountEditor('<p>Hello</p>', { props: { toStoredHtml: (html: string) => html.replaceAll('<p>', '<p data-stored="">') } })
+    siteConfigs.push({ toStoredHtml: html => html.replaceAll('<p>', '<p data-stored="">') })
+    const { editor, stored } = await mountEditor('<p>Hello</p>')
 
     editor().commands.insertContentAt(6, ' world')
     expect(stored.value).toBe('<p data-stored="">Hello world</p>')

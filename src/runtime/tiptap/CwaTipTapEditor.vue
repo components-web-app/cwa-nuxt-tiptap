@@ -162,12 +162,13 @@ import {
 } from '@tiptap/vue-3'
 import { BubbleMenu, FloatingMenu } from '@tiptap/vue-3/menus'
 import { getSchema } from '@tiptap/core'
-import type { ChainedCommands, Editor as CoreEditor, Extensions } from '@tiptap/core'
+import type { ChainedCommands, Editor as CoreEditor } from '@tiptap/core'
 import type { Transaction } from '@tiptap/pm/state'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import * as Y from 'yjs'
 import BubbleMenuButton from './BubbleMenuButton.vue'
 import { applyRemoteContent, sameContent } from './remote-content'
+import { mergeConfigs } from './config'
 import { HeadingId } from './heading-id'
 import { Language } from './language'
 import { createCursorChannel, YRemoteCursors } from './y-cursors'
@@ -175,6 +176,7 @@ import { ANSWER_MS, acquireYSession } from '../co-editing/y-session'
 import { htmlEdit, yjsContent } from './y-seed'
 import { createCollaborationState } from '../co-editing/y-state'
 import type { YSyncData } from '../co-editing/y-sync'
+import siteConfigs from '#build/cwa-tiptap-config'
 import { CwaResourceTypes, useCwa, useCwaInlineEditor, useCwaRealtime } from '#imports'
 import type { HtmlEditorProps } from '../html-field/html-editor'
 
@@ -191,10 +193,6 @@ const props = defineProps<HtmlEditorProps & {
   config?: Partial<Record<EditorStyle, boolean>>
   // Hides both menus, for a plain text box such as a call to action. Keyboard shortcuts still apply.
   noMenu?: boolean
-  // A site's own TipTap extensions, added after the editor's, for example to keep markup an older editor stored.
-  extensions?: Extensions
-  // Rewrites the editor's HTML before it's saved. The editor must read the result back as the same document.
-  toStoredHtml?: (html: string) => string
 }>()
 const emit = defineEmits<{ ready: [] }>()
 
@@ -204,6 +202,7 @@ const show = (style: EditorStyle) => OPT_IN.includes(style) ? props.config?.[sty
 // page overlay. `document` isn't available in the template expression scope, so define it here.
 const appendToBody = () => document.body
 
+const site = mergeConfigs(siteConfigs)
 const parseOptions = { preserveWhitespace: true } as const
 const SETTLE_MS = 1500
 const OWN_SAVES = 20
@@ -266,7 +265,7 @@ function editorExtensions(shared?: Shared) {
       HTMLAttributes: { target: null },
     }),
     ...(shared ? [Collaboration.configure({ document: shared.doc }), YRemoteCursors.configure({ channel: shared.channel })] : []),
-    ...(props.extensions ?? []),
+    ...site.extensions,
   ]
 }
 
@@ -281,8 +280,7 @@ function draftDeleted() {
 }
 
 function save(current: CoreEditor) {
-  const output = current.getHTML()
-  const value = current.isEmpty ? null : (props.toStoredHtml ? props.toStoredHtml(output) : output)
+  const value = current.isEmpty ? null : site.toStoredHtml(current.getHTML())
   const saves = session.value?.saves
   saves?.push(value)
   saves?.splice(0, saves.length - OWN_SAVES)

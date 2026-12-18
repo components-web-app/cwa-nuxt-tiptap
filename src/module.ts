@@ -1,6 +1,7 @@
 // Nuxt module for the CWA rich-text editor: registers its components and composable, and keeps its code from visitors.
 import { relative } from 'node:path'
 import { addComponent, addImports, createResolver, defineNuxtModule } from '@nuxt/kit'
+import { addTipTapConfig } from './build/tiptap-config'
 import { keepEditorFromVisitors } from './build/visitor-chunks'
 
 export default defineNuxtModule({
@@ -18,6 +19,8 @@ export default defineNuxtModule({
     addComponent({ name: 'CwaHtmlField', filePath: resolve('./runtime/html-field/CwaHtmlField.vue') })
     addComponent({ name: 'CwaTipTapEditor', filePath: editor })
     addImports({ name: 'useCwaHtmlField', from: resolve('./runtime/html-field/useCwaHtmlField') })
+    addImports({ name: 'defineCwaTipTapConfig', from: resolve('./runtime/tiptap/config') })
+    addTipTapConfig(nuxt, resolve('./runtime/tiptap/config'))
     nuxt.hook('build:manifest', manifest => keepEditorFromVisitors(manifest, relative(nuxt.options.srcDir, editor)))
   },
 })

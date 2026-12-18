@@ -25,7 +25,7 @@ modules: ['@cwa/nuxt', '@cwa/nuxt-tiptap']
 | `<CwaTipTapEditor>` | The editor alone, for a site's own component. Today's `TipTapHtmlEditor`, always loaded lazily |
 | `useCwaHtmlField(iri, field?)` | The model, when the editor is disabled, and when it is ready. Today's `useHtmlField` |
 
-The editor's props stay as the template has them: `config`, `noMenu`, `extensions`, `toStoredHtml`. `HeadingId`, `Language` and the Yjs files stay internal. There are no module options until something needs one.
+The editor's props are `config` and `noMenu`. A site's own `extensions` and `toStoredHtml` go in an optional `app/tiptap.config.ts`, wrapped in `defineCwaTipTapConfig`. The module finds it by name in the app and its layers, and only the editor imports it, so it never reaches visitors. `HeadingId`, `Language` and the Yjs files stay internal. There are no module options until something needs one.
 
 ## What moves
 
@@ -37,8 +37,18 @@ The editor's props stay as the template has them: `config`, `noMenu`, `extension
 
 1. **Plain CSS instead of Tailwind classes** for the menus, the placeholder and the editor, because an app's Tailwind does not read `node_modules`. The menus get square corners, as the rest of the admin has.
 2. **The module does the build settings**, so a site adds nothing to its `nuxt.config.ts`.
-3. **One copy of Yjs and ProseMirror:** TipTap and Yjs are the package's dependencies, and the module dedupes them. A site passing its own `extensions` imports them from its own `@tiptap/*`, on the same major.
+3. **One copy of Yjs and ProseMirror:** TipTap and Yjs are the package's dependencies, and a site removes its own. The module does not dedupe them, as that would make a site's older copy win. A site with its own `extensions` imports from a `@tiptap/*` version that resolves to the same single copy.
 
+
+## Who installs it
+
+`@cwa/nuxt` never requires this package. The `rich-text` theme component brings it in, and `html-content` and `question` need `rich-text`, so the CLI adds it with them.
+
+## Touch screens
+
+A phone shows its own copy and paste menu on selected text, where our floating menu would be. The formatting buttons go in the manager bar instead, in a "Text" tab shown while the text is edited. This package builds the tab, its buttons and their actions as an ordinary component. `@cwa/nuxt` provides a way to add a tab while something is active, optional toolbar controls, and the bar's own behaviour, such as keeping the keyboard open when a button is tapped.
+
+Still to agree: whether touch or width decides, what ships first, and when. To try on a real phone first: the bar hides while the page scrolls, so a new line may make the buttons blink.
 ## Needed first in `@cwa/nuxt`
 
 The editor reads two internals today: `NEW_RESOURCE_IRI` (a component not added yet) and `getResourceTypeFromIri` with `CwaResourceTypes` (whether the resource is page data). `@cwa/nuxt` makes them public first, as `$cwa.resources.isNewResource(iri)`, `$cwa.resources.getResourceTypeFromIri(iri)` and the auto-imported `CwaResourceTypes`, and the release with them is this package's minimum version. There are no deep imports.
@@ -66,7 +76,7 @@ New:
 | `<CwaHtmlField>` renders only the HTML for a visitor, and the server sends it | Visitors never mount the editor |
 | In edit mode the HTML stays until the editor says it is ready, then goes in the same render | No blank frame |
 | `field="intro"` reads, edits and co-edits `intro`, never `html` | The new `field` prop |
-| `config`, `noMenu`, `extensions` and `toStoredHtml` each do their job | These props have no tests today |
+| `config` and `noMenu` each do their job, and so do `extensions` and `toStoredHtml` from `tiptap.config.ts` | None of these had tests |
 | The build fails on an `@cwa/nuxt` older than this package needs, naming both versions | A clear error |
 | After the manifest hook, no chunk lists the editor in `dynamicImports`, and its chunk is `adminOnly` | No prefetch for visitors |
 | A built playground page preloads no TipTap, ProseMirror or Yjs chunk | The same, on real output |
