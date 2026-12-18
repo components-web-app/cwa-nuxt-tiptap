@@ -41,7 +41,19 @@ The editor's props stay as the template has them: `config`, `noMenu`, `extension
 
 ## Needed first in `@cwa/nuxt`
 
-The editor reads two internals today: `NEW_RESOURCE_IRI` (a component not added yet) and `getResourceTypeFromIri` with `CwaResourceTypes` (whether the resource is page data). `@cwa/nuxt` gives them public methods on `$cwa.resources` first, and the release with them is this package's minimum version. There are no deep imports.
+The editor reads two internals today: `NEW_RESOURCE_IRI` (a component not added yet) and `getResourceTypeFromIri` with `CwaResourceTypes` (whether the resource is page data). `@cwa/nuxt` makes them public first, as `$cwa.resources.isNewResource(iri)`, `$cwa.resources.getResourceTypeFromIri(iri)` and the auto-imported `CwaResourceTypes`, and the release with them is this package's minimum version. There are no deep imports.
+
+## Layers
+
+TipTap plugs into the HTML field, so another editor could take its place later. Each folder has one job, and the first two never import TipTap or ProseMirror:
+
+| Folder in `src/runtime/` | Holds |
+|---|---|
+| `html-field/` | `<CwaHtmlField>`, `useCwaHtmlField`, and the types of the props and `ready` event any editor must have |
+| `co-editing/` | The Yjs sync, session and stored state. The session is given two functions by the editor: one makes a starting document from HTML, one says whether a document shows some HTML |
+| `tiptap/` | `<CwaTipTapEditor>`, those two functions, the extensions, the menus and the popovers |
+
+Only one file in `html-field/` names the TipTap editor. There is no registry or option for choosing an editor until there is a second one. A field's stored Yjs state belongs to the editor that wrote it, so changing editor must start that state again from the HTML.
 
 ## Proposed tests
 
@@ -60,6 +72,8 @@ New:
 | A built playground page preloads no TipTap, ProseMirror or Yjs chunk | The same, on real output |
 | A packed install in a fresh app builds, type-checks strict and not strict, and holds one `yjs` | What npm users get works |
 | No source file imports `#cwa/` outside `#cwa/composables/` | Public API only |
+| No file in `html-field/` or `co-editing/` imports `@tiptap/*` or ProseMirror | Another editor can reuse them |
+| The HTML field works with a stand-in editor that has only the agreed props and event | The same, in use |
 | A page template's `transformHtml` changes what visitors see, never what the editor loads or saves | Heading ids keep working and are not stored |
 
 The browser scenarios (two admins typing, carets, drafts) stay in `cwa-nuxt-module`, whose playground then installs this package in place of its own copy.
