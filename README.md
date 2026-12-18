@@ -90,6 +90,10 @@ Two copies of TipTap break the editor, so keep your extension packages on the sa
 
 ## Move from the copied editor
 
+If `cwa add` put the editor in your site, let `cwa` replace it, working locally from a clean commit. Run `cwa remove component` for each component that needs `rich-text` (`question`, `html-content`), then for `rich-text`, and add them again. Stored text stays in the database. `cwa` stops if you changed any of those files: don't use `--force`, which deletes your changes, but follow the steps below.
+
+Otherwise:
+
 1. Install the package and add the module, as above.
 2. Delete your copies, in your app or in its components layer (`themes/components/app/`):
    - `tiptap/co-editing.ts`, `heading-id.ts`, `language.ts` and every `y-*.ts`. Keep any extensions of your own
