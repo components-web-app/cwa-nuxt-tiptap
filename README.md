@@ -90,6 +90,10 @@ Two copies of TipTap break the editor, so keep your extension packages on the sa
 
 ## Move from the copied editor
 
+If `cwa add` put the editor in your site, let `cwa` replace it, working locally from a clean commit. Run `cwa remove component` for each component that needs `rich-text` (`question`, `html-content`), then for `rich-text`, and add them again. Stored text stays in the database. `cwa` stops if you changed any of those files: don't use `--force`, which deletes your changes, but follow the steps below.
+
+Otherwise:
+
 1. Install the package and add the module, as above.
 2. Delete your copies, in your app or in its components layer (`themes/components/app/`):
    - `tiptap/co-editing.ts`, `heading-id.ts`, `language.ts` and every `y-*.ts`. Keep any extensions of your own
@@ -106,8 +110,11 @@ Two copies of TipTap break the editor, so keep your extension packages on the sa
    | the `extensions` and `to-stored-html` props | `app/tiptap.config.ts`, for every field |
 
 4. Pass `prose-class="prose max-w-none"` where you relied on the old `<HtmlField>` default.
-5. Remove `yjs`, `y-protocols` and every `@tiptap/*` package from your `package.json`, except those your own extensions import. Then install again.
-6. Run `pnpm why yjs` and `pnpm why @tiptap/core`. Each should list one version.
+5. Check each field's buttons, as older copies had other defaults:
+   - The quote and numbered list buttons are off. If your copy showed them, pass `:config="{ blockquote: true }"` or `:config="{ orderedList: true }"`.
+   - The language button is on. Where a field allows only some buttons, add `language: false`.
+6. Remove `yjs`, `y-protocols` and every `@tiptap/*` package from your `package.json`, except those your own extensions import. Then install again.
+7. Run `pnpm why yjs` and `pnpm why @tiptap/core`. Each should list one version.
 
 If your service worker leaves out chunks marked `adminOnly`, keep that: the editor is still marked. Stored text and co-editing state need no change.
 
