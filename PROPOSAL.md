@@ -46,9 +46,14 @@ The editor's props are `config` and `noMenu`. A site's own `extensions` and `toS
 
 ## Touch screens
 
-A phone shows its own copy and paste menu on selected text, where our floating menu would be. The formatting buttons go in the manager bar instead, in a "Text" tab shown while the text is edited. This package builds the tab, its buttons and their actions as an ordinary component. `@cwa/nuxt` provides a way to add a tab while something is active, optional toolbar controls, and the bar's own behaviour, such as keeping the keyboard open when a button is tapped.
+A phone shows its own copy and paste menu on selected text, where our floating menu would be. The formatting buttons go in the manager bar instead, in a panel that slides up over the tab content. A title and a close button replace the tabs; the status icons and Publish stay.
 
-Still to agree: whether touch or width decides, what ships first, and when. To try on a real phone first: the bar hides while the page scrolls, so a new line may make the buttons blink.
+- **`@cwa/nuxt` provides** `useCwaManagerPanel`, the bar's height and motion, keeping the keyboard open when a button is tapped, a compact button with a pressed state, and shared screen flags (including touch). It is being built; code against it only once its final API is released.
+- **This package provides** the panel's component, with its buttons, their actions and the Link, Language and Text style views, and decides when it is shown: on touch, while the text or a field inside the panel has focus.
+- The floating menus are hidden exactly while the panel is in use on touch, and stay for a mouse.
+
+To try on a real phone: the bar hides while the page scrolls, so a new line may make the buttons blink.
+
 ## Needed first in `@cwa/nuxt`
 
 The editor reads two internals today: `NEW_RESOURCE_IRI` (a component not added yet) and `getResourceTypeFromIri` with `CwaResourceTypes` (whether the resource is page data). `@cwa/nuxt` makes them public first, as `$cwa.resources.isNewResource(iri)`, `$cwa.resources.getResourceTypeFromIri(iri)` and the auto-imported `CwaResourceTypes`, and the release with them is this package's minimum version. There are no deep imports.
