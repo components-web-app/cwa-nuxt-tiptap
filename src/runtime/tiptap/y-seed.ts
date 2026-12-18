@@ -2,7 +2,7 @@
 import * as Y from 'yjs'
 import { createDocument } from '@tiptap/core'
 import type { ParseOptions, Schema } from '@tiptap/pm/model'
-import { prosemirrorToYXmlFragment, updateYFragment } from '@tiptap/y-tiptap'
+import { prosemirrorToYXmlFragment, updateYFragment, yXmlFragmentToProseMirrorRootNode } from '@tiptap/y-tiptap'
 
 export const FIELD = 'default'
 const SEED_VERSION = 'cwa-yjs-seed:1:'
@@ -30,4 +30,11 @@ export function htmlEdit(base: Uint8Array, html: string | null | undefined, sche
   const edit = Y.encodeStateAsUpdate(fork, before)
   fork.destroy()
   return edit
+}
+
+export function yjsContent(schema: Schema, parseOptions?: ParseOptions) {
+  return {
+    seed: (html: string | null | undefined) => seedUpdate(html, schema, undefined, parseOptions),
+    shows: (doc: Y.Doc, html: string | null | undefined) => yXmlFragmentToProseMirrorRootNode(doc.getXmlFragment(FIELD), schema).eq(createDocument(html || '', schema, parseOptions)),
+  }
 }

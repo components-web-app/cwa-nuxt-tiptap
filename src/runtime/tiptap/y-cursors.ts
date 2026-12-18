@@ -2,7 +2,7 @@
 import { Extension } from '@tiptap/core'
 import { yCursorPlugin } from '@tiptap/y-tiptap'
 import type { CursorUser } from '@tiptap/y-tiptap'
-import type { YCursor } from './y-sync'
+import type { YCursor } from '../co-editing/y-sync'
 
 export interface YRemoteCursor {
   clientId: string

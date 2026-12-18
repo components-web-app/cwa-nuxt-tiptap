@@ -5,7 +5,7 @@ import { Editor } from '@tiptap/core'
 import { StarterKit } from '@tiptap/starter-kit'
 import { Collaboration } from '@tiptap/extension-collaboration'
 import { createCursorChannel, YRemoteCursors } from './y-cursors'
-import type { YCursor } from './y-sync'
+import type { YCursor } from '../co-editing/y-sync'
 import { seedUpdate } from './y-seed'
 
 const editors: Editor[] = []

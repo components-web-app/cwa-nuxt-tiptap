@@ -18,7 +18,3 @@ export const axe = configureAxe({
     'region': { enabled: false },
   },
 })
-
-export function axeBehindModal(element: Element) {
-  return axe(element, { rules: { 'aria-hidden-focus': { enabled: false } } })
-}

@@ -5,17 +5,17 @@ import type { VueWrapper } from '@vue/test-utils'
 import { computed, defineComponent, h, nextTick, reactive, ref, toRef } from 'vue'
 import * as Y from 'yjs'
 import type { Editor } from '@tiptap/core'
-import { getSchema } from '@tiptap/core'
+import { Extension, getSchema } from '@tiptap/core'
 import { StarterKit } from '@tiptap/starter-kit'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 import type { FocusedPeer } from '#cwa/composables/cwa-resource-model'
 import type { RealtimeEventHandler, RealtimePeer } from '#cwa/composables/cwa-realtime'
 import { BubbleMenu, FloatingMenu } from '@tiptap/vue-3/menus'
-import { encodeUpdate } from '../tiptap/y-sync'
-import { FIELD, seedUpdate } from '../tiptap/y-seed'
-import { htmlHash } from '../tiptap/y-state'
+import { encodeUpdate } from '../co-editing/y-sync'
+import { FIELD, seedUpdate } from './y-seed'
+import { htmlHash } from '../co-editing/y-state'
 import { NEW_RESOURCE_IRI } from '#cwa/storage/stores/resources/state'
-import { useCwaHtmlField } from '../composables/useCwaHtmlField'
+import { useCwaHtmlField } from '../html-field/useCwaHtmlField'
 import CwaTipTapEditor from './CwaTipTapEditor.vue'
 import { axe } from '../../../test/utils/axe'
 import { getResourceTypeFromIri } from '#cwa/resources/resource-utils'
@@ -168,12 +168,12 @@ function cwaFor(model: ReturnType<typeof resourceModel>, drafts: Record<string, 
   }
 }
 
-async function mountEditor(html: string | null = '<p>Hello there</p>', options: { name?: string, iri?: string, disabled?: boolean, sameTabAs?: { tab: Tab, cwa: object }, drafts?: Record<string, string>, editable?: boolean } = {}) {
+async function mountEditor(html: string | null = '<p>Hello there</p>', options: { name?: string, iri?: string, disabled?: boolean, sameTabAs?: { tab: Tab, cwa: object }, drafts?: Record<string, string>, editable?: boolean, props?: Record<string, unknown> } = {}) {
   const model = resourceModel(html)
   const on = options.sameTabAs?.tab ?? tab(options.name ?? 'me')
   const cwa = options.sameTabAs?.cwa ?? cwaFor(model, options.drafts)
   realtime.current = { tab: on, cwa }
-  const wrapper = mount(CwaTipTapEditor, { props: { model: model.field as any, iri: options.iri ?? LIVE, field: 'html', disabled: options.disabled }, attachTo: document.body })
+  const wrapper = mount(CwaTipTapEditor, { props: { model: model.field as any, iri: options.iri ?? LIVE, field: 'html', disabled: options.disabled, ...options.props }, attachTo: document.body })
   mounted.push(wrapper)
   await vi.waitFor(() => expect([editorOf(wrapper)?.isEditable, editorOf(wrapper)?.isInitialized]).toEqual([options.editable ?? !options.disabled, true]), { timeout: 4000 })
   return { ...model, wrapper, tab: on, cwa, editor: () => editorOf(wrapper)! }
@@ -342,6 +342,56 @@ describe('CwaTipTapEditor: the co-editing reference editor (#429)', () => {
       button.dispatchEvent(press)
       expect(press.defaultPrevented).toBe(true)
     }
+  })
+})
+
+describe('CwaTipTapEditor: what a site can change', () => {
+  const buttons = (wrapper: VueWrapper, menu: typeof BubbleMenu | typeof FloatingMenu) => wrapper.findComponent(menu as any).exists() ? wrapper.getComponent(menu as any).findAll('button').map(button => button.text()) : undefined
+
+  test('by default, the menus show every button but the numbered list and blockquote', async () => {
+    const { wrapper } = await mountEditor()
+
+    expect(buttons(wrapper, BubbleMenu)).toEqual(['H1', 'H2', 'Bold', 'Italic', 'Underline', 'Link', 'Language'])
+    expect(buttons(wrapper, FloatingMenu)).toEqual(['H1', 'H2', 'Bullet List'])
+  })
+
+  test('config hides a button with false and shows an opt-in one with true', async () => {
+    const { wrapper } = await mountEditor(undefined, { props: { config: { h1: false, link: false, orderedList: true, blockquote: true } } })
+
+    expect(buttons(wrapper, BubbleMenu)).toEqual(['H2', 'Blockquote', 'Bold', 'Italic', 'Underline', 'Language'])
+    expect(buttons(wrapper, FloatingMenu)).toEqual(['H2', 'Bullet List', 'Numbered List', 'Blockquote'])
+  })
+
+  test('the empty-line menu goes when config leaves it no buttons', async () => {
+    const { wrapper } = await mountEditor(undefined, { props: { config: { h1: false, h2: false, bulletList: false } } })
+
+    expect([buttons(wrapper, BubbleMenu)?.length, buttons(wrapper, FloatingMenu)]).toEqual([5, undefined])
+  })
+
+  test('noMenu hides both menus', async () => {
+    const { wrapper } = await mountEditor(undefined, { props: { noMenu: true } })
+
+    expect([buttons(wrapper, BubbleMenu), buttons(wrapper, FloatingMenu)]).toEqual([undefined, undefined])
+  })
+
+  test('a site\'s extension keeps markup the editor would drop, alone and in the shared document', async () => {
+    const KeepClass = Extension.create({ name: 'keepClass', addGlobalAttributes: () => [{ types: ['paragraph'], attributes: { class: { default: null } } }] })
+    const html = '<p class="lead">Hello</p>'
+    const without = await mountEditor(html, { disabled: true })
+    const alone = await mountEditor(html, { disabled: true, props: { extensions: [KeepClass] } })
+    const shared = await mountEditor(html, { props: { extensions: [KeepClass] } })
+
+    expect([without, alone, shared].map(({ editor }) => editor().getHTML())).toEqual(['<p>Hello</p>', html, html])
+  })
+
+  test('toStoredHtml rewrites what is saved, and an empty editor still saves nothing', async () => {
+    const { editor, stored } = await mountEditor('<p>Hello</p>', { props: { toStoredHtml: (html: string) => html.replaceAll('<p>', '<p data-stored="">') } })
+
+    editor().commands.insertContentAt(6, ' world')
+    expect(stored.value).toBe('<p data-stored="">Hello world</p>')
+
+    editor().commands.clearContent(true)
+    expect(stored.value).toBeNull()
   })
 })
 

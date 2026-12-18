@@ -8,7 +8,7 @@ import { acquireYSession } from './y-session'
 import type { YSessionOptions } from './y-session'
 import { decodeUpdate, encodeUpdate } from './y-sync'
 import type { YSyncData } from './y-sync'
-import { FIELD, seedUpdate } from './y-seed'
+import { FIELD, seedUpdate, yjsContent } from '../tiptap/y-seed'
 import { htmlHash } from './y-state'
 import type { StoredCollaborationState } from './y-state'
 import { createCoalescingChannel } from '../../../test/utils/fake-realtime-channel'
@@ -34,7 +34,7 @@ function clients(doc: Y.Doc) {
 }
 
 function options(send: (data: YSyncData) => boolean, overrides: Partial<YSessionOptions> = {}): YSessionOptions {
-  return { send, others: () => false, html: () => '<p>Hello</p>', schema, state: () => stateClient(), ...overrides }
+  return { send, others: () => false, html: () => '<p>Hello</p>', ...yjsContent(schema), state: () => stateClient(), ...overrides }
 }
 
 function storedFrom(source: string, edit?: (doc: Y.Doc) => void) {
@@ -369,7 +369,7 @@ describe('starting from the stored Yjs state (api-components-bundle#563)', () =>
   })
 
   test('seeds with the parse options it is given', async () => {
-    const session = acquireYSession(TAB, IRI, options(vi.fn(() => true), { html: () => '<p>Hello  there</p>', parseOptions: { preserveWhitespace: true } }))
+    const session = acquireYSession(TAB, IRI, options(vi.fn(() => true), { html: () => '<p>Hello  there</p>', ...yjsContent(schema, { preserveWhitespace: true }) }))
 
     await session.ready
 

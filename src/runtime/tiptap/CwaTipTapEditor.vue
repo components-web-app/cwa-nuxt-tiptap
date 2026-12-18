@@ -167,28 +167,23 @@ import type { Transaction } from '@tiptap/pm/state'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import * as Y from 'yjs'
 import BubbleMenuButton from './BubbleMenuButton.vue'
-import { applyRemoteContent, sameContent } from '../tiptap/co-editing'
-import { HeadingId } from '../tiptap/heading-id'
-import { Language } from '../tiptap/language'
-import { createCursorChannel, YRemoteCursors } from '../tiptap/y-cursors'
-import { ANSWER_MS, acquireYSession } from '../tiptap/y-session'
-import { htmlEdit } from '../tiptap/y-seed'
-import { createCollaborationState } from '../tiptap/y-state'
-import type { YSyncData } from '../tiptap/y-sync'
+import { applyRemoteContent, sameContent } from './remote-content'
+import { HeadingId } from './heading-id'
+import { Language } from './language'
+import { createCursorChannel, YRemoteCursors } from './y-cursors'
+import { ANSWER_MS, acquireYSession } from '../co-editing/y-session'
+import { htmlEdit, yjsContent } from './y-seed'
+import { createCollaborationState } from '../co-editing/y-state'
+import type { YSyncData } from '../co-editing/y-sync'
 import { useCwa, useCwaInlineEditor, useCwaRealtime } from '#imports'
-import type { useCwaResourceModel } from '#imports'
+import type { HtmlEditorProps } from '../html-field/html-editor'
 
 // The menu buttons. Hiding one only removes it from the menus: the extension stays registered (pastes, shortcuts).
 type EditorStyle = 'h1' | 'h2' | 'bold' | 'italic' | 'underline' | 'link' | 'language' | 'bulletList' | 'orderedList' | 'blockquote'
 // Hidden unless a site's config sets them to `true`, so existing sites' menus stay as they were.
 const OPT_IN: EditorStyle[] = ['orderedList', 'blockquote']
 
-const props = defineProps<{
-  model: ReturnType<typeof useCwaResourceModel<string>>
-  iri: string
-  field: string
-  disabled?: boolean
-  editorClasses?: string
+const props = defineProps<HtmlEditorProps & {
   label?: string
   // Every button but orderedList and blockquote shows by default. Set a style to `false` to hide its button, or
   // `true` to show an opt-in one, for example `:config="{ h1: false, orderedList: true }"`. The floating menu
@@ -457,8 +452,7 @@ async function startSession(focus: boolean) {
     send: data => send(event, data),
     others: () => live.value.length > 0,
     html: () => html.value,
-    schema,
-    parseOptions,
+    ...yjsContent(schema, parseOptions),
     state: doc => createCollaborationState($cwa.cwaFetch.fetch, { iri: () => published, isPageData: () => $cwa.resources.getResourceTypeFromIri(published) === 'PAGE_DATA', field: props.field, encode: () => Y.encodeStateAsUpdate(doc) }),
     outside: isOutside,
   })

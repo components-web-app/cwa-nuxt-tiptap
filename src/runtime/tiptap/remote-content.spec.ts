@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { Editor } from '@tiptap/core'
 import { StarterKit } from '@tiptap/starter-kit'
-import { applyRemoteContent, sameContent } from './co-editing'
+import { applyRemoteContent, sameContent } from './remote-content'
 
 let editor: Editor | undefined
 

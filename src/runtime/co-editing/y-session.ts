@@ -1,11 +1,7 @@
 // Shares one Yjs session per field between the editors of a window, from its stored state or a seed.
 import * as Y from 'yjs'
-import { createDocument } from '@tiptap/core'
-import type { ParseOptions, Schema } from '@tiptap/pm/model'
-import { yXmlFragmentToProseMirrorRootNode } from '@tiptap/y-tiptap'
 import { createYSync, decodeUpdate } from './y-sync'
 import type { YSyncData } from './y-sync'
-import { FIELD, seedUpdate } from './y-seed'
 import { htmlHash } from './y-state'
 import type { StoredCollaborationState } from './y-state'
 
@@ -37,8 +33,8 @@ export interface YSessionOptions {
   send: (data: YSyncData) => boolean
   others: () => boolean
   html: () => string | null | undefined
-  schema: Schema
-  parseOptions?: ParseOptions
+  seed: (html: string | null | undefined) => Uint8Array
+  shows: (doc: Y.Doc, html: string | null | undefined) => boolean
   state: (doc: Y.Doc) => YSessionState
   outside?: (html: string | null | undefined) => boolean
   joinMs?: number
@@ -54,12 +50,12 @@ function decoded(stored: StoredCollaborationState | undefined) {
   return stored && { update: decodeUpdate(stored.state), htmlHash: stored.htmlHash }
 }
 
-async function startingState(session: Session, loaded: string | null | undefined, { schema, parseOptions }: YSessionOptions) {
+async function startingState(session: Session, loaded: string | null | undefined, { seed }: YSessionOptions) {
   const stored = await session.state.load()
   if (stored || session.closed) {
     return decoded(stored)
   }
-  const update = seedUpdate(loaded, schema, undefined, parseOptions)
+  const update = seed(loaded)
   const created = await session.state.create(update, loaded)
   const winner = created === 'exists' && !session.closed ? await session.state.load() : undefined
   return decoded(winner) ?? { update, htmlHash: htmlHash(loaded) }
@@ -78,7 +74,7 @@ function answered(session: Session, ms: number) {
 }
 
 async function begin(session: Session, options: YSessionOptions, loaded: (ok: boolean) => void): Promise<YSessionStart> {
-  const { others, html, schema, parseOptions, outside = () => true, answerMs = ANSWER_MS } = options
+  const { others, html, outside = () => true, answerMs = ANSWER_MS } = options
   const start = await startingState(session, html(), options)
   if (session.closed || !start) {
     return 'current'
@@ -87,7 +83,7 @@ async function begin(session: Session, options: YSessionOptions, loaded: (ok: bo
   session.base = start.update
   const started = Y.encodeStateVector(session.doc).join()
   const brought = () => Y.encodeStateVector(session.doc).join() !== started
-  const shows = (value: string | null | undefined) => yXmlFragmentToProseMirrorRootNode(session.doc.getXmlFragment(FIELD), schema).eq(createDocument(value || '', schema, parseOptions))
+  const shows = (value: string | null | undefined) => options.shows(session.doc, value)
   const joined = session.sync.start()
   loaded(true)
   const waited = others()
