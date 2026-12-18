@@ -1,3 +1,12 @@
 # Changelog
 
+Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version's section as its GitHub release notes.
+
 ## [Unreleased]
+
+### Added
+
+- `<CwaHtmlField>` shows a component's HTML to visitors and swaps in the TipTap editor in edit mode, for any field [#1](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/1)
+- `<CwaTipTapEditor>` and `useCwaHtmlField` let a site build its own component around the editor [#1](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/1)
+- Admins editing the same text see each other's typing and cursors live [#1](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/1)
+- `app/tiptap.config.ts` adds a site's own TipTap extensions and changes the HTML before it is saved [#1](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/1)

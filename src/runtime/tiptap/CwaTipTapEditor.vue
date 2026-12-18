@@ -178,6 +178,7 @@ import { createCollaborationState } from '../co-editing/y-state'
 import type { YSyncData } from '../co-editing/y-sync'
 import siteConfigs from '#build/cwa-tiptap-config'
 import { CwaResourceTypes, useCwa, useCwaInlineEditor, useCwaRealtime } from '#imports'
+import { CwaUiFieldPresence, CwaUiLanguagePopover, CwaUiLinkPopover, CwaUiRemoteChangeConflict } from '#components'
 import type { HtmlEditorProps } from '../html-field/html-editor'
 
 // The menu buttons. Hiding one only removes it from the menus: the extension stays registered (pastes, shortcuts).

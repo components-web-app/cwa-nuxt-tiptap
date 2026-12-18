@@ -39,7 +39,6 @@ The editor's props are `config` and `noMenu`. A site's own `extensions` and `toS
 2. **The module does the build settings**, so a site adds nothing to its `nuxt.config.ts`.
 3. **One copy of Yjs and ProseMirror:** TipTap and Yjs are the package's dependencies, and a site removes its own. The module does not dedupe them, as that would make a site's older copy win. A site with its own `extensions` imports from a `@tiptap/*` version that resolves to the same single copy.
 
-
 ## Who installs it
 
 `@cwa/nuxt` never requires this package. The `rich-text` theme component brings it in, and `html-content` and `question` need `rich-text`, so the CLI adds it with them.
