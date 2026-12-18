@@ -26,3 +26,12 @@ describe('the layers of the package', () => {
     expect(imports('.').filter(line => / #cwa/.test(line) && !line.includes(' #cwa/composables/'))).toEqual([])
   })
 })
+
+test('every class in the components is the package\'s own, styled by its own CSS, because an app\'s Tailwind does not read node_modules', () => {
+  const files = readdirSync(join(src, 'runtime'), { recursive: true, encoding: 'utf8' }).filter(file => file.endsWith('.vue')).map(file => readFileSync(join(src, 'runtime', file), 'utf8'))
+  const used = files.flatMap(file => [...file.matchAll(/ class="([^"]+)"/g), ...file.matchAll(/'(cwa-[\w-]+)':/g)].flatMap(match => match[1]!.split(' ')))
+  const css = files.join('\n')
+
+  expect(used).not.toEqual([])
+  expect([...new Set(used)].filter(name => !name.startsWith('cwa-') || !css.includes(`.${name}`))).toEqual([])
+})

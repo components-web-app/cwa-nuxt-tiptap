@@ -6,11 +6,11 @@
   >
     <div
       :key="editorKey"
-      class="contents"
+      class="cwa-tiptap-menus"
     >
       <bubble-menu
         v-if="!noMenu"
-        class="bg-stone-700 text-stone-100 rounded overflow-hidden text-sm"
+        class="cwa-tiptap-menu"
         style="z-index: 760"
         :append-to="appendToBody"
         :options="{ strategy: 'fixed' }"
@@ -57,8 +57,8 @@
         </BubbleMenuButton>
         <button
           v-if="show('link')"
-          class="px-1.5 py-1 content-center items-center aria-expanded:shadow-[inset_0_-2px_0_currentColor]"
-          :class="[editor.isActive('link') ? 'bg-black text-white' : null]"
+          class="cwa-tiptap-button"
+          :class="{ 'cwa-tiptap-active': editor.isActive('link') }"
           aria-haspopup="dialog"
           :aria-expanded="linkOpen ? 'true' : 'false'"
           @click="showLinkManager"
@@ -67,8 +67,8 @@
         </button>
         <button
           v-if="show('language')"
-          class="px-1.5 py-1 content-center items-center aria-expanded:shadow-[inset_0_-2px_0_currentColor]"
-          :class="[editor.isActive('language') ? 'bg-black text-white' : null]"
+          class="cwa-tiptap-button"
+          :class="{ 'cwa-tiptap-active': editor.isActive('language') }"
           aria-haspopup="dialog"
           :aria-expanded="languageOpen ? 'true' : 'false'"
           @click="showLanguageManager"
@@ -79,7 +79,7 @@
 
       <floating-menu
         v-if="!noMenu && (show('h1') || show('h2') || show('bulletList') || show('orderedList') || show('blockquote'))"
-        class="floating-menu bg-stone-200 text-stone-700 rounded overflow-hidden"
+        class="cwa-tiptap-menu cwa-tiptap-menu-empty-line"
         style="z-index: 760"
         :append-to="appendToBody"
         :options="{ strategy: 'fixed' }"
@@ -145,7 +145,7 @@
     <CwaUiRemoteChangeConflict
       v-if="remoteChange"
       :change="remoteChange"
-      class="mt-2"
+      class="cwa-tiptap-conflict"
     />
   </CwaUiFieldPresence>
 </template>
@@ -258,7 +258,7 @@ function editorExtensions(shared?: Shared) {
     Language,
     Placeholder.configure({
       placeholder: 'Write something …',
-      emptyEditorClass: 'is-editor-empty text-inherit opacity-50',
+      emptyEditorClass: 'is-editor-empty',
     }),
     Link.configure({
       openOnClick: false,
@@ -645,5 +645,51 @@ defineExpose({
 }
 .ProseMirror {
   white-space: pre-wrap !important;
+}
+.ProseMirror .is-editor-empty {
+  color: inherit;
+  opacity: 0.5;
+}
+.ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  pointer-events: none;
+}
+.cwa-tiptap-menus {
+  display: contents;
+}
+.cwa-tiptap-menu {
+  overflow: hidden;
+  background: #44403c;
+  color: #f5f5f4;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+.cwa-tiptap-menu-empty-line {
+  background: #e7e5e4;
+  color: #44403c;
+  font-size: 1rem;
+  line-height: 1.5rem;
+}
+.cwa-tiptap-button {
+  margin: 0;
+  padding: 0.25rem 0.375rem;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.cwa-tiptap-button[aria-expanded='true'] {
+  box-shadow: inset 0 -2px 0 currentColor;
+}
+.cwa-tiptap-active {
+  background: #000;
+  color: #fff;
+}
+.cwa-tiptap-conflict {
+  margin-top: 0.5rem;
 }
 </style>

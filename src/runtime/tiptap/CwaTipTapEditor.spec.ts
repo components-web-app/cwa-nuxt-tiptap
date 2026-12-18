@@ -467,7 +467,7 @@ describe('CwaTipTapEditor: a passage\'s language (#728)', () => {
     const { wrapper, editor, stored } = await mountEditor('<p>Hello <span lang="ar" dir="rtl">مرحبا</span> there</p>')
     editor().commands.setTextSelection(9)
     const language = () => wrapper.getComponent(BubbleMenu).findAll('button').find(button => button.text() === 'Language')!
-    await vi.waitFor(() => expect(language().classes()).toContain('bg-black'))
+    await vi.waitFor(() => expect(language().classes()).toContain('cwa-tiptap-active'))
 
     await language().trigger('click')
     await vi.waitFor(() => expect(document.querySelector('[data-testid="language-popover"]')).not.toBeNull())

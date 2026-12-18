@@ -1,7 +1,7 @@
 <template>
   <button
-    class="px-1.5 py-1 content-center items-center"
-    :class="[editor.isActive(isActiveName, args) ? bubbleMenuActiveClasses : null]"
+    class="cwa-tiptap-button"
+    :class="{ 'cwa-tiptap-active': editor.isActive(isActiveName, args) }"
     @click="doEditorChain"
   >
     <slot />
@@ -22,8 +22,6 @@ const props = defineProps<{
   editorFn: editorFnType
   isActiveName: string
 }>()
-
-const bubbleMenuActiveClasses = ['bg-black text-white']
 
 const args = computed(() => {
   return props.editorFn.arguments || []
