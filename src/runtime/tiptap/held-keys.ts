@@ -1,8 +1,17 @@
 // Keeps the keys pressed before the editor can take them, then types them into it.
 import type { EditorView } from '@tiptap/pm/view'
 
+const LIMIT_MS = 5000
+const MODIFIERS = ['Shift', 'CapsLock', 'Alt', 'AltGraph', 'Control', 'Meta']
+
 function types({ key, ctrlKey, metaKey, altKey, isComposing }: KeyboardEvent) {
-  return !ctrlKey && !metaKey && !altKey && !isComposing && (key.length === 1 || key === 'Enter' || key === 'Backspace')
+  if (metaKey || isComposing) {
+    return false
+  }
+  if (altKey) {
+    return key.length === 1 && !/[a-z\d ]/i.test(key)
+  }
+  return !ctrlKey && (key.length === 1 || key === 'Enter' || key === 'Backspace')
 }
 
 function typeText(view: EditorView, text: string) {
@@ -29,7 +38,11 @@ export function holdKeys(wanted: () => boolean) {
   const held: KeyboardEvent[] = []
 
   function hold(event: KeyboardEvent) {
-    if (!types(event) || !wanted()) {
+    if (MODIFIERS.includes(event.key) || !wanted()) {
+      return
+    }
+    if (!types(event)) {
+      stop()
       return
     }
     event.preventDefault()
@@ -37,14 +50,17 @@ export function holdKeys(wanted: () => boolean) {
   }
 
   function stop() {
+    clearTimeout(limit)
     window.removeEventListener('keydown', hold, true)
   }
 
+  const limit = setTimeout(stop, LIMIT_MS)
   window.addEventListener('keydown', hold, true)
 
   return {
     stop,
     typeInto(view: EditorView) {
+      stop()
       held.splice(0).forEach(event => press(view, event))
     },
   }

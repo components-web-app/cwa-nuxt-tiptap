@@ -990,13 +990,13 @@ describe('CwaTipTapEditor: one click into the text (#648)', () => {
 })
 
 describe('CwaTipTapEditor: keys pressed before the editor is ready', () => {
-  async function selecting(html = '<p>Hello there</p>', offset = 5) {
+  async function selecting(html = '<p>Hello there</p>', offset = 5, latency = 40) {
     const mounted = await mountEditor(html, { disabled: true })
     const box = mounted.wrapper.element as HTMLElement
     box.setAttribute('tabindex', '0')
     box.focus()
     document.getSelection()!.collapse(mounted.editor().view.dom.querySelector('p:last-of-type')!.firstChild!, offset)
-    api.latency.ms = 40
+    api.latency.ms = latency
     await mounted.wrapper.setProps({ disabled: false })
     const editable = () => vi.waitFor(() => expect([mounted.editor().isEditable, mounted.editor().isFocused]).toEqual([true, true]))
     return { ...mounted, box, editable }
@@ -1033,11 +1033,15 @@ describe('CwaTipTapEditor: keys pressed before the editor is ready', () => {
     ['Backspace deletes the character before the caret', '<p>Hello there</p>', 5, ['Backspace', 'x'], '<p>Hellx there</p>'],
     ['Backspace deletes a whole emoji', '<p>Hi 👩‍👧 there</p>', 8, ['Backspace'], '<p>Hi  there</p>'],
     ['Backspace at the start of a paragraph joins it to the one before', '<p>One</p><p>Two</p>', 0, ['Backspace'], '<p>OneTwo</p>'],
+    ['a # typed with Option, as on a UK Mac keyboard, works as any other', '<p>Title</p>', 0, [['#', { altKey: true }], ' '], '<h1>Title</h1><p></p>'],
+    ['a character typed with AltGr works as any other', '<p>Hello there</p>', 5, [['@', { ctrlKey: true, altKey: true }]], '<p>Hello@ there</p>'],
+    ['after a key that moves the caret, nothing more is typed where the caret no longer should be', '<p>Hello there</p>', 5, ['a', 'Shift', 'B', 'ArrowRight', 'c'], '<p>HelloaB there</p>'],
+    ['after a shortcut, nothing more is typed', '<p>Hello there</p>', 5, ['a', ['b', { metaKey: true }], 'c'], '<p>Helloa there</p>'],
     ['Markdown shortcuts work', '<p>Title</p>', 0, ['#', ' '], '<h1>Title</h1><p></p>'],
-  ])('%s', async (_, html, offset, keys, expected) => {
+  ] as [string, string, number, (string | [string, KeyboardEventInit])[], string][])('%s', async (_, html, offset, keys, expected) => {
     const { editor, editable } = await selecting(html, offset)
 
-    keys.forEach(key => press(key))
+    keys.forEach(key => typeof key === 'string' ? press(key) : press(...key))
     await editable()
 
     expect(editor().getHTML()).toBe(expected)
@@ -1063,15 +1067,24 @@ describe('CwaTipTapEditor: keys pressed before the editor is ready', () => {
     expect(editor().getHTML()).toBe('<p>Hellox there</p>')
   })
 
-  test('shortcuts and keys that type nothing are left alone', async () => {
+  test.each<[string, KeyboardEventInit]>([['s', { metaKey: true }], ['s', { ctrlKey: true }], ['f', { altKey: true }], ['Enter', { altKey: true }], ['Escape', {}], ['Tab', {}]])('shortcuts and keys that type nothing are left alone: %s %o', async (key, options) => {
     const { editor, editable } = await selecting()
 
-    const pressed = [press('s', { metaKey: true }), press('s', { ctrlKey: true }), press('f', { altKey: true }), press('Escape'), press('Tab')]
+    expect(press(key, options).defaultPrevented).toBe(false)
     await editable()
 
-    expect(pressed.some(event => event.defaultPrevented)).toBe(false)
     expect(editor().getHTML()).toBe('<p>Hello there</p>')
   })
+
+  test('keys are the page\'s again after five seconds without an answer', async () => {
+    const { editor } = await selecting('<p>Hello there</p>', 5, 7000)
+
+    expect(press('x').defaultPrevented).toBe(true)
+    await wait(5100)
+
+    expect(press('y').defaultPrevented).toBe(false)
+    expect(editor().isEditable).toBe(false)
+  }, 10000)
 
   test('after moving to another field, its keys are its own and nothing is typed here', async () => {
     const { editor } = await selecting()
