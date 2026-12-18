@@ -152,7 +152,7 @@
 
 <script lang="ts" setup>
 import { StarterKit } from '@tiptap/starter-kit'
-import { Placeholder } from '@tiptap/extension-placeholder'
+import { Placeholder } from '@tiptap/extensions'
 import { Link } from '@tiptap/extension-link'
 import { Collaboration } from '@tiptap/extension-collaboration'
 import { ySyncPluginKey } from '@tiptap/y-tiptap'
