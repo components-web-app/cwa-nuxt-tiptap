@@ -2,7 +2,7 @@
 
 The rich-text editor for [Components Web App](https://github.com/components-web-app/components-web-app) sites: [TipTap](https://tiptap.dev), edited on the page, with live co-editing. Visitors get plain HTML and never load the editor.
 
-It needs [`@cwa/nuxt`](https://github.com/components-web-app/cwa-nuxt-module) 2.0.0-alpha.60 or later. Co-editing keeps its state in the API from `api-components-bundle` 2.0.0-alpha.37. During the alpha, any release may have breaking changes: read the [changelog](./CHANGELOG.md).
+It needs [`@cwa/nuxt`](https://github.com/components-web-app/cwa-nuxt-module) 2.0.0-alpha.62 or later. Co-editing keeps its state in the API from `api-components-bundle` 2.0.0-alpha.37. During the alpha, any release may have breaking changes: read the [changelog](./CHANGELOG.md).
 
 ## Install
 
@@ -31,8 +31,8 @@ There are no module options. If your site turns auto-imports off, import `useCwa
 | `iri` | The component whose HTML this is |
 | `field` | The field to show and edit. Default `html`. It is read once, so it can't change later |
 | `prose-class` | Your classes for the text, used for visitors and in the editor. None by default |
-| `config` | Which menu buttons show. `orderedList` and `blockquote` need `true`; `h1`, `h2`, `bold`, `italic`, `underline`, `link`, `language` and `bulletList` show unless `false` |
-| `no-menu` | Hides the menus. Keyboard shortcuts still work |
+| `config` | Which buttons show, in the menus and in the manager bar. `orderedList` and `blockquote` need `true`; `h1`, `h2`, `bold`, `italic`, `underline`, `link`, `language` and `bulletList` show unless `false` |
+| `no-menu` | Hides the buttons, in the menus and in the manager bar. Keyboard shortcuts still work |
 
 To change the HTML visitors see, such as adding ids to headings, a page template can `provide('transformHtml', html => …)`. The editor never loads or saves that version.
 

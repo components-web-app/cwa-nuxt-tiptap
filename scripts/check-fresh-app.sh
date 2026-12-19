@@ -33,6 +33,7 @@ pnpm exec nuxt build
 editors="$(grep -lr 'ProseMirror-separator' .output/public/_nuxt)"
 [ "$(echo "$editors" | wc -l | tr -d ' ')" = "1" ] || fail "Expected ProseMirror in one chunk, not: $editors"
 editor="$(basename "$editors")"
+[ "$(grep -lr cwa-tiptap-panel .output/public/_nuxt)" = "$editors" ] || fail "Expected the touch panel in the editor's chunk alone."
 [ "$(grep -lr freshAppExtension .output/public/_nuxt)" = "$editors" ] || fail "Expected the app's tiptap.config.ts in the editor's chunk alone."
 
 node -e "require('node:http').createServer((_, res) => res.setHeader('content-type', 'application/ld+json').end('{\"member\":[]}')).listen(3312, '127.0.0.1')" &

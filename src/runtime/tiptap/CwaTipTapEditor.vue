@@ -5,11 +5,11 @@
     v-bind="focusListeners"
   >
     <div
+      v-if="!noMenu && !touch"
       :key="editorKey"
       class="cwa-tiptap-menus"
     >
       <bubble-menu
-        v-if="!noMenu"
         class="cwa-tiptap-menu"
         style="z-index: 760"
         :append-to="appendToBody"
@@ -19,44 +19,17 @@
         @mousedown.prevent
         @contextmenu.stop
       >
-        <BubbleMenuButton
-          v-if="show('h1')"
-          v-bind="buttonBubbleMenuProps('toggleHeading', 'heading', [{ level: 1 }])"
-        >
-          H1
-        </BubbleMenuButton>
-        <BubbleMenuButton
-          v-if="show('h2')"
-          v-bind="buttonBubbleMenuProps('toggleHeading', 'heading', [{ level: 2 }])"
-        >
-          H2
-        </BubbleMenuButton>
-        <BubbleMenuButton
-          v-if="show('blockquote')"
-          v-bind="buttonBubbleMenuProps('toggleBlockquote', 'blockquote')"
-        >
-          Blockquote
-        </BubbleMenuButton>
-        <BubbleMenuButton
-          v-if="show('bold')"
-          v-bind="buttonBubbleMenuProps('toggleBold', 'bold')"
-        >
-          Bold
-        </BubbleMenuButton>
-        <BubbleMenuButton
-          v-if="show('italic')"
-          v-bind="buttonBubbleMenuProps('toggleItalic', 'italic')"
-        >
-          Italic
-        </BubbleMenuButton>
-        <BubbleMenuButton
-          v-if="show('underline')"
-          v-bind="buttonBubbleMenuProps('toggleUnderline', 'underline')"
-        >
-          Underline
-        </BubbleMenuButton>
         <button
-          v-if="show('link')"
+          v-for="button in shown(SELECTION_MENU, config)"
+          :key="button.style"
+          class="cwa-tiptap-button"
+          :class="{ 'cwa-tiptap-active': button.isOn(editor) }"
+          @click="press(editor, button)"
+        >
+          {{ button.label }}
+        </button>
+        <button
+          v-if="shows('link', config)"
           class="cwa-tiptap-button"
           :class="{ 'cwa-tiptap-active': editor.isActive('link') }"
           aria-haspopup="dialog"
@@ -66,7 +39,7 @@
           Link
         </button>
         <button
-          v-if="show('language')"
+          v-if="shows('language', config)"
           class="cwa-tiptap-button"
           :class="{ 'cwa-tiptap-active': editor.isActive('language') }"
           aria-haspopup="dialog"
@@ -78,7 +51,7 @@
       </bubble-menu>
 
       <floating-menu
-        v-if="!noMenu && (show('h1') || show('h2') || show('bulletList') || show('orderedList') || show('blockquote'))"
+        v-if="shown(BLOCKS, config).length"
         class="cwa-tiptap-menu cwa-tiptap-menu-empty-line"
         style="z-index: 760"
         :append-to="appendToBody"
@@ -88,41 +61,22 @@
         @mousedown.prevent
         @contextmenu.stop
       >
-        <BubbleMenuButton
-          v-if="show('h1')"
-          v-bind="buttonBubbleMenuProps('toggleHeading', 'heading', [{ level: 1 }])"
+        <button
+          v-for="button in shown(BLOCKS, config)"
+          :key="button.style"
+          class="cwa-tiptap-button"
+          :class="{ 'cwa-tiptap-active': button.isOn(editor) }"
+          @click="press(editor, button)"
         >
-          H1
-        </BubbleMenuButton>
-        <BubbleMenuButton
-          v-if="show('h2')"
-          v-bind="buttonBubbleMenuProps('toggleHeading', 'heading', [{ level: 2 }])"
-        >
-          H2
-        </BubbleMenuButton>
-        <BubbleMenuButton
-          v-if="show('bulletList')"
-          v-bind="buttonBubbleMenuProps('toggleBulletList', 'bulletList')"
-        >
-          Bullet List
-        </BubbleMenuButton>
-        <BubbleMenuButton
-          v-if="show('orderedList')"
-          v-bind="buttonBubbleMenuProps('toggleOrderedList', 'orderedList')"
-        >
-          Numbered List
-        </BubbleMenuButton>
-        <BubbleMenuButton
-          v-if="show('blockquote')"
-          v-bind="buttonBubbleMenuProps('toggleBlockquote', 'blockquote')"
-        >
-          Blockquote
-        </BubbleMenuButton>
+          {{ button.label }}
+        </button>
       </floating-menu>
     </div>
     <editor-content
       :editor="editor"
       data-cwa-edit-on-click
+      @focusin="openPanel"
+      @click="openPanel"
     />
     <CwaUiLinkPopover
       v-if="linkAt"
@@ -162,16 +116,18 @@ import {
 } from '@tiptap/vue-3'
 import { BubbleMenu, FloatingMenu } from '@tiptap/vue-3/menus'
 import { getSchema } from '@tiptap/core'
-import type { ChainedCommands, Editor as CoreEditor } from '@tiptap/core'
+import type { Editor as CoreEditor } from '@tiptap/core'
 import type { Transaction } from '@tiptap/pm/state'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import * as Y from 'yjs'
-import BubbleMenuButton from './BubbleMenuButton.vue'
+import { BLOCKS, SELECTION_MENU, STYLES, press, shown, shows } from './buttons'
+import type { EditorButtons } from './buttons'
 import { applyRemoteContent, sameContent } from './remote-content'
 import { mergeConfigs } from './config'
 import { HeadingId } from './heading-id'
 import { holdKeys } from './held-keys'
 import { Language } from './language'
+import { useTouchPanel } from './touch-panel'
 import { createCursorChannel, YRemoteCursors } from './y-cursors'
 import { ANSWER_MS, acquireYSession } from '../co-editing/y-session'
 import { htmlEdit, yjsContent } from './y-seed'
@@ -182,23 +138,16 @@ import { CwaResourceTypes, useCwa, useCwaInlineEditor, useCwaRealtime } from '#i
 import { CwaUiFieldPresence, CwaUiLanguagePopover, CwaUiLinkPopover, CwaUiRemoteChangeConflict } from '#components'
 import type { HtmlEditorProps } from '../html-field/html-editor'
 
-// The menu buttons. Hiding one only removes it from the menus: the extension stays registered (pastes, shortcuts).
-type EditorStyle = 'h1' | 'h2' | 'bold' | 'italic' | 'underline' | 'link' | 'language' | 'bulletList' | 'orderedList' | 'blockquote'
-// Hidden unless a site's config sets them to `true`, so existing sites' menus stay as they were.
-const OPT_IN: EditorStyle[] = ['orderedList', 'blockquote']
-
 const props = defineProps<HtmlEditorProps & {
   label?: string
   // Every button but orderedList and blockquote shows by default. Set a style to `false` to hide its button, or
   // `true` to show an opt-in one, for example `:config="{ h1: false, orderedList: true }"`. The floating menu
   // (shown on an empty line) is hidden when none of its buttons (h1, h2, the lists, blockquote) shows.
-  config?: Partial<Record<EditorStyle, boolean>>
-  // Hides both menus, for a plain text box such as a call to action. Keyboard shortcuts still apply.
+  config?: EditorButtons
+  // Hides both menus and the touch panel, for a plain text box such as a call to action. Keyboard shortcuts still apply.
   noMenu?: boolean
 }>()
 const emit = defineEmits<{ ready: [] }>()
-
-const show = (style: EditorStyle) => OPT_IN.includes(style) ? props.config?.[style] === true : props.config?.[style] !== false
 
 // Render the menus at the top level so they escape the editor's stacking context and clear the CWA
 // page overlay. `document` isn't available in the template expression scope, so define it here.
@@ -361,12 +310,12 @@ function build(shared?: Shared, wantsFocus = false, pressed?: ReturnType<typeof 
       if (focus && !focusTaken()) {
         created.commands.setTextSelection(caret ?? created.state.selection)
         created.view.focus()
-        pressed?.typeInto(created.view)
       }
+      created.view.hasFocus() && pressed?.typeInto(created.view)
       pressed?.stop()
     },
     onUpdate: ({ editor: changed, transaction }) => {
-      if (!rendered || !editable) {
+      if (!editable || !(rendered || changed.view.hasFocus())) {
         return
       }
       if (!shared) {
@@ -497,6 +446,12 @@ function editorElement() {
     return undefined
   }
 }
+
+const { touch, open: openPanel } = useTouchPanel(editor, {
+  text: editorElement,
+  enabled: () => !props.noMenu && STYLES.some(style => shows(style, props.config)),
+  config: () => props.config,
+})
 
 useCwaInlineEditor(props.model, editorElement, {
   enabled: () => !props.disabled,
@@ -631,18 +586,6 @@ function removeLanguage() {
 
 watch(languageOpen, (open) => {
   !open && editor.value?.commands.focus()
-})
-
-// Common menu item props
-const buttonBubbleMenuProps = computed(() => (call: keyof ChainedCommands, isActiveName: string, editorArgs?: (string | number | object)[]) => {
-  return {
-    editor: editor.value as Editor,
-    editorFn: {
-      call,
-      arguments: editorArgs,
-    },
-    isActiveName,
-  }
 })
 
 defineExpose({

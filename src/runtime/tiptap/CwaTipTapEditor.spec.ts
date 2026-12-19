@@ -1101,6 +1101,62 @@ describe('CwaTipTapEditor: keys pressed before the editor is ready', () => {
     expect(editor().getHTML()).toBe('<p>Hello there</p>')
   })
 
+  async function handedOver(act: (dom: HTMLElement) => void) {
+    const mounted = await selecting()
+    const keyboard = document.body.appendChild(document.createElement('input'))
+    keyboard.focus()
+    await new Promise<void>((resolve) => {
+      new MutationObserver((_, observer) => {
+        const dom = mounted.box.querySelector<HTMLElement>('.ProseMirror[contenteditable="true"]')
+        if (dom) {
+          observer.disconnect()
+          dom.focus()
+          document.getSelection()!.collapse(dom.querySelector('p')!.firstChild!, 5)
+          act(dom)
+          resolve()
+        }
+      }).observe(mounted.box, { subtree: true, childList: true, attributes: true })
+    })
+    return mounted
+  }
+
+  test('a key pressed as the page hands its focus to the new editor is typed once, at the caret, and saved', async () => {
+    let held = false
+    const { editor, editable, writes } = await handedOver(() => {
+      held = press('x').defaultPrevented
+    })
+    await editable()
+
+    expect(held).toBe(true)
+    await vi.waitFor(() => expect(writes.at(-1)).toBe('<p>Hellox there</p>'))
+    expect(editor().getHTML()).toBe('<p>Hellox there</p>')
+    expect(press('y').defaultPrevented).toBe(false)
+  })
+
+  test('text the page types into the new editor as it hands over the focus is saved, and the next key follows it', async () => {
+    const { editor, editable, writes } = await handedOver((dom) => {
+      const text = dom.querySelector('p')!.firstChild as Text
+      text.insertData(5, 'ab')
+      document.getSelection()!.collapse(text, 7)
+      press('c')
+    })
+    await editable()
+
+    await vi.waitFor(() => expect(writes.at(-1)).toBe('<p>Helloabc there</p>'))
+    expect(editor().getHTML()).toBe('<p>Helloabc there</p>')
+  })
+
+  test('text the page types as it hands over the focus is saved even when no key follows', async () => {
+    const { editable, writes } = await handedOver((dom) => {
+      const text = dom.querySelector('p')!.firstChild as Text
+      text.insertData(5, 'ab')
+      document.getSelection()!.collapse(text, 7)
+    })
+    await editable()
+
+    await vi.waitFor(() => expect(writes.at(-1)).toBe('<p>Helloab there</p>'))
+  })
+
   test('after deselecting, keys are the page\'s again and nothing is typed', async () => {
     const { wrapper, editor, writes } = await selecting()
 

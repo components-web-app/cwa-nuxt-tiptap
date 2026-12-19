@@ -2,6 +2,20 @@
 
 Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version's section as its GitHub release notes.
 
+## [0.1.0-alpha.3] - 2026-12-19
+
+### Added
+
+- On a touch screen the text buttons are in the manager bar, with views for text style, links and languages, instead of menus over the text [#4](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/4)
+
+### Changed
+
+- Needs `@cwa/nuxt` 2.0.0-alpha.62 or later [#4](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/4)
+
+### Fixed
+
+- A letter typed just as the editor takes over is no longer lost, and text typed in that moment is saved [#4](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/4)
+
 ## [0.1.0-alpha.2] - 2026-12-19
 
 ### Fixed
