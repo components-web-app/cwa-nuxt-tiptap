@@ -47,9 +47,9 @@ The editor's props are `config` and `noMenu`. A site's own `extensions` and `toS
 
 A phone shows its own copy and paste menu on selected text, where our floating menu would be. The formatting buttons go in the manager bar instead, in a panel that slides up over the tab content. A title and a close button replace the tabs; the status icons and Publish stay.
 
-- **`@cwa/nuxt` provides** `useCwaManagerPanel`, the bar's height and motion, keeping the keyboard open when a button is tapped, a compact button with a pressed state, and shared screen flags (including touch). It is being built; code against it only once its final API is released.
-- **This package provides** the panel's component, with its buttons, their actions and the Link, Language and Text style views, and decides when it is shown: on touch, while the text or a field inside the panel has focus.
-- The floating menus are hidden exactly while the panel is in use on touch, and stay for a mouse.
+- **`@cwa/nuxt` provides** `useCwaManagerPanel` and `useCwaManagerPanelView`, the bar's height and motion, keeping the keyboard open when a button is tapped, and the screen flags of `useCwaScreen`.
+- **This package provides** the panel: `touch-panel.ts` decides when it is shown (a touch screen, while the text or the panel has focus), and `TextPanel.vue` holds its buttons and their Text style, Link and Language views. `buttons.ts` is the one list of buttons, for the menus and the panel.
+- On a touch screen the floating menus are never shown, whatever the width; with a mouse they stay.
 
 To try on a real phone: the bar hides while the page scrolls, so a new line may make the buttons blink.
 
