@@ -2,7 +2,12 @@
 
 Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version's section as its GitHub release notes.
 
-## [Unreleased]
+## [0.1.0-alpha.2] - 2026-12-19
+
+### Fixed
+
+- Keys pressed just after clicking into text are typed there once the editor is ready, instead of being lost [#3](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/3)
+- In a component with two text fields, the one you clicked keeps the focus [#3](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/3)
 
 ## [0.1.0-alpha.1] - 2026-12-18
 
