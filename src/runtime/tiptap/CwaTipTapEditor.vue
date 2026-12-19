@@ -310,12 +310,12 @@ function build(shared?: Shared, wantsFocus = false, pressed?: ReturnType<typeof 
       if (focus && !focusTaken()) {
         created.commands.setTextSelection(caret ?? created.state.selection)
         created.view.focus()
-        pressed?.typeInto(created.view)
       }
+      created.view.hasFocus() && pressed?.typeInto(created.view)
       pressed?.stop()
     },
     onUpdate: ({ editor: changed, transaction }) => {
-      if (!rendered || !editable) {
+      if (!editable || !(rendered || changed.view.hasFocus())) {
         return
       }
       if (!shared) {

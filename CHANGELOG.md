@@ -12,6 +12,10 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 - Needs `@cwa/nuxt` 2.0.0-alpha.62 or later [#4](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/4)
 
+### Fixed
+
+- A letter typed just as the editor takes over is no longer lost, and text typed in that moment is saved [#4](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/4)
+
 ## [0.1.0-alpha.2] - 2026-12-19
 
 ### Fixed
