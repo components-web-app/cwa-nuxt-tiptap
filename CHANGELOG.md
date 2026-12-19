@@ -2,7 +2,7 @@
 
 Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version's section as its GitHub release notes.
 
-## [Unreleased]
+## [0.1.0-alpha.3] - 2026-12-19
 
 ### Added
 
