@@ -35,7 +35,7 @@
         @click="setLanguage()"
       />
       <CwaUiButton
-        v-for="offered in offeredLanguages(language)"
+        v-for="offered in offeredLanguages(language, direction)"
         :key="offered.lang"
         :label="offered.label"
         variant="ghost"
@@ -68,6 +68,8 @@
         icon-only
         variant="ghost"
         :pressed="editor.isActive('link')"
+        :disabled="!canMark('link')"
+        disabled-reason="Select some text first"
         @click="view = 'link'"
       />
       <CwaUiButton
@@ -77,6 +79,8 @@
         icon-only
         variant="ghost"
         :pressed="editor.isActive('language')"
+        :disabled="!canMark('language')"
+        disabled-reason="Select some text first"
         @click="view = 'language'"
       />
     </template>
@@ -99,6 +103,7 @@ const view = ref<'buttons' | 'style' | 'link' | 'language'>('buttons')
 const blocks = computed(() => shown(BLOCKS, props.config))
 const style = computed(() => blocks.value.find(button => props.editor && button.isOn(props.editor)))
 const language = computed<string | null>(() => props.editor?.getAttributes('language').lang ?? null)
+const direction = computed<string | null>(() => props.editor?.getAttributes('language').dir ?? null)
 
 for (const [name, title] of [['style', 'Text style'], ['link', 'Link'], ['language', 'Language']] as const) {
   useCwaManagerPanelView(computed({
@@ -108,6 +113,10 @@ for (const [name, title] of [['style', 'Text style'], ['link', 'Link'], ['langua
 }
 
 watch(view, now => now === 'buttons' && props.editor?.view.focus())
+
+function canMark(name: 'link' | 'language') {
+  return !props.editor!.state.selection.empty || props.editor!.isActive(name)
+}
 
 function pick(button: FormatButton) {
   press(props.editor!, button)

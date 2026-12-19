@@ -11,7 +11,7 @@ export function languageName(lang: string) {
   }
 }
 
-export function offeredLanguages(current?: string | null) {
-  const langs = current ? [current, ...OFFERED.filter(lang => lang !== current)] : OFFERED
-  return langs.map(lang => ({ lang, dir: RIGHT_TO_LEFT.includes(lang) ? 'rtl' : null, label: languageName(lang) }))
+export function offeredLanguages(current: string | null, currentDir: string | null) {
+  const offered = OFFERED.filter(lang => lang !== current).map(lang => ({ lang, dir: RIGHT_TO_LEFT.includes(lang) ? 'rtl' : null }))
+  return (current ? [{ lang: current, dir: currentDir }, ...offered] : offered).map(({ lang, dir }) => ({ lang, dir, label: languageName(lang) }))
 }

@@ -132,11 +132,21 @@ describe('the text panel: when it shows', () => {
 
   test('the Link field keeps it open, and leaving that field for the page closes it', async () => {
     const { title, tap, press } = await show()
-    await tap()
+    await tap({ from: 1, to: 6 })
     await press('Link')
     expect([title(), document.activeElement?.getAttribute('type')]).toEqual(['Link', 'url'])
 
     await leave()
+
+    expect(title()).toBeUndefined()
+  })
+
+  test('it closes when the text becomes read-only with the Link field focused, so nothing is changed that is not saved', async () => {
+    const { wrapper, title, tap, press } = await show()
+    await tap({ from: 1, to: 6 })
+    await press('Link')
+    await wrapper.setProps({ disabled: true })
+    await settled()
 
     expect(title()).toBeUndefined()
   })
@@ -225,7 +235,7 @@ describe('the text panel: its buttons', () => {
 
   test('every view has no accessibility faults', async () => {
     const { bar, tap, press } = await show()
-    await tap()
+    await tap({ from: 1, to: 6 })
     for (const name of ['Text, text style', 'Link', 'Language']) {
       expect(await axe(bar.element.parentElement!)).toHaveNoViolations()
       await press(name)
@@ -311,6 +321,26 @@ describe('the text panel: links and languages', () => {
     await press('Language')
     await press('Remove language')
     expect(stored.value).toBe('<p>Hello there</p>')
+  })
+
+  test('with no text selected, Link and Language are unavailable and say why', async () => {
+    const { bar, title, tap, press, button } = await show()
+    await tap({ from: 3, to: 3 })
+    await press('Link')
+    await press('Language')
+
+    expect([title(), button('Link')!.attributes('aria-disabled'), button('Language')!.attributes('aria-disabled')]).toEqual(['Text', 'true', 'true'])
+    expect(bar.text()).toContain('Select some text first')
+  })
+
+  test('choosing the language the text already has keeps its direction', async () => {
+    const html = '<p><span lang="ps" dir="rtl">Hello</span> there</p>'
+    const { editor, tap, press, names } = await show(html)
+    await tap({ from: 3, to: 3 })
+    await press('Language')
+    await press(names()[1]!)
+
+    expect(editor().getHTML()).toBe(html)
   })
 
   test('a language the panel does not offer is shown first, as the current one', async () => {
