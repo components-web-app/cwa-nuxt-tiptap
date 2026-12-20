@@ -1,7 +1,7 @@
 <!-- A resource's HTML: as visitors see it, and in an editor for an admin in edit mode. Other attributes go to the editor. -->
 <template>
   <HtmlEditor
-    v-if="$cwa.admin.isEditing"
+    v-if="$cwa.admin.isEditing && !viewing"
     v-bind="$attrs"
     :model="resourceModel"
     :iri="iri"
@@ -35,6 +35,7 @@ const html = computed(() => transformHtml($cwa.resources.getResource(props.iri).
 const container = ref<HTMLElement | null>(null)
 const { vCwaHtml } = useCwaHtmlContent(container, html)
 const { resourceModel, disableEditor, editorReady } = useCwaHtmlField(toRef(props, 'iri'), props.field)
+const viewing = resourceModel.readOnly
 </script>
 
 <style>

@@ -40,7 +40,7 @@ async function show(html = '<p>Hello there</p>', options: { touch?: boolean, sha
       isIriPublishableEquivalent: () => false,
     },
   }
-  const model = { model: stored, remoteChange: ref(), focusedBy: ref([]), focusListeners: {}, state: ref({ status: 'idle' }), editorKey: { iri: () => IRI, field: 'html' } }
+  const model = { model: stored, remoteChange: ref(), focusedBy: ref([]), focusListeners: {}, state: ref({ status: 'idle' }), editorKey: { iri: () => IRI, field: 'html' }, readOnly: ref(false), restored: ref() }
   const wrapper = mount(CwaTipTapEditor, { props: { model: model as any, iri: IRI, field: 'html', ...options.props }, attachTo: document.body })
   const bar = mount(defineComponent(() => () => {
     const panel = managerPanelOf(state.cwa).value

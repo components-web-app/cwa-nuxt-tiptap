@@ -25,6 +25,7 @@ interface Session {
   started: boolean
   claimed: boolean
   saves: (string | null)[]
+  versions: Set<string>
   start: YSessionStart
   closing?: ReturnType<typeof setTimeout>
 }
@@ -36,6 +37,7 @@ export interface YSessionOptions {
   seed: (html: string | null | undefined) => Uint8Array
   shows: (doc: Y.Doc, html: string | null | undefined) => boolean
   state: (doc: Y.Doc) => YSessionState
+  frozen?: () => boolean
   outside?: (html: string | null | undefined) => boolean
   joinMs?: number
   answerMs?: number
@@ -120,14 +122,14 @@ export function acquireYSession(tab: object, key: string, options: YSessionOptio
     const sync = createYSync(doc, {
       send: options.send,
       joinMs: options.joinMs,
-      store: () => state.save(options.html()),
+      store: async () => !options.frozen?.() && state.save(options.html()),
       load: async () => {
         const stored = await state.load()
         return stored && decodeUpdate(stored.state)
       },
     })
     let loaded: (ok: boolean) => void = () => {}
-    const created: Session = { doc, sync, state, refs: 0, closed: false, started: false, claimed: false, saves: [], start: 'current', loaded: new Promise((resolve) => {
+    const created: Session = { doc, sync, state, refs: 0, closed: false, started: false, claimed: false, saves: [], versions: new Set(), start: 'current', loaded: new Promise((resolve) => {
       loaded = resolve
     }), ready: Promise.resolve('current') }
     created.ready = begin(created, options, loaded).then((start) => {
@@ -147,6 +149,7 @@ export function acquireYSession(tab: object, key: string, options: YSessionOptio
     sync: held.sync,
     state: held.state,
     saves: held.saves,
+    versions: held.versions,
     loaded: held.loaded,
     ready: held.ready,
     get base() {

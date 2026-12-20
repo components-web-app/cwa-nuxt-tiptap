@@ -1,10 +1,12 @@
 // The model of a resource's HTML field, when its editor is disabled, and when the editor is ready.
 import { computed, nextTick, ref, watch } from 'vue'
 import type { ComputedRef, Ref } from 'vue'
+import { useRestoredHtml } from './restored-html'
+import type { RestoredHtml } from './restored-html'
 import { useCwaResourceModel, useCwa } from '#imports'
 
 export interface CwaHtmlFieldState {
-  resourceModel: ReturnType<typeof useCwaResourceModel<string>>
+  resourceModel: ReturnType<typeof useCwaResourceModel<string>> & { restored: RestoredHtml }
   disableEditor: ComputedRef<boolean>
   editorReady: Ref<boolean>
 }
@@ -24,11 +26,12 @@ export const useCwaHtmlField = (iriRef: Ref<string>, field = 'html'): CwaHtmlFie
     return published ?? publishedOf.get(iri) ?? iri
   }
 
-  const resourceModel = useCwaResourceModel<string>(iriRef, field)
+  const model = useCwaResourceModel<string>(iriRef, field)
+  const resourceModel = { ...model, restored: useRestoredHtml(model) }
   const disableEditor = computed(() => {
     const current = stack.currentIri.value
     const sameComponent = componentOf(current) === componentOf(iriRef.value)
-    return !$cwa.admin.isEditing || (current !== iriRef.value && (stack.forcePublishedVersion.value === true || !sameComponent))
+    return !$cwa.admin.isEditing || model.readOnly.value || (current !== iriRef.value && (stack.forcePublishedVersion.value === true || !sameComponent))
   })
 
   // instantly update focus when the UI sze changes
@@ -41,7 +44,7 @@ export const useCwaHtmlField = (iriRef: Ref<string>, field = 'html'): CwaHtmlFie
 
   // The read-only HTML stays on screen until the editor has rendered.
   const editorReady = ref(false)
-  watch(() => $cwa.admin.isEditing, (editing) => {
+  watch(() => $cwa.admin.isEditing && !model.readOnly.value, (editing) => {
     editing || (editorReady.value = false)
   })
 

@@ -2,6 +2,18 @@
 
 Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version's section as its GitHub release notes.
 
+## [Unreleased]
+
+### Changed
+
+- Needs `@cwa/nuxt` 2.0.0-alpha.69 or later [#5](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/5)
+- While an earlier version of a component is viewed, its text is shown without the editor, and never reaches the text others are editing [#5](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/5)
+
+### Fixed
+
+- A restored version reaches everyone editing the text, including a window that saved the same text earlier [#5](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/5)
+- Another admin's save of a live component no longer undoes what they typed just after it [#5](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/5)
+
 ## [0.1.0-alpha.3] - 2026-12-19
 
 ### Added

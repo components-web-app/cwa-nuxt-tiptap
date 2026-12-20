@@ -1,5 +1,5 @@
 // @vitest-environment nuxt
-import { describe, expect, test, vi } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 import { computed, markRaw, nextTick, reactive, ref } from 'vue'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 import { useCwaHtmlField } from './useCwaHtmlField'
@@ -9,15 +9,22 @@ const DRAFT = '/component/html_contents/1-draft'
 
 const cwa = vi.hoisted(() => ({ current: undefined as unknown }))
 const resourceModel = vi.hoisted(() => vi.fn())
+let readOnly = ref(false)
+let html = ref<string | null>('<p>Now</p>')
 
 mockNuxtImport('useCwa', () => () => cwa.current)
-mockNuxtImport('useCwaResourceModel', () => resourceModel.mockImplementation(() => ({ model: ref() })))
+mockNuxtImport('useCwaResourceModel', () => resourceModel.mockImplementation(() => ({ model: html, readOnly })))
 
 function selected({ iri, current, forced, editing = true }: { iri: string, current?: string, forced?: boolean, editing?: boolean }) {
   const admin = { isEditing: editing, resourceStackManager: { currentIri: ref(current), forcePublishedVersion: ref(forced), redrawFocus: vi.fn() } }
   cwa.current = { admin, resources: { findPublishedComponentIri: (at: string) => computed(() => ({ [DRAFT]: LIVE, [LIVE]: LIVE } as Record<string, string>)[at]) } }
   return useCwaHtmlField(ref(iri)).disableEditor.value
 }
+
+afterEach(() => {
+  readOnly = ref(false)
+  html = ref<string | null>('<p>Now</p>')
+})
 
 describe('useCwaHtmlField: when the reference editor can be typed into (#606)', () => {
   test('a draft and its live version are one component while the selection catches up', () => {
@@ -60,5 +67,76 @@ describe('useCwaHtmlField: when the editor is ready', () => {
     await nextTick()
 
     expect(editorReady.value).toBe(false)
+  })
+})
+
+describe('useCwaHtmlField: earlier versions', () => {
+  function field() {
+    cwa.current = { admin: { isEditing: true, resourceStackManager: { currentIri: ref(LIVE), forcePublishedVersion: ref(), redrawFocus: vi.fn() } }, resources: { findPublishedComponentIri: () => ref(LIVE) } }
+    return useCwaHtmlField(ref(LIVE))
+  }
+
+  async function step(text: string, viewing: boolean) {
+    html.value = text
+    readOnly.value = viewing
+    await nextTick()
+  }
+
+  test('nothing can be typed while one is viewed', async () => {
+    const { disableEditor } = field()
+    await step('<p>Old</p>', true)
+    expect(disableEditor.value).toBe(true)
+
+    await step('<p>Now</p>', false)
+    expect(disableEditor.value).toBe(false)
+  })
+
+  test('the version on the page when viewing ends with that text is a restored one, until the text changes again', async () => {
+    const { resourceModel: { restored } } = field()
+    await step('<p>Older</p>', true)
+    await step('<p>Old</p>', true)
+    expect(restored.value).toBeUndefined()
+
+    await step('<p>Old</p>', false)
+    expect(restored.value).toEqual({ html: '<p>Old</p>', at: expect.any(Number) })
+
+    await step('<p>Old, edited</p>', false)
+    expect(restored.value).toBeUndefined()
+  })
+
+  test('a restored version is still known when its new draft replaces the live text a moment later', async () => {
+    const { resourceModel: { restored } } = field()
+    await step('<p>Old</p>', true)
+    await step('<p>Now</p>', false)
+
+    await step('<p>Old</p>', false)
+
+    expect(restored.value).toEqual({ html: '<p>Old</p>', at: expect.any(Number) })
+  })
+
+  test('typing a viewed version\'s text back later is not a restore', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const { resourceModel: { restored } } = field()
+    await step('<p>Old</p>', true)
+    await step('<p>Now</p>', false)
+    vi.setSystemTime(Date.now() + 2000)
+
+    await step('<p>Old</p>', false)
+    vi.useRealTimers()
+
+    expect(restored.value).toBeUndefined()
+  })
+
+  test.each([
+    ['the text it had before', '<p>Old</p>', '<p>Now</p>'],
+    ['text someone saved meanwhile', '<p>Old</p>', '<p>Saved meanwhile</p>'],
+    ['text that never differed', '<p>Now</p>', '<p>Now</p>'],
+  ])('going back to %s is not a restore', async (_, viewed, back) => {
+    const { resourceModel: { restored } } = field()
+    await step(viewed, true)
+
+    await step(back, false)
+
+    expect(restored.value).toBeUndefined()
   })
 })

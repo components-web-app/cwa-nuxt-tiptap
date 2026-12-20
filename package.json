@@ -47,12 +47,12 @@
     "yjs": "^13.6.33"
   },
   "peerDependencies": {
-    "@cwa/nuxt": "^2.0.0-alpha.62",
+    "@cwa/nuxt": "^2.0.0-alpha.69",
     "nuxt": "^4.6.4",
     "vue": "^3.5.0"
   },
   "devDependencies": {
-    "@cwa/nuxt": "^2.0.0-alpha.62",
+    "@cwa/nuxt": "^2.0.0-alpha.69",
     "@nuxt/eslint-config": "^1.17.0",
     "@nuxt/module-builder": "^1.0.4",
     "@nuxt/schema": "^4.7.1",
