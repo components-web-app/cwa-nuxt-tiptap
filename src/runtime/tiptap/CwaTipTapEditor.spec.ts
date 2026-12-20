@@ -129,17 +129,28 @@ function resourceModel(html: string | null) {
   const focused = ref<FocusedPeer[]>([])
   const saving = ref(false)
   const lastWrite = ref<string>()
+  const version = ref<number>()
+  const viewed = ref<string>()
+  const readOnly = ref(false)
+  const restored = ref<{ html: string | null | undefined, at: number }>()
   const writes: (string | null | undefined)[] = []
   return {
     stored,
     lastWrite,
+    version,
+    viewed,
+    readOnly,
+    restored,
     held,
     focused,
     saving,
     writes,
     field: {
-      model: computed<string | null | undefined>({ get: () => stored.value, set: (value) => {
+      model: computed<string | null | undefined>({ get: () => viewed.value ?? stored.value, set: (value) => {
         writes.push(value)
+        if (readOnly.value) {
+          return
+        }
         stored.value = value ?? null
       } }),
       remoteChange: computed(() => held.value),
@@ -147,6 +158,8 @@ function resourceModel(html: string | null) {
       focusListeners: { onFocusin: vi.fn(), onFocusout: vi.fn(), onPointerdown: vi.fn() },
       state: computed(() => ({ status: saving.value ? 'saving' : 'idle', waiting: false, slow: false })),
       editorKey: { iri: () => LIVE, field: 'html' },
+      readOnly: computed(() => readOnly.value),
+      restored,
     },
   }
 }
@@ -164,7 +177,7 @@ function cwaFor(model: ReturnType<typeof resourceModel>, drafts: Record<string, 
     resources: {
       isNewResource: (iri: string) => iri === NEW_RESOURCE_IRI,
       getResourceTypeFromIri,
-      getResource: (iri: string) => computed(() => ({ data: { '@id': iri, 'html': model.stored.value, '_metadata': { lastWrite: model.lastWrite.value ? { clientId: model.lastWrite.value } : undefined } } })),
+      getResource: (iri: string) => computed(() => ({ data: { '@id': iri, 'html': model.viewed.value ?? model.stored.value, '_metadata': { version: model.version.value, lastWrite: model.lastWrite.value ? { clientId: model.lastWrite.value } : undefined } } })),
       findPublishedComponentIri: (iri: string) => computed(() => drafts[iri]),
       findDraftComponentIri: () => computed(() => undefined),
       isIriPublishableEquivalent: () => false,
@@ -692,6 +705,7 @@ describe('CwaTipTapEditor: edits that merge, over Yjs (#435)', () => {
     const [saver] = await pair('<p>Hello draft</p>', { iri: DRAFT, drafts: { [DRAFT]: LIVE } })
     await wait(1800)
 
+    saver.version.value = 3
     saver.stored.value = '<p>Hello</p>'
     await saver.wrapper.setProps({ iri: LIVE })
     await wait(1800)
@@ -1600,5 +1614,340 @@ describe('CwaTipTapEditor: another window\'s save turning the component into a d
 
     expect(you.editor()).toBe(shown)
     expect([shown.isEditable, shown.isFocused]).toEqual([true, true])
+  }, 10_000)
+})
+
+type Window = Awaited<ReturnType<typeof mountEditor>>
+
+const OLD = '<p>An old version</p>'
+
+const orders = {
+  'the text first': [(on: Window, html?: string) => on.viewed.value = html, (on: Window, html?: string) => on.readOnly.value = html !== undefined],
+  'the flag first': [(on: Window, html?: string) => on.readOnly.value = html !== undefined, (on: Window, html?: string) => on.viewed.value = html],
+}
+
+function view(on: Window, html: string, order: keyof typeof orders = 'the flag first') {
+  orders[order].forEach(change => change(on, html))
+  return nextTick()
+}
+
+function leave(on: Window) {
+  on.viewed.value = undefined
+  on.readOnly.value = false
+  return nextTick()
+}
+
+function editableAgain(on: Window) {
+  return vi.waitFor(() => expect([on.editor().isEditable, on.editor().isInitialized]).toEqual([true, true]), { timeout: 4000 })
+}
+
+function land(on: Window, html: string, version: number, writer?: string) {
+  on.lastWrite.value = undefined
+  on.version.value = version
+  on.stored.value = html
+  on.lastWrite.value = writer
+  return nextTick()
+}
+
+describe('CwaTipTapEditor: while an earlier version is viewed', () => {
+  test.each(Object.keys(orders) as (keyof typeof orders)[])('with %s, the old text is shown read-only and never reaches the other windows or the stored state', async (order) => {
+    const [viewer, other] = await pair('<p>Hello</p>')
+    await wait(1800)
+    const writes = api.writes().length
+    const changed = vi.fn()
+    docOf(viewer.editor()).on('update', changed)
+
+    await view(viewer, OLD, order)
+    expect(changed).not.toHaveBeenCalled()
+    expect([viewer.editor().getHTML(), viewer.editor().isEditable]).toEqual([OLD, false])
+    await wait(1800)
+
+    expect(other.editor().getHTML()).toBe('<p>Hello</p>')
+    expect([viewer.writes, other.writes, api.writes().length]).toEqual([[], [], writes])
+  }, 10_000)
+
+  test('going back within three seconds shows the current text and saves nothing', async () => {
+    const on = await mountEditor('<p>Hello</p>')
+
+    await view(on, OLD)
+    await leave(on)
+    expect(on.editor().getHTML()).toBe('<p>Hello</p>')
+    await editableAgain(on)
+    await wait(1800)
+
+    expect([on.editor().getHTML(), on.writes, on.stored.value]).toEqual(['<p>Hello</p>', [], '<p>Hello</p>'])
+  }, 10_000)
+
+  test('what another admin types meanwhile is there on going back', async () => {
+    const [viewer, other] = await pair('<p>Hello</p>')
+    await view(viewer, OLD)
+
+    other.editor().commands.insertContentAt(6, ' world')
+    await wait(100)
+    expect(viewer.editor().getHTML()).toBe(OLD)
+    await land(viewer, '<p>Hello world</p>', 2, other.tab.clientId)
+    await leave(viewer)
+    await editableAgain(viewer)
+    await wait(1800)
+
+    expect([viewer.editor().getHTML(), other.editor().getHTML()]).toEqual(['<p>Hello world</p>', '<p>Hello world</p>'])
+    expect(viewer.writes).toEqual([])
+  }, 10_000)
+
+  test('the same field shown twice on the page leaves the shared document in both places', async () => {
+    const [viewer, other] = await pair('<p>Hello</p>')
+    const second = await mountEditor('<p>Hello</p>', { sameTabAs: viewer })
+
+    viewer.viewed.value = second.viewed.value = OLD
+    viewer.readOnly.value = second.readOnly.value = true
+    await wait(100)
+
+    expect([viewer.editor().getHTML(), second.editor().getHTML(), other.editor().getHTML()]).toEqual([OLD, OLD, '<p>Hello</p>'])
+    expect(yjsSent(viewer.tab.clientId).filter(sent => sent.data.bye)).toHaveLength(1)
+  })
+
+  test('a document still open just after deselecting is never stored as the old text, even when storing it has to be tried again', async () => {
+    const viewer = await mountEditor('<p>Hello</p>')
+    await wait(1800)
+    const working = api.fetch.getMockImplementation()!
+    api.fetch.mockImplementation(async () => {
+      throw new Error('offline')
+    })
+    viewer.editor().commands.insertContentAt(6, ` ${'long '.repeat(3000)}`)
+    await wait(50)
+    await viewer.wrapper.setProps({ disabled: true })
+    await view(viewer, OLD)
+    api.fetch.mockImplementation(working)
+    await wait(2500)
+
+    expect(api.writes().map(([, options]) => options!.body.htmlHash)).not.toContain(htmlHash(OLD))
+  }, 10_000)
+
+  test('viewed while the editor is still loading, it never opens the shared document', async () => {
+    const on = await mountEditor('<p>Hello</p>', { disabled: true })
+    api.latency.ms = 50
+    await on.wrapper.setProps({ disabled: false })
+
+    await view(on, OLD)
+    await wait(300)
+
+    expect([on.editor().getHTML(), on.editor().isEditable, on.writes, yjsSent()]).toEqual([OLD, false, [], []])
+  })
+
+  test('going back leaves the focus where it was, so a phone keeps its keyboard closed', async () => {
+    const on = await mountEditor('<p>Hello</p>')
+    on.editor().view.dom.blur()
+
+    await view(on, OLD)
+    await leave(on)
+    await editableAgain(on)
+    await wait(50)
+
+    expect(document.activeElement).toBe(document.body)
+  })
+})
+
+describe('CwaTipTapEditor: an earlier version restored while others edit', () => {
+  async function typedTwice() {
+    const [saver, other] = await pair('<p>Hello</p>')
+    saver.editor().commands.insertContentAt(6, ' A')
+    await land(saver, '<p>Hello A</p>', 5, saver.tab.clientId)
+    saver.editor().commands.insertContentAt(8, 'B')
+    await land(saver, '<p>Hello AB</p>', 6, saver.tab.clientId)
+    await land(other, '<p>Hello AB</p>', 6, saver.tab.clientId)
+    await vi.waitFor(() => expect(other.editor().getHTML()).toBe('<p>Hello AB</p>'))
+    return [saver, other] as const
+  }
+
+  test('text this window saved earlier is taken when it comes back as a new version, and stays', async () => {
+    const [saver, other] = await typedTwice()
+
+    await Promise.all([saver, other].map(on => land(on, '<p>Hello A</p>', 7)))
+    await vi.waitFor(() => expect([saver.editor().getHTML(), other.editor().getHTML()]).toEqual(['<p>Hello A</p>', '<p>Hello A</p>']), { timeout: 4000 })
+    await wait(1800)
+
+    expect([saver.stored.value, other.stored.value, saver.editor().getHTML()]).toEqual(['<p>Hello A</p>', '<p>Hello A</p>', '<p>Hello A</p>'])
+  }, 10_000)
+
+  test('this window\'s own save arriving late is still its own, whether its public copy, which names no writer, comes after or before the one that does', async () => {
+    const [saver] = await typedTwice()
+
+    await land(saver, '<p>Hello A</p>', 5)
+    await wait(1300)
+    expect(saver.editor().getHTML()).toBe('<p>Hello AB</p>')
+
+    await land(saver, '<p>Hello AB</p>', 6)
+    saver.editor().commands.insertContentAt(9, 'C')
+    await wait(1200)
+    await land(saver, '<p>Hello A</p>', 7)
+    await wait(400)
+    await land(saver, '<p>Hello A</p>', 7, saver.tab.clientId)
+    await wait(3000)
+    expect([saver.editor().getHTML(), saver.stored.value]).toEqual(['<p>Hello ABC</p>', '<p>Hello ABC</p>'])
+  }, 15_000)
+
+  test('another window\'s next save does not cancel a restore still waiting to be applied', async () => {
+    const [saver, other] = await typedTwice()
+    await land(saver, OLD, 7)
+    await wait(50)
+
+    await land(saver, '<p>Hello AB</p>', 8, other.tab.clientId)
+
+    await vi.waitFor(() => expect([saver.editor().getHTML(), other.editor().getHTML()]).toEqual([OLD, OLD]), { timeout: 3000 })
+  })
+
+  test('a live save by someone outside the shared editing is applied too, though its public copy came first', async () => {
+    const [saver] = await typedTwice()
+    await land(saver, OLD, 7)
+    await wait(50)
+
+    await land(saver, OLD, 7, 'someone-else')
+
+    await vi.waitFor(() => expect(saver.editor().getHTML()).toBe(OLD), { timeout: 3000 })
+  })
+
+  test('deselecting while a restored text waits to be applied leaves nothing behind to apply', async () => {
+    const [saver] = await typedTwice()
+    const failed = vi.fn()
+    process.on('uncaughtException', failed)
+    await land(saver, OLD, 7)
+
+    await saver.wrapper.setProps({ disabled: true })
+    await wait(1500)
+    process.off('uncaughtException', failed)
+
+    expect(failed).not.toHaveBeenCalled()
+  })
+
+  test('a conflict with another window\'s save keeps this window\'s text for good', async () => {
+    const [saver, other] = await typedTwice()
+    saver.lastWrite.value = other.tab.clientId
+    saver.version.value = 7
+
+    saver.held.value = { name: 'Sam', value: '<p>Theirs</p>', accept: vi.fn(), keep: vi.fn() }
+    await wait(1500)
+
+    expect(saver.editor().getHTML()).toBe('<p>Hello AB</p>')
+  })
+
+  test.each([['this window had saved earlier', '<p>Hello A</p>'], ['new to this window', '<p>Hello ABC</p>']])('another window\'s live save, whose public copy comes first and names no writer, never undoes that window\'s newer typing: text %s', async (_, saved) => {
+    const [saver, other] = await typedTwice()
+    other.editor().commands.insertContentAt(9, 'CD')
+    await vi.waitFor(() => expect(saver.editor().getHTML()).toBe('<p>Hello ABCD</p>'))
+
+    await wait(1300)
+    await land(saver, saved, 7)
+    await wait(400)
+    await land(saver, saved, 7, other.tab.clientId)
+    await wait(3000)
+
+    expect([saver.editor().getHTML(), other.editor().getHTML(), saver.stored.value]).toEqual(Array(3).fill('<p>Hello ABCD</p>'))
+  }, 10_000)
+
+  test('restored while this window has typing not sent yet, the restored text wins and what is typed after it is kept', async () => {
+    const [saver, other] = await typedTwice()
+    const keep = vi.fn()
+    saver.lastWrite.value = undefined
+    saver.version.value = 7
+    saver.held.value = { name: 'Someone', value: OLD, accept: vi.fn(), keep }
+    await nextTick()
+    expect(keep).toHaveBeenCalled()
+    saver.held.value = undefined
+    saver.editor().commands.insertContentAt(1, 'New: ')
+    await wait(3000)
+
+    expect([saver.editor().getHTML(), other.editor().getHTML(), saver.stored.value]).toEqual(Array(3).fill('<p>New: An old version</p>'))
+  }, 10_000)
+
+  test('nothing is saved over a restored text while it waits to be applied', async () => {
+    const [saver] = await typedTwice()
+    await wait(1000)
+    saver.writes.length = 0
+
+    await land(saver, OLD, 7)
+    await wait(3000)
+
+    expect([saver.editor().getHTML(), saver.writes]).toEqual([OLD, []])
+  }, 10_000)
+
+  async function rejoin(otherId: number, third = false) {
+    const [restorer, other] = await pair('<p>Hello</p>')
+    third && await mountEditor('<p>Hello</p>', { name: 'third' })
+    await wait(1800)
+    await view(restorer, OLD)
+    docOf(other.editor()).clientID = otherId
+    other.editor().commands.insertContentAt(6, ' typed')
+    await wait(20)
+    third && await land(other, OLD, 7)
+    restorer.restored.value = { html: OLD, at: Date.now() }
+    restorer.stored.value = OLD
+    await leave(restorer)
+    await editableAgain(restorer)
+    return [restorer, other] as const
+  }
+
+  test.each([['saves for everyone', 4294967295], ['does not', 1]])('the window that restored it is back before the others hear of it, and %s: everyone gets it once', async (_, otherId) => {
+    const [restorer, other] = await rejoin(otherId)
+    await wait(300)
+
+    await land(other, OLD, 7)
+    await wait(3500)
+
+    expect([restorer.editor().getHTML(), other.editor().getHTML()]).toEqual([OLD, OLD])
+    expect([restorer.stored.value, other.stored.value]).toEqual([OLD, OLD])
+  }, 15_000)
+
+  test.each([['saves for everyone', 4294967295], ['does not', 1]])('typing straight after restoring is kept, once, in the restored text, when that window %s', async (_, otherId) => {
+    const [restorer, other] = await rejoin(otherId)
+    await land(other, OLD, 7)
+    await wait(200)
+
+    restorer.editor().commands.insertContentAt(1, 'New: ')
+    await wait(4000)
+
+    expect([restorer.editor().getHTML(), other.editor().getHTML()]).toEqual(Array(2).fill('<p>New: An old version</p>'))
+  }, 15_000)
+
+  test('typing straight after restoring is kept once when two others are editing and heard of the restore first', async () => {
+    const [restorer, other] = await rejoin(1, true)
+
+    restorer.editor().commands.insertContentAt(1, 'New: ')
+    await wait(4000)
+
+    expect([restorer.editor().getHTML(), other.editor().getHTML()]).toEqual(Array(2).fill('<p>New: An old version</p>'))
+  }, 15_000)
+
+  test.each([['selected again', true], ['first selected long after', false]])('once restored, the component %s joins what another admin is typing and takes none of it away', async (_, again) => {
+    const [restorer, other] = await pair('<p>Hello</p>')
+    await wait(1800)
+    docOf(other.editor()).clientID = 4294967295
+    await restorer.wrapper.setProps({ disabled: true })
+    restorer.restored.value = { html: '<p>Hello</p>', at: again ? Date.now() : Date.now() - 60_000 }
+    if (again) {
+      await restorer.wrapper.setProps({ disabled: false })
+      await editableAgain(restorer)
+      await restorer.wrapper.setProps({ disabled: true })
+    }
+    await wait(3200)
+    other.editor().commands.insertContentAt(6, ' typed')
+    await wait(20)
+
+    await restorer.wrapper.setProps({ disabled: false })
+    await editableAgain(restorer)
+    await wait(1800)
+
+    expect([restorer.editor().getHTML(), other.editor().getHTML()]).toEqual(['<p>Hello typed</p>', '<p>Hello typed</p>'])
+  }, 20_000)
+
+  test('restored with nobody else there, it wins over a stored state that holds newer typing', async () => {
+    api.store(LIVE, OLD, doc => (doc.getXmlFragment(FIELD).get(0) as Y.XmlElement).insert(1, [new Y.XmlText(' typed')]))
+    const on = await mountEditor(OLD, { disabled: true })
+    on.restored.value = { html: OLD, at: Date.now() - 60_000 }
+
+    await on.wrapper.setProps({ disabled: false })
+    await editableAgain(on)
+    await wait(1800)
+
+    expect([on.editor().getHTML(), on.writes]).toEqual([OLD, []])
   }, 10_000)
 })

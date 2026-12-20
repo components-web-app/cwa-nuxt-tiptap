@@ -156,9 +156,11 @@ const appendToBody = () => document.body
 const site = mergeConfigs(siteConfigs)
 const parseOptions = { preserveWhitespace: true } as const
 const SETTLE_MS = 1500
+const WRITER_MS = 1000
+const REJOIN_MS = 5000
 const OWN_SAVES = 20
 
-const { model: html, remoteChange, focusedBy, focusListeners, state } = props.model
+const { model: html, remoteChange, focusedBy, focusListeners, state, readOnly, restored } = props.model
 const $cwa = useCwa()
 const event = `yjs:${props.field}`
 const { send, on, peers } = useCwaRealtime<Record<string, YSyncData>>(() => props.iri)
@@ -180,10 +182,12 @@ let settleTimer: ReturnType<typeof setTimeout> | undefined
 let bound = false
 let holding = false
 let typed = false
+let unsigned: { html: string | null | undefined, version: string, base: Uint8Array, timer: ReturnType<typeof setTimeout> } | undefined
 let unanswered: { base: Uint8Array, timer: ReturnType<typeof setTimeout> } | undefined
 
 let draft: { iri: string, published: string, html: string | null | undefined } | undefined
 
+const disabled = computed(() => props.disabled || readOnly.value)
 const besideDraft = computed(() => ($cwa.resources.findDraftComponentIri(props.iri).value ?? props.iri) !== props.iri)
 const alone = computed(() => $cwa.resources.isNewResource(props.iri) || besideDraft.value)
 const live = computed(() => peers.value.map(peer => peer.clientId))
@@ -227,6 +231,15 @@ function storedHtml(iri = props.iri): string | null | undefined {
   return $cwa.resources.getResource(iri).value?.data?.[props.field]
 }
 
+function metadata() {
+  return $cwa.resources.getResource(props.iri).value?.data?._metadata
+}
+
+function version() {
+  const number = metadata()?.version
+  return number === undefined ? undefined : `${props.iri}@${number}`
+}
+
 function draftDeleted() {
   return !!draft && !$cwa.resources.getResource(draft.iri).value && (storedHtml(draft.published) ?? null) !== (draft.html ?? null)
 }
@@ -246,7 +259,7 @@ function isLocal(transaction: Transaction) {
 
 function settle() {
   const current = editor.value
-  if (!ready.value || holding || !saver.value || !current) {
+  if (!ready.value || holding || unsigned || !saver.value || !current) {
     return
   }
   sameContent(current, html.value) || save(current)
@@ -258,9 +271,29 @@ function settleSoon() {
   settleTimer = setTimeout(settle, SETTLE_MS)
 }
 
+function isPeer(clientId: string | undefined) {
+  return !!session.value?.sync.peers().some(peer => peer.clientId === clientId)
+}
+
+function isOwnSave(value: string | null | undefined) {
+  return !!session.value?.saves.includes(value ?? null)
+}
+
 function isOutside(value: string | null | undefined) {
-  const writer = $cwa.resources.getResource(props.iri).value?.data?._metadata?.lastWrite?.clientId
-  return !session.value?.saves.includes(value ?? null) && !session.value?.sync.peers().some(peer => peer.clientId === writer)
+  if (isPeer(metadata()?.lastWrite?.clientId)) {
+    return false
+  }
+  const at = version()
+  return !isOwnSave(value) || (!!at && !session.value!.versions.has(at))
+}
+
+function isRestoredDraft(iri: string) {
+  const published = $cwa.resources.findPublishedComponentIri(iri).value
+  return !!published && published !== iri && isUnsigned()
+}
+
+function isUnsigned() {
+  return !!version() && !metadata()?.lastWrite
 }
 
 function caretIn(previous: Editor | undefined): Caret {
@@ -292,7 +325,7 @@ function build(shared?: Shared, wantsFocus = false, pressed?: ReturnType<typeof 
   const focus = wantsFocus && !focusTaken() && !besideClicked()
   const caret = focus ? caretIn(previous) : undefined
   let rendered = !shared
-  const editable = !props.disabled && (!!shared || alone.value)
+  const editable = !disabled.value && (!!shared || alone.value)
   cursorChannel = shared?.channel
   bound = !!shared
   editor.value = new Editor({
@@ -347,12 +380,29 @@ function letGo() {
   holding = typed = false
 }
 
-function applyAsEdit(base: Uint8Array | undefined) {
+function applyAsEdit(base: Uint8Array | undefined, value = html.value) {
   const current = editor.value
   const doc = session.value?.doc
-  if (base && doc && current && !sameContent(current, html.value)) {
-    Y.applyUpdate(doc, htmlEdit(base, html.value, schema, parseOptions))
+  if (base && doc && current && !sameContent(current, value)) {
+    Y.applyUpdate(doc, htmlEdit(base, value, schema, parseOptions))
   }
+}
+
+function awaitWriter(value: string | null | undefined) {
+  clearTimeout(unsigned?.timer)
+  unsigned = { html: value, version: version()!, base: Y.encodeStateAsUpdate(session.value!.doc), timer: setTimeout(applyUnsigned, WRITER_MS) }
+}
+
+function forgetUnsigned() {
+  clearTimeout(unsigned?.timer)
+  unsigned = undefined
+}
+
+function applyUnsigned() {
+  const { html: value, version: at, base } = unsigned!
+  forgetUnsigned()
+  saver.value && !session.value!.versions.has(at) && applyAsEdit(base, value)
+  settleSoon()
 }
 
 function reconcile() {
@@ -361,7 +411,9 @@ function reconcile() {
     return
   }
   if (company.value) {
-    saver.value && isOutside(html.value) && applyRemoteContent(current, html.value)
+    if (isOutside(html.value)) {
+      isUnsigned() ? awaitWriter(html.value) : saver.value && applyRemoteContent(current, html.value)
+    }
     return
   }
   if (!live.value.length) {
@@ -394,12 +446,13 @@ function endSession() {
   keys = undefined
   unanswered = undefined
   holding = typed = false
+  forgetUnsigned()
   const deleted = draftDeleted()
   if (deleted) {
     ready.value && saver.value && session.value?.state.save(draft!.html)
     draft = undefined
   }
-  session.value?.release(deleted)
+  session.value?.release(deleted || readOnly.value)
   session.value = undefined
   ready.value = false
 }
@@ -414,6 +467,7 @@ async function startSession(focus: boolean) {
     html: () => html.value,
     ...yjsContent(schema, parseOptions),
     state: doc => createCollaborationState($cwa.cwaFetch.fetch, { iri: () => published, isPageData: () => $cwa.resources.getResourceTypeFromIri(published) === CwaResourceTypes.PAGE_DATA, field: props.field, encode: () => Y.encodeStateAsUpdate(doc) }),
+    frozen: () => readOnly.value,
     outside: isOutside,
   })
   session.value = held
@@ -432,7 +486,15 @@ async function startSession(focus: boolean) {
   }
   const start = held.claim()
   ready.value = true
-  start === 'stale' && applyAsEdit(held.base)
+  const lacksRestored = !!restored.value && !sameContent(editor.value!, html.value)
+  const justRestored = lacksRestored && Date.now() - restored.value!.at < REJOIN_MS
+  restored.value = undefined
+  if (start === 'stale' || (lacksRestored && start === 'ahead')) {
+    applyAsEdit(held.base)
+  }
+  else if (justRestored && saver.value) {
+    applyAsEdit(Y.encodeStateAsUpdate(held.doc))
+  }
   typed ||= start === 'ahead'
   letGo()
   settleSoon()
@@ -454,7 +516,7 @@ const { touch, open: openPanel } = useTouchPanel(editor, {
 })
 
 useCwaInlineEditor(props.model, editorElement, {
-  enabled: () => !props.disabled,
+  enabled: () => !disabled.value,
   label: props.label ?? 'Content',
   focus: () => editor.value?.commands.focus('end'),
 })
@@ -466,7 +528,7 @@ const stopReady = watch(editor, () => {
 
 onMounted(() => {
   build()
-  props.disabled || alone.value || startSession(false)
+  disabled.value || alone.value || startSession(false)
 })
 
 onBeforeUnmount(() => {
@@ -480,6 +542,22 @@ watch([() => props.iri, () => storedHtml()], ([iri, html]) => {
     draft = { iri, published, html }
   }
 }, { immediate: true, flush: 'sync' })
+
+watch(readOnly, viewing => viewing && endSession(), { flush: 'sync' })
+
+watch([version, () => metadata()?.lastWrite?.clientId, () => storedHtml()], ([at, writer, stored]) => {
+  if (!at || !writer) {
+    return
+  }
+  if (isPeer(writer)) {
+    if (at === unsigned?.version) {
+      forgetUnsigned()
+      settleSoon()
+    }
+    return
+  }
+  isOwnSave(stored) && session.value!.versions.add(at)
+}, { flush: 'sync' })
 
 watch(live, (now, before) => {
   before.filter(clientId => !now.includes(clientId)).forEach(clientId => session.value?.sync.forget(clientId))
@@ -502,13 +580,14 @@ watch(remoteChange, (change) => {
     change.accept()
     return
   }
+  isUnsigned() && awaitWriter(change.value as string | null | undefined)
   save(current)
   change.keep()
 })
 
 watch([html, () => props.iri], ([value, iri], [, before]) => {
   const current = editor.value
-  if (!current || (iri !== before && (!props.disabled || !!session.value)) || sameContent(current, value)) {
+  if (!current || (iri !== before && (!disabled.value || !!session.value) && !isRestoredDraft(iri)) || sameContent(current, value)) {
     return
   }
   if (!bound) {
@@ -520,17 +599,18 @@ watch([html, () => props.iri], ([value, iri], [, before]) => {
 
 watch(caughtUp, isCaughtUp => isCaughtUp && answer(true))
 
-watch([() => props.disabled, alone, () => props.iri], ([disabled, isAlone], [wasDisabled, wasAlone]) => {
+watch([disabled, alone, () => props.iri, readOnly], ([disabled, isAlone], [wasDisabled, wasAlone, , wasViewing]) => {
   if (disabled === wasDisabled && (disabled || (isAlone === wasAlone && !draftDeleted()))) {
     return
   }
+  const focus = wasDisabled && !wasViewing
   endSession()
   if (disabled || isAlone) {
-    build(undefined, wasDisabled)
+    build(undefined, focus)
     return
   }
   wasDisabled || build()
-  startSession(wasDisabled)
+  startSession(focus)
 })
 
 const linkAt = ref<{ x: number, y: number }>()

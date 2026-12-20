@@ -1,12 +1,12 @@
 // @vitest-environment nuxt
-import { afterEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, reactive, ref } from 'vue'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 import CwaHtmlField from './CwaHtmlField.vue'
 
 const IRI = '/component/html_contents/1'
-const state = vi.hoisted(() => ({ cwa: undefined as any, models: [] as unknown[][], model: { model: undefined } }))
+const state = vi.hoisted(() => ({ cwa: undefined as any, models: [] as unknown[][], model: {} as any }))
 
 mockNuxtImport('useCwa', () => () => state.cwa)
 mockNuxtImport('useCwaResourceModel', () => (...args: unknown[]) => {
@@ -23,6 +23,10 @@ vi.mock('./editor', async () => {
       setup: props => () => h('textarea', { class: props.editorClasses }),
     }),
   }
+})
+
+beforeEach(() => {
+  state.model = { model: ref(), readOnly: ref(false) }
 })
 
 function show({ editing, data = { html: '<p>Hello</p>' }, ...options }: { editing: boolean, data?: Record<string, string>, props?: Record<string, unknown>, provide?: Record<string, unknown> }) {
@@ -66,7 +70,7 @@ describe('CwaHtmlField', () => {
     const { wrapper, editor } = show({ editing: true, provide: { transformHtml: (html?: string) => `${html}<p>Added</p>` } })
 
     expect(wrapper.findAll('p').map(p => p.text())).toEqual(['Hello', 'Added'])
-    expect(editor().props('model')).toBe(state.model)
+    expect(editor().props('model').model).toBe(state.model.model)
   })
 
   test('gives transformHtml an empty string for an empty field', () => {
@@ -79,5 +83,26 @@ describe('CwaHtmlField', () => {
     const { editor } = show({ editing: true, props: { 'proseClass': 'prose', 'data-mine': 'yes' } })
 
     expect([editor().props('editorClasses'), editor().attributes('data-mine')]).toEqual(['prose', 'yes'])
+  })
+
+  test('while an earlier version is viewed there is no editor, only that version\'s HTML, and back on the current one the HTML stays until the new editor is ready', async () => {
+    const data = reactive({ html: '<p>Hello</p>' })
+    const { wrapper, editor } = show({ editing: true, data })
+    editor().vm.$emit('ready')
+    await nextTick()
+
+    data.html = '<p>Old</p>'
+    state.model.readOnly.value = true
+    await nextTick()
+    expect([wrapper.find('p').text(), editor().exists()]).toEqual(['Old', false])
+
+    data.html = '<p>Hello</p>'
+    state.model.readOnly.value = false
+    await nextTick()
+    expect([wrapper.find('p').text(), editor().attributes('hidden')]).toEqual(['Hello', ''])
+
+    editor().vm.$emit('ready')
+    await nextTick()
+    expect(wrapper.find('p').exists()).toBe(false)
   })
 })

@@ -386,3 +386,19 @@ test('the stored state decodes to the document it was encoded from', () => {
 
   expect(html(copy)).toBe('<p>Round trip</p>')
 })
+
+test('a document too large to send is not stored while its HTML is frozen, and is stored once it no longer is', async () => {
+  const state = stateClient()
+  let frozen = true
+  const held = acquireYSession({}, IRI, options(() => true, { state: () => state, frozen: () => frozen }))
+  await vi.advanceTimersByTimeAsync(3000)
+
+  appendParagraph(held.doc, 'long '.repeat(5000))
+  await vi.advanceTimersByTimeAsync(500)
+  expect(state.save).not.toHaveBeenCalled()
+
+  frozen = false
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(state.save).toHaveBeenCalled()
+  held.release(true)
+})
