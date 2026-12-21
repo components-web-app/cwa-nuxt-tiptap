@@ -73,6 +73,24 @@ describe('a field\'s shared text on the site\'s server', () => {
     expect([api.live.html, texts.toHtml(doc), api.writes]).toEqual(['<p>Start typed</p>', '<p>Start typed</p>', ['<p>Start typed</p>']])
   })
 
+  test('a save answers with the API\'s resource, naming no person who saved it', async () => {
+    const { fields } = fakeApi('<p>Start</p>')
+    fields.write = async (cookie, iri, version, body) => ({ '@id': iri, 'html': body.html, '_metadata': { version: (version ?? 0) + 1, lastWrite: { clientId: 'server', userId: '/_api/users/someone', at: 'now' } } })
+    const { doc, field } = server(fields)
+    await field.load('cookie')
+    type(doc, ' typed')
+
+    expect(await field.save('cookie')).toEqual({ '@id': LIVE, 'html': '<p>Start typed</p>', '_metadata': { version: 2, lastWrite: { clientId: 'server', at: 'now' } } })
+  })
+
+  test('a save with nothing new answers with the resource as last read', async () => {
+    const { fields } = fakeApi('<p>Start</p>')
+    const { field } = server(fields)
+    await field.load('cookie')
+
+    expect(await field.save('cookie')).toEqual({ '@id': LIVE, 'html': '<p>Start</p>', '_metadata': { version: 1 } })
+  })
+
   test('a second server loading the same text takes the stored state and adds nothing', async () => {
     const { api, fields } = fakeApi('<p>Start</p>')
     const one = server(fields)

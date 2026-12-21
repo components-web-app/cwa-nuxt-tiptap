@@ -4,7 +4,7 @@ import type { Texts } from './text'
 import { decodeUpdate, encodeUpdate } from '../co-editing/shared-text'
 
 type Html = string | null | undefined
-interface Item { '@id': string, '_metadata'?: { version?: number }, [field: string]: any }
+interface Item { '@id': string, '_metadata'?: { version?: number, lastWrite?: { userId?: string } }, [field: string]: any }
 
 export interface FieldApi {
   resource: (cookie: string, iri: string) => Promise<Item>
@@ -24,8 +24,17 @@ function versionOf(item: Item) {
   return item._metadata?.version
 }
 
+function withoutWriter(item: Item): Item {
+  const lastWrite = item._metadata?.lastWrite
+  if (!lastWrite) {
+    return item
+  }
+  const { userId: _userId, ...write } = lastWrite
+  return { ...item, _metadata: { ...item._metadata, lastWrite: write } }
+}
+
 export function createSharedField(doc: Y.Doc, published: string, field: string, api: FieldApi, texts: Texts, origin: unknown) {
-  let stored: { iri: string, version: number | undefined, html: Html } | undefined
+  let stored: { iri: string, version: number | undefined, html: Html, item: Item } | undefined
   let state: { iri: string, version: number | undefined, sent?: string } | undefined
   // Each HTML the shared document tried to save, as its hash and the version it was to replace.
   let recent: string[] = []
@@ -52,7 +61,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     const html: Html = item[field]
     const at = `${item['@id']}@${versionOf(item)}`
     const same = stored && stored.html === html
-    stored = { iri: item['@id'], version: versionOf(item), html }
+    stored = { iri: item['@id'], version: versionOf(item), html, item }
     if (same || !known || at === known.at || isShared(html, known)) {
       return
     }
@@ -127,7 +136,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     }
     try {
       const item = await api.write(cookie, stored!.iri, stored!.version, { [field]: html })
-      stored = { iri: item['@id'], version: versionOf(item), html: item[field] }
+      stored = { iri: item['@id'], version: versionOf(item), html: item[field], item }
       return true
     }
     catch (error) {
@@ -143,7 +152,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     for (let tries = 0; tries < TRIES; tries++) {
       const html = texts.shows(doc, stored!.html) ? stored!.html : texts.toHtml(doc)
       if (await saveState(cookie, html) && await saveHtml(cookie, html)) {
-        return { iri: stored!.iri, version: stored!.version }
+        return withoutWriter(stored!.item)
       }
     }
     throw new Error('Others kept saving first')

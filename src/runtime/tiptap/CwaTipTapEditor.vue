@@ -124,12 +124,13 @@ import { parseOptions, textExtensions } from './extensions'
 import { holdKeys } from './held-keys'
 import { focusEnd } from './focus-end'
 import { useTouchPanel } from './touch-panel'
-import { reportExternalSave, waitBeforePublish } from '../cwa-nuxt-requests'
+import { useCwaFieldSaver } from '../cwa-nuxt-requests'
+import type { CwaResource } from '../cwa-nuxt-requests'
 import { sharedTextName } from '../co-editing/shared-text'
-import { holdSharedText } from '../co-editing/socket'
+import { closeTabSocket, holdSharedText } from '../co-editing/socket'
 import { caretFor } from './caret'
 import siteConfigs from '#build/cwa-tiptap-config'
-import { useCwa, useCwaInlineEditor, useCwaRealtime } from '#imports'
+import { useCwa, useCwaInlineEditor, useCwaRealtime, useNuxtApp } from '#imports'
 import { CwaUiFieldPresence, CwaUiLanguagePopover, CwaUiLinkPopover, CwaUiRemoteChangeConflict } from '#components'
 import type { HtmlEditorProps } from '../html-field/html-editor'
 import type { RealtimePeer } from '#cwa/composables/cwa-realtime'
@@ -163,18 +164,22 @@ const editor = shallowRef<Editor>()
 // The menus register their plugin on mount only, so their wrapper remounts on each new editor (#222).
 const editorKey = ref(0)
 const shared = shallowRef<Shared & { release: () => void }>()
-const saving = reportExternalSave()
+const signedOut = ref(false)
+const savedTo = ref<string>()
 let unsaved = false
 let keys: ReturnType<typeof holdKeys> | undefined
 let bound = false
-let stopFlushing: (() => void) | undefined
-let flushed: ((error?: Error) => void) | undefined
+let flushed: ((resource: CwaResource | false) => void) | undefined
 
-const disabled = computed(() => props.disabled || readOnly.value)
-const alone = computed(() => $cwa.resources.isNewResource(props.iri))
+const disabled = computed(() => props.disabled || readOnly.value || signedOut.value)
+const besideDraft = computed(() => ($cwa.resources.findDraftComponentIri(props.iri).value ?? props.iri) !== props.iri)
+const alone = computed(() => $cwa.resources.isNewResource(props.iri) || besideDraft.value)
 const self = computed<RealtimePeer | undefined>(() => peers.value.find(peer => peer.isSelf))
 const me = computed(() => ({ name: self.value?.name ?? 'Someone', color: self.value?.colour ?? '#a8a29e', userId: self.value?.user.id }))
 const name = computed(() => sharedTextName($cwa.resources.findPublishedComponentIri(props.iri).value ?? props.iri, props.field))
+const savesTo = computed(() => disabled.value || alone.value ? undefined : savedTo.value ?? props.iri)
+const saver = useCwaFieldSaver(savesTo, props.field, { flush, label: props.label ?? 'Content' })
+watch(name, () => savedTo.value = undefined)
 
 function storedHtml(): string | null | undefined {
   return $cwa.resources.getResource(props.iri).value?.data?.[props.field]
@@ -258,42 +263,47 @@ function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof h
   previous && nextTick(() => previous.destroy())
 }
 
+function askToSave() {
+  shared.value?.provider.sendStateless('flush')
+}
+
 function heard(payload: string) {
-  const message = JSON.parse(payload) as { saved?: unknown, failed?: number }
-  if (message.saved) {
+  const message = JSON.parse(payload) as { saving?: boolean, saved?: CwaResource, failed?: number }
+  if (message.saving) {
+    saver.saving()
+  }
+  else if (message.saved) {
     unsaved = false
-    saving.report('saved')
-    flushed?.()
+    message.saved['@id'] !== props.iri && (savedTo.value = message.saved['@id'])
+    saver.saved(message.saved)
+    flushed?.(message.saved)
   }
   else if (message.failed !== undefined) {
-    saving.report('failed')
-    flushed?.(new Error(`The site's server could not save this text (${message.failed})`))
+    saver.failed(`The site's server could not save this text (${message.failed})`, askToSave)
+    flushed?.(false)
   }
 }
 
-function flush() {
-  const current = shared.value
-  if (!current || !unsaved) {
-    return Promise.resolve()
+function flush(): Promise<CwaResource | false> {
+  if (!shared.value) {
+    return Promise.resolve(($cwa.resources.getResource(props.iri).value?.data as CwaResource | undefined) ?? false)
   }
-  return new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => settle(new Error('The site\'s server did not save this text in time')), FLUSH_MS)
-    function settle(error?: Error) {
+  return new Promise<CwaResource | false>((resolve) => {
+    const timer = setTimeout(() => settle(false), FLUSH_MS)
+    function settle(resource: CwaResource | false) {
       clearTimeout(timer)
       flushed = undefined
-      error ? reject(error) : resolve()
+      resolve(resource)
     }
     flushed = settle
-    current.provider.sendStateless('flush')
+    askToSave()
   })
 }
 
 function disconnect() {
   keys?.stop()
   keys = undefined
-  stopFlushing?.()
-  stopFlushing = undefined
-  flushed?.()
+  flushed?.(false)
   shared.value?.release()
   shared.value = undefined
 }
@@ -304,11 +314,11 @@ function connect(focus: boolean) {
   const { provider, release } = holdSharedText(name.value)
   const doc = provider.document
   const onStateless = ({ payload }: { payload: string }) => heard(payload)
-  const onFailed = () => saving.report('failed')
+  const onFailed = () => saver.failed('The site\'s server refused this text')
   const onUpdate = (_update: Uint8Array, origin: unknown) => {
-    if (origin !== provider) {
+    if (origin !== provider && !unsaved) {
       unsaved = true
-      saving.report('pending')
+      saver.pending()
     }
   }
   const current: Shared & { release: () => void } = {
@@ -334,7 +344,6 @@ function connect(focus: boolean) {
   provider.on('synced', onSynced)
   doc.on('update', onUpdate)
   provider.synced && onSynced()
-  stopFlushing = waitBeforePublish($cwa, props.iri, flush)
 }
 
 function editorElement() {
@@ -368,7 +377,18 @@ onMounted(() => {
   disabled.value || alone.value || connect(false)
 })
 
+const stopHooks = [
+  useNuxtApp().hook('cwa:auth:signed-out', () => {
+    signedOut.value = true
+    closeTabSocket()
+  }),
+  useNuxtApp().hook('cwa:auth:signed-in', () => {
+    signedOut.value = false
+  }),
+]
+
 onBeforeUnmount(() => {
+  stopHooks.forEach(stop => stop())
   disconnect()
   editor.value?.destroy()
 })
@@ -382,14 +402,18 @@ watch(storedHtml, () => shared.value?.provider.sendStateless('refresh'))
 
 watch(me, user => editor.value?.commands.updateUser?.(user))
 
-watch([disabled, alone, name], ([isDisabled, isAlone, text], [wasDisabled, wasAlone, before]) => {
+watch([disabled, alone, name, readOnly], ([isDisabled, isAlone, text], [wasDisabled, wasAlone, before, wasViewing]) => {
   if (isDisabled === wasDisabled && isAlone === wasAlone && text === before) {
     return
   }
-  const focus = !!wasDisabled && !isDisabled
+  const focus = !!wasDisabled && !isDisabled && !wasViewing
   disconnect()
-  build(undefined, focus)
-  isDisabled || isAlone || connect(focus)
+  if (isDisabled || isAlone) {
+    build(undefined, focus)
+    return
+  }
+  wasDisabled || build()
+  connect(focus)
 })
 
 const linkAt = ref<{ x: number, y: number }>()

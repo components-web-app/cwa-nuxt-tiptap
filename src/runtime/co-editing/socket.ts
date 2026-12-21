@@ -33,11 +33,21 @@ export function holdSharedText(name: string) {
         return
       }
       released = true
-      if (--held.holders === 0) {
+      if (--held.holders === 0 && texts.get(name) === held) {
         texts.delete(name)
         provider.destroy()
         provider.document.destroy()
       }
     },
   }
+}
+
+export function closeTabSocket() {
+  texts.forEach(({ provider }) => {
+    provider.destroy()
+    provider.document.destroy()
+  })
+  texts.clear()
+  socket?.destroy()
+  socket = undefined
 }
