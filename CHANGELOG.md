@@ -2,11 +2,17 @@
 
 Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version's section as its GitHub release notes.
 
-## [Unreleased]
+## [0.1.0-alpha.6] - 2026-12-21
 
 ### Fixed
 
 - While people edit a text together, saved HTML never goes back into it, so neither loses what they typed; a change made outside their windows is overwritten [#8](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/8)
+
+### Known issues
+
+- When a second window opens a text that someone else is typing in, words typed just before can sometimes appear twice.
+- While two people edit a text together, a change made outside their windows, such as by the API, an AI tool or a restore from another page, is overwritten by their next save, and no message says so.
+- History keeps the overwritten version, except a plain API change made with the same person's login, which merges with a save made within 15 minutes.
 
 ## [0.1.0-alpha.5] - 2026-12-21
 
