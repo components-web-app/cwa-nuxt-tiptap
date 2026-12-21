@@ -1803,11 +1803,12 @@ describe('CwaTipTapEditor: saved HTML while people edit together', () => {
     await vi.waitFor(() => expect(saver.stored.value).toBe('<p>Hello typed</p>'), { timeout: 3000 })
 
     saver.saving.value = true
+    saver.editor().commands.insertContentAt(end(saver.editor()), '!')
     await wait(1800)
     await land(saver, '<p>Hello ty</p>', 8, other.tab.clientId)
     await wait(100)
-    expect(saver.editor().getHTML()).toBe('<p>Hello typed</p>')
-    await vi.waitFor(() => expect(saver.stored.value).toBe('<p>Hello typed</p>'), { timeout: 3000 })
+    expect(saver.editor().getHTML()).toBe('<p>Hello typed!</p>')
+    await vi.waitFor(() => expect(saver.stored.value).toBe('<p>Hello typed!</p>'), { timeout: 3000 })
 
     saver.saving.value = false
     await wait(1800)
