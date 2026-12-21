@@ -26,6 +26,7 @@ export default defineNuxtModule({
     addServerHandler({ route: COLLABORATION_ROUTE, handler: resolve('./runtime/server/route') })
     addServerPlugin(resolve('./runtime/server/shutdown'))
     addServerImports([{ name: 'defineCwaTipTapConfig', from: resolve('./runtime/tiptap/config') }])
+    nuxt.options.runtimeConfig.cwa = Object.assign({ redisUrl: '', redisPassword: '', collaborationLog: false }, nuxt.options.runtimeConfig.cwa)
     nuxt.options.nitro.experimental = { ...nuxt.options.nitro.experimental, websocket: true }
     nuxt.options.nitro.virtual = { ...nuxt.options.nitro.virtual, '#tiptap-server-config': () => siteConfigModule(nuxt) }
     nuxt.hook('nitro:config', (config) => {

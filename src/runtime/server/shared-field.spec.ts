@@ -134,6 +134,21 @@ describe('a field\'s shared text on the site\'s server', () => {
     expect([texts.toHtml(doc), api.live.html]).toEqual(['<p>Start</p><p>Outside</p>', '<p>Start</p><p>Outside</p>'])
   })
 
+  test('restoring text the shared document saved earlier is a change from outside, and is merged in', async () => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    const { doc, field } = server(fields)
+    await field.load('cookie')
+    type(doc, ' first')
+    await field.save('cookie')
+    type(doc, ' second')
+    await field.save('cookie')
+    api.live = { html: '<p>Start first</p>', version: api.live.version + 1 }
+
+    await field.refresh('cookie')
+
+    expect(texts.toHtml(doc)).toBe('<p>Start first</p>')
+  })
+
   test('its own save coming back is not taken as a change from outside', async () => {
     const { api, fields } = fakeApi('<p>Start</p>')
     const { doc, field } = server(fields)
@@ -145,6 +160,37 @@ describe('a field\'s shared text on the site\'s server', () => {
     await field.refresh('cookie')
 
     expect([texts.toHtml(doc), api.writes]).toEqual(['<p>Start saved and more</p>', ['<p>Start saved</p>']])
+  })
+
+  test.each([0, 1, 2, 3, 4, 5, 6, 7])('two servers linked by Redis, saving the same text at once while both type, never take each other\'s save for an outside change (interleaving %i)', async (seed) => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    let turn = seed
+    const slow: FieldApi = Object.fromEntries(Object.entries(fields).map(([name, call]) => [name, async (...args: unknown[]) => {
+      for (let wait = (turn = (turn * 7 + 3) % 11) % 4; wait > 0; wait--) {
+        await Promise.resolve()
+      }
+      return (call as (...a: unknown[]) => unknown)(...args)
+    }])) as never
+    const one = server(slow)
+    const two = server(slow)
+    one.doc.on('update', (update: Uint8Array, origin: unknown) => origin !== 'redis' && Y.applyUpdate(two.doc, update, 'redis'))
+    two.doc.on('update', (update: Uint8Array, origin: unknown) => origin !== 'redis' && Y.applyUpdate(one.doc, update, 'redis'))
+    await one.field.load('cookie')
+    await two.field.load('cookie')
+
+    const typed: string[] = []
+    for (let round = 0; round < 6; round++) {
+      typed.push(`a${round}`, `b${round}`)
+      type(one.doc, ` a${round}`)
+      const saves = [one.field.save('cookie'), two.field.save('cookie')]
+      type(two.doc, ` b${round}`)
+      await Promise.allSettled(saves)
+      await Promise.allSettled([one.field.refresh('cookie'), two.field.refresh('cookie')])
+    }
+    await one.field.save('cookie')
+
+    const missing = (html: string | null) => typed.filter(word => (html ?? '').split(` ${word}`).length !== 2)
+    expect([missing(texts.toHtml(one.doc)), missing(texts.toHtml(two.doc)), missing(api.live.html)]).toEqual([[], [], []])
   })
 
   test('a refused save is tried again with the stored text, and typing is never dropped', async () => {

@@ -10,6 +10,9 @@ import { createTexts } from './text'
 import configs from '#tiptap-server-config'
 import { readSharedTextName } from '../co-editing/shared-text'
 import { cwaApiUrl } from '../cwa-nuxt-requests'
+import { hostname } from 'node:os'
+import { createCollaborationLog } from './collaboration-log'
+import { linkServers } from './linked-servers'
 
 const REFUSED = [401, 403]
 const texts = createTexts(configs)
@@ -17,6 +20,10 @@ const ORIGIN = { source: 'local' as const }
 const fields = new WeakMap<Document, ReturnType<typeof createSharedField>>()
 const retries = new WeakMap<Document, number>()
 let api: ReturnType<typeof createFieldApi> | undefined
+
+const settings = useRuntimeConfig().cwa as { redisUrl?: string, redisPassword?: string, collaborationLog?: boolean | string } | undefined
+const log = createCollaborationLog({ enabled: [true, 'true', '1'].includes(settings?.collaborationLog as never), host: hostname() })
+let redis = false
 
 function fieldApi() {
   return api ??= createFieldApi(cwaApiUrl(useRuntimeConfig() as never))
@@ -67,22 +74,34 @@ export const collaboration = new Hocuspocus({
     await fieldApi().state(cookie, named.iri, named.field)
     return { cookie }
   },
+  async connected({ documentName }) {
+    log('opened', { document: documentName, redis })
+  },
+  async onDisconnect({ documentName }) {
+    log('closed', { document: documentName, redis })
+  },
   async onLoadDocument({ document, documentName, context }) {
     const { iri, field } = readSharedTextName(documentName)!
-    const shared = createSharedField(document, iri, field, fieldApi(), texts, ORIGIN)
+    const shared = createSharedField(document, iri, field, fieldApi(), texts, ORIGIN, {
+      refused: status => log('refused', { document: documentName, status, then: 'merged and retried' }),
+      outside: () => log('outside-change', { document: documentName }),
+    })
     await shared.load(context.cookie)
     fields.set(document, shared)
   },
   async onStoreDocument(payload) {
     const { document, lastContext } = payload
+    log('saving', { document: document.name })
     try {
       const saved = await asSomebody(document, lastContext?.cookie, cookie => fields.get(document)!.save(cookie))
+      log('saved', { document: document.name, version: saved.version })
       retries.delete(document)
       document.broadcastStateless(JSON.stringify({ saved }))
     }
     catch (error) {
       const tries = (retries.get(document) ?? 0) + 1
       retries.set(document, tries)
+      log('failed', { document: document.name, status: statusOf(error) ?? 0, tries })
       document.broadcastStateless(JSON.stringify({ failed: statusOf(error) ?? 0 }))
       setTimeout(() => {
         !collaboration.isShuttingDown && collaboration.documents.get(document.name) === document && collaboration.storeDocumentHooks(document, payload, true)
@@ -98,4 +117,20 @@ export const collaboration = new Hocuspocus({
       collaboration.storeDocumentHooks(document, { instance: collaboration, clientsCount: document.getConnectionsCount(), document, lastContext: connection.context, lastTransactionOrigin: ORIGIN, documentName: document.name }, true)
     }
   },
+})
+
+export const linked = linkServers(collaboration, settings ?? {}, {
+  warn: (message) => {
+    console.warn(`[@cwa/nuxt-tiptap] ${message}`)
+    log(message.startsWith('Redis is back') ? 'redis-back' : 'redis-lost')
+  },
+  retryStore: ({ documentName, document }) => {
+    const loaded = collaboration.documents.get(documentName)
+    loaded === document && collaboration.storeDocumentHooks(loaded, { instance: collaboration, clientsCount: loaded.getConnectionsCount(), document: loaded, documentName: loaded.name, lastContext: loaded.getConnections()[0]?.context, lastTransactionOrigin: ORIGIN }, true)
+  },
+}).then((on) => {
+  redis = on
+  on && log('redis-on')
+}, (error) => {
+  console.warn('[@cwa/nuxt-tiptap] Redis could not be set up; each server carries on alone.', (error as Error).message)
 })

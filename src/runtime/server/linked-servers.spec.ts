@@ -1,0 +1,109 @@
+import { EventEmitter } from 'node:events'
+import { describe, expect, test, vi } from 'vitest'
+import { keepEditingWithoutRedis, redisConnection } from './linked-servers'
+
+class SkipFurtherHooksError extends Error {}
+
+function fakeRedis() {
+  const pub = Object.assign(new EventEmitter(), { status: 'ready' })
+  const extension = {
+    configuration: { lockTimeout: 1000 },
+    pub,
+    onLoadDocument: vi.fn(async (_: unknown) => {}),
+    afterLoadDocument: vi.fn(async (_: unknown) => {}),
+    onStoreDocument: vi.fn(async (_: unknown) => {}),
+    afterStoreDocument: vi.fn(async (_: unknown) => {}),
+    onChange: vi.fn(async (_: unknown) => {}),
+    onAwarenessUpdate: vi.fn(async (_: unknown) => {}),
+    beforeUnloadDocument: vi.fn(async (_: unknown) => {}),
+    afterUnloadDocument: vi.fn(async (_: unknown) => {}),
+    beforeBroadcastStateless: vi.fn(async (_: unknown) => {}),
+  }
+  return extension
+}
+
+const down = Object.assign(new Error('Connection is closed.'), { name: 'Error' })
+
+describe('which Redis, if any', () => {
+  test('no setting means no Redis', () => {
+    expect([redisConnection({}), redisConnection({ redisUrl: '' })]).toEqual([undefined, undefined])
+  })
+
+  test('the database comes from the URL, and a separate password wins over one in it', () => {
+    expect([
+      redisConnection({ redisUrl: 'redis://site-redis:6379/1', redisPassword: 'secret' }),
+      redisConnection({ redisUrl: 'redis://:inurl@site-redis/1', redisPassword: '' }),
+      redisConnection({ redisUrl: 'redis://user:inurl@site-redis:6380/2', redisPassword: 'secret' }),
+    ]).toEqual([
+      { host: 'site-redis', port: 6379, options: { db: 1, password: 'secret' } },
+      { host: 'site-redis', port: 6379, options: { db: 1, password: 'inurl' } },
+      { host: 'site-redis', port: 6380, options: { db: 2, password: 'secret', username: 'user' } },
+    ].map(({ host, port, options }) => ({ host, port, options: expect.objectContaining(options) })))
+  })
+
+  test('rediss means TLS, and a password written with escapes is read as typed', () => {
+    expect(redisConnection({ redisUrl: 'rediss://:p%40ss@site-redis/1' })).toEqual({ host: 'site-redis', port: 6379, options: expect.objectContaining({ db: 1, password: 'p@ss', tls: {} }) })
+  })
+
+  test('a command fails at once while Redis is away, so nothing waits on it', () => {
+    expect(redisConnection({ redisUrl: 'redis://site-redis/1' })!.options).toEqual(expect.objectContaining({ enableOfflineQueue: false, maxRetriesPerRequest: 1 }))
+  })
+})
+
+describe('editing carries on while Redis is away', () => {
+  function linked() {
+    const redis = fakeRedis()
+    const original = { ...redis }
+    const warn = vi.fn()
+    const retryStore = vi.fn()
+    const loaded = new Map<string, object>()
+    keepEditingWithoutRedis(redis as never, { warn, retryStore, isLoaded: (name, document) => loaded.get(name) === document })
+    return { redis, original, warn, retryStore, loaded }
+  }
+
+  test('a Redis failure in any step is not the editor\'s failure, and is reported once until Redis is back', async () => {
+    const { redis, original, warn } = linked()
+    for (const hook of ['onLoadDocument', 'afterLoadDocument', 'onStoreDocument', 'afterStoreDocument', 'onChange', 'onAwarenessUpdate', 'beforeUnloadDocument', 'afterUnloadDocument', 'beforeBroadcastStateless'] as const) {
+      original[hook].mockRejectedValueOnce(down)
+      await expect(redis[hook]({ documentName: 'a', document: {} } as never)).resolves.toBeUndefined()
+    }
+    redis.pub.emit('error', down)
+    expect(warn).toHaveBeenCalledTimes(1)
+
+    redis.pub.emit('ready')
+    original.onChange.mockRejectedValueOnce(down)
+    await redis.onChange({} as never)
+    expect(warn.mock.calls.map(([message]) => message)).toEqual([expect.stringMatching(/Redis/), expect.stringMatching(/back/), expect.stringMatching(/Redis/)])
+  })
+
+  test('a text opened while Redis was away is linked to the other servers once it is back, if it is still open', async () => {
+    const { redis, original, loaded } = linked()
+    const open = { documentName: 'open', document: {} }
+    const closed = { documentName: 'closed', document: {} }
+    loaded.set('open', open.document)
+    original.onLoadDocument.mockRejectedValue(down)
+    await redis.onLoadDocument(open)
+    await redis.onLoadDocument(closed)
+    original.onLoadDocument.mockReset()
+    original.onLoadDocument.mockResolvedValue(undefined)
+
+    redis.pub.emit('ready')
+    await vi.waitFor(() => expect(original.afterLoadDocument).toHaveBeenCalled())
+
+    expect([original.onLoadDocument.mock.calls.map(([payload]) => payload), original.afterLoadDocument.mock.calls.map(([payload]) => payload)]).toEqual([[open], [open]])
+  })
+
+  test('a save another server is already making is skipped, as Hocuspocus asks, and tried again once its lock has run out', async () => {
+    vi.useFakeTimers()
+    const { redis, original, retryStore } = linked()
+    const payload = { documentName: 'a', document: {} }
+    original.onStoreDocument.mockRejectedValueOnce(new SkipFurtherHooksError('Another instance is already storing this document'))
+
+    await expect(redis.onStoreDocument(payload)).rejects.toBeInstanceOf(SkipFurtherHooksError)
+    expect(retryStore).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1200)
+    vi.useRealTimers()
+
+    expect(retryStore).toHaveBeenCalledWith(payload)
+  })
+})

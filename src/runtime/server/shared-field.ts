@@ -13,11 +13,15 @@ export interface FieldApi {
   createState: (cookie: string, iri: string, field: string, body: Record<string, unknown>) => Promise<Item>
 }
 
-const RECENT = 8
+const RECENT = 16
 const TRIES = 8
 
 export function statusOf(error: unknown) {
   return (error as { status?: number, response?: { status?: number } })?.response?.status ?? (error as { status?: number })?.status
+}
+
+function newest(saves: string[]) {
+  return [...new Set(saves.filter(Boolean))].sort((a, b) => Number(b.split('@')[1]) - Number(a.split('@')[1])).slice(0, RECENT)
 }
 
 function versionOf(item: Item) {
@@ -33,7 +37,7 @@ function withoutWriter(item: Item): Item {
   return { ...item, _metadata: { ...item._metadata, lastWrite: write } }
 }
 
-export function createSharedField(doc: Y.Doc, published: string, field: string, api: FieldApi, texts: Texts, origin: unknown) {
+export function createSharedField(doc: Y.Doc, published: string, field: string, api: FieldApi, texts: Texts, origin: unknown, { refused = () => {}, outside = () => {} }: { refused?: (status: number) => void, outside?: () => void } = {}) {
   let stored: { iri: string, version: number | undefined, html: Html, item: Item } | undefined
   let state: { iri: string, version: number | undefined, sent?: string } | undefined
   // Each HTML the shared document tried to save, as its hash and the version it was to replace.
@@ -42,19 +46,16 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   function takeState(item: Item) {
     state = { iri: item['@id'], version: versionOf(item) }
     const [hashes = '', at = ''] = String(item.htmlHash ?? '').split('|')
-    recent = [...new Set([...recent, ...hashes.split(',')])].filter(Boolean).slice(0, RECENT)
+    recent = newest([...recent, ...hashes.split(',')])
     Y.applyUpdate(doc, decodeUpdate(item.state), origin)
     return { update: decodeUpdate(item.state), saves: recent.map(save => save.split('@')), at }
   }
 
   type Known = ReturnType<typeof takeState>
 
-  // The newest save that can have landed is the shared document's own. An older one coming back is a restore.
-  function isShared(html: Html, { saves, at }: Known) {
-    const { iri, version = 0 } = stored!
-    const landed = at.startsWith(`${iri}@`) ? saves.filter(([, base]) => Number(base) < version) : saves
-    const newest = at.startsWith(`${iri}@`) ? Math.max(...landed.map(([, base]) => Number(base))) : undefined
-    return landed.some(([hash, base]) => hash === texts.hash(html) && (newest === undefined || Number(base) === newest))
+  function isShared(html: Html, version: number | undefined, { saves }: Known) {
+    const hash = texts.hash(html)
+    return saves.some(([saved, base]) => saved === hash && Number(base) + 1 === version)
   }
 
   function takeResource(item: Item, known?: Known) {
@@ -62,12 +63,15 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     const at = `${item['@id']}@${versionOf(item)}`
     const same = stored && stored.html === html
     stored = { iri: item['@id'], version: versionOf(item), html, item }
-    if (same || !known || at === known.at || isShared(html, known)) {
+    if (same || !known || at === known.at || isShared(html, versionOf(item), known)) {
       return
     }
     const then = new Y.Doc()
     Y.applyUpdate(then, known.update)
-    texts.shows(then, html) || Y.applyUpdate(doc, texts.edit(known.update, html), origin)
+    if (!texts.shows(then, html)) {
+      outside()
+      Y.applyUpdate(doc, texts.edit(known.update, html), origin)
+    }
     then.destroy()
   }
 
@@ -107,7 +111,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
 
   async function saveState(cookie: string, html: Html) {
     const save = `${texts.hash(html)}@${stored!.version}`
-    const hashes = [save, ...recent.filter(other => other !== save)].slice(0, RECENT)
+    const hashes = newest([save, ...recent])
     const body = { state: encodeUpdate(Y.encodeStateAsUpdate(doc)), htmlHash: `${hashes.join()}|${stored!.iri}@${stored!.version}` }
     const sent = `${body.htmlHash}#${body.state}`
     if (state?.sent === sent) {
@@ -123,6 +127,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
       if (![404, 412, 422].includes(statusOf(error)!)) {
         throw error
       }
+      refused(statusOf(error)!)
       state = undefined
       const item = await api.state(cookie, published, field)
       item && takeState(item)
@@ -143,6 +148,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
       if (![404, 412].includes(statusOf(error)!)) {
         throw error
       }
+      refused(statusOf(error)!)
       await refresh(cookie)
       return false
     }
