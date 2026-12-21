@@ -2,7 +2,7 @@ import { createConfigForNuxt } from '@nuxt/eslint-config/flat'
 
 const flatConfigComposer = createConfigForNuxt({ features: { stylistic: true } })
 
-flatConfigComposer.prepend({ ignores: ['.claude/**', 'coverage/**', 'dist/**', 'playground/.output/**'] })
+flatConfigComposer.prepend({ ignores: ['.claude/**', 'coverage/**', 'dist/**', 'playground/.output/**', 'trial/.output/**', 'trial/node_modules/**', 'trial/*.mjs', 'test/e2e/results/**'] })
 
 flatConfigComposer.override('nuxt/vue/rules', {
   rules: {

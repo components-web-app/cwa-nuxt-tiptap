@@ -1,4 +1,5 @@
 import { api, client, control, report, server, stopAll, storedHtml, until, wait } from './lib.mjs'
+
 await api(); let s1, s2
 async function round(name, { reset = {}, set, hear = true, n = 15 } = {}, during) {
   s1?.kill('SIGKILL'); s2?.kill('SIGKILL'); await wait(100); await control({ reset, set }); [s1, s2] = await Promise.all([server(4961), server(4962)])
@@ -22,5 +23,6 @@ try {
   console.log('   OUTSIDE times: stored', o.stored.split('OUTSIDE').length - 1, 'editors', o.a.text().split('OUTSIDE').length - 1, o.b.text().split('OUTSIDE').length - 1)
   let first; o = await round('restore of its own earlier save', { n: 12 }, async () => { await wait(900); first = await storedHtml(); await wait(1600 + 3000); await control({ outside: first }) })
   await wait(500); console.log('   restored to', first, '-> stored', o.stored)
-} catch (e) { console.log(e) }
+}
+catch (e) { console.log(e) }
 console.log([...new Set((s1.out + s2.out).split('\n').filter(l => /rror/.test(l)))].slice(0, 6).join('\n').slice(0, 800)); stopAll(); process.exit()

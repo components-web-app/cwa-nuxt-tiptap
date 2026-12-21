@@ -1,5 +1,6 @@
 import { chromium } from '/Users/danielwest/Documents/GitHub/_CWA/cwa-nuxt-3-module/node_modules/playwright/index.mjs'
 import { api, control, server, stopAll, storedHtml, until, wait } from './lib.mjs'
+
 await api(); await control({ set: { users: { admin: true, other: true } } }); let s = await server(4961)
 const browser = await chromium.launch({ executablePath: '/Users/danielwest/Library/Caches/ms-playwright/chromium_headless_shell-1260/chrome-headless-shell-mac-arm64/chrome-headless-shell' })
 try {
@@ -15,7 +16,7 @@ try {
   await Promise.all([a.keyboard.type(' ' + wa.join(' '), { delay: 30 }), b.keyboard.type(wb.join(' ') + ' ', { delay: 33 })])
   await until(async () => { const h = await storedHtml(); return [...wa, ...wb].every(w => h.includes(w)) }, 5000); await wait(600)
   const texts = [await a.evaluate(() => window.trial.editor.getText()), await b.evaluate(() => window.trial.editor.getText()), await storedHtml()]
-  console.log('Chromium, two windows typing: ', texts.map((t, i) => `${['A', 'B', 'stored'][i]} lost ${[...wa, ...wb].filter(w => !t.includes(w)).length}/50 repeated ${[...wa, ...wb].filter(w => t.split(w).length > 2).length}`).join(' | '))
+  console.log('TEXTS', JSON.stringify(texts)); console.log('Chromium, two windows typing: ', texts.map((t, i) => `${['A', 'B', 'stored'][i]} lost ${[...wa, ...wb].filter(w => !t.includes(w)).length}/50 repeated ${[...wa, ...wb].filter(w => t.split(w).length > 2).length}`).join(' | '))
   console.log('window learns:', await a.textContent('#status'))
   // byte identity: what the server stores against what this browser's own getHTML gives
   const { readFixtures } = await import('./fixtures.mjs'); const fixtures = readFixtures(); await control({ set: { reword: 'none' } })
@@ -23,5 +24,6 @@ try {
   const chrome = await a.evaluate(all => all.map(h => window.trial.plain(h)), fixtures)
   for (const [i, h] of fixtures.entries()) { const r = await fetch('http://127.0.0.1:4961/trial-html', { method: 'POST', body: h }); const t = JSON.parse(await r.text()); t === chrome[i] ? same++ : differ.push([h, chrome[i], t]) }
   console.log(`byte-identical HTML: ${same}/${fixtures.length}`); differ.slice(0, 12).forEach(d => console.log('  ', JSON.stringify(d)))
-} catch (e) { console.log(e) }
+}
+catch (e) { console.log(e) }
 await browser.close(); stopAll(); process.exit()

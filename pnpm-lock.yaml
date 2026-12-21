@@ -169,6 +169,12 @@ importers:
 
   .:
     dependencies:
+      '@hocuspocus/extension-logger':
+        specifier: 4.11.0
+        version: 4.11.0(srvx@1.0.10)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
+      '@hocuspocus/extension-throttle':
+        specifier: 4.11.0
+        version: 4.11.0(srvx@1.0.10)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
       '@hocuspocus/provider':
         specifier: 4.11.0
         version: 4.11.0(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
@@ -184,12 +190,18 @@ importers:
       '@tiptap/extension-collaboration':
         specifier: ^3.35.2
         version: 3.35.2(@tiptap/core@3.35.2(@tiptap/pm@3.35.2))(@tiptap/pm@3.35.2)(@tiptap/y-tiptap@3.3.2(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.44.4)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33))(yjs@13.6.33)
+      '@tiptap/extension-collaboration-caret':
+        specifier: ^3.35.3
+        version: 3.35.3(@tiptap/core@3.35.2(@tiptap/pm@3.35.2))(@tiptap/pm@3.35.2)(@tiptap/y-tiptap@3.3.2(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.44.4)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33))
       '@tiptap/extension-link':
         specifier: ^3.35.2
         version: 3.35.2(@tiptap/core@3.35.2(@tiptap/pm@3.35.2))(@tiptap/pm@3.35.2)
       '@tiptap/extensions':
         specifier: ^3.35.2
         version: 3.35.2(@tiptap/core@3.35.2(@tiptap/pm@3.35.2))(@tiptap/pm@3.35.2)
+      '@tiptap/html':
+        specifier: ^3.35.3
+        version: 3.35.3(@tiptap/core@3.35.2(@tiptap/pm@3.35.2))(@tiptap/pm@3.35.2)(happy-dom@21.0.4)
       '@tiptap/pm':
         specifier: ^3.35.2
         version: 3.35.2
@@ -210,8 +222,8 @@ importers:
         version: 13.6.33
     devDependencies:
       '@cwa/nuxt':
-        specifier: ^2.0.0-alpha.69
-        version: 2.0.0-alpha.69(3087b4750c1ae09feb5149b827055e45)
+        specifier: 2.0.0-alpha.75
+        version: 2.0.0-alpha.75(b51f58b7988e8a530740d1759e830faf)
       '@nuxt/eslint-config':
         specifier: ^1.17.0
         version: 1.17.0(@typescript-eslint/utils@8.76.0(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3))(@vue/compiler-sfc@3.5.47)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
@@ -223,7 +235,10 @@ importers:
         version: 4.7.1
       '@nuxt/test-utils':
         specifier: 4.5.0
-        version: 4.5.0(86bfaf852913ac9eadfec40af4da3680)
+        version: 4.5.0(c5bd95b2c06172a2b33f49c15ceebf10)
+      '@playwright/test':
+        specifier: ^1.66.1
+        version: 1.66.1
       '@vue/test-utils':
         specifier: ^2.6.0
         version: 2.6.0(@vue/compiler-dom@3.5.47)(@vue/server-renderer@3.5.47)(vue@3.5.47(typescript@6.0.3))
@@ -435,8 +450,8 @@ packages:
     resolution: {integrity: sha512-gdkFe/Z4KU1q8Y5S3GYScXGcOnO56dgWwIs5+97Ij1VIKISItOIUlCXUq4VLbdnRclF+SSQ49sLsn3KeV111AA==}
     engines: {node: '>=20.19.0'}
 
-  '@cwa/nuxt@2.0.0-alpha.69':
-    resolution: {integrity: sha512-gR3quN+hel9g7Zealow/YmLVPp4GNZvgzR+QYWqViM7bxfJLSgOfe5+hlDLv6mjsViuyxvROLwGke1IMZNGOfw==}
+  '@cwa/nuxt@2.0.0-alpha.75':
+    resolution: {integrity: sha512-OhBidboQrpxqrsmRKhhUM+O5vTcBXMyBAFHfye7N2LqVpxGHUnq2QDlCnvH//kG3AjWw8s+TPgjr7wQkS15G8g==}
     engines: {pnpm: '>=11.5.3'}
     hasBin: true
     peerDependencies:
@@ -852,6 +867,12 @@ packages:
 
   '@hocuspocus/common@4.11.0':
     resolution: {integrity: sha512-4EsNF/YR3LUgkKMM1EmLxnfg6HfOB7FFornYAQ2Yk6VYUiUSs5/+ee17eW2qfvaTN6nEbITDqJTlE8OThdjRiQ==}
+
+  '@hocuspocus/extension-logger@4.11.0':
+    resolution: {integrity: sha512-b0GX8E8IsxOGUyUSy1kbYroF78oO5QsxDGoTUx2CtJaDmKe5LX8+aeV0ef+VyLhowLifmHdh0EgqgDCPhFo3bw==}
+
+  '@hocuspocus/extension-throttle@4.11.0':
+    resolution: {integrity: sha512-//4FTZwmpNBbJ4wEy9xIQLL7HVPssF6Hdft6Ws2uK3M97lqjsb8GOD+tsml5J67aVuQUtO0vV+c4moN8JXOWCA==}
 
   '@hocuspocus/provider@4.11.0':
     resolution: {integrity: sha512-X0aYuC33vU3hZAfJ8xirrzBjTmZ1bEr4U1oks9NRfQlpyJ33F6PpIaeG2lhMq5DuLVqImT0MHTx6ll/OtcDbHg==}
@@ -1468,6 +1489,11 @@ packages:
     peerDependencies:
       pinia: ^4.1.0
 
+  '@playwright/test@1.66.1':
+    resolution: {integrity: sha512-JDVkFvGJAOGyod8pCw6ts/Xz/IWaL0zo9VFLMRwZhrHocq2jEohmLJo1urZBTISHj2OGodaJX9y+O5Jpi85TgA==}
+    engines: {node: '>=20'}
+    hasBin: true
+
   '@poppinss/colors@4.1.6':
     resolution: {integrity: sha512-H9xkIdFswbS8n1d6vmRd8+c10t2Qe+rZITbbDHHkQixH5+2x1FDGmi/0K+WgWiqQFKPSlIYB7jlH6Kpfn6Fleg==}
 
@@ -1985,6 +2011,13 @@ packages:
     peerDependencies:
       '@tiptap/core': 3.35.2
 
+  '@tiptap/extension-collaboration-caret@3.35.3':
+    resolution: {integrity: sha512-MLdHCBUCvzZC4GtSJPdK6iWu4v2X4GeN/ImYJmznj0E15qGT6YL0kDxI0xFGjzIEJuA56u7P3MKcAAifJHVJzQ==}
+    peerDependencies:
+      '@tiptap/core': 3.35.3
+      '@tiptap/pm': 3.35.3
+      '@tiptap/y-tiptap': ^3.0.7
+
   '@tiptap/extension-collaboration@3.35.2':
     resolution: {integrity: sha512-LOhyiWTujljqX1XN4YUibioJjNmEicNsvoZ8N5MlmnNCmW7hF9mFLsOgz/O0ABtbbDEERT835gJgUqqQgn6Okg==}
     peerDependencies:
@@ -2088,6 +2121,13 @@ packages:
     peerDependencies:
       '@tiptap/core': 3.35.2
       '@tiptap/pm': 3.35.2
+
+  '@tiptap/html@3.35.3':
+    resolution: {integrity: sha512-4LFyudVYlhFUub5fCcSACo/i9WQaeVe2FujEOxlCk6SWTO/Phx2jvhNQCSicNs6H8pUrPE0oGGj8RLR2IVew6Q==}
+    peerDependencies:
+      '@tiptap/core': 3.35.3
+      '@tiptap/pm': 3.35.3
+      happy-dom: ^20.8.9 || ^21.0.4
 
   '@tiptap/pm@3.35.2':
     resolution: {integrity: sha512-7lCaZ79YKAOeRpIiVu6gboTNRsV3AMmD5y7z1WAwmudd7rup0bK7lo+gkRh5IBz1/MCRr8QLBlop5QllpKZ6Pw==}
@@ -4379,6 +4419,16 @@ packages:
   pkg-types@2.4.0:
     resolution: {integrity: sha512-07Fys7iVx0X6TcviMOgogM1Lk33ZyqOezMnU79S+kffWqwolG/5W9V8EgQSeYCIfFTYVgssRbnH630Oa2+soBA==}
 
+  playwright-core@1.66.1:
+    resolution: {integrity: sha512-lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg==}
+    engines: {node: '>=20'}
+    hasBin: true
+
+  playwright@1.66.1:
+    resolution: {integrity: sha512-dc9JMi1mUPTn0lNKkxLZQBFbFV3pU2xJjjCKx6mNi20ipII36WjWGsf+Yh/J7HrL5dxl4QtR3G892K/FLabMPw==}
+    engines: {node: '>=20'}
+    hasBin: true
+
   pluralize@8.0.0:
     resolution: {integrity: sha512-Nc3IT5yHzflTfbjgqWcCPpo7DaKy4FnpB0l/zCAW0Tc7jxAiuqSxHasntB3D7887LSrA93kDJ9IXovxJYxyLCA==}
     engines: {node: '>=4'}
@@ -5859,7 +5909,7 @@ snapshots:
 
   '@csstools/css-tokenizer@4.0.3': {}
 
-  '@cwa/nuxt@2.0.0-alpha.69(3087b4750c1ae09feb5149b827055e45)':
+  '@cwa/nuxt@2.0.0-alpha.75(b51f58b7988e8a530740d1759e830faf)':
     dependencies:
       '@iconify-json/lucide': 1.2.167
       '@internationalized/date': 3.12.4
@@ -5882,7 +5932,7 @@ snapshots:
       markdown-it: 15.1.0
       mitt: 3.0.1
       nuxt-link-checker: 6.1.0(63cf90199fd72c6a04f30c636fd4d1e3)
-      nuxt-og-image: 7.4.1(ff4ecf41919f430773f79a5996f99254)
+      nuxt-og-image: 7.4.1(ecf212319975f389d9bb7cb11dcc252e)
       nuxt-schema-org: 7.2.0(f4823c80364679cef0bdefa02da8a4ba)
       nuxt-seo-utils: 9.2.1(61f9ca8f7e6b22632ef5e7ae04914166)
       nuxt-site-config: 5.2.0(1c2756be2091af7c1969059d3c7d28e1)
@@ -6232,6 +6282,22 @@ snapshots:
   '@hocuspocus/common@4.11.0':
     dependencies:
       lib0: 0.2.121
+
+  '@hocuspocus/extension-logger@4.11.0(srvx@1.0.10)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)':
+    dependencies:
+      '@hocuspocus/server': 4.11.0(srvx@1.0.10)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
+    transitivePeerDependencies:
+      - srvx
+      - y-protocols
+      - yjs
+
+  '@hocuspocus/extension-throttle@4.11.0(srvx@1.0.10)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)':
+    dependencies:
+      '@hocuspocus/server': 4.11.0(srvx@1.0.10)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
+    transitivePeerDependencies:
+      - srvx
+      - y-protocols
+      - yjs
 
   '@hocuspocus/provider@4.11.0(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)':
     dependencies:
@@ -6768,7 +6834,7 @@ snapshots:
       rc9: 3.1.0
       std-env: 4.3.0
 
-  '@nuxt/test-utils@4.5.0(86bfaf852913ac9eadfec40af4da3680)':
+  '@nuxt/test-utils@4.5.0(c5bd95b2c06172a2b33f49c15ceebf10)':
     dependencies:
       '@clack/prompts': 1.9.0
       '@nuxt/devtools-kit': 3.4.4(@nuxt/schema@4.7.1)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.2)(jiti@2.7.0)(magic-string@1.5.1)(mlly@1.8.2)(oxc-parser@0.163.0)(rolldown@1.5.1)(unplugin@3.8.0(esbuild@0.28.2)(rolldown@1.5.1)(rollup@4.71.1)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1)))(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))
@@ -6793,10 +6859,12 @@ snapshots:
       vue: 3.5.47(typescript@6.0.3)
     optionalDependencies:
       '@nuxt/schema': 4.7.1
+      '@playwright/test': 1.66.1
       '@vue/test-utils': 2.6.0(@vue/compiler-dom@3.5.47)(@vue/server-renderer@3.5.47)(vue@3.5.47(typescript@6.0.3))
       h3: 1.15.11
       happy-dom: 21.0.4
       nuxt: 4.7.1(@babel/plugin-syntax-jsx@7.29.17(@babel/core@7.29.20(supports-color@10.2.2)))(@babel/plugin-syntax-typescript@7.29.17(@babel/core@7.29.20(supports-color@10.2.2)))(@oxc-project/types@0.163.0)(@types/node@26.6.12)(@vue/compiler-sfc@3.5.47)(acorn@8.19.2)(bare-buffer@3.7.4)(confbox@0.3.2)(db0@0.3.4)(dotenv@17.4.2)(esbuild@0.28.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(giget@3.3.2)(lightningcss@1.33.0)(mlly@1.8.2)(optionator@0.9.4)(oxc-parser@0.163.0)(pinia@4.1.1(@vue/devtools-api@8.2.1)(typescript@6.0.3)(vue@3.5.47(typescript@6.0.3)))(rolldown@1.5.1)(rollup-plugin-visualizer@7.3.0(rolldown@1.5.1)(rollup@4.71.1))(rollup@4.71.1)(srvx@1.0.10)(supports-color@10.2.2)(terser@5.51.4)(typescript@6.0.3)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue-tsc@3.3.11(typescript@6.0.3))(yaml@2.9.1)
+      playwright-core: 1.66.1
       vite: 8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1)
       vitest: 5.1.2(@types/node@26.6.12)(happy-dom@21.0.4)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))
       vue-router: 5.7.2(@vue/compiler-sfc@3.5.47)(esbuild@0.28.2)(pinia@4.1.1(@vue/devtools-api@8.2.1)(typescript@6.0.3)(vue@3.5.47(typescript@6.0.3)))(rolldown@1.5.1)(rollup@4.71.1)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))(vue@3.5.47(typescript@6.0.3))
@@ -7116,6 +7184,10 @@ snapshots:
       - oxc-parser
       - rolldown
       - unplugin
+
+  '@playwright/test@1.66.1':
+    dependencies:
+      playwright: 1.66.1
 
   '@poppinss/colors@4.1.6':
     dependencies:
@@ -7448,6 +7520,12 @@ snapshots:
     dependencies:
       '@tiptap/core': 3.35.2(@tiptap/pm@3.35.2)
 
+  '@tiptap/extension-collaboration-caret@3.35.3(@tiptap/core@3.35.2(@tiptap/pm@3.35.2))(@tiptap/pm@3.35.2)(@tiptap/y-tiptap@3.3.2(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.44.4)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33))':
+    dependencies:
+      '@tiptap/core': 3.35.2(@tiptap/pm@3.35.2)
+      '@tiptap/pm': 3.35.2
+      '@tiptap/y-tiptap': 3.3.2(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.44.4)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
+
   '@tiptap/extension-collaboration@3.35.2(@tiptap/core@3.35.2(@tiptap/pm@3.35.2))(@tiptap/pm@3.35.2)(@tiptap/y-tiptap@3.3.2(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.44.4)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33))(yjs@13.6.33)':
     dependencies:
       '@tiptap/core': 3.35.2(@tiptap/pm@3.35.2)
@@ -7534,6 +7612,12 @@ snapshots:
     dependencies:
       '@tiptap/core': 3.35.2(@tiptap/pm@3.35.2)
       '@tiptap/pm': 3.35.2
+
+  '@tiptap/html@3.35.3(@tiptap/core@3.35.2(@tiptap/pm@3.35.2))(@tiptap/pm@3.35.2)(happy-dom@21.0.4)':
+    dependencies:
+      '@tiptap/core': 3.35.2(@tiptap/pm@3.35.2)
+      '@tiptap/pm': 3.35.2
+      happy-dom: 21.0.4
 
   '@tiptap/pm@3.35.2':
     dependencies:
@@ -9765,7 +9849,7 @@ snapshots:
       - vue
       - zod
 
-  nuxt-og-image@7.4.1(ff4ecf41919f430773f79a5996f99254):
+  nuxt-og-image@7.4.1(ecf212319975f389d9bb7cb11dcc252e):
     dependencies:
       '@clack/prompts': 1.9.0
       '@nuxt/kit': 4.7.1(@nuxt/schema@4.7.1)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.2)(jiti@2.7.0)(magic-string@1.5.1)(mlly@1.8.2)(oxc-parser@0.163.0)(rolldown@1.5.1)(unplugin@3.8.0(esbuild@0.28.2)(rolldown@1.5.1)(rollup@4.71.1)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1)))
@@ -9799,6 +9883,8 @@ snapshots:
       ultrahtml: 1.7.0
       unplugin: 3.8.0(esbuild@0.28.2)(rolldown@1.5.1)(rollup@4.71.1)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))
       unstorage: 1.17.6(db0@0.3.4)
+    optionalDependencies:
+      playwright-core: 1.66.1
     transitivePeerDependencies:
       - '@farmfe/core'
       - '@nuxt/schema'
@@ -10370,6 +10456,12 @@ snapshots:
       confbox: 0.3.2
       exsolve: 1.3.1
       pathe: 2.0.3
+
+  playwright-core@1.66.1: {}
+
+  playwright@1.66.1:
+    dependencies:
+      playwright-core: 1.66.1
 
   pluralize@8.0.0: {}
 
@@ -11482,7 +11574,7 @@ snapshots:
 
   vitest-environment-nuxt@2.0.0:
     dependencies:
-      '@nuxt/test-utils': 4.5.0(86bfaf852913ac9eadfec40af4da3680)
+      '@nuxt/test-utils': 4.5.0(c5bd95b2c06172a2b33f49c15ceebf10)
 
   vitest@5.1.2(@types/node@26.6.12)(happy-dom@21.0.4)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1)):
     dependencies:

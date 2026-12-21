@@ -1,4 +1,5 @@
 import { api, client, control, report, server, stopAll, storedHtml, until, wait } from './lib.mjs'
+
 await api(); let s = await server(4961)
 async function round(name, opts, during, { n = 15, after = 1200 } = {}) {
   s.kill('SIGKILL'); await wait(100); await control({ reset: opts.reset ?? {}, set: opts.set }); s = await server(4961)
@@ -26,7 +27,8 @@ try {
   let first; o = await round('restore an earlier version', {}, async () => { await wait(1300); first = await storedHtml(); await wait(1300); await control({ outside: '<p>RESTORED</p>' }) })
   const kept = o.words.filter(w => o.stored.includes(w)); console.log('   stored', o.stored.slice(0, 160)); console.log('   (words typed before the restore are meant to go) kept', kept.length, 'editors agree', o.a.text() === o.b.text())
   o = await round('restore of a text it saved itself', {}, async ({ a, b }) => { await wait(1000); first = await storedHtml(); await wait(1500) }, { after: 1500 })
-} catch (e) { console.log(e) }
+}
+catch (e) { console.log(e) }
 try {
   await control({ reset: {} }); const a = client(4961), b = client(4961, 'other'); await until(() => a.synced && b.synced)
   await Promise.all([a.type('a', 5), b.type('b', 5, 30, true)]); s.kill('SIGTERM')
@@ -39,5 +41,6 @@ try {
   // access removed
   await control({ set: { users: { admin: true, other: false } } }); await b.type('z', 3); await a.type('y', 2); await wait(1500)
   report('B loses access while typing', [...a.typed, ...b.typed], { A: a.text(), stored: await storedHtml() }); console.log('   B still connected', b.provider.synced, 'refused', b.refused, b.socket.status)
-} catch (e) { console.log(e) }
+}
+catch (e) { console.log(e) }
 console.log([...new Set(s.out.split('\n').filter(l => /rror/.test(l)))].slice(0, 8).join('\n').slice(0, 1200)); stopAll(); process.exit()

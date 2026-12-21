@@ -1,7 +1,7 @@
 // Loads one field's shared document from the API and saves it back, taking in what others stored meanwhile.
 import * as Y from 'yjs'
 import type { Texts } from './text'
-import { decodeUpdate, encodeUpdate } from '../co-editing/y-sync'
+import { decodeUpdate, encodeUpdate } from '../co-editing/shared-text'
 
 type Html = string | null | undefined
 interface Item { '@id': string, '_metadata'?: { version?: number }, [field: string]: any }

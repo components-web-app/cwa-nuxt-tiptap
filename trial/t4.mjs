@@ -1,4 +1,5 @@
 import { api, client, control, report, server, stopAll, storedHtml, until, wait } from './lib.mjs'
+
 await api(); let s1, s2
 async function round(name, { reset = {}, set, hear = true, n = 15 } = {}, during) {
   s1?.kill('SIGKILL'); s2?.kill('SIGKILL'); await wait(100); await control({ reset, set }); [s1, s2] = await Promise.all([server(4961), server(4962)])
@@ -17,5 +18,6 @@ try {
   for (const delay of [[0, 400], [0, 400], [100, 900], [100, 900]]) await round(`stress ${delay}`, { set: { delay, reword: 'tidy' }, n: 25 })
   let o = await round('restore of its own earlier save', { n: 12 }, async () => { await until(async () => { first = await storedHtml(); return first.includes('a002') }); await wait(3000); await control({ outside: first }) })
   await wait(1000); console.log('   restored to', first, '-> stored', await storedHtml())
-} catch (e) { console.log(e) }
+}
+catch (e) { console.log(e) }
 console.log([...new Set((s1.out + s2.out).split('\n').filter(l => /rror/.test(l)))].slice(0, 6).join('\n').slice(0, 800)); stopAll(); process.exit()

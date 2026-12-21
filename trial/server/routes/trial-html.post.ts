@@ -1,5 +1,5 @@
 import * as Y from 'yjs'
-import configs from '#cwa-tiptap-server-config'
+import configs from '#tiptap-server-config'
 import { createTexts } from '../../../src/runtime/server/text'
 
 const texts = createTexts(configs)

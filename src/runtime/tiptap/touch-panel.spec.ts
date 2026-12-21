@@ -23,16 +23,15 @@ mockNuxtImport('useCwaRealtime', () => () => ({ peers: ref([]), send: () => fals
 
 const mounted: VueWrapper[] = []
 
-async function show(html = '<p>Hello there</p>', options: { touch?: boolean, shared?: boolean, props?: Record<string, unknown> } = {}) {
+async function show(html = '<p>Hello there</p>', options: { touch?: boolean, props?: Record<string, unknown> } = {}) {
   const stored = ref<string | null>(html)
   state.touch = ref(options.touch ?? true)
   const selection = { iri: IRI, domElements: ref([]) }
   state.cwa = {
     services: new CwaServices(),
     admin: { resourceStackManager: { currentIri: ref(IRI), currentStackItem: ref(selection) } },
-    cwaFetch: { fetch: async (_url: string, { method, body }: any = {}) => method ? { ...body, '@id': '/_/collaboration_states/1', '_metadata': { version: 1 } } : { member: [] } },
     resources: {
-      isNewResource: () => !options.shared,
+      isNewResource: () => true,
       getResourceTypeFromIri,
       getResource: (iri: string) => computed(() => ({ data: { '@id': iri, 'html': stored.value } })),
       findPublishedComponentIri: () => ref(),
@@ -40,7 +39,7 @@ async function show(html = '<p>Hello there</p>', options: { touch?: boolean, sha
       isIriPublishableEquivalent: () => false,
     },
   }
-  const model = { model: stored, remoteChange: ref(), focusedBy: ref([]), focusListeners: {}, state: ref({ status: 'idle' }), editorKey: { iri: () => IRI, field: 'html' }, readOnly: ref(false), restored: ref() }
+  const model = { model: stored, remoteChange: ref(), focusedBy: ref([]), focusListeners: {}, state: ref({ status: 'idle' }), editorKey: { iri: () => IRI, field: 'html' }, readOnly: ref(false) }
   const wrapper = mount(CwaTipTapEditor, { props: { model: model as any, iri: IRI, field: 'html', ...options.props }, attachTo: document.body })
   const bar = mount(defineComponent(() => () => {
     const panel = managerPanelOf(state.cwa).value
@@ -176,8 +175,8 @@ describe('the text panel: when it shows', () => {
     expect(title()).toBeUndefined()
   })
 
-  test('read-only text never opens it, and selecting the component does once its shared text is ready', async () => {
-    const { wrapper, title, editor } = await show(undefined, { shared: true, props: { disabled: true } })
+  test('read-only text never opens it, and selecting the component does once it can be typed in', async () => {
+    const { wrapper, title, editor } = await show(undefined, { props: { disabled: true } })
     editor().view.dom.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     await settled()
     expect(title()).toBeUndefined()

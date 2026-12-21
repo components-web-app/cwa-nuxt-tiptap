@@ -11,3 +11,4 @@ coverage
 /HANDOVER.md
 trial/.nuxt
 trial/.output
+test/e2e/results

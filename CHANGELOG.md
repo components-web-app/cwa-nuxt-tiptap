@@ -2,6 +2,12 @@
 
 Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version's section as its GitHub release notes.
 
+## Unreleased
+
+### Changed
+
+- Admins edit a text together through the site's own server with Hocuspocus, which holds and saves each shared text; the browser-to-browser sync is gone.
+
 ## [0.1.0-alpha.5] - 2026-12-21
 
 ### Changed

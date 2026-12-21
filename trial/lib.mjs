@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider'
 import * as Y from 'yjs'
 import WebSocket from 'ws'
+
 export const wait = ms => new Promise(r => setTimeout(r, ms))
 export const control = o => fetch('http://127.0.0.1:4950/control', { method: 'POST', body: JSON.stringify(o) }).then(r => r.json())
 const dir = new URL('.', import.meta.url).pathname
@@ -10,7 +11,10 @@ export async function start(file, port, env = {}) {
   const p = spawn('node', [file], { cwd: dir, env: { ...process.env, PORT: port, HOST: '127.0.0.1', ...env } })
   p.out = ''; p.stdout.on('data', d => p.out += d); p.stderr.on('data', d => p.out += d)
   children.push(p)
-  for (let i = 0; i < 60; i++) { try { await fetch(`http://127.0.0.1:${port}/${file.includes('fake') ? 'control' : 'field'}`, file.includes('fake') ? { method: 'POST', body: '{}' } : {}); return p } catch { await wait(200) } }
+  for (let i = 0; i < 60; i++) {
+    try { await fetch(`http://127.0.0.1:${port}/${file.includes('fake') ? 'control' : 'field'}`, file.includes('fake') ? { method: 'POST', body: '{}' } : {}); return p }
+    catch { await wait(200) }
+  }
   throw new Error('no start ' + p.out)
 }
 export const server = port => start('.output/server/index.mjs', port)

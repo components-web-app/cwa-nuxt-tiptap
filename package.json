@@ -34,13 +34,17 @@
     "test:fresh-app": "scripts/check-fresh-app.sh"
   },
   "dependencies": {
+    "@hocuspocus/extension-logger": "4.11.0",
+    "@hocuspocus/extension-throttle": "4.11.0",
     "@hocuspocus/provider": "4.11.0",
     "@hocuspocus/server": "4.11.0",
     "@nuxt/kit": "^4.6.4",
     "@tiptap/core": "^3.35.2",
     "@tiptap/extension-collaboration": "^3.35.2",
+    "@tiptap/extension-collaboration-caret": "^3.35.3",
     "@tiptap/extension-link": "^3.35.2",
     "@tiptap/extensions": "^3.35.2",
+    "@tiptap/html": "^3.35.3",
     "@tiptap/pm": "^3.35.2",
     "@tiptap/starter-kit": "^3.35.2",
     "@tiptap/vue-3": "^3.35.2",
@@ -54,11 +58,12 @@
     "vue": "^3.5.0"
   },
   "devDependencies": {
-    "@cwa/nuxt": "^2.0.0-alpha.69",
+    "@cwa/nuxt": "2.0.0-alpha.75",
     "@nuxt/eslint-config": "^1.17.0",
     "@nuxt/module-builder": "^1.0.4",
     "@nuxt/schema": "^4.7.1",
     "@nuxt/test-utils": "4.5.0",
+    "@playwright/test": "^1.66.1",
     "@vue/test-utils": "^2.6.0",
     "eslint": "^10.17.0",
     "happy-dom": "^21.0.4",

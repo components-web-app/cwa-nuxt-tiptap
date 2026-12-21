@@ -1,5 +1,6 @@
 // A stand-in for the CWA API: versions, If-Match, drafts, refusals, delays, rewording, and a stream of changes.
 import http from 'node:http'
+
 const P = '/_api', LIVE = `${P}/component/html_contents/1`, DRAFT = `${P}/component/html_contents/1d`
 let S
 const reset = (o = {}) => { S = { live: { html: '<p>Start</p>', v: 1, ...o.live }, draft: undefined, state: undefined, users: { admin: true, other: true, visitor: false }, delay: 0, down: false, refuse: 0, reword: 'tidy', log: [], drafts: !!o.drafts, sv: 0 } }
@@ -18,7 +19,7 @@ http.createServer(async (req, res) => {
   const path = url.pathname.replace(P, ''); const user = /user=(\w+)/.exec(req.headers.cookie ?? '')?.[1]
   const delay = typeof S.delay === 'number' ? S.delay : S.delay[0] + Math.random() * (S.delay[1] - S.delay[0])
   if (delay) await new Promise(r => setTimeout(r, delay))
-  const write = req.method !== 'GET'; const no = c => { S.log.push(`${req.method} ${path} ${c} ${user}`); return send(c) }
+  const write = req.method !== 'GET'; const no = (c) => { S.log.push(`${req.method} ${path} ${c} ${user}`); return send(c) }
   if (path === '/component/html_contents/1' || path === '/component/html_contents/1d') {
     const d = !!S.draft
     if (path.endsWith('1d') && !d) return no(404)

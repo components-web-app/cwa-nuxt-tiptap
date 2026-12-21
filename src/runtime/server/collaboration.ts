@@ -1,13 +1,16 @@
 // The site's own Hocuspocus: holds each open text, and saves it as somebody who may still edit it.
 import { Hocuspocus } from '@hocuspocus/server'
+import { Throttle } from '@hocuspocus/extension-throttle'
+import { Logger } from '@hocuspocus/extension-logger'
 import type { Document } from '@hocuspocus/server'
 import { useRuntimeConfig } from 'nitropack/runtime'
 import { createFieldApi } from './api'
 import { createSharedField, statusOf } from './shared-field'
 import { createTexts } from './text'
-import configs from '#cwa-tiptap-server-config'
+import configs from '#tiptap-server-config'
+import { readSharedTextName } from '../co-editing/shared-text'
+import { cwaApiUrl } from '../cwa-nuxt-requests'
 
-const NAME = /^(\/[\w/-]+)#(\w+)$/
 const REFUSED = [401, 403]
 const texts = createTexts(configs)
 const ORIGIN = { source: 'local' as const }
@@ -16,7 +19,7 @@ const retries = new WeakMap<Document, number>()
 let api: ReturnType<typeof createFieldApi> | undefined
 
 function fieldApi() {
-  return api ??= createFieldApi((useRuntimeConfig().public.cwa as { apiUrl: string }).apiUrl)
+  return api ??= createFieldApi(cwaApiUrl(useRuntimeConfig() as never))
 }
 
 function cookies(document: Document, first?: string) {
@@ -41,22 +44,32 @@ async function asSomebody<T>(document: Document, first: string | undefined, act:
   throw refusal
 }
 
+// Each field on a page connects once over the tab's socket, so an office behind one address opening busy pages
+// needs room: 300 a minute is about ten admins reloading a thirty-field page each minute. A ban lasts a minute.
+const throttle = new Throttle({
+  throttle: 300,
+  consideredSeconds: 60,
+  banTime: 1,
+  getIp: ({ request }) => request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || request.headers.get('x-real-ip')?.trim() || undefined,
+})
+
 export const collaboration = new Hocuspocus({
   quiet: true,
+  extensions: [throttle, ...(import.meta.dev ? [new Logger()] : [])],
   debounce: 500,
   maxDebounce: 2000,
   async onAuthenticate({ requestHeaders, documentName }) {
-    const [, iri, field] = NAME.exec(documentName) ?? []
+    const named = readSharedTextName(documentName)
     const cookie = requestHeaders.get('cookie')
-    if (!iri || !field || !cookie) {
+    if (!named || !cookie) {
       throw new Error('Refused')
     }
-    await fieldApi().state(cookie, iri, field)
+    await fieldApi().state(cookie, named.iri, named.field)
     return { cookie }
   },
   async onLoadDocument({ document, documentName, context }) {
-    const [, iri, field] = NAME.exec(documentName)!
-    const shared = createSharedField(document, iri!, field!, fieldApi(), texts, ORIGIN)
+    const { iri, field } = readSharedTextName(documentName)!
+    const shared = createSharedField(document, iri, field, fieldApi(), texts, ORIGIN)
     await shared.load(context.cookie)
     fields.set(document, shared)
   },
