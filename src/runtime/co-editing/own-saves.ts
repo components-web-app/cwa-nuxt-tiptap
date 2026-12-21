@@ -1,26 +1,41 @@
 // Remembers what this window saved and the document it saved, to know its own saves when the API answers.
 type Html = string | null
 
-export interface OwnSave {
+interface OwnSave {
   html: Html
   doc?: Uint8Array
+  answered?: boolean
 }
 
-const KEPT = 20
+// One save per key typed, so an answer can come many saves later. Only the newest keep their document, which is larger.
+const KEPT = 500
+const KEPT_DOCS = 20
 
-export function createOwnSaves(sameWords: (a: Html, b: Html) => boolean) {
+export function createOwnSaves(wordsOf: (html: Html) => string) {
   const saves: OwnSave[] = []
   const versions = new Map<string, Uint8Array | undefined>()
 
   function add(save: OwnSave) {
     saves.push(save)
     saves.splice(0, saves.length - KEPT)
+    const old = saves.at(-KEPT_DOCS - 1)
+    old && delete old.doc
+  }
+
+  function sentAs(stored: Html) {
+    const waiting = saves.filter(save => !save.answered)
+    const exact = waiting.findLast(save => save.html === stored)
+    if (exact) {
+      return exact
+    }
+    const words = wordsOf(stored)
+    return waiting.findLast(save => wordsOf(save.html) === words)
   }
 
   const has = (html: Html) => saves.some(save => save.html === html)
 
   return {
-    add,
+    add: (html: Html, doc: Uint8Array) => add({ html, doc }),
     has,
     hasVersion: (version: string) => versions.has(version),
     docOf: (version: string) => versions.get(version),
@@ -28,16 +43,19 @@ export function createOwnSaves(sameWords: (a: Html, b: Html) => boolean) {
       if (versions.has(version)) {
         return
       }
-      const waiting = saves.filter(save => save.doc)
-      const save = waiting.findLast(save => save.html === stored) ?? waiting.findLast(save => sameWords(save.html, stored))
-      if (!save && !has(stored)) {
+      const sent = sentAs(stored)
+      if (!sent && !has(stored)) {
         return
       }
-      versions.set(version, save?.doc)
-      if (save) {
-        saves.slice(0, saves.indexOf(save) + 1).forEach(answered => delete answered.doc)
-        save.html === stored || add({ html: stored })
+      versions.set(version, sent?.doc)
+      if (!sent) {
+        return
       }
+      for (const save of saves.slice(0, saves.indexOf(sent) + 1)) {
+        save.answered = true
+        delete save.doc
+      }
+      sent.html === stored || add({ html: stored, answered: true })
     },
   }
 }

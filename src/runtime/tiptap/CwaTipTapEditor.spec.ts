@@ -134,6 +134,7 @@ function resourceModel(html: string | null) {
   const lastWrite = ref<string>()
   const version = ref<number>()
   const viewed = ref<string>()
+  const shown = ref<string>()
   const readOnly = ref(false)
   const restored = ref<{ html: string | null | undefined, at: number }>()
   const writes: (string | null | undefined)[] = []
@@ -142,6 +143,7 @@ function resourceModel(html: string | null) {
     lastWrite,
     version,
     viewed,
+    shown,
     readOnly,
     restored,
     held,
@@ -149,7 +151,7 @@ function resourceModel(html: string | null) {
     saving,
     writes,
     field: {
-      model: computed<string | null | undefined>({ get: () => viewed.value ?? stored.value, set: (value) => {
+      model: computed<string | null | undefined>({ get: () => shown.value ?? viewed.value ?? stored.value, set: (value) => {
         writes.push(value)
         if (readOnly.value) {
           return
@@ -1798,6 +1800,21 @@ describe('CwaTipTapEditor: a save the API stores in its own form', () => {
     await vi.waitFor(() => expect([saver, other].map(on => on.editor().getHTML())).toEqual([both, both]))
   }, 10_000)
 
+  test.each(tidied)('keeps a long run of typing done while a slow save was on its way: %s', async (_, html, tidy) => {
+    const [saver, other] = await pair(html)
+    saver.editor().commands.insertContentAt(1, 'A ')
+    const sent = saver.stored.value!
+    const typed = ' and a lot more typed since'
+    for (const key of typed) {
+      saver.editor().commands.insertContentAt(end(saver.editor()), key)
+    }
+
+    await land(saver, tidy(sent), 7, saver.tab.clientId)
+    await wait(300)
+
+    expect([saver, other].map(on => on.editor().getText().endsWith(typed))).toEqual([true, true])
+  }, 10_000)
+
   test('the same form coming back again, as a publish does, deletes nothing typed after it', async () => {
     const [saver, other] = await pair('<p>Hello<br>you</p>')
     saver.editor().commands.insertContentAt(1, 'A ')
@@ -1811,6 +1828,41 @@ describe('CwaTipTapEditor: a save the API stores in its own form', () => {
 
     expect([saver, other].map(on => on.editor().getHTML())).toEqual(Array(2).fill('<p>A Hello<br>you typed since</p>'))
   }, 10_000)
+
+  test('an answer that comes while the field still shows what was typed after it repeats nothing', async () => {
+    const [saver, other] = await pair('<p>Hello you</p>')
+    saver.editor().commands.insertContentAt(1, 'A ')
+    const sent = saver.stored.value!
+    saver.editor().commands.insertContentAt(end(saver.editor()), ' typed')
+    saver.shown.value = saver.stored.value!
+    await vi.waitFor(() => expect(other.editor().getText()).toBe('A Hello you typed'))
+    other.editor().commands.insertContentAt(1, 'B ')
+    await vi.waitFor(() => expect(saver.editor().getText()).toBe('B A Hello you typed'))
+
+    saver.lastWrite.value = undefined
+    saver.version.value = 7
+    saver.lastWrite.value = saver.tab.clientId
+    saver.shown.value = saver.shown.value.replace('typed', 'type')
+    saver.stored.value = sent
+    saver.lastWrite.value = saver.tab.clientId
+    await wait(300)
+
+    expect([saver, other].map(on => on.editor().getText())).toEqual(Array(2).fill('B A Hello you typed'))
+  }, 10_000)
+
+  test('resetting a field alone still puts the saved text back', async () => {
+    const on = await mountEditor('<p>Hello you</p>')
+    on.editor().commands.insertContentAt(1, 'A ')
+    const sent = on.stored.value!
+    await land(on, sent, 7, on.tab.clientId)
+    on.editor().commands.insertContentAt(1, 'unsaved ')
+    await nextTick()
+
+    on.stored.value = sent
+    await wait(300)
+
+    expect(on.editor().getHTML()).toBe('<p>A Hello you</p>')
+  })
 
   test('a save by somebody else with other words is still taken', async () => {
     const [saver, other] = await pair('<p>Hello<br>you</p>')

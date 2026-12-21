@@ -36,7 +36,7 @@ export interface YSessionOptions {
   html: () => string | null | undefined
   seed: (html: string | null | undefined) => Uint8Array
   shows: (doc: Y.Doc, html: string | null | undefined) => boolean
-  sameWords: (a: string | null, b: string | null) => boolean
+  wordsOf: (html: string | null) => string
   state: (doc: Y.Doc) => YSessionState
   frozen?: () => boolean
   outside?: (html: string | null | undefined) => boolean
@@ -130,7 +130,7 @@ export function acquireYSession(tab: object, key: string, options: YSessionOptio
       },
     })
     let loaded: (ok: boolean) => void = () => {}
-    const created: Session = { doc, sync, state, refs: 0, closed: false, started: false, claimed: false, saves: createOwnSaves(options.sameWords), start: 'current', loaded: new Promise((resolve) => {
+    const created: Session = { doc, sync, state, refs: 0, closed: false, started: false, claimed: false, saves: createOwnSaves(options.wordsOf), start: 'current', loaded: new Promise((resolve) => {
       loaded = resolve
     }), ready: Promise.resolve('current') }
     created.ready = begin(created, options, loaded).then((start) => {

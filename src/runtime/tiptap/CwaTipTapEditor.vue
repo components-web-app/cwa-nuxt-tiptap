@@ -250,7 +250,7 @@ function draftDeleted() {
 
 function save(current: CoreEditor) {
   const value = current.isEmpty ? null : site.toStoredHtml(current.getHTML())
-  session.value?.saves.add({ html: value, doc: Y.encodeStateAsUpdate(session.value.doc) })
+  session.value?.saves.add(value, Y.encodeStateAsUpdate(session.value.doc))
   html.value = value
 }
 

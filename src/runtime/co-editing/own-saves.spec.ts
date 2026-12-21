@@ -4,8 +4,8 @@ import { createOwnSaves } from './own-saves'
 const words = (html: string | null) => (html ?? '').replace(/<[^>]+>/g, '')
 const doc = (id: number) => Uint8Array.of(id)
 const saved = (...html: string[]) => {
-  const saves = createOwnSaves((a, b) => words(a) === words(b))
-  html.forEach((value, index) => saves.add({ html: value, doc: doc(index) }))
+  const saves = createOwnSaves(words)
+  html.forEach((value, index) => saves.add(value, doc(index)))
   return saves
 }
 
@@ -52,8 +52,18 @@ describe('knowing this window\'s own saves', () => {
     expect([saves.hasVersion('v1'), saves.has('<p>Theirs</p>')]).toEqual([false, false])
   })
 
-  test('only the last twenty saves are kept', () => {
-    const saves = saved(...Array.from({ length: 21 }, (_, index) => `${index}`))
-    expect([saves.has('0'), saves.has('1'), saves.has('20')]).toEqual([false, true, true])
+  test('an answer that comes many saves later is still known, though only the newest twenty saves keep their document', () => {
+    const typed = Array.from({ length: 500 }, (_, index) => `<p>${index}</p>`)
+    const known = (html: string) => {
+      const saves = saved(...typed)
+      saves.answered('v1', html)
+      return [saves.hasVersion('v1'), !!saves.docOf('v1')]
+    }
+    expect([known('<p>0</p>'), known('<i>0</i>'), known('<p>479</p>'), known('<p>480</p>')]).toEqual([[true, false], [true, false], [true, false], [true, true]])
+  })
+
+  test('the oldest of more than five hundred saves is forgotten', () => {
+    const saves = saved(...Array.from({ length: 501 }, (_, index) => `${index}`))
+    expect([saves.has('0'), saves.has('1')]).toEqual([false, true])
   })
 })
