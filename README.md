@@ -116,6 +116,10 @@ Otherwise:
 6. Remove `yjs`, `y-protocols` and every `@tiptap/*` package from your `package.json`, except those your own extensions import. Then install again.
 7. Run `pnpm why yjs` and `pnpm why @tiptap/core`. Each should list one version.
 
+## Co-editing
+
+Admins share a text through your site's own Nuxt server. The module adds a WebSocket route at `/_cwa/collaboration`, so a proxy in front of the server must pass WebSocket upgrades on that path through. The server saves each text to the API as one of the admins editing it, with their cookies. A component not added yet, and the published version of a component with a draft, are edited alone and saved like any other field.
+
 If your service worker leaves out chunks marked `adminOnly`, keep that: the editor is still marked. Stored text and co-editing state need no change.
 
 ## Develop

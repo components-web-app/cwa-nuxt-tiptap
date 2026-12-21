@@ -7,6 +7,8 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 ### Changed
 
 - Admins edit a text together through the site's own server with Hocuspocus, which holds and saves each shared text; the browser-to-browser sync is gone.
+- Publish waits for the site's server to save each open text.
+- Signing out closes the co-editing connection and leaves each text read-only.
 
 ## [0.1.0-alpha.5] - 2026-12-21
 

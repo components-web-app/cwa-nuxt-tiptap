@@ -3,7 +3,7 @@ import type { ChildProcess } from 'node:child_process'
 import { expect, test } from '@playwright/test'
 import type { Browser, BrowserContext, Page } from '@playwright/test'
 
-const APP = new URL('../../trial/', import.meta.url).pathname
+const APP = new URL('./app/', import.meta.url).pathname
 const PORT = 4961
 const URL_ = `http://127.0.0.1:${PORT}`
 let api: ChildProcess

@@ -64,7 +64,8 @@ TipTap plugs into the HTML field, so another editor could take its place later. 
 | Folder in `src/runtime/` | Holds |
 |---|---|
 | `html-field/` | `<CwaHtmlField>`, `useCwaHtmlField`, and the types of the props and `ready` event any editor must have |
-| `co-editing/` | The Yjs sync, session and stored state. The session is given two functions by the editor: one makes a starting document from HTML, one says whether a document shows some HTML |
+| `co-editing/` | The name of each shared text, and the tab's one WebSocket to the site's server |
+| `server/` | The site's own Hocuspocus, which loads each shared text from the API and saves it back. It is given the same TipTap extensions as the editor, so both read and write HTML alike |
 | `tiptap/` | `<CwaTipTapEditor>`, those two functions, the extensions, the menus and the popovers |
 
 Only one file in `html-field/` names the TipTap editor. There is no registry or option for choosing an editor until there is a second one. A field's stored Yjs state belongs to the editor that wrote it, so changing editor must start that state again from the HTML.
@@ -104,9 +105,19 @@ Code is moved, not rewritten: one piece per commit, with the moved editor spec p
 | Draft state | Whether this editor works alone, and whether its draft was deleted | Alone for a new component and for a published version beside its draft; a published draft is not a deleted one |
 | Remote cursors | Whose cursors are drawn | Only windows focused in this field, with their name and colour |
 | Editor instance | Building, replacing and destroying the editor | The old editor goes on the next tick; caret and focus carry over; focus that moved elsewhere is not taken back |
-| Co-editing session | Starting, ending and saving the shared document | One window saves for all; a save from outside is applied once, by that window; an unanswered save waits `ANSWER_MS`; ending stores a deleted draft's published HTML |
+| Co-editing | Holding a shared text, and showing its saved state | Only the site's server saves it; Publish waits for that save; a save from outside reaches each window once, from the server |
 
 The component keeps its props, wiring and template. The `y-*.ts` files stay as they are.
+
+## Co-editing
+
+Each site's own Nuxt server holds the texts being edited, with Hocuspocus at `/_cwa/collaboration`. A tab opens one WebSocket there, however many texts it shows.
+
+- **Only the server saves.** An editor in a shared text never writes its field's model. The server saves the HTML and the Yjs state to the API with `If-Match`, as an admin still editing the text, with that admin's cookie. On a `412` it takes in what was stored and tries again.
+- **The server says how saving goes.** It sends `saving`, then `saved` with the API's resource, minus the user who wrote it, or `failed` with the status. The editor passes these to `useCwaFieldSaver`. Publish calls its `flush`, which asks the server to save now and resolves with the resource, or `false` after 10 seconds.
+- **One text per version.** A text is named by its published IRI and field, so two people on one draft share it. A component not added yet, and the published version beside a draft, are edited alone through the model, and hold no shared text.
+- **Who may join.** The server refuses a connection with no cookie, a bad name or a cookie the API refuses. Signing out closes the tab's connection.
+- Visitors open no socket and load none of this.
 
 ## Order of work
 
