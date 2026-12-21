@@ -6,7 +6,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Changed
 
-- Links get no `rel` of their own: a new link has none, and a stored link keeps exactly what it had [#7](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/7)
+- Links no longer get `nofollow`: only a link that opens in a new tab gets a `rel`, the `noopener noreferrer` the API adds, and a link keeps any `rel` it had [#7](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/7)
 - Text that ends in a heading or a list no longer gets an empty paragraph after it [#7](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/7)
 
 ### Fixed

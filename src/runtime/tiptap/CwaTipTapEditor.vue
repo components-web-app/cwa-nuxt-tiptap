@@ -107,7 +107,6 @@
 <script lang="ts" setup>
 import { StarterKit } from '@tiptap/starter-kit'
 import { Placeholder } from '@tiptap/extensions'
-import { Link } from '@tiptap/extension-link'
 import { Collaboration } from '@tiptap/extension-collaboration'
 import { ySyncPluginKey } from '@tiptap/y-tiptap'
 import {
@@ -127,6 +126,8 @@ import { mergeConfigs } from './config'
 import { HeadingId } from './heading-id'
 import { holdKeys } from './held-keys'
 import { Language } from './language'
+import { focusEnd } from './focus-end'
+import { LinkWithRel } from './link-rel'
 import { useTouchPanel } from './touch-panel'
 import { createCursorChannel, YRemoteCursors } from './y-cursors'
 import { ANSWER_MS, acquireYSession } from '../co-editing/y-session'
@@ -216,10 +217,10 @@ function editorExtensions(shared?: Shared) {
       placeholder: 'Write something …',
       emptyEditorClass: 'is-editor-empty',
     }),
-    Link.configure({
+    LinkWithRel.configure({
       openOnClick: false,
       defaultProtocol: 'https',
-      HTMLAttributes: { target: null, rel: null },
+      HTMLAttributes: { target: null },
     }),
     ...(shared ? [Collaboration.configure({ document: shared.doc }), YRemoteCursors.configure({ channel: shared.channel })] : []),
     ...site.extensions,
@@ -519,7 +520,7 @@ const { touch, open: openPanel } = useTouchPanel(editor, {
 useCwaInlineEditor(props.model, editorElement, {
   enabled: () => !disabled.value,
   label: props.label ?? 'Content',
-  focus: () => editor.value?.commands.focus('end'),
+  focus: () => editor.value && focusEnd(editor.value),
 })
 
 const stopReady = watch(editor, () => {
@@ -572,9 +573,9 @@ watch(() => state.value.status === 'saving', (submitting, before) => {
   before && !submitting && saver.value && settleSoon()
 })
 
-watch([remoteChange, company], ([change]) => {
+watch([remoteChange, company], ([change], [before]) => {
   const current = editor.value
-  if (!change || !company.value || !current) {
+  if (!change || !company.value || !current || (change === before && !isPeer(metadata()?.lastWrite?.clientId))) {
     return
   }
   if (sameContent(current, change.value as string | null | undefined)) {

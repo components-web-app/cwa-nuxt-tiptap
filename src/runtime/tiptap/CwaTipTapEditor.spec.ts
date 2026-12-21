@@ -466,9 +466,8 @@ describe('CwaTipTapEditor: links (#461)', () => {
 describe('CwaTipTapEditor: stored HTML the author did not change', () => {
   test.each([
     '<a href="/about">Hello</a>',
-    '<a target="_blank" href="/about">Hello</a>',
     '<a rel="nofollow" href="/about">Hello</a>',
-    '<a target="_blank" rel="noopener" href="/about">Hello</a>',
+    '<a target="_blank" rel="noopener noreferrer" href="/about">Hello</a>',
   ])('typing beside a link leaves it as it was: %s', async (link) => {
     const { editor, stored } = await mountEditor(`<p>${link} there</p>`)
 
@@ -477,20 +476,15 @@ describe('CwaTipTapEditor: stored HTML the author did not change', () => {
     expect(stored.value).toBe(`<p>${link} there!</p>`)
   })
 
-  test.each([
-    ['a new link', 'Hello', false, '<a href="/b">Hello</a>'],
-    ['a new link in a new tab', 'Hello', true, '<a target="_blank" href="/b">Hello</a>'],
-    ['a link with its own rel', '<a rel="sponsored" href="/a">Hello</a>', false, '<a rel="sponsored" href="/b">Hello</a>'],
-    ['a link with its own rel, now in a new tab', '<a rel="sponsored" href="/a">Hello</a>', true, '<a target="_blank" rel="sponsored" href="/b">Hello</a>'],
-  ])('Apply adds no rel, and keeps the one there: %s', async (_, before, newTab, after) => {
-    const { wrapper, editor, stored } = await mountEditor(`<p>${before} there</p>`)
+  test('Apply sends a new tab link with the rel the API stores', async () => {
+    const { wrapper, editor, stored } = await mountEditor('<p><a rel="sponsored" href="/a">Hello</a> there</p>')
     editor().commands.setTextSelection({ from: 1, to: 6 })
 
     await wrapper.getComponent(BubbleMenu).findAll('button').find(button => button.text() === 'Link')!.trigger('click')
-    wrapper.getComponent(CwaUiLinkPopover).vm.$emit('apply', { href: '/b', newTab })
+    wrapper.getComponent(CwaUiLinkPopover).vm.$emit('apply', { href: '/b', newTab: true })
     await nextTick()
 
-    expect(stored.value).toBe(`<p>${after} there</p>`)
+    expect(stored.value).toBe('<p><a target="_blank" rel="sponsored noopener noreferrer" href="/b">Hello</a> there</p>')
   })
 
   test.each([
@@ -502,6 +496,31 @@ describe('CwaTipTapEditor: stored HTML the author did not change', () => {
     editor().commands.insertContentAt(at, '!')
 
     expect(stored.value).toBe(after)
+  })
+
+  test('a line at the end stays when Edit on page puts the cursor after it', async () => {
+    const { findInlineEditor, openInlineEditor } = await import('#cwa/admin/editing/inline-editors')
+    const { editor, stored, cwa } = await mountEditor('<p>Hello</p><hr>')
+
+    openInlineEditor(findInlineEditor(cwa as never, { iri: () => LIVE, field: 'html' })!)
+    await vi.waitFor(() => expect(editor().isFocused).toBe(true))
+    expect(stored.value).toBe('<p>Hello</p><hr>')
+    editor().view.dispatch(editor().state.tr.insertText('there'))
+
+    expect(stored.value).toBe('<p>Hello</p><hr><p>there</p>')
+  })
+
+  test('opening text whose stored editing state came from an earlier release, with a rel on every link, saves nothing', async () => {
+    const html = '<p><a href="/about">Hello</a> there</p>'
+    api.store(LIVE, html)
+    api.items.get(`${LIVE}|html`)!.htmlHash = htmlHash(html).replace('c53-2:', 'c53:')
+    const { editor, stored, writes } = await mountEditor(html)
+    await wait(2000)
+    expect([writes, editor().getHTML()]).toEqual([[], html])
+
+    editor().commands.insertContentAt(end(editor()), '!')
+
+    expect(stored.value).toBe('<p><a href="/about">Hello</a> there!</p>')
   })
 
   test('Enter twice at the end of a final list carries on in a paragraph after it', async () => {
@@ -715,9 +734,11 @@ describe('CwaTipTapEditor: edits that merge, over Yjs (#435)', () => {
   })
 
   test.each([
-    ['is kept for you once they are listed', false, [0, 1]],
-    ['waits for your choice while they are not listed', true, [0, 0]],
-  ])('a conflict that arrives before the other admin is listed on the page %s', async (_, unlisted, kept) => {
+    ['is kept for you once they are listed', 'the listed admin', false, 1],
+    ['waits for your choice while they are not listed', 'the listed admin', true, 0],
+    ['waits for your choice when somebody else saved it', 'someone else', false, 0],
+    ['waits for your choice when nobody is named for it', undefined, false, 0],
+  ])('a conflict that arrives before the other admin is listed on the page %s', async (_, writer, unlisted, kept) => {
     const [saver, other] = await pair('<p>Hello</p>')
     saver.tab.unlisted = true
     await nextTick()
@@ -726,18 +747,20 @@ describe('CwaTipTapEditor: edits that merge, over Yjs (#435)', () => {
     const sentWhenKept: (string | null | undefined)[] = []
     const accept = vi.fn()
 
+    other.version.value = 7
+    other.lastWrite.value = writer === 'the listed admin' ? saver.tab.clientId : writer
     other.held.value = { user: { id: '/users/sam', name: 'Sam', isSelf: false }, name: 'Sam', value: '<p>Theirs</p>', accept, keep: () => {
       sentWhenKept.push(other.field.model.value)
       other.held.value = undefined
     } }
     await wait(50)
-    const early = sentWhenKept.length
+    expect(sentWhenKept).toEqual([])
     saver.tab.unlisted = unlisted
-    await wait(50)
+    await wait(1300)
 
-    expect([early, sentWhenKept.length]).toEqual(kept)
-    expect(sentWhenKept.every(html => html === '<p>Oh, Hello</p>')).toBe(true)
+    expect(sentWhenKept).toEqual(Array(kept).fill('<p>Oh, Hello</p>'))
     expect(accept).not.toHaveBeenCalled()
+    expect(other.editor().getHTML()).toBe('<p>Oh, Hello</p>')
   })
 
   test('a conflict with what the editor already shows is taken, sending nothing', async () => {

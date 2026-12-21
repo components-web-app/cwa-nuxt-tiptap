@@ -22,6 +22,9 @@ export interface CollaborationStateOptions {
   encode: () => Uint8Array
 }
 
+// Raise the 2 when stored HTML reads as a different document than before: older states then give way to the HTML.
+const HASH_VERSION = 'c53-2:'
+
 export function htmlHash(html: string | null | undefined) {
   let h1 = 0xDEADBEEF
   let h2 = 0x41C6CE57
@@ -32,7 +35,7 @@ export function htmlHash(html: string | null | undefined) {
   }
   h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909)
   h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
-  return `c53:${(4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36)}`
+  return `${HASH_VERSION}${(4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36)}`
 }
 
 function status(error: unknown) {
