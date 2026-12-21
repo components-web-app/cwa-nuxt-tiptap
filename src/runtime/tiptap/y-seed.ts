@@ -34,7 +34,6 @@ export function htmlEdit(base: Uint8Array, html: string | null | undefined, sche
 
 export function yjsContent(schema: Schema, parseOptions?: ParseOptions) {
   return {
-    wordsOf: (html: string | null) => createDocument(html || '', schema, parseOptions).textContent.trim(),
     seed: (html: string | null | undefined) => seedUpdate(html, schema, undefined, parseOptions),
     shows: (doc: Y.Doc, html: string | null | undefined) => yXmlFragmentToProseMirrorRootNode(doc.getXmlFragment(FIELD), schema).eq(createDocument(html || '', schema, parseOptions)),
   }

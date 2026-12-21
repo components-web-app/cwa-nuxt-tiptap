@@ -1,6 +1,5 @@
 // Shares one Yjs session per field between the editors of a window, from its stored state or a seed.
 import * as Y from 'yjs'
-import { createOwnSaves } from './own-saves'
 import { createYSync, decodeUpdate } from './y-sync'
 import type { YSyncData } from './y-sync'
 import { htmlHash } from './y-state'
@@ -25,7 +24,6 @@ interface Session {
   closed: boolean
   started: boolean
   claimed: boolean
-  saves: ReturnType<typeof createOwnSaves>
   start: YSessionStart
   closing?: ReturnType<typeof setTimeout>
 }
@@ -36,10 +34,9 @@ export interface YSessionOptions {
   html: () => string | null | undefined
   seed: (html: string | null | undefined) => Uint8Array
   shows: (doc: Y.Doc, html: string | null | undefined) => boolean
-  wordsOf: (html: string | null) => string
   state: (doc: Y.Doc) => YSessionState
   frozen?: () => boolean
-  outside?: (html: string | null | undefined) => boolean
+  outside?: () => boolean
   joinMs?: number
   answerMs?: number
 }
@@ -110,7 +107,7 @@ async function begin(session: Session, options: YSessionOptions, loaded: (ok: bo
     return 'current'
   }
   const peers = session.sync.peers().map(peer => peer.clientId)
-  return !peers.length || (session.sync.isSaver(peers) && outside(now)) ? 'stale' : 'joined'
+  return !peers.length || (session.sync.isSaver(peers) && outside()) ? 'stale' : 'joined'
 }
 
 export function acquireYSession(tab: object, key: string, options: YSessionOptions) {
@@ -130,7 +127,7 @@ export function acquireYSession(tab: object, key: string, options: YSessionOptio
       },
     })
     let loaded: (ok: boolean) => void = () => {}
-    const created: Session = { doc, sync, state, refs: 0, closed: false, started: false, claimed: false, saves: createOwnSaves(options.wordsOf), start: 'current', loaded: new Promise((resolve) => {
+    const created: Session = { doc, sync, state, refs: 0, closed: false, started: false, claimed: false, start: 'current', loaded: new Promise((resolve) => {
       loaded = resolve
     }), ready: Promise.resolve('current') }
     created.ready = begin(created, options, loaded).then((start) => {
@@ -149,7 +146,6 @@ export function acquireYSession(tab: object, key: string, options: YSessionOptio
     doc: held.doc,
     sync: held.sync,
     state: held.state,
-    saves: held.saves,
     loaded: held.loaded,
     ready: held.ready,
     get base() {

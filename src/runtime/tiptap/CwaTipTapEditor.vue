@@ -131,6 +131,7 @@ import { focusEnd } from './focus-end'
 import { LinkWithRel } from './link-rel'
 import { useTouchPanel } from './touch-panel'
 import { createCursorChannel, YRemoteCursors } from './y-cursors'
+import { RECENT_MS } from '../html-field/restored-html'
 import { ANSWER_MS, acquireYSession } from '../co-editing/y-session'
 import { htmlEdit, yjsContent } from './y-seed'
 import { createCollaborationState } from '../co-editing/y-state'
@@ -158,8 +159,6 @@ const appendToBody = () => document.body
 const site = mergeConfigs(siteConfigs)
 const parseOptions = { preserveWhitespace: true } as const
 const SETTLE_MS = 1500
-const WRITER_MS = 1000
-const REJOIN_MS = 5000
 
 const { model: html, remoteChange, focusedBy, focusListeners, state, readOnly, restored } = props.model
 const $cwa = useCwa()
@@ -183,7 +182,7 @@ let settleTimer: ReturnType<typeof setTimeout> | undefined
 let bound = false
 let holding = false
 let typed = false
-let unsigned: { html: string | null | undefined, version: string, base: Uint8Array, timer: ReturnType<typeof setTimeout> } | undefined
+let merging = false
 let unanswered: { base: Uint8Array, timer: ReturnType<typeof setTimeout> } | undefined
 
 let draft: { iri: string, published: string, html: string | null | undefined } | undefined
@@ -250,7 +249,6 @@ function draftDeleted() {
 
 function save(current: CoreEditor) {
   const value = current.isEmpty ? null : site.toStoredHtml(current.getHTML())
-  session.value?.saves.add(value, Y.encodeStateAsUpdate(session.value.doc))
   html.value = value
 }
 
@@ -261,10 +259,15 @@ function isLocal(transaction: Transaction) {
 
 function settle() {
   const current = editor.value
-  if (!ready.value || holding || unsigned || !saver.value || !current) {
+  if (!ready.value || holding || !saver.value || !current) {
     return
   }
-  sameContent(current, html.value) || save(current)
+  if (!sameContent(current, html.value)) {
+    save(current)
+  }
+  else if (!session.value?.sync.hasPeers() && !['pending', 'saving'].includes(state.value.status)) {
+    merging = false
+  }
   session.value?.state.save(storedHtml())
 }
 
@@ -277,16 +280,14 @@ function isPeer(clientId: string | undefined) {
   return !!session.value?.sync.peers().some(peer => peer.clientId === clientId)
 }
 
-function isOwnSave(value: string | null | undefined) {
-  return !!session.value?.saves.has(value ?? null)
+function isMerging() {
+  merging ||= !!session.value?.sync.hasPeers()
+  return merging
 }
 
-function isOutside(value: string | null | undefined) {
-  if (isPeer(metadata()?.lastWrite?.clientId)) {
-    return false
-  }
-  const at = version()
-  return at ? !session.value!.saves.hasVersion(at) : !isOwnSave(value)
+function peersChanged() {
+  heard.value++
+  isMerging() && !session.value?.sync.hasPeers() && settleSoon()
 }
 
 function isRestoredDraft(iri: string) {
@@ -390,31 +391,10 @@ function applyAsEdit(base: Uint8Array | undefined, value = html.value) {
   }
 }
 
-function awaitWriter(value: string | null | undefined) {
-  clearTimeout(unsigned?.timer)
-  unsigned = { html: value, version: version()!, base: Y.encodeStateAsUpdate(session.value!.doc), timer: setTimeout(applyUnsigned, WRITER_MS) }
-}
-
-function forgetUnsigned() {
-  clearTimeout(unsigned?.timer)
-  unsigned = undefined
-}
-
-function applyUnsigned() {
-  const { html: value, version: at, base } = unsigned!
-  forgetUnsigned()
-  saver.value && !session.value!.saves.hasVersion(at) && applyAsEdit(base, value)
-  settleSoon()
-}
-
-function takeOwnAnswer() {
-  const at = version()
-  if (!at || !session.value!.saves.hasVersion(at)) {
-    return false
-  }
-  saver.value && html.value === storedHtml() && applyAsEdit(session.value!.saves.docOf(at))
-  settleSoon()
-  return true
+function takeRestored() {
+  const back = restored.value
+  restored.value = undefined
+  return back
 }
 
 function reconcile() {
@@ -422,13 +402,10 @@ function reconcile() {
   if (!current || unanswered || sameContent(current, html.value)) {
     return
   }
-  if (session.value!.sync.hasPeers() && takeOwnAnswer()) {
-    return
-  }
-  if (company.value) {
-    if (isOutside(html.value)) {
-      isUnsigned() ? awaitWriter(html.value) : saver.value && applyRemoteContent(current, html.value)
-    }
+  if (isMerging()) {
+    const back = takeRestored()
+    back && applyAsEdit(Y.encodeStateAsUpdate(session.value!.doc), back.html)
+    settleSoon()
     return
   }
   if (!live.value.length) {
@@ -446,9 +423,7 @@ function answer(heardBack: boolean) {
   clearTimeout(unanswered.timer)
   const { base } = unanswered
   unanswered = undefined
-  if (!heardBack || (saver.value && isOutside(html.value))) {
-    applyAsEdit(base)
-  }
+  heardBack || applyAsEdit(base)
   letGo()
 }
 
@@ -461,7 +436,7 @@ function endSession() {
   keys = undefined
   unanswered = undefined
   holding = typed = false
-  forgetUnsigned()
+  merging = false
   const deleted = draftDeleted()
   if (deleted) {
     ready.value && saver.value && session.value?.state.save(draft!.html)
@@ -473,6 +448,7 @@ function endSession() {
 }
 
 async function startSession(focus: boolean) {
+  const startedAt = Date.now()
   endSession()
   keys = focus ? holdKeys(() => !focusTaken()) : undefined
   const published = $cwa.resources.findPublishedComponentIri(props.iri).value ?? props.iri
@@ -483,10 +459,10 @@ async function startSession(focus: boolean) {
     ...yjsContent(schema, parseOptions),
     state: doc => createCollaborationState($cwa.cwaFetch.fetch, { iri: () => published, isPageData: () => $cwa.resources.getResourceTypeFromIri(published) === CwaResourceTypes.PAGE_DATA, field: props.field, encode: () => Y.encodeStateAsUpdate(doc) }),
     frozen: () => readOnly.value,
-    outside: isOutside,
+    outside: () => !isPeer(metadata()?.lastWrite?.clientId),
   })
   session.value = held
-  const stop = held.sync.onChange(() => heard.value++)
+  const stop = held.sync.onChange(peersChanged)
   if (!await held.loaded || session.value !== held) {
     stop()
     return
@@ -501,15 +477,13 @@ async function startSession(focus: boolean) {
   }
   const start = held.claim()
   ready.value = true
-  const lacksRestored = !!restored.value && !sameContent(editor.value!, html.value)
-  const justRestored = lacksRestored && Date.now() - restored.value!.at < REJOIN_MS
-  restored.value = undefined
+  const back = takeRestored()
   const unchangedSinceAlpha4 = start === 'ahead' && yjsContent(alpha4Schema, parseOptions).shows(held.doc, html.value)
-  if (start === 'stale' || unchangedSinceAlpha4 || (lacksRestored && start === 'ahead')) {
+  if (start === 'stale' || unchangedSinceAlpha4 || (start === 'ahead' && back && back.html === html.value)) {
     applyAsEdit(held.base)
   }
-  else if (justRestored && saver.value) {
-    applyAsEdit(Y.encodeStateAsUpdate(held.doc))
+  else if (back && back.at > startedAt - RECENT_MS) {
+    applyAsEdit(Y.encodeStateAsUpdate(held.doc), back.html)
   }
   typed ||= start === 'ahead'
   letGo()
@@ -561,20 +535,6 @@ watch([() => props.iri, () => storedHtml()], ([iri, html]) => {
 
 watch(readOnly, viewing => viewing && endSession(), { flush: 'sync' })
 
-watch([version, () => metadata()?.lastWrite?.clientId, () => storedHtml()], ([at, writer, stored]) => {
-  if (!at || !writer) {
-    return
-  }
-  if (isPeer(writer)) {
-    if (at === unsigned?.version) {
-      forgetUnsigned()
-      settleSoon()
-    }
-    return
-  }
-  session.value?.saves.answered(at, stored ?? null)
-}, { flush: 'sync' })
-
 watch(live, (now, before) => {
   before.filter(clientId => !now.includes(clientId)).forEach(clientId => session.value?.sync.forget(clientId))
 })
@@ -596,7 +556,6 @@ watch([remoteChange, company], ([change], [before]) => {
     change.accept()
     return
   }
-  isUnsigned() && awaitWriter(change.value as string | null | undefined)
   save(current)
   change.keep()
 })

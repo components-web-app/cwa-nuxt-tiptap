@@ -6,7 +6,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
-- When two people edit a text, what either types while a save is on its way is no longer deleted when the answer is slow or the API stored the save in its own form, as it does with quotes and line breaks [#8](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/8)
+- While people edit a text together, saved HTML never goes back into it, so neither loses what they typed; a change made outside their windows is overwritten [#8](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/8)
 
 ## [0.1.0-alpha.5] - 2026-12-21
 
