@@ -22,8 +22,9 @@ export function seedUpdate(html: string | null | undefined, schema: Schema, clie
   return Y.encodeStateAsUpdate(doc)
 }
 
-export function htmlEdit(base: Uint8Array, html: string | null | undefined, schema: Schema, parseOptions?: ParseOptions) {
+export function htmlEdit(base: Uint8Array, html: string | null | undefined, schema: Schema, parseOptions?: ParseOptions, clientId?: number) {
   const fork = new Y.Doc()
+  fork.clientID = clientId ?? fork.clientID
   Y.applyUpdate(fork, base)
   const before = Y.encodeStateVector(fork)
   updateYFragment(fork, fork.getXmlFragment(FIELD), createDocument(html || '', schema, parseOptions), { mapping: new Map(), isOMark: new Map() })

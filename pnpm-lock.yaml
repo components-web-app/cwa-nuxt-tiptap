@@ -169,6 +169,12 @@ importers:
 
   .:
     dependencies:
+      '@hocuspocus/provider':
+        specifier: 4.11.0
+        version: 4.11.0(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
+      '@hocuspocus/server':
+        specifier: 4.11.0
+        version: 4.11.0(srvx@1.0.10)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
       '@nuxt/kit':
         specifier: ^4.6.4
         version: 4.7.1(@nuxt/schema@4.7.1)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.2)(jiti@2.7.0)(magic-string@1.5.1)(mlly@1.8.2)(oxc-parser@0.163.0)(rolldown@1.5.1)(unplugin@3.8.0(esbuild@0.28.2)(rolldown@1.5.1)(rollup@4.71.1)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1)))
@@ -844,6 +850,22 @@ packages:
     peerDependencies:
       vue: '>=3.3.0'
 
+  '@hocuspocus/common@4.11.0':
+    resolution: {integrity: sha512-4EsNF/YR3LUgkKMM1EmLxnfg6HfOB7FFornYAQ2Yk6VYUiUSs5/+ee17eW2qfvaTN6nEbITDqJTlE8OThdjRiQ==}
+
+  '@hocuspocus/provider@4.11.0':
+    resolution: {integrity: sha512-X0aYuC33vU3hZAfJ8xirrzBjTmZ1bEr4U1oks9NRfQlpyJ33F6PpIaeG2lhMq5DuLVqImT0MHTx6ll/OtcDbHg==}
+    peerDependencies:
+      y-protocols: ^1.0.6
+      yjs: ^13.6.8
+
+  '@hocuspocus/server@4.11.0':
+    resolution: {integrity: sha512-/Ld5obh4nKmK5J+0XpAWfl/ZEawI/JflTelDxz58OfSMT2cDeBK0WOtKm4KM04JvUok2joEd93b00VuyG6sbWw==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      y-protocols: ^1.0.6
+      yjs: ^13.6.8
+
   '@humanfs/core@0.19.2':
     resolution: {integrity: sha512-UhXNm+CFMWcbChXywFwkmhqjs3PRCmcSa/hfBgLIb7oQ5HNb1wS0icWsGtSAUNgefHeI+eBrA8I1fxmbHsGdvA==}
     engines: {node: '>=18.18.0'}
@@ -910,6 +932,9 @@ packages:
 
   '@keyv/serialize@1.1.1':
     resolution: {integrity: sha512-dXn3FZhPv0US+7dtJsIi2R+c7qWYiReoEh5zUntWCf4oSpMNib8FDhSoed6m3QyZdx5hK7iLFkYk3rNxwt8vTA==}
+
+  '@lifeomic/attempt@3.1.0':
+    resolution: {integrity: sha512-QZqem4QuAnAyzfz+Gj5/+SLxqwCAw2qmt7732ZXodr6VDWGeYLG6w1i/vYLa55JQM9wRuBKLmXmiZ2P0LtE5rw==}
 
   '@mapbox/node-pre-gyp@2.0.3':
     resolution: {integrity: sha512-uwPAhccfFJlsfCxMYTwOdVfOz3xqyj8xYL3zJj8f0pb30tLohnnFPhLuqp4/qoEz8sNxe4SESZedcBojRefIzg==}
@@ -2585,6 +2610,9 @@ packages:
   ast-walker-scope@0.10.0:
     resolution: {integrity: sha512-KzvoxDfXNz2Gm8KYLh47K3qcY3Zza3WKOuh2xoqa7LBu6MDKWAZLovJtU9DuAd/Er+rhQHCRn619lHS5U+qmhw==}
     engines: {node: ^22.18.0 || >=24.11.0}
+
+  async-mutex@0.5.0:
+    resolution: {integrity: sha512-1A94B18jkJ3DYq284ohPxoXbfTA5HsQ7/Mf4DEhcyLx3Bz27Rh59iScbB6EPiP+B+joue6YCxcMXSbFC1tZKwA==}
 
   async-sema@3.1.1:
     resolution: {integrity: sha512-tLRNUXati5MFePdAk8dw7Qt7DpxPB60ofAgn8WRhW6a2rcimZnYBP9oxHiv0OHy+Wz7kPMG+t4LGdt31+4EmGg==}
@@ -6201,6 +6229,30 @@ snapshots:
       '@floating-ui/utils': 0.2.12
       vue: 3.5.47(typescript@6.0.3)
 
+  '@hocuspocus/common@4.11.0':
+    dependencies:
+      lib0: 0.2.121
+
+  '@hocuspocus/provider@4.11.0(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)':
+    dependencies:
+      '@hocuspocus/common': 4.11.0
+      '@lifeomic/attempt': 3.1.0
+      lib0: 0.2.121
+      y-protocols: 1.0.7(yjs@13.6.33)
+      yjs: 13.6.33
+
+  '@hocuspocus/server@4.11.0(srvx@1.0.10)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)':
+    dependencies:
+      '@hocuspocus/common': 4.11.0
+      async-mutex: 0.5.0
+      crossws: 0.4.17(srvx@1.0.10)
+      kleur: 4.1.5
+      lib0: 0.2.121
+      y-protocols: 1.0.7(yjs@13.6.33)
+      yjs: 13.6.33
+    transitivePeerDependencies:
+      - srvx
+
   '@humanfs/core@0.19.2':
     dependencies:
       '@humanfs/types': 0.15.0
@@ -6268,6 +6320,8 @@ snapshots:
       keyv: 5.6.0
 
   '@keyv/serialize@1.1.1': {}
+
+  '@lifeomic/attempt@3.1.0': {}
 
   '@mapbox/node-pre-gyp@2.0.3(supports-color@10.2.2)':
     dependencies:
@@ -8126,6 +8180,10 @@ snapshots:
       '@babel/parser': 8.1.8
       '@babel/types': 8.1.8
       ast-kit: 3.0.1
+
+  async-mutex@0.5.0:
+    dependencies:
+      tslib: 2.9.1
 
   async-sema@3.1.1: {}
 

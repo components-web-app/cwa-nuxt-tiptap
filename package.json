@@ -34,6 +34,8 @@
     "test:fresh-app": "scripts/check-fresh-app.sh"
   },
   "dependencies": {
+    "@hocuspocus/provider": "4.11.0",
+    "@hocuspocus/server": "4.11.0",
     "@nuxt/kit": "^4.6.4",
     "@tiptap/core": "^3.35.2",
     "@tiptap/extension-collaboration": "^3.35.2",

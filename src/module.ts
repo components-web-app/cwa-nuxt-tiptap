@@ -1,7 +1,7 @@
 // Nuxt module for the CWA rich-text editor: registers its components and composable, and keeps its code from visitors.
 import { relative } from 'node:path'
-import { addComponent, addImports, createResolver, defineNuxtModule } from '@nuxt/kit'
-import { addTipTapConfig } from './build/tiptap-config'
+import { addComponent, addImports, addServerHandler, addServerImports, addServerPlugin, createResolver, defineNuxtModule } from '@nuxt/kit'
+import { addTipTapConfig, siteConfigModule } from './build/tiptap-config'
 import { keepEditorFromVisitors } from './build/visitor-chunks'
 
 export default defineNuxtModule({
@@ -21,6 +21,11 @@ export default defineNuxtModule({
     addImports({ name: 'useCwaHtmlField', from: resolve('./runtime/html-field/useCwaHtmlField') })
     addImports({ name: 'defineCwaTipTapConfig', from: resolve('./runtime/tiptap/config') })
     addTipTapConfig(nuxt, resolve('./runtime/tiptap/config'))
+    addServerHandler({ route: '/_cwa/collaboration', handler: resolve('./runtime/server/route') })
+    addServerPlugin(resolve('./runtime/server/shutdown'))
+    addServerImports([{ name: 'defineCwaTipTapConfig', from: resolve('./runtime/tiptap/config') }])
+    nuxt.options.nitro.experimental = { ...nuxt.options.nitro.experimental, websocket: true }
+    nuxt.options.nitro.virtual = { ...nuxt.options.nitro.virtual, '#cwa-tiptap-server-config': () => siteConfigModule(nuxt) }
     nuxt.hooks.beforeEach(({ name, args }) => {
       if (name === 'build:manifest') {
         keepEditorFromVisitors(args[0], relative(nuxt.options.srcDir, editor))

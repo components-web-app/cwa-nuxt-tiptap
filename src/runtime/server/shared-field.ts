@@ -1,0 +1,153 @@
+// Loads one field's shared document from the API and saves it back, taking in what others stored meanwhile.
+import * as Y from 'yjs'
+import type { Texts } from './text'
+import { decodeUpdate, encodeUpdate } from '../co-editing/y-sync'
+
+type Html = string | null | undefined
+interface Item { '@id': string, '_metadata'?: { version?: number }, [field: string]: any }
+
+export interface FieldApi {
+  resource: (cookie: string, iri: string) => Promise<Item>
+  write: (cookie: string, iri: string, version: number | undefined, body: Record<string, unknown>) => Promise<Item>
+  state: (cookie: string, iri: string, field: string) => Promise<Item | undefined>
+  createState: (cookie: string, iri: string, field: string, body: Record<string, unknown>) => Promise<Item>
+}
+
+const RECENT = 8
+const TRIES = 8
+
+export function statusOf(error: unknown) {
+  return (error as { status?: number, response?: { status?: number } })?.response?.status ?? (error as { status?: number })?.status
+}
+
+function versionOf(item: Item) {
+  return item._metadata?.version
+}
+
+export function createSharedField(doc: Y.Doc, published: string, field: string, api: FieldApi, texts: Texts, origin: unknown) {
+  let stored: { iri: string, version: number | undefined, html: Html } | undefined
+  let state: { iri: string, version: number | undefined, sent?: string } | undefined
+  // Each HTML the shared document tried to save, as its hash and the version it was to replace.
+  let recent: string[] = []
+
+  function takeState(item: Item) {
+    state = { iri: item['@id'], version: versionOf(item) }
+    const [hashes = '', at = ''] = String(item.htmlHash ?? '').split('|')
+    recent = [...new Set([...recent, ...hashes.split(',')])].filter(Boolean).slice(0, RECENT)
+    Y.applyUpdate(doc, decodeUpdate(item.state), origin)
+    return { update: decodeUpdate(item.state), saves: recent.map(save => save.split('@')), at }
+  }
+
+  type Known = ReturnType<typeof takeState>
+
+  // The newest save that can have landed is the shared document's own. An older one coming back is a restore.
+  function isShared(html: Html, { saves, at }: Known) {
+    const { iri, version = 0 } = stored!
+    const landed = at.startsWith(`${iri}@`) ? saves.filter(([, base]) => Number(base) < version) : saves
+    const newest = at.startsWith(`${iri}@`) ? Math.max(...landed.map(([, base]) => Number(base))) : undefined
+    return landed.some(([hash, base]) => hash === texts.hash(html) && (newest === undefined || Number(base) === newest))
+  }
+
+  function takeResource(item: Item, known?: Known) {
+    const html: Html = item[field]
+    const at = `${item['@id']}@${versionOf(item)}`
+    const same = stored && stored.html === html
+    stored = { iri: item['@id'], version: versionOf(item), html }
+    if (same || !known || at === known.at || isShared(html, known)) {
+      return
+    }
+    const then = new Y.Doc()
+    Y.applyUpdate(then, known.update)
+    texts.shows(then, html) || Y.applyUpdate(doc, texts.edit(known.update, html), origin)
+    then.destroy()
+  }
+
+  async function read(cookie: string) {
+    for (let tries = 0; ; tries++) {
+      const before = await api.state(cookie, published, field)
+      const item = await api.resource(cookie, published)
+      const after = await api.state(cookie, published, field)
+      if ((before && versionOf(before)) === (after && versionOf(after)) || tries === TRIES) {
+        return { item, stateItem: after }
+      }
+    }
+  }
+
+  async function refresh(cookie: string) {
+    const { item, stateItem } = await read(cookie)
+    takeResource(item, stateItem && takeState(stateItem))
+    return { item, stateItem }
+  }
+
+  async function load(cookie: string) {
+    const { item, stateItem } = await refresh(cookie)
+    if (stateItem) {
+      return
+    }
+    const update = texts.seed(item[field])
+    try {
+      takeState(await api.createState(cookie, published, field, { state: encodeUpdate(update), htmlHash: `${texts.hash(item[field])}@0|${item['@id']}@${versionOf(item)}` }))
+    }
+    catch (error) {
+      if (statusOf(error) !== 422) {
+        throw error
+      }
+      await refresh(cookie)
+    }
+  }
+
+  async function saveState(cookie: string, html: Html) {
+    const save = `${texts.hash(html)}@${stored!.version}`
+    const hashes = [save, ...recent.filter(other => other !== save)].slice(0, RECENT)
+    const body = { state: encodeUpdate(Y.encodeStateAsUpdate(doc)), htmlHash: `${hashes.join()}|${stored!.iri}@${stored!.version}` }
+    const sent = `${body.htmlHash}#${body.state}`
+    if (state?.sent === sent) {
+      return true
+    }
+    try {
+      const item = state ? await api.write(cookie, state.iri, state.version, body) : await api.createState(cookie, published, field, body)
+      state = { iri: item['@id'], version: versionOf(item), sent }
+      recent = hashes
+      return true
+    }
+    catch (error) {
+      if (![404, 412, 422].includes(statusOf(error)!)) {
+        throw error
+      }
+      state = undefined
+      const item = await api.state(cookie, published, field)
+      item && takeState(item)
+      return false
+    }
+  }
+
+  async function saveHtml(cookie: string, html: Html) {
+    if (stored!.html === html) {
+      return true
+    }
+    try {
+      const item = await api.write(cookie, stored!.iri, stored!.version, { [field]: html })
+      stored = { iri: item['@id'], version: versionOf(item), html: item[field] }
+      return true
+    }
+    catch (error) {
+      if (![404, 412].includes(statusOf(error)!)) {
+        throw error
+      }
+      await refresh(cookie)
+      return false
+    }
+  }
+
+  async function save(cookie: string) {
+    for (let tries = 0; tries < TRIES; tries++) {
+      const html = texts.shows(doc, stored!.html) ? stored!.html : texts.toHtml(doc)
+      if (await saveState(cookie, html) && await saveHtml(cookie, html)) {
+        return { iri: stored!.iri, version: stored!.version }
+      }
+    }
+    throw new Error('Others kept saving first')
+  }
+
+  return { load, save, refresh }
+}

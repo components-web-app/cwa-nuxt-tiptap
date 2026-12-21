@@ -105,7 +105,6 @@
 </template>
 
 <script lang="ts" setup>
-import { StarterKit } from '@tiptap/starter-kit'
 import { Placeholder } from '@tiptap/extensions'
 import { Link } from '@tiptap/extension-link'
 import { Collaboration } from '@tiptap/extension-collaboration'
@@ -124,11 +123,9 @@ import { BLOCKS, SELECTION_MENU, STYLES, press, shown, shows } from './buttons'
 import type { EditorButtons } from './buttons'
 import { applyRemoteContent, sameContent } from './remote-content'
 import { mergeConfigs } from './config'
-import { HeadingId } from './heading-id'
+import { parseOptions, textExtensions } from './extensions'
 import { holdKeys } from './held-keys'
-import { Language } from './language'
 import { focusEnd } from './focus-end'
-import { LinkWithRel } from './link-rel'
 import { useTouchPanel } from './touch-panel'
 import { createCursorChannel, YRemoteCursors } from './y-cursors'
 import { ANSWER_MS, acquireYSession } from '../co-editing/y-session'
@@ -156,7 +153,6 @@ const emit = defineEmits<{ ready: [] }>()
 const appendToBody = () => document.body
 
 const site = mergeConfigs(siteConfigs)
-const parseOptions = { preserveWhitespace: true } as const
 const SETTLE_MS = 1500
 const WRITER_MS = 1000
 const REJOIN_MS = 5000
@@ -205,24 +201,10 @@ on(event, ({ clientId, name, colour, data }) => {
 
 function editorExtensions(shared?: Shared) {
   return [
-    StarterKit.configure({
-      // TipTap v3 StarterKit includes Link by default — disable it here and
-      // register it explicitly below so we can apply custom configuration.
-      link: false,
-      trailingNode: false,
-      ...(shared ? { undoRedo: false as const } : {}),
-    }),
-    HeadingId,
-    Language,
-    Placeholder.configure({
+    ...textExtensions(!!shared, [Placeholder.configure({
       placeholder: 'Write something …',
       emptyEditorClass: 'is-editor-empty',
-    }),
-    LinkWithRel.configure({
-      openOnClick: false,
-      defaultProtocol: 'https',
-      HTMLAttributes: { target: null },
-    }),
+    })]),
     ...(shared ? [Collaboration.configure({ document: shared.doc }), YRemoteCursors.configure({ channel: shared.channel })] : []),
     ...site.extensions,
   ]

@@ -9,3 +9,5 @@ coverage
 .idea
 /.claude/
 /HANDOVER.md
+trial/.nuxt
+trial/.output

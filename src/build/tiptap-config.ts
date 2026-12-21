@@ -12,7 +12,11 @@ export async function configPaths(layers: string[]) {
   return found.filter(path => path !== null).reverse()
 }
 
+export async function siteConfigModule(nuxt: Nuxt) {
+  return configTemplate(await configPaths(nuxt.options._layers.map(layer => layer.config.srcDir)))
+}
+
 export function addTipTapConfig(nuxt: Nuxt, typesPath: string) {
-  addTemplate({ filename: 'cwa-tiptap-config.mjs', getContents: async () => configTemplate(await configPaths(nuxt.options._layers.map(layer => layer.config.srcDir))) })
+  addTemplate({ filename: 'cwa-tiptap-config.mjs', getContents: () => siteConfigModule(nuxt) })
   addTypeTemplate({ filename: 'cwa-tiptap-config.d.ts', getContents: () => `import type { CwaTipTapConfig } from ${JSON.stringify(typesPath)}\ndeclare const configs: CwaTipTapConfig[]\nexport default configs\n` })
 }
