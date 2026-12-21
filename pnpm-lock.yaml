@@ -225,8 +225,8 @@ importers:
         version: 13.6.33
     devDependencies:
       '@cwa/nuxt':
-        specifier: 2.0.0-alpha.75
-        version: 2.0.0-alpha.75(63be3b4ec8d8dfd620a350c2451918d9)
+        specifier: ^2.0.0-alpha.77
+        version: 2.0.0-alpha.77(63be3b4ec8d8dfd620a350c2451918d9)
       '@nuxt/eslint-config':
         specifier: ^1.17.0
         version: 1.17.0(@typescript-eslint/utils@8.76.0(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3))(@vue/compiler-sfc@3.5.47)(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3)
@@ -453,8 +453,8 @@ packages:
     resolution: {integrity: sha512-gdkFe/Z4KU1q8Y5S3GYScXGcOnO56dgWwIs5+97Ij1VIKISItOIUlCXUq4VLbdnRclF+SSQ49sLsn3KeV111AA==}
     engines: {node: '>=20.19.0'}
 
-  '@cwa/nuxt@2.0.0-alpha.75':
-    resolution: {integrity: sha512-OhBidboQrpxqrsmRKhhUM+O5vTcBXMyBAFHfye7N2LqVpxGHUnq2QDlCnvH//kG3AjWw8s+TPgjr7wQkS15G8g==}
+  '@cwa/nuxt@2.0.0-alpha.77':
+    resolution: {integrity: sha512-orMOkR6Oh4uT4y7OPWptiKnyagYi4btd2CuucuPpCbm6WI6W7FA0G4seOAZioIALr68lcqHvBeYTJ8YOf7gE/g==}
     engines: {pnpm: '>=11.5.3'}
     hasBin: true
     peerDependencies:
@@ -5956,7 +5956,7 @@ snapshots:
 
   '@csstools/css-tokenizer@4.0.3': {}
 
-  '@cwa/nuxt@2.0.0-alpha.75(63be3b4ec8d8dfd620a350c2451918d9)':
+  '@cwa/nuxt@2.0.0-alpha.77(63be3b4ec8d8dfd620a350c2451918d9)':
     dependencies:
       '@iconify-json/lucide': 1.2.167
       '@internationalized/date': 3.12.4
