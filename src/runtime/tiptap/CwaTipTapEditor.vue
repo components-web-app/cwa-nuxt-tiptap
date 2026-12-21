@@ -127,6 +127,8 @@ import { mergeConfigs } from './config'
 import { HeadingId } from './heading-id'
 import { holdKeys } from './held-keys'
 import { Language } from './language'
+import { focusEnd } from './focus-end'
+import { LinkWithRel } from './link-rel'
 import { useTouchPanel } from './touch-panel'
 import { createCursorChannel, YRemoteCursors } from './y-cursors'
 import { ANSWER_MS, acquireYSession } from '../co-editing/y-session'
@@ -207,6 +209,7 @@ function editorExtensions(shared?: Shared) {
       // TipTap v3 StarterKit includes Link by default — disable it here and
       // register it explicitly below so we can apply custom configuration.
       link: false,
+      trailingNode: false,
       ...(shared ? { undoRedo: false as const } : {}),
     }),
     HeadingId,
@@ -215,7 +218,7 @@ function editorExtensions(shared?: Shared) {
       placeholder: 'Write something …',
       emptyEditorClass: 'is-editor-empty',
     }),
-    Link.configure({
+    LinkWithRel.configure({
       openOnClick: false,
       defaultProtocol: 'https',
       HTMLAttributes: { target: null },
@@ -226,6 +229,8 @@ function editorExtensions(shared?: Shared) {
 }
 
 const schema = getSchema(editorExtensions())
+// Until 0.1.0-alpha.4 every link without a rel was read as having one, so states stored then still hold it.
+const alpha4Schema = getSchema(editorExtensions().map(extension => extension.name === 'link' ? Link.configure({ HTMLAttributes: { target: null } }) : extension))
 
 function storedHtml(iri = props.iri): string | null | undefined {
   return $cwa.resources.getResource(iri).value?.data?.[props.field]
@@ -489,7 +494,8 @@ async function startSession(focus: boolean) {
   const lacksRestored = !!restored.value && !sameContent(editor.value!, html.value)
   const justRestored = lacksRestored && Date.now() - restored.value!.at < REJOIN_MS
   restored.value = undefined
-  if (start === 'stale' || (lacksRestored && start === 'ahead')) {
+  const unchangedSinceAlpha4 = start === 'ahead' && yjsContent(alpha4Schema, parseOptions).shows(held.doc, html.value)
+  if (start === 'stale' || unchangedSinceAlpha4 || (lacksRestored && start === 'ahead')) {
     applyAsEdit(held.base)
   }
   else if (justRestored && saver.value) {
@@ -518,7 +524,7 @@ const { touch, open: openPanel } = useTouchPanel(editor, {
 useCwaInlineEditor(props.model, editorElement, {
   enabled: () => !disabled.value,
   label: props.label ?? 'Content',
-  focus: () => editor.value?.commands.focus('end'),
+  focus: () => editor.value && focusEnd(editor.value),
 })
 
 const stopReady = watch(editor, () => {
@@ -571,9 +577,9 @@ watch(() => state.value.status === 'saving', (submitting, before) => {
   before && !submitting && saver.value && settleSoon()
 })
 
-watch(remoteChange, (change) => {
+watch([remoteChange, company], ([change], [before]) => {
   const current = editor.value
-  if (!change || !company.value || !current) {
+  if (!change || !company.value || !current || (change === before && !isPeer(metadata()?.lastWrite?.clientId))) {
     return
   }
   if (sameContent(current, change.value as string | null | undefined)) {
