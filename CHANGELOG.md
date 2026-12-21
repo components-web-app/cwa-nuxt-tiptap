@@ -2,6 +2,17 @@
 
 Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version's section as its GitHub release notes.
 
+## [Unreleased]
+
+### Changed
+
+- Links get no `rel` of their own: a new link has none, and a stored link keeps exactly what it had [#7](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/7)
+- Text that ends in a heading or a list no longer gets an empty paragraph after it [#7](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/7)
+
+### Fixed
+
+- "Use theirs / Keep mine" no longer stays on screen when another admin saves just after you open the page [#7](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/7)
+
 ## [0.1.0-alpha.4] - 2026-12-20
 
 ### Changed

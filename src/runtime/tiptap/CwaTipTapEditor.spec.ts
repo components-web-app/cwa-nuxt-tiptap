@@ -15,6 +15,7 @@ import { encodeUpdate } from '../co-editing/y-sync'
 import { FIELD, seedUpdate } from './y-seed'
 import { htmlHash } from '../co-editing/y-state'
 import { NEW_RESOURCE_IRI } from '#cwa/storage/stores/resources/state'
+import { CwaUiLinkPopover } from '#components'
 import { useCwaHtmlField } from '../html-field/useCwaHtmlField'
 import type { CwaTipTapConfig } from './config'
 import CwaTipTapEditor from './CwaTipTapEditor.vue'
@@ -31,6 +32,7 @@ const DRAFT = '/component/html_contents/1-draft'
 interface Tab {
   clientId: string
   live: boolean
+  unlisted?: boolean
   deaf?: boolean
   name: string
   colour: string
@@ -55,7 +57,7 @@ mockNuxtImport('useCwaRealtime', () => (iri: () => string | undefined) => {
   const registry = realtime.registry!
   return {
     iri,
-    peers: computed<RealtimePeer[]>(() => registry.tabs.filter(other => other !== tab && other.live).map(other => ({
+    peers: computed<RealtimePeer[]>(() => registry.tabs.filter(other => other !== tab && other.live && !other.unlisted).map(other => ({
       clientId: other.clientId, user: { id: `/users/${other.name}`, name: other.name }, name: other.name, state: 'editing', expiresAt: Date.now() + 45_000, colour: other.colour, isSelf: false, idle: false,
     }))),
     send: (event: string, data: unknown) => {
@@ -461,6 +463,59 @@ describe('CwaTipTapEditor: links (#461)', () => {
   })
 })
 
+describe('CwaTipTapEditor: stored HTML the author did not change', () => {
+  test.each([
+    '<a href="/about">Hello</a>',
+    '<a target="_blank" href="/about">Hello</a>',
+    '<a rel="nofollow" href="/about">Hello</a>',
+    '<a target="_blank" rel="noopener" href="/about">Hello</a>',
+  ])('typing beside a link leaves it as it was: %s', async (link) => {
+    const { editor, stored } = await mountEditor(`<p>${link} there</p>`)
+
+    editor().commands.insertContentAt(end(editor()), '!')
+
+    expect(stored.value).toBe(`<p>${link} there!</p>`)
+  })
+
+  test.each([
+    ['a new link', 'Hello', false, '<a href="/b">Hello</a>'],
+    ['a new link in a new tab', 'Hello', true, '<a target="_blank" href="/b">Hello</a>'],
+    ['a link with its own rel', '<a rel="sponsored" href="/a">Hello</a>', false, '<a rel="sponsored" href="/b">Hello</a>'],
+    ['a link with its own rel, now in a new tab', '<a rel="sponsored" href="/a">Hello</a>', true, '<a target="_blank" rel="sponsored" href="/b">Hello</a>'],
+  ])('Apply adds no rel, and keeps the one there: %s', async (_, before, newTab, after) => {
+    const { wrapper, editor, stored } = await mountEditor(`<p>${before} there</p>`)
+    editor().commands.setTextSelection({ from: 1, to: 6 })
+
+    await wrapper.getComponent(BubbleMenu).findAll('button').find(button => button.text() === 'Link')!.trigger('click')
+    wrapper.getComponent(CwaUiLinkPopover).vm.$emit('apply', { href: '/b', newTab })
+    await nextTick()
+
+    expect(stored.value).toBe(`<p>${after} there</p>`)
+  })
+
+  test.each([
+    ['a heading', '<h2>Hello</h2>', 6, '<h2>Hello!</h2>'],
+    ['a list', '<ul><li><p>Hello</p></li></ul>', 8, '<ul><li><p>Hello!</p></li></ul>'],
+  ])('text that ends in %s gets no empty paragraph after it', async (_, before, at, after) => {
+    const { editor, stored } = await mountEditor(before)
+
+    editor().commands.insertContentAt(at, '!')
+
+    expect(stored.value).toBe(after)
+  })
+
+  test('Enter twice at the end of a final list carries on in a paragraph after it', async () => {
+    const { editor, stored } = await mountEditor('<ul><li><p>Hello</p></li></ul>')
+    editor().commands.focus('end')
+
+    editor().commands.keyboardShortcut('Enter')
+    editor().commands.keyboardShortcut('Enter')
+    editor().commands.insertContent('there')
+
+    expect(stored.value).toBe('<ul><li><p>Hello</p></li></ul><p>there</p>')
+  })
+})
+
 describe('CwaTipTapEditor: a passage\'s language (#728)', () => {
   test('Language in the bubble menu opens the kit language popover for the selection, and Apply saves the span through the model', async () => {
     const { wrapper, editor, stored } = await mountEditor('<p>Hello bonjour there</p>')
@@ -657,6 +712,32 @@ describe('CwaTipTapEditor: edits that merge, over Yjs (#435)', () => {
     expect(keep).toHaveBeenCalled()
     expect(accept).not.toHaveBeenCalled()
     expect(sentWhenKept).toEqual(['<p>Oh, Hello</p>'])
+  })
+
+  test.each([
+    ['is kept for you once they are listed', false, [0, 1]],
+    ['waits for your choice while they are not listed', true, [0, 0]],
+  ])('a conflict that arrives before the other admin is listed on the page %s', async (_, unlisted, kept) => {
+    const [saver, other] = await pair('<p>Hello</p>')
+    saver.tab.unlisted = true
+    await nextTick()
+    saver.editor().commands.insertContentAt(1, 'Oh, ')
+    await vi.waitFor(() => expect(other.editor().getHTML()).toBe('<p>Oh, Hello</p>'))
+    const sentWhenKept: (string | null | undefined)[] = []
+    const accept = vi.fn()
+
+    other.held.value = { user: { id: '/users/sam', name: 'Sam', isSelf: false }, name: 'Sam', value: '<p>Theirs</p>', accept, keep: () => {
+      sentWhenKept.push(other.field.model.value)
+      other.held.value = undefined
+    } }
+    await wait(50)
+    const early = sentWhenKept.length
+    saver.tab.unlisted = unlisted
+    await wait(50)
+
+    expect([early, sentWhenKept.length]).toEqual(kept)
+    expect(sentWhenKept.every(html => html === '<p>Oh, Hello</p>')).toBe(true)
+    expect(accept).not.toHaveBeenCalled()
   })
 
   test('a conflict with what the editor already shows is taken, sending nothing', async () => {
@@ -1047,11 +1128,11 @@ describe('CwaTipTapEditor: keys pressed before the editor is ready', () => {
     ['Backspace deletes the character before the caret', '<p>Hello there</p>', 5, ['Backspace', 'x'], '<p>Hellx there</p>'],
     ['Backspace deletes a whole emoji', '<p>Hi 👩‍👧 there</p>', 8, ['Backspace'], '<p>Hi  there</p>'],
     ['Backspace at the start of a paragraph joins it to the one before', '<p>One</p><p>Two</p>', 0, ['Backspace'], '<p>OneTwo</p>'],
-    ['a # typed with Option, as on a UK Mac keyboard, works as any other', '<p>Title</p>', 0, [['#', { altKey: true }], ' '], '<h1>Title</h1><p></p>'],
+    ['a # typed with Option, as on a UK Mac keyboard, works as any other', '<p>Title</p>', 0, [['#', { altKey: true }], ' '], '<h1>Title</h1>'],
     ['a character typed with AltGr works as any other', '<p>Hello there</p>', 5, [['@', { ctrlKey: true, altKey: true }]], '<p>Hello@ there</p>'],
     ['after a key that moves the caret, nothing more is typed where the caret no longer should be', '<p>Hello there</p>', 5, ['a', 'Shift', 'B', 'ArrowRight', 'c'], '<p>HelloaB there</p>'],
     ['after a shortcut, nothing more is typed', '<p>Hello there</p>', 5, ['a', ['b', { metaKey: true }], 'c'], '<p>Helloa there</p>'],
-    ['Markdown shortcuts work', '<p>Title</p>', 0, ['#', ' '], '<h1>Title</h1><p></p>'],
+    ['Markdown shortcuts work', '<p>Title</p>', 0, ['#', ' '], '<h1>Title</h1>'],
   ] as [string, string, number, (string | [string, KeyboardEventInit])[], string][])('%s', async (_, html, offset, keys, expected) => {
     const { editor, editable } = await selecting(html, offset)
 

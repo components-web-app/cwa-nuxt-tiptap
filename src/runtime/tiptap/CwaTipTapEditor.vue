@@ -207,6 +207,7 @@ function editorExtensions(shared?: Shared) {
       // TipTap v3 StarterKit includes Link by default — disable it here and
       // register it explicitly below so we can apply custom configuration.
       link: false,
+      trailingNode: false,
       ...(shared ? { undoRedo: false as const } : {}),
     }),
     HeadingId,
@@ -218,7 +219,7 @@ function editorExtensions(shared?: Shared) {
     Link.configure({
       openOnClick: false,
       defaultProtocol: 'https',
-      HTMLAttributes: { target: null },
+      HTMLAttributes: { target: null, rel: null },
     }),
     ...(shared ? [Collaboration.configure({ document: shared.doc }), YRemoteCursors.configure({ channel: shared.channel })] : []),
     ...site.extensions,
@@ -571,7 +572,7 @@ watch(() => state.value.status === 'saving', (submitting, before) => {
   before && !submitting && saver.value && settleSoon()
 })
 
-watch(remoteChange, (change) => {
+watch([remoteChange, company], ([change]) => {
   const current = editor.value
   if (!change || !company.value || !current) {
     return
