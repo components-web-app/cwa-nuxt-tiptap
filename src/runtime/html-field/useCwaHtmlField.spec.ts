@@ -91,7 +91,8 @@ describe('useCwaHtmlField: earlier versions', () => {
     expect(disableEditor.value).toBe(false)
   })
 
-  test('the version on the page when viewing ends with that text is a restored one, until the text changes again', async () => {
+  test('the version on the page when viewing ends with that text is a restored one, though older text is saved over it a moment later, until the text changes much later', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
     const { resourceModel: { restored } } = field()
     await step('<p>Older</p>', true)
     await step('<p>Old</p>', true)
@@ -100,7 +101,12 @@ describe('useCwaHtmlField: earlier versions', () => {
     await step('<p>Old</p>', false)
     expect(restored.value).toEqual({ html: '<p>Old</p>', at: expect.any(Number) })
 
+    await step('<p>Now</p>', false)
+    expect(restored.value?.html).toBe('<p>Old</p>')
+
+    vi.setSystemTime(Date.now() + 10_000)
     await step('<p>Old, edited</p>', false)
+    vi.useRealTimers()
     expect(restored.value).toBeUndefined()
   })
 

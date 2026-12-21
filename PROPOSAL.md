@@ -104,7 +104,7 @@ Code is moved, not rewritten: one piece per commit, with the moved editor spec p
 | Draft state | Whether this editor works alone, and whether its draft was deleted | Alone for a new component and for a published version beside its draft; a published draft is not a deleted one |
 | Remote cursors | Whose cursors are drawn | Only windows focused in this field, with their name and colour |
 | Editor instance | Building, replacing and destroying the editor | The old editor goes on the next tick; caret and focus carry over; focus that moved elsewhere is not taken back |
-| Co-editing session | Starting, ending and saving the shared document | One window saves for all; a save from outside is applied once, by that window; an unanswered save waits `ANSWER_MS`; ending stores a deleted draft's published HTML |
+| Co-editing session | Starting, ending and saving the shared document | One window saves for all; while people edit together no saved HTML is applied, only a version restored in one of their windows; editing alone takes a save from outside; an unanswered save waits `ANSWER_MS`; ending stores a deleted draft's published HTML |
 
 The component keeps its props, wiring and template. The `y-*.ts` files stay as they are.
 

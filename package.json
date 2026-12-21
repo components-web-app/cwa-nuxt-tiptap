@@ -1,6 +1,6 @@
 {
   "name": "@cwa/nuxt-tiptap",
-  "version": "0.1.0-alpha.5",
+  "version": "0.1.0-alpha.6",
   "description": "The rich-text editor for Components Web App sites: TipTap with live co-editing",
   "license": "MIT",
   "repository": {
