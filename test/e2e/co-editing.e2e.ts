@@ -61,10 +61,10 @@ test.beforeEach(async () => {
   await startServer()
 })
 
-async function window(browser: Browser) {
+async function window(browser: Browser, user = 'admin') {
   const context = await browser.newContext()
   open.push(context)
-  await context.addCookies([{ name: 'user', value: 'admin', url: URL_ }])
+  await context.addCookies([{ name: 'user', value: user, url: URL_ }])
   const page = await context.newPage()
   await page.goto(`${URL_}/editor`)
   await expect(page.locator('.ProseMirror[contenteditable="true"]')).toBeVisible({ timeout: 20_000 })
@@ -163,6 +163,24 @@ test('a restored version reaches both windows, and typing after it is kept', asy
   await expectEverywhere([a, b], after)
   const now = await text(a)
   expect(typed.filter(word => count(now, word))).toEqual([])
+})
+
+test('a person who loses access elsewhere while another types on is sent away by the next save, and nothing they type after reaches anyone', async ({ browser }) => {
+  const [a, b] = [await window(browser), await window(browser, 'other')]
+  await expectEverywhere([a, b], await typeWords(b, 'b', 3, 'start'))
+  const saved = (await control({ set: { users: { admin: true, other: false, visitor: false } } })).log.length
+  const typing = typeWords(a, 'a', 40, 'end', 100)
+  await wait(1000)
+  await b.locator('.ProseMirror p').first().click()
+  await b.keyboard.press('Home')
+  await b.keyboard.type('Z')
+  await wait(4000)
+  const late = await typeWords(b, 'late', 3, 'start')
+
+  await expectEverywhere([a], await typing)
+  await wait(3000)
+  const [seen, kept] = [await text(a), await stored()]
+  expect([late.map(word => count(seen, word) + count(kept, word)), (await control({})).log.slice(saved).filter((line: string) => line.includes(' 200 other'))]).toEqual([[0, 0, 0], []])
 })
 
 test('a long text crosses whole', async ({ browser }) => {

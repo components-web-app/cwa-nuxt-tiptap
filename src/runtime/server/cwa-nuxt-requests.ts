@@ -6,8 +6,15 @@ import { cwaApiUrl } from '../cwa-nuxt-requests'
 
 // Asks for: createCwaServerFetch as a public server import.
 export function createCwaServerFetch(options: { cookie?: string }): $Fetch {
+  const base = new URL(cwaApiUrl(useRuntimeConfig() as never))
+  const prefix = base.pathname.replace(/\/$/, '')
   return ofetch.create({
-    baseURL: cwaApiUrl(useRuntimeConfig() as never),
+    baseURL: base.href,
     headers: { accept: 'application/ld+json,application/json', ...(options.cookie ? { cookie: options.cookie } : {}) },
+    onRequest(context) {
+      if (prefix && typeof context.request === 'string' && context.request.startsWith(`${prefix}/`)) {
+        context.options.baseURL = base.origin
+      }
+    },
   })
 }

@@ -22,4 +22,17 @@ describe('createCwaServerFetch until @cwa/nuxt has it', () => {
 
     expect([seen[0]!.url, seen[0]!.headers.get('accept'), seen[0]!.headers.get('cookie')]).toEqual(['https://api.example.test/_api/component/html_contents/1', 'application/ld+json,application/json', cookie])
   })
+
+  test('takes an IRI that already starts with the API\'s path as it is', async () => {
+    const seen: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (request: Request | string) => {
+      seen.push(String(request))
+      return new Response('{}', { headers: { 'content-type': 'application/json' } })
+    }))
+
+    await createCwaServerFetch({})('/_api/component/html_contents/1')
+    await createCwaServerFetch({})('/_api/_/collaboration_states', { query: { field: 'html' } })
+
+    expect(seen).toEqual(['https://api.example.test/_api/component/html_contents/1', 'https://api.example.test/_api/_/collaboration_states?field=html'])
+  })
 })

@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events'
 import { describe, expect, test, vi } from 'vitest'
 import { keepEditingWithoutRedis, redisConnection } from './linked-servers'
 
-class SkipFurtherHooksError extends Error {}
+const skipped = () => Object.assign(new (class extends Error {})('Another instance is already storing this document'), { name: 'SkipFurtherHooksError' })
 
 function fakeRedis() {
   const pub = Object.assign(new EventEmitter(), { status: 'ready' })
@@ -93,13 +93,14 @@ describe('editing carries on while Redis is away', () => {
     expect([original.onLoadDocument.mock.calls.map(([payload]) => payload), original.afterLoadDocument.mock.calls.map(([payload]) => payload)]).toEqual([[open], [open]])
   })
 
-  test('a save another server is already making is skipped, as Hocuspocus asks, and tried again once its lock has run out', async () => {
+  test('a save another server is already making is skipped, as Hocuspocus asks even from a minified build, and tried again once its lock has run out', async () => {
     vi.useFakeTimers()
     const { redis, original, retryStore } = linked()
     const payload = { documentName: 'a', document: {} }
-    original.onStoreDocument.mockRejectedValueOnce(new SkipFurtherHooksError('Another instance is already storing this document'))
+    const skip = skipped()
+    original.onStoreDocument.mockRejectedValueOnce(skip)
 
-    await expect(redis.onStoreDocument(payload)).rejects.toBeInstanceOf(SkipFurtherHooksError)
+    await expect(redis.onStoreDocument(payload)).rejects.toBe(skip)
     expect(retryStore).not.toHaveBeenCalled()
     vi.advanceTimersByTime(1200)
     vi.useRealTimers()

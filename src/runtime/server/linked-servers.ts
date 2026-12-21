@@ -46,7 +46,7 @@ export function redisConnection({ redisUrl, redisPassword }: RedisSetting): Conn
 }
 
 function isSkip(error: unknown) {
-  return (error as Error | undefined)?.constructor?.name === 'SkipFurtherHooksError'
+  return (error as Error | undefined)?.name === 'SkipFurtherHooksError'
 }
 
 export function keepEditingWithoutRedis(redis: RedisLike & Partial<Record<typeof HOOKS[number] | 'onStoreDocument', Hook>>, { warn, retryStore, isLoaded }: {
