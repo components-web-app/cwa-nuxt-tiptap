@@ -160,7 +160,6 @@ const parseOptions = { preserveWhitespace: true } as const
 const SETTLE_MS = 1500
 const WRITER_MS = 1000
 const REJOIN_MS = 5000
-const OWN_SAVES = 20
 
 const { model: html, remoteChange, focusedBy, focusListeners, state, readOnly, restored } = props.model
 const $cwa = useCwa()
@@ -251,9 +250,7 @@ function draftDeleted() {
 
 function save(current: CoreEditor) {
   const value = current.isEmpty ? null : site.toStoredHtml(current.getHTML())
-  const saves = session.value?.saves
-  saves?.push(value)
-  saves?.splice(0, saves.length - OWN_SAVES)
+  session.value?.saves.add({ html: value, doc: Y.encodeStateAsUpdate(session.value.doc) })
   html.value = value
 }
 
@@ -281,7 +278,7 @@ function isPeer(clientId: string | undefined) {
 }
 
 function isOwnSave(value: string | null | undefined) {
-  return !!session.value?.saves.includes(value ?? null)
+  return !!session.value?.saves.has(value ?? null)
 }
 
 function isOutside(value: string | null | undefined) {
@@ -289,7 +286,7 @@ function isOutside(value: string | null | undefined) {
     return false
   }
   const at = version()
-  return !isOwnSave(value) || (!!at && !session.value!.versions.has(at))
+  return at ? !session.value!.saves.hasVersion(at) : !isOwnSave(value)
 }
 
 function isRestoredDraft(iri: string) {
@@ -406,13 +403,26 @@ function forgetUnsigned() {
 function applyUnsigned() {
   const { html: value, version: at, base } = unsigned!
   forgetUnsigned()
-  saver.value && !session.value!.versions.has(at) && applyAsEdit(base, value)
+  saver.value && !session.value!.saves.hasVersion(at) && applyAsEdit(base, value)
   settleSoon()
+}
+
+function takeOwnAnswer() {
+  const at = version()
+  if (!at || !session.value!.saves.hasVersion(at)) {
+    return false
+  }
+  saver.value && html.value === storedHtml() && applyAsEdit(session.value!.saves.docOf(at))
+  settleSoon()
+  return true
 }
 
 function reconcile() {
   const current = editor.value
   if (!current || unanswered || sameContent(current, html.value)) {
+    return
+  }
+  if (session.value!.sync.hasPeers() && takeOwnAnswer()) {
     return
   }
   if (company.value) {
@@ -562,7 +572,7 @@ watch([version, () => metadata()?.lastWrite?.clientId, () => storedHtml()], ([at
     }
     return
   }
-  isOwnSave(stored) && session.value!.versions.add(at)
+  session.value?.saves.answered(at, stored ?? null)
 }, { flush: 'sync' })
 
 watch(live, (now, before) => {

@@ -1,5 +1,6 @@
 // Shares one Yjs session per field between the editors of a window, from its stored state or a seed.
 import * as Y from 'yjs'
+import { createOwnSaves } from './own-saves'
 import { createYSync, decodeUpdate } from './y-sync'
 import type { YSyncData } from './y-sync'
 import { htmlHash } from './y-state'
@@ -24,8 +25,7 @@ interface Session {
   closed: boolean
   started: boolean
   claimed: boolean
-  saves: (string | null)[]
-  versions: Set<string>
+  saves: ReturnType<typeof createOwnSaves>
   start: YSessionStart
   closing?: ReturnType<typeof setTimeout>
 }
@@ -36,6 +36,7 @@ export interface YSessionOptions {
   html: () => string | null | undefined
   seed: (html: string | null | undefined) => Uint8Array
   shows: (doc: Y.Doc, html: string | null | undefined) => boolean
+  sameWords: (a: string | null, b: string | null) => boolean
   state: (doc: Y.Doc) => YSessionState
   frozen?: () => boolean
   outside?: (html: string | null | undefined) => boolean
@@ -129,7 +130,7 @@ export function acquireYSession(tab: object, key: string, options: YSessionOptio
       },
     })
     let loaded: (ok: boolean) => void = () => {}
-    const created: Session = { doc, sync, state, refs: 0, closed: false, started: false, claimed: false, saves: [], versions: new Set(), start: 'current', loaded: new Promise((resolve) => {
+    const created: Session = { doc, sync, state, refs: 0, closed: false, started: false, claimed: false, saves: createOwnSaves(options.sameWords), start: 'current', loaded: new Promise((resolve) => {
       loaded = resolve
     }), ready: Promise.resolve('current') }
     created.ready = begin(created, options, loaded).then((start) => {
@@ -149,7 +150,6 @@ export function acquireYSession(tab: object, key: string, options: YSessionOptio
     sync: held.sync,
     state: held.state,
     saves: held.saves,
-    versions: held.versions,
     loaded: held.loaded,
     ready: held.ready,
     get base() {

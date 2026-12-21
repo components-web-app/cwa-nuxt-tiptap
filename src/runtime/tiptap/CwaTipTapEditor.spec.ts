@@ -1763,6 +1763,66 @@ function land(on: Window, html: string, version: number, writer?: string) {
   return nextTick()
 }
 
+describe('CwaTipTapEditor: a save the API stores in its own form', () => {
+  const tidied: [string, string, (html: string) => string, string][] = [
+    ['a line break written another way', '<p>Hello<br>you</p>', html => html.replace('<br>', '<br />'), '<p>A Hello<br>you typed since</p>'],
+    ['quotes written another way', '<p>Hello "you"</p>', html => html.replaceAll('"', '&#34;'), '<p>A Hello "you" typed since</p>'],
+    ['a non-breaking space written another way', '<p>Hello&nbsp;you</p>', html => html.replace('&nbsp;', '\u00A0'), '<p>A Hello&nbsp;you typed since</p>'],
+    ['a language dropped', '<p>Hello <span lang="fr">toi</span> you</p>', html => html.replace(' lang="fr"', ''), '<p>A Hello toi you typed since</p>'],
+    ['nothing changed', '<p>Hello you</p>', html => html, '<p>A Hello you typed since</p>'],
+  ]
+
+  test.each(tidied)('keeps what the other admin typed while it was on its way: %s', async (_, html, tidy, both) => {
+    const [saver, other] = await pair(html)
+    saver.editor().commands.insertContentAt(1, 'A ')
+    const sent = saver.stored.value!
+    await vi.waitFor(() => expect(other.editor().getText()).toContain('A Hello'))
+    other.editor().commands.insertContentAt(end(other.editor()), ' typed since')
+    await vi.waitFor(() => expect(saver.editor().getText()).toContain('typed since'))
+
+    await land(saver, tidy(sent), 7, saver.tab.clientId)
+    await land(other, tidy(sent), 7, saver.tab.clientId)
+
+    await vi.waitFor(() => expect([saver, other].map(on => on.editor().getHTML())).toEqual([both, both]))
+    await vi.waitFor(() => expect(saver.stored.value).toBe(both), { timeout: 3000 })
+  }, 10_000)
+
+  test.each(tidied)('keeps what this window typed while it was on its way: %s', async (_, html, tidy, both) => {
+    const [saver, other] = await pair(html)
+    saver.editor().commands.insertContentAt(1, 'A ')
+    const sent = saver.stored.value!
+    saver.editor().commands.insertContentAt(end(saver.editor()), ' typed since')
+
+    await land(saver, tidy(sent), 7, saver.tab.clientId)
+
+    await vi.waitFor(() => expect([saver, other].map(on => on.editor().getHTML())).toEqual([both, both]))
+  }, 10_000)
+
+  test('the same form coming back again, as a publish does, deletes nothing typed after it', async () => {
+    const [saver, other] = await pair('<p>Hello<br>you</p>')
+    saver.editor().commands.insertContentAt(1, 'A ')
+    const stored = saver.stored.value!.replace('<br>', '<br />')
+    await land(saver, stored, 7, saver.tab.clientId)
+    other.editor().commands.insertContentAt(end(other.editor()), ' typed since')
+    await vi.waitFor(() => expect(saver.editor().getText()).toContain('typed since'))
+
+    await land(saver, stored, 8, saver.tab.clientId)
+    await wait(300)
+
+    expect([saver, other].map(on => on.editor().getHTML())).toEqual(Array(2).fill('<p>A Hello<br>you typed since</p>'))
+  }, 10_000)
+
+  test('a save by somebody else with other words is still taken', async () => {
+    const [saver, other] = await pair('<p>Hello<br>you</p>')
+    saver.editor().commands.insertContentAt(1, 'A ')
+    await vi.waitFor(() => expect(other.editor().getText()).toContain('A Hello'))
+
+    await land(saver, '<p>Theirs</p>', 7, 'someone-else')
+
+    await vi.waitFor(() => expect([saver, other].map(on => on.editor().getHTML())).toEqual(['<p>Theirs</p>', '<p>Theirs</p>']))
+  })
+})
+
 describe('CwaTipTapEditor: while an earlier version is viewed', () => {
   test.each(Object.keys(orders) as (keyof typeof orders)[])('with %s, the old text is shown read-only and never reaches the other windows or the stored state', async (order) => {
     const [viewer, other] = await pair('<p>Hello</p>')

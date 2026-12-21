@@ -2,6 +2,12 @@
 
 Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version's section as its GitHub release notes.
 
+## [Unreleased]
+
+### Fixed
+
+- What another admin types while your save is on its way is no longer deleted when the API stores that save in its own form, as it does with quotes and line breaks [#8](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/8)
+
 ## [0.1.0-alpha.5] - 2026-12-21
 
 ### Changed
