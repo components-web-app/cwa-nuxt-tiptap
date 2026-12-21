@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest'
+import { ofetch } from 'ofetch'
 import type { $Fetch } from 'ofetch'
 import { createFieldApi, SERVER_CLIENT_ID } from './api'
 
@@ -16,7 +17,7 @@ describe('the server\'s calls to the API', () => {
     const { calls, api } = recording()
     await api.write('user=admin', '/_api/component/html_contents/1', 4, { html: '<p>Hi</p>' })
 
-    expect(calls).toEqual([{ cookie: 'user=admin', path: '/_api/component/html_contents/1', options: { method: 'PATCH', headers: { 'content-type': 'application/merge-patch+json', 'if-match': '"4"', 'x-cwa-client-id': SERVER_CLIENT_ID }, body: { html: '<p>Hi</p>' }, retry: 0, timeout: 20_000 } }])
+    expect(calls).toEqual([{ cookie: 'user=admin', path: '/_api/component/html_contents/1', options: { method: 'PATCH', headers: { 'content-type': 'application/merge-patch+json', 'if-match': '"4"', 'x-cwa-client-id': SERVER_CLIENT_ID }, body: { html: '<p>Hi</p>' }, retry: 0, timeout: 20_000, onRequest: expect.any(Function) } }])
   })
 
   test('ask for a page data\'s state as page data, and a component\'s as a component', async () => {
@@ -25,5 +26,22 @@ describe('the server\'s calls to the API', () => {
     await api.state('user=admin', '/_api/component/html_contents/1', 'html')
 
     expect(calls.map(call => [call.path, call.options.query])).toEqual([['/_/collaboration_states', { pageData: '/_api/page_data/1', field: 'title' }], ['/_/collaboration_states', { component: '/_api/component/html_contents/1', field: 'html' }]])
+  })
+
+  test.each([
+    ['an API under a path, given IRIs that start with it', 'https://api.example.test/_api', '/_api/component/html_contents/1'],
+    ['an API at the root of its address', 'https://api.example.test', '/component/html_contents/1'],
+  ])('reach the IRI itself on %s', async (_, base, iri) => {
+    const seen: string[] = []
+    const fetch = async (request: Request | string) => {
+      seen.push(String(request instanceof Request ? request.url : request))
+      return new Response('{"member":[]}', { headers: { 'content-type': 'application/json' } })
+    }
+    const api = createFieldApi(cookie => ofetch.create({ baseURL: base, headers: { cookie } }, { fetch: fetch as never }))
+
+    await api.resource('user=admin', iri)
+    await api.state('user=admin', iri, 'html')
+
+    expect(seen).toEqual([`https://api.example.test${iri}`, `${base}/_/collaboration_states?component=${encodeURIComponent(iri)}&field=html`])
   })
 })

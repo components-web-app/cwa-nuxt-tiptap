@@ -4,12 +4,14 @@ import { Throttle } from '@hocuspocus/extension-throttle'
 import { Logger } from '@hocuspocus/extension-logger'
 import type { Document } from '@hocuspocus/server'
 import { useRuntimeConfig } from 'nitropack/runtime'
+import type { $Fetch } from 'ofetch'
 import { createFieldApi } from './api'
 import { createSharedField, statusOf } from './shared-field'
 import { createTexts } from './text'
 import configs from '#tiptap-server-config'
 import { readSharedTextName } from '../co-editing/shared-text'
-import { createCwaServerFetch } from './cwa-nuxt-requests'
+// @ts-expect-error The app's type-check, reaching this through the site's route types, reads the server's #imports as the app's.
+import { createCwaServerFetch } from '#imports'
 import { createAccess, RECHECK_MS } from './access'
 import { reportedSave } from './reported-save'
 import { visitorAddress } from './visitor-address'
@@ -29,7 +31,7 @@ const log = createCollaborationLog({ enabled: [true, 'true', '1'].includes(setti
 let redis = false
 
 function fieldApi() {
-  return api ??= createFieldApi(cookie => createCwaServerFetch({ cookie }))
+  return api ??= createFieldApi(cookie => createCwaServerFetch({ cookie }) as $Fetch)
 }
 
 function sendAway(cookie: string) {

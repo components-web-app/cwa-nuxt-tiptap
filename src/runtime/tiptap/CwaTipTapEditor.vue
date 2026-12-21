@@ -124,16 +124,16 @@ import { parseOptions, textExtensions } from './extensions'
 import { holdKeys } from './held-keys'
 import { focusEnd } from './focus-end'
 import { useTouchPanel } from './touch-panel'
-import { useCwaFieldSaver } from '../cwa-nuxt-requests'
-import type { CwaResource } from '../cwa-nuxt-requests'
 import { sharedTextName } from '../co-editing/shared-text'
 import { closeTabSocket, holdSharedText } from '../co-editing/socket'
 import { caretFor } from './caret'
 import siteConfigs from '#build/cwa-tiptap-config'
-import { useCwa, useCwaInlineEditor, useCwaRealtime, useNuxtApp } from '#imports'
+import { useCwa, useCwaFieldSaver, useCwaInlineEditor, useCwaRealtime, useNuxtApp } from '#imports'
 import { CwaUiFieldPresence, CwaUiLanguagePopover, CwaUiLinkPopover, CwaUiRemoteChangeConflict } from '#components'
 import type { HtmlEditorProps } from '../html-field/html-editor'
 import type { RealtimePeer } from '#cwa/composables/cwa-realtime'
+
+type CwaResource = NonNullable<Parameters<ReturnType<typeof useCwaFieldSaver>['saved']>[0]>
 
 const props = defineProps<HtmlEditorProps & {
   label?: string

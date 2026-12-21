@@ -6,6 +6,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Changed
 
+- Needs `@cwa/nuxt` 2.0.0-alpha.77 or later, for `useCwaFieldSaver` and `createCwaServerFetch`.
 - Admins edit a text together through the site's own server with Hocuspocus, which holds and saves each shared text; the browser-to-browser sync is gone.
 - Publish waits for the site's server to save each open text.
 - Signing out closes the co-editing connection and leaves each text read-only.

@@ -24,22 +24,19 @@ vi.mock('../co-editing/socket', async () => {
   return { holdSharedText: (name: string) => fakeCollaboration.holdSharedText(name), closeTabSocket: () => fakeCollaboration.closeTab() }
 })
 const saver = vi.hoisted(() => ({ calls: [] as unknown[][], iri: undefined as undefined | (() => string | undefined), flush: undefined as undefined | (() => Promise<unknown>), retry: undefined as undefined | (() => void) }))
-vi.mock('../cwa-nuxt-requests', async () => {
-  const { toValue } = await import('vue')
-  return {
-    useCwaFieldSaver: (iri: never, field: string, options: { flush: () => Promise<unknown> }) => {
-      saver.iri = () => toValue(iri)
-      saver.flush = options.flush
-      return {
-        pending: () => saver.calls.push(['pending', field]),
-        saving: () => saver.calls.push(['saving']),
-        saved: (resource?: unknown) => saver.calls.push(['saved', resource]),
-        failed: (message: string, retry?: () => void) => {
-          saver.retry = retry
-          saver.calls.push(['failed', message])
-        },
-      }
-    },
+mockNuxtImport('useCwaFieldSaver', () => {
+  return (iri: never, field: string, options: { flush: () => Promise<unknown> }) => {
+    saver.iri = () => typeof iri === 'function' ? (iri as () => string | undefined)() : (iri as { value?: string } | undefined)?.value
+    saver.flush = options.flush
+    return {
+      pending: () => saver.calls.push(['pending', field]),
+      saving: () => saver.calls.push(['saving']),
+      saved: (resource?: unknown) => saver.calls.push(['saved', resource]),
+      failed: (message: string, retry?: () => void) => {
+        saver.retry = retry
+        saver.calls.push(['failed', message])
+      },
+    }
   }
 })
 

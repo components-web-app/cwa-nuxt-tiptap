@@ -1,12 +1,21 @@
 // Talks to the API as the person whose cookies the server was given.
-import type { $Fetch } from 'ofetch'
+import type { $Fetch, FetchContext, FetchOptions } from 'ofetch'
 import type { FieldApi } from './shared-field'
 
 const STATES = '/_/collaboration_states'
 // Named on every save the server makes, so each window hears of it as somebody else's.
 export const SERVER_CLIENT_ID = '5cc57e6e-7c0a-4c1e-9c1e-0c0a00000001'
 
-const OPTIONS = { retry: 0, timeout: 20_000 } as const
+// An IRI already starts with the API's own path, which the API's address ends in.
+function fromApiRoot(context: FetchContext) {
+  const base = context.options.baseURL && new URL(context.options.baseURL)
+  const prefix = base ? base.pathname.replace(/\/$/, '') : ''
+  if (base && prefix && typeof context.request === 'string' && context.request.startsWith(`${prefix}/`)) {
+    context.options.baseURL = base.origin
+  }
+}
+
+const OPTIONS: FetchOptions<'json'> = { retry: 0, timeout: 20_000, onRequest: fromApiRoot }
 
 export function createFieldApi(fetchFor: (cookie: string) => $Fetch): FieldApi {
   const owner = (iri: string) => iri.includes('/page_data/') ? 'pageData' : 'component'
