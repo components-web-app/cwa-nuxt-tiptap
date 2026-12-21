@@ -82,6 +82,7 @@ mockNuxtImport('useCwaRealtime', () => (iri: () => string | undefined) => {
 realtime.registry = reactive({ tabs: [] as Tab[] })
 
 const schema = getSchema([StarterKit])
+const alpha4Schema = getSchema([StarterKit.configure({ link: { HTMLAttributes: { target: null } } })])
 
 function bundle() {
   const items = new Map<string, Record<string, any>>()
@@ -112,9 +113,9 @@ function bundle() {
     fetch,
     latency,
     items,
-    store(iri: string, html: string, edit?: (doc: Y.Doc) => void) {
+    store(iri: string, html: string, edit?: (doc: Y.Doc) => void, readWith = schema) {
       const doc = new Y.Doc()
-      Y.applyUpdate(doc, seedUpdate(html, schema, undefined, { preserveWhitespace: true }))
+      Y.applyUpdate(doc, seedUpdate(html, readWith, undefined, { preserveWhitespace: true }))
       edit?.(doc)
       items.set(`${iri}|html`, { '@id': `/_/collaboration_states/${++created}`, 'component': iri, 'field': 'html', 'state': encodeUpdate(Y.encodeStateAsUpdate(doc)), 'htmlHash': htmlHash(html), '_metadata': { version: 1 } })
     },
@@ -512,8 +513,7 @@ describe('CwaTipTapEditor: stored HTML the author did not change', () => {
 
   test('opening text whose stored editing state came from an earlier release, with a rel on every link, saves nothing', async () => {
     const html = '<p><a href="/about">Hello</a> there</p>'
-    api.store(LIVE, html)
-    api.items.get(`${LIVE}|html`)!.htmlHash = htmlHash(html).replace('c53-2:', 'c53:')
+    api.store(LIVE, html, undefined, alpha4Schema)
     const { editor, stored, writes } = await mountEditor(html)
     await wait(2000)
     expect([writes, editor().getHTML()]).toEqual([[], html])
@@ -521,6 +521,16 @@ describe('CwaTipTapEditor: stored HTML the author did not change', () => {
     editor().commands.insertContentAt(end(editor()), '!')
 
     expect(stored.value).toBe('<p><a href="/about">Hello</a> there!</p>')
+  })
+
+  test('typing held only in the editing state of an earlier release is kept and saved', async () => {
+    api.store(LIVE, '<p><a href="/about">Hello</a> there</p>', (doc) => {
+      ((doc.getXmlFragment(FIELD).get(0) as Y.XmlElement).get(0) as Y.XmlText).insert(11, '!')
+    }, alpha4Schema)
+    const { editor, stored } = await mountEditor('<p><a href="/about">Hello</a> there</p>')
+
+    await vi.waitFor(() => expect(stored.value).toContain('</a> there!</p>'), { timeout: 3000 })
+    expect(editor().getText()).toBe('Hello there!')
   })
 
   test('Enter twice at the end of a final list carries on in a paragraph after it', async () => {

@@ -107,6 +107,7 @@
 <script lang="ts" setup>
 import { StarterKit } from '@tiptap/starter-kit'
 import { Placeholder } from '@tiptap/extensions'
+import { Link } from '@tiptap/extension-link'
 import { Collaboration } from '@tiptap/extension-collaboration'
 import { ySyncPluginKey } from '@tiptap/y-tiptap'
 import {
@@ -228,6 +229,8 @@ function editorExtensions(shared?: Shared) {
 }
 
 const schema = getSchema(editorExtensions())
+// Until 0.1.0-alpha.4 every link without a rel was read as having one, so states stored then still hold it.
+const alpha4Schema = getSchema(editorExtensions().map(extension => extension.name === 'link' ? Link.configure({ HTMLAttributes: { target: null } }) : extension))
 
 function storedHtml(iri = props.iri): string | null | undefined {
   return $cwa.resources.getResource(iri).value?.data?.[props.field]
@@ -491,7 +494,8 @@ async function startSession(focus: boolean) {
   const lacksRestored = !!restored.value && !sameContent(editor.value!, html.value)
   const justRestored = lacksRestored && Date.now() - restored.value!.at < REJOIN_MS
   restored.value = undefined
-  if (start === 'stale' || (lacksRestored && start === 'ahead')) {
+  const unchangedSinceAlpha4 = start === 'ahead' && yjsContent(alpha4Schema, parseOptions).shows(held.doc, html.value)
+  if (start === 'stale' || unchangedSinceAlpha4 || (lacksRestored && start === 'ahead')) {
     applyAsEdit(held.base)
   }
   else if (justRestored && saver.value) {
