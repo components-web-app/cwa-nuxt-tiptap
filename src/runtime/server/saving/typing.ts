@@ -35,7 +35,7 @@ export function createTyping<Text extends Y.Doc>() {
       return () => marks.forEach(([{ undo }, length]) => undo.undoStack.splice(0, length))
     },
     drop(key: string) {
-      for (const [text, people] of texts) {
+      for (const people of texts.values()) {
         const typed = people.get(key)
         while (typed?.undo.undoStack.length) {
           typed.undo.undo()
