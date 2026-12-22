@@ -6,7 +6,7 @@ import type { Document } from '@hocuspocus/server'
 import { useNitroApp, useRuntimeConfig } from '#imports'
 import type { $Fetch } from 'ofetch'
 import { createFieldApi } from './saving/api'
-import { createSharedField, statusOf } from './text/shared-field'
+import { createSharedField, retried, statusOf } from './text/shared-field'
 import { createTexts } from './text/text'
 import configs from '#tiptap-server-config'
 import { createCwaServerFetch } from '@cwa/nuxt/server'
@@ -23,6 +23,7 @@ import { textFor } from './access/site-host'
 import type { CwaCollaborationRequest } from './access/site-host'
 import { readSharedTextName } from '../co-editing/shared-text'
 import { refuse } from './access/refuse'
+import { guardServerRecords } from './text/server-records'
 
 interface Person { key: string, cookie: string, host: string, iri: string, field: string }
 
@@ -100,7 +101,7 @@ export function createCollaboration() {
 
   const collaboration = new Hocuspocus({
     quiet: true,
-    extensions: [throttle, access.extension, ...(import.meta.dev ? [new Logger()] : [])],
+    extensions: [throttle, guardServerRecords(), access.extension, ...(import.meta.dev ? [new Logger()] : [])],
     debounce: 500,
     maxDebounce: 2000,
     async onAuthenticate({ requestHeaders, documentName }) {
@@ -173,7 +174,7 @@ export function createCollaboration() {
         const reason = (error as { reason?: string }).reason
         log('failed', { document: document.name, status: statusOf(error) ?? 0, tries, reason: reason !== reasons.get(document) ? reason : undefined })
         reason && reasons.set(document, reason)
-        setTimeout(() => {
+        retried(error) && setTimeout(() => {
           !collaboration.isShuttingDown && collaboration.documents.get(document.name) === document && collaboration.storeDocumentHooks(document, payload, true)
         }, Math.min(500 * 2 ** tries, 15_000)).unref()
         throw error
