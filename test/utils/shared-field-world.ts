@@ -139,6 +139,7 @@ export function createWorld(start: Start = {}) {
   const fromOutside = new Set<string>()
   const excused = new Set<string>()
   const unheard = new Set<string>()
+  const onlyInFlight = new Set<string>()
   const retypes: { client: number, clock: number }[] = []
   const missesRetype = (doc: Y.Doc) => retypes.some(({ client, clock }) => client !== doc.clientID && (Y.decodeStateVector(Y.encodeStateVector(doc)).get(client) ?? 0) < clock)
   const noteExcused = (doc: Y.Doc) => {
@@ -164,6 +165,10 @@ export function createWorld(start: Start = {}) {
     const server: Server = { doc, field: undefined as never, chain: Promise.resolve(), busy: 0, failures: [], outside: 0, words: [] }
     const outsideTaken = (html: string | null | undefined) => {
       server.outside++
+      for (const word of [...onlyInFlight].filter(word => !servers.some(other => other.words.includes(word)))) {
+        excused.add(word)
+        trace.push(`${word} may be lost: its server restarted before any other held it, so it was still crossing Redis when a change from outside was applied`)
+      }
       servers.filter(other => other !== server).flatMap(other => other.words).filter(word => !server.words.includes(word) && !replacedWords.has(word)).forEach(word => unheard.add(word))
       fromOutside.has(texts.hash(html)) || server.failures.push(`took ${html}, which nothing outside stored, for a change from outside`)
       words(html).forEach(word => removed.delete(word))
@@ -178,6 +183,7 @@ export function createWorld(start: Start = {}) {
     doc.on('update', (update: Uint8Array, origin: unknown) => {
       const [before, after] = [server.words, words(texts.toHtml(doc))]
       server.words = after
+      after.forEach(word => onlyInFlight.delete(word))
       ;(origin === 'server' || origin === 'redis replacing') && before.filter(word => !after.includes(word)).forEach(word => replacedWords.add(word))
       const replacing = origin === 'server' && before.join() !== after.join()
       !String(origin).startsWith('redis') && servers.filter(other => other !== server).forEach(other => deliveries.push({ from: server, to: other, update, replacing }))
@@ -392,10 +398,7 @@ export function createWorld(start: Start = {}) {
         return false
       }
       const others = servers.filter(other => other !== servers[at]).flatMap(other => other.words)
-      for (const word of servers[at]!.words.filter(word => !others.includes(word))) {
-        excused.add(word)
-        trace.push(`${word} may be lost: only Redis held it once its server restarted, and it can come too late for a change from outside`)
-      }
+      servers[at]!.words.filter(word => !others.includes(word)).forEach(word => onlyInFlight.add(word))
       servers[at]!.doc.destroy()
       startServer(at)
       trace.push(`server ${at} unloads and loads again`)
