@@ -21,7 +21,8 @@ import { collaborationLogOn, createCollaborationLog } from './collaboration-log'
 import { linkServers } from './linked-servers'
 import { textFor } from './site-host'
 import type { CwaCollaborationRequest } from './site-host'
-import { FORBIDDEN, readSharedTextName } from '../co-editing/shared-text'
+import { readSharedTextName } from '../co-editing/shared-text'
+import { refuse } from './refuse'
 
 interface Person { key: string, cookie: string, host: string, iri: string, field: string }
 
@@ -56,7 +57,7 @@ export function createCollaboration() {
 
   function sendAway(key: string) {
     for (const document of collaboration.documents.values()) {
-      document.getConnections().filter(connection => connection.context.key === key).forEach(connection => connection.close({ code: FORBIDDEN, reason: 'Forbidden' }))
+      document.getConnections().filter(connection => connection.context.key === key).forEach(refuse)
     }
   }
 

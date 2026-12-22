@@ -278,6 +278,19 @@ test('a person who loses access elsewhere while another types on is sent away by
   expect([late.map(word => count(seen, word) + count(kept, word)), (await control({})).log.slice(saved).filter((line: string) => line.includes(' 200 other'))]).toEqual([[0, 0, 0], []])
 })
 
+test('a person the server refuses sees their text go read-only at once, not after the socket gives up on it', async ({ browser }) => {
+  const [a, b] = [await window(browser), await window(browser, 'other')]
+  await expectEverywhere([a, b], await typeWords(b, 'b', 1, 'start'))
+  await control({ set: { users: { admin: true, other: false, visitor: false } } })
+  const closed = () => serverLog.filter(line => line.includes(' closed ')).length
+  const before = closed()
+  await typeWords(b, 'c', 1, 'start')
+  await expect.poll(closed, { timeout: 10_000 }).toBe(before + 1)
+
+  await expect(b.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false', { timeout: 2_000 })
+  await expect(a.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true')
+})
+
 test('typing kept in a draft is there again once the text has unloaded and is opened again', async ({ browser }) => {
   await control({ reset: { drafts: true, live: { html: '<p>First</p><p>Last</p>' } }, set: { reword: 'none' } })
   const a = await window(browser)
