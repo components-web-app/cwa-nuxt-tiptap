@@ -82,8 +82,8 @@
       v-if="linkAt"
       v-model:open="linkOpen"
       :at="linkAt"
-      :href="linkHref"
-      :new-tab="linkNewTab"
+      :href="linkShown.href"
+      :new-tab="linkShown.newTab"
       @apply="applyLink"
       @remove="removeLink"
     />
@@ -91,8 +91,8 @@
       v-if="languageAt"
       v-model:open="languageOpen"
       :at="languageAt"
-      :lang="languageLang"
-      :dir="languageDir"
+      :lang="languageShown.lang"
+      :dir="languageShown.dir"
       @apply="applyLanguage"
       @remove="removeLanguage"
     />
@@ -123,6 +123,7 @@ import { mergeConfigs } from './config'
 import { parseOptions, textExtensions } from './extensions'
 import { holdKeys } from './held-keys'
 import { focusEnd } from './focus-end'
+import { useMarkPopover } from './mark-popover'
 import { besideClicked, caretIn, focusTaken } from './focus-keep'
 import { useTouchPanel } from './touch-panel'
 import { FORBIDDEN } from '../co-editing/shared-text'
@@ -420,59 +421,16 @@ watch([disabled, alone, name, readOnly], ([isDisabled, isAlone, text], [wasDisab
   connect(focus)
 })
 
-const linkAt = ref<{ x: number, y: number }>()
-const linkOpen = ref(false)
-const linkHref = ref<string | null>(null)
-const linkNewTab = ref(false)
-
-function showLinkManager(event: MouseEvent) {
-  if (!editor.value) return
-  const { href, target } = editor.value.getAttributes('link')
-  const { left, bottom } = (event.currentTarget as HTMLElement).getBoundingClientRect()
-  linkHref.value = href ?? null
-  linkNewTab.value = target === '_blank'
-  linkAt.value = { x: left, y: bottom }
-  linkOpen.value = true
-}
-
-function applyLink({ href, newTab }: { href: string, newTab: boolean }) {
-  editor.value?.chain().focus().extendMarkRange('link').setLink({ href, target: newTab ? '_blank' : null }).run()
-}
-
-function removeLink() {
-  editor.value?.chain().focus().extendMarkRange('link').unsetLink().run()
-}
-
-watch(linkOpen, (open) => {
-  !open && editor.value?.commands.focus()
+const { at: linkAt, open: linkOpen, attributes: linkShown, show: showLinkManager, apply: applyLink, remove: removeLink } = useMarkPopover(() => editor.value, 'link', {
+  read: ({ href, target }) => ({ href: (href ?? null) as string | null, newTab: target === '_blank' }),
+  set: (chain, { href, newTab }: { href: string, newTab: boolean }) => chain.setLink({ href, target: newTab ? '_blank' : null }),
+  unset: chain => chain.unsetLink(),
 })
 
-// Marks a passage's language, so a screen reader reads it in that language (WCAG 3.1.2).
-const languageAt = ref<{ x: number, y: number }>()
-const languageOpen = ref(false)
-const languageLang = ref<string | null>(null)
-const languageDir = ref<string | null>(null)
-
-function showLanguageManager(event: MouseEvent) {
-  if (!editor.value) return
-  const { lang, dir } = editor.value.getAttributes('language')
-  const { left, bottom } = (event.currentTarget as HTMLElement).getBoundingClientRect()
-  languageLang.value = lang ?? null
-  languageDir.value = dir ?? null
-  languageAt.value = { x: left, y: bottom }
-  languageOpen.value = true
-}
-
-function applyLanguage({ lang, dir }: { lang: string, dir?: 'ltr' | 'rtl' }) {
-  editor.value?.chain().focus().extendMarkRange('language').setLanguage({ lang, dir: dir ?? null }).run()
-}
-
-function removeLanguage() {
-  editor.value?.chain().focus().extendMarkRange('language').unsetLanguage().run()
-}
-
-watch(languageOpen, (open) => {
-  !open && editor.value?.commands.focus()
+const { at: languageAt, open: languageOpen, attributes: languageShown, show: showLanguageManager, apply: applyLanguage, remove: removeLanguage } = useMarkPopover(() => editor.value, 'language', {
+  read: ({ lang, dir }) => ({ lang: (lang ?? null) as string | null, dir: (dir ?? null) as string | null }),
+  set: (chain, { lang, dir }: { lang: string, dir?: 'ltr' | 'rtl' }) => chain.setLanguage({ lang, dir: dir ?? null }),
+  unset: chain => chain.unsetLanguage(),
 })
 
 defineExpose({
