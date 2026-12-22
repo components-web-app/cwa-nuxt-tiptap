@@ -6,17 +6,17 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
-- The site's server refuses a window's message over 1 MB
-- A save the API refuses as too large is reported failed once, not tried again
-- A linked server ignores a catch-up message it cannot read
-- A text whose last typist left with typing unsaved stays loaded, holding no cookie, for 10 minutes so they can come back and save it, and a refused refresh or keep no longer leaves an unhandled rejection
+- The site's server refuses a window's message over 1 MB [#12](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/12)
+- A save the API refuses as too large is reported failed once, not tried again [#12](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/12)
+- A linked server ignores a catch-up message it cannot read [#12](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/12)
+- A text whose last typist left with typing unsaved stays loaded, holding no cookie, for 10 minutes so they can come back and save it, and a refused refresh or keep no longer leaves an unhandled rejection [#12](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/12)
 
 ### Changed
 
 - The editor is split into small parts, with no change to what it does [#10](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/10)
-- Joins are limited by failed joins per address, counted by the connection's own address when no proxy sets one, with no ban and no console line unless the collaboration log is on
+- Joins are limited by failed joins per address, counted by the connection's own address when no proxy sets one, with no ban and no console line unless the collaboration log is on [#12](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/12)
 - Needs `@cwa/nuxt` 2.0.0-alpha.88 or later, whose server fetches send the cookie only to the API [#11](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/11)
-- A save goes out only with the cookie of someone connected who typed it, and the server holds a cookie only while its connection is open
+- A save goes out only with the cookie of someone connected who typed it, and the server holds a cookie only while its connection is open [#12](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/12)
 
 ## [0.1.0-alpha.7] - 2026-12-22
 
