@@ -172,17 +172,18 @@ let bound = false
 let flushed: ((resource: CwaResource | false) => void) | undefined
 
 const disabled = computed(() => props.disabled || readOnly.value || signedOut.value || refused.value)
-const besideDraft = computed(() => {
-  const draft = $cwa.resources.findDraftComponentIri(props.iri).value ?? props.iri
-  return $cwa.admin?.resourceStackManager.forcePublishedVersion.value === true && draft !== props.iri
-})
+const hasDraft = computed(() => ($cwa.resources.findDraftComponentIri(props.iri).value ?? props.iri) !== props.iri)
+const choseLive = ref(false)
+watch(() => [$cwa.admin?.resourceStackManager.forcePublishedVersion?.value === true, hasDraft.value] as const, ([forced, draft], before) => {
+  choseLive.value = forced && draft && !before?.[0]
+}, { immediate: true })
 const publishedOf = new Map<string, string>()
 function publishedIri(iri: string) {
   const published = $cwa.resources.findPublishedComponentIri(iri).value
   published && publishedOf.set(iri, published)
   return published ?? publishedOf.get(iri) ?? iri
 }
-const alone = computed(() => $cwa.resources.isNewResource(props.iri) || besideDraft.value)
+const alone = computed(() => $cwa.resources.isNewResource(props.iri) || choseLive.value)
 const me = computed(() => ({ userId: $cwa.auth?.user?.['@id'] as string | undefined, color: '#a8a29e' }))
 const carets = caretFor({ ownUserId: () => me.value.userId, peer: userId => peers.value.find(peer => peer.user.id === userId) })
 const name = computed(() => sharedTextName(publishedIri(props.iri), props.field))

@@ -173,6 +173,58 @@ describe('a field\'s shared text on the site\'s server', () => {
     expect(texts.toHtml(doc)).toBe('<p>Start first</p>')
   })
 
+  test('a server loading after a save and then a change from outside that undid it takes that change in, with no other server to tell it the save was stored', async () => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    const { doc, field } = server(fields)
+    await field.load('cookie')
+    type(doc, ' saved')
+    await field.save('cookie')
+    api.live = { html: '<p>Start</p>', version: api.live.version + 1 }
+
+    const other = server(fields)
+    await other.field.load('cookie')
+
+    expect(texts.toHtml(other.doc)).toBe('<p>Start</p>')
+  })
+
+  test('a save refused by a change from outside keeps its typing, also after a version that changed nothing was taken in', async () => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    const { doc, field } = server(fields)
+    await field.load('cookie')
+    api.live = { html: '<p>Start</p>', version: api.live.version + 1 }
+    await field.refresh('cookie')
+    type(doc, ' typed')
+    api.live = { html: '<p>Start other</p>', version: api.live.version + 1 }
+
+    await field.save('cookie')
+
+    expect([texts.toHtml(doc), api.live.html]).toEqual(['<p>Start typed other</p>', '<p>Start typed other</p>'])
+  })
+
+  test('a server loading while another\'s save is refused by a change from outside keeps that save\'s typing when it takes the change in', async () => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    const one = server(fields)
+    await one.field.load('cookie')
+    type(one.doc, ' typed')
+    api.live = { html: '<p>Start another</p>', version: api.live.version + 1 }
+    api.live = { html: '<p>Start other</p>', version: api.live.version + 1 }
+    const two = server(fields)
+    const write = fields.write
+    fields.write = async (cookie, iri, version, body) => {
+      if (iri === LIVE && fields.write !== write) {
+        fields.write = write
+        await two.field.load('cookie')
+        Y.applyUpdate(one.doc, Y.encodeStateAsUpdate(two.doc), 'redis')
+      }
+      return write(cookie, iri, version, body)
+    }
+
+    await one.field.save('cookie')
+
+    const words = (html: string | null) => ['typed', 'other'].map(word => (html ?? '').split(word).length - 1)
+    expect([words(texts.toHtml(one.doc)), words(texts.toHtml(two.doc)), words(api.live.html)]).toEqual([[1, 1], [1, 1], [1, 1]])
+  })
+
   test('its own save coming back is not taken as a change from outside', async () => {
     const { api, fields } = fakeApi('<p>Start</p>')
     const { doc, field } = server(fields)
@@ -435,8 +487,8 @@ describe('a text two servers hold while its draft is replaced', () => {
   })
 })
 
-describe('the record of saves a shared text keeps with its state', () => {
-  test('fits the API\'s 255 characters whatever the IRIs and however many saves, and still knows its own saves', async () => {
+describe('the hash a shared text keeps with its state', () => {
+  test('is the stored HTML\'s, whatever the IRIs and however many saves, and a server loading after them all takes nothing from outside', async () => {
     const long = `/_api/component/html_contents/${'0123456789abcdef'.repeat(12)}`
     const { api, fields } = fakeApi('<p>Start</p>', long)
     const one = { doc: new Y.Doc(), outside: [] as string[] }
@@ -451,7 +503,7 @@ describe('the record of saves a shared text keeps with its state', () => {
 
     await again.load('cookie')
 
-    expect([api.state!.htmlHash.length <= 255, api.state!.htmlHash.split('|')[0]!.split(',').length >= 8, one.outside, other.outside, texts.toHtml(other.doc)]).toEqual([true, true, [], [], texts.toHtml(one.doc)])
+    expect([api.state!.htmlHash, one.outside, other.outside, texts.toHtml(other.doc)]).toEqual([texts.hash(api.live.html), [], [], texts.toHtml(one.doc)])
   })
 
   test('a state the API refuses as invalid is a failure after one request, naming what was invalid, never a merge tried again', async () => {
@@ -483,13 +535,13 @@ describe('the record of saves a shared text keeps with its state', () => {
     const { api, fields } = fakeApi('<p>Start</p>')
     const { doc, field } = server(fields)
     await field.load('cookie')
-    for (let change = 0; change < 30; change++) {
+    for (let change = 0; change < 12; change++) {
       type(doc, ` t${change}`)
       await field.save('cookie')
       api.live = { html: `<p>Changed ${change}</p>`, version: api.live.version + 1 }
       await field.refresh('cookie')
     }
 
-    expect([doc.getMap('cwa:stored').toJSON(), [...doc.share.keys()].sort()]).toEqual([{ [`l${api.live.version}`]: '<p>Changed 29</p>' }, ['cwa:stored', 'default']])
+    expect([doc.getMap('cwa:stored').toJSON(), [...doc.share.keys()].sort()]).toEqual([{ [`@l ${api.live.version}`]: '<p>Changed 11</p>' }, ['cwa:stored', 'default']])
   })
 })

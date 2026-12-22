@@ -18,6 +18,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 - Another window's caret is named as you see that person: their name once presence knows them, or "You (other window)" for your own other windows.
 - The site's server saves a change made elsewhere as somebody still editing the text; with nobody there, the save waits for the next person to join rather than showing as failed.
 - Only the site's server's saves count as an admin being active, not its reads and checks.
+- A text right after a Publish stays shared when its first save makes a draft; it is edited alone beside a draft only when the published version is chosen while the draft is there.
 - A change stored from outside is taken in from the HTML it replaced, so typing not saved yet is kept once, also across a new draft, a publish and several servers.
 - The first window to edit a published text keeps showing its saves (saving, then saved) after its first save makes the draft, rather than staying on "Saving…".
 - On a site with several servers, a publish or a change made outside the editor no longer removes words typed since, when one server last knew an older or deleted version of the text.

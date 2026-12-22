@@ -168,6 +168,59 @@ describe('CwaTipTapEditor when an admin chose to edit the published version besi
   })
 })
 
+describe('CwaTipTapEditor on a published text with no draft, after a Publish left the published version chosen', () => {
+  test.each([
+    ['as @cwa/nuxt alpha.80 leaves the choice', false],
+    ['when the save\'s answer resets the choice', true],
+  ])('keeps its shared text and every word while its save makes a draft that arrives over Mercure before the save is answered (%s)', async (_, reset) => {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live() as never })
+    server.seeds[sharedTextName(LIVE, 'html')] = '<p>Hello</p>'
+    $cwa.admin.resourceStackManager.forcePublishedVersion.value = true
+    const a = await mountShared(LIVE, 'a')
+    const first = a.editor()
+    const shared: boolean[] = []
+
+    a.editor().commands.insertContentAt(6, ' a')
+    a.told({ saving: true })
+    $cwa.resourcesManager.storeResource({ resource: draft(1, '<p>Hello a</p>') as never })
+    await nextTick()
+    shared.push(isShared(a.editor()))
+    a.editor().commands.insertContentAt(end(a.editor()), ' b')
+    a.told({ saved: draft(1, '<p>Hello a</p>') })
+    reset && ($cwa.admin.resourceStackManager.forcePublishedVersion.value = undefined)
+    await nextTick()
+    shared.push(isShared(a.editor()))
+    await a.moveTo(DRAFT)
+    await new Promise(resolve => setTimeout(resolve, 50))
+
+    expect([shared, isShared(a.editor()), a.editor() === first, a.editor().getText()]).toEqual([[true, true], true, true, 'Hello a b'])
+  })
+
+  test('still edits the published version on its own when the admin chooses it once the draft is there, while the draft is saved again, and shares the text once the draft is gone', async () => {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live() as never })
+    server.seeds[sharedTextName(LIVE, 'html')] = '<p>Hello</p>'
+    $cwa.admin.resourceStackManager.forcePublishedVersion.value = true
+    const a = await mountShared(LIVE, 'a')
+    $cwa.resourcesManager.storeResource({ resource: draft(1, '<p>Hello</p>') as never })
+    a.told({ saved: draft(1, '<p>Hello</p>') })
+    $cwa.admin.resourceStackManager.forcePublishedVersion.value = undefined
+    await nextTick()
+
+    $cwa.admin.resourceStackManager.forcePublishedVersion.value = true
+    await nextTick()
+    await vi.waitFor(() => expect(isShared(a.editor())).toBe(false))
+    $cwa.resourcesManager.storeResource({ resource: draft(2, '<p>Hello again</p>') as never })
+    await nextTick()
+    const savedAgain = isShared(a.editor())
+    $cwa.resourcesManager.removeResource({ resource: DRAFT } as never)
+    await nextTick()
+
+    await vi.waitFor(() => expect([savedAgain, isShared(a.editor())]).toEqual([false, true]))
+  })
+})
+
 async function mountShared(at: string, tab: string) {
   const iri = ref(at)
   server.inTab(tab)

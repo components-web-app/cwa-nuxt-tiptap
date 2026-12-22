@@ -2,9 +2,10 @@
 import { getSchema } from '@tiptap/core'
 import { generateHTML, generateJSON } from '@tiptap/html/server'
 import { Node } from '@tiptap/pm/model'
-import type * as Y from 'yjs'
+import * as Y from 'yjs'
 import { yXmlFragmentToProseMirrorRootNode } from '@tiptap/y-tiptap'
-import { FIELD, outsideEdit, seedUpdate } from './y-document'
+import { FIELD, seedUpdate, writeMerged } from './y-document'
+import { mergeDocuments } from './merge'
 import { parseOptions, textExtensions } from '../tiptap/extensions'
 import { mergeConfigs } from '../tiptap/config'
 import type { CwaTipTapConfig } from '../tiptap/config'
@@ -33,10 +34,24 @@ export function createTexts(configs: CwaTipTapConfig[]) {
   }
 
   return {
+    schema,
+    parse,
+    read,
+    serialize: (node: Node) => site.toStoredHtml(generateHTML(node.toJSON(), extensions)),
     toHtml,
     seed: (html: Html) => seedUpdate(html, parse(html)),
     shows: (doc: Y.Doc, html: Html) => read(doc).eq(parse(html)),
-    outside: (doc: Y.Doc, replaced: Html, stored: Html) => outsideEdit(doc, parse(replaced), parse(stored)),
+    outside(doc: Y.Doc, replaced: Html, stored: Html) {
+      const current = read(doc)
+      const merged = mergeDocuments(parse(replaced), parse(stored), current)
+      const fork = new Y.Doc()
+      Y.applyUpdate(fork, Y.encodeStateAsUpdate(doc))
+      const since = Y.encodeStateVector(fork)
+      fork.transact(() => writeMerged(fork, current, merged))
+      const edit = Y.encodeStateAsUpdate(fork, since)
+      fork.destroy()
+      return edit
+    },
     hash: (html: Html) => numberFrom(generateHTML(parse(html).toJSON(), extensions)).toString(36),
   }
 }

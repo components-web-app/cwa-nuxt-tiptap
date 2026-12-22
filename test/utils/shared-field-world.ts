@@ -1,5 +1,8 @@
 // Several servers holding one field's shared text over a fake API with the real one's rules, step by step.
 import * as Y from 'yjs'
+import { Transform } from '@tiptap/pm/transform'
+import type { Node } from '@tiptap/pm/model'
+import { updateYFragment } from '@tiptap/y-tiptap'
 import { createSharedField } from '../../src/runtime/server/shared-field'
 import type { FieldApi } from '../../src/runtime/server/shared-field'
 import { createTexts } from '../../src/runtime/server/text'
@@ -9,11 +12,42 @@ import { invalidState } from './collaboration-state'
 export const LIVE = '/_api/component/html_contents/0a4b7c1e-live'
 export const texts = createTexts([])
 
-export type Kind = 'type' | 'paragraph' | 'save' | 'refresh' | 'deliver' | 'apply' | 'answer' | 'publish' | 'edit' | 'remove' | 'cut' | 'restore' | 'reload'
+export type Kind = 'type' | 'paragraph' | 'erase' | 'retype' | 'mark' | 'save' | 'refresh' | 'deliver' | 'apply' | 'answer' | 'publish' | 'edit' | 'remove' | 'cut' | 'bold' | 'restore' | 'reload'
+export const NESTED = '<h2>Start</h2><p>Start</p><ul><li><p>Start</p></li><li><p>Start</p></li></ul><blockquote><p>Start</p><p>Start</p></blockquote>'
 export interface Op { kind: Kind, at: number, pick: number }
 
 export const words = (html: string | null | undefined): string[] => (html ?? '').match(/\b[tox]\d+\b/g) ?? []
 export const tick = () => new Promise(resolve => setImmediate(resolve))
+
+function textblocks(node: Node) {
+  const found: { node: Node, pos: number }[] = []
+  node.descendants((child, pos) => {
+    child.isTextblock && found.push({ node: child, pos })
+    return !child.isTextblock
+  })
+  return found
+}
+
+function wordsIn(node: Node) {
+  return textblocks(node).flatMap(({ node: block, pos }) => [...block.textContent.matchAll(/\b[tox]\d+\b/g)].map(match => ({ word: match[0], from: pos + 1 + match.index, to: pos + 1 + match.index + match[0].length, block })))
+}
+
+function withoutBlock(tr: Transform, pos: number) {
+  const $pos = tr.doc.resolve(pos)
+  let [from, size] = [pos, tr.doc.nodeAt(pos)!.nodeSize]
+  for (let depth = $pos.depth; depth > 0; depth--) {
+    const parent = $pos.node(depth)
+    if (parent.childCount > 1 && !(parent.type.name === 'listItem' && $pos.index(depth) === 0)) {
+      break
+    }
+    [from, size] = [$pos.before(depth), parent.nodeSize]
+  }
+  if (tr.doc.resolve(from).depth === 0 && tr.doc.childCount === 1) {
+    return false
+  }
+  tr.delete(from, from + size)
+  return true
+}
 
 interface Call { from: number, label: string, run: () => unknown, outcome?: { value?: unknown, error?: unknown }, resolve: (value: unknown) => void, reject: (error: unknown) => void }
 interface Server { doc: Y.Doc, field: ReturnType<typeof createSharedField>, chain: Promise<unknown>, busy: number, failures: string[], outside: number }
@@ -47,6 +81,7 @@ export function createWorld(start: Start = {}) {
       }
       api.draft = { iri: `/_api/component/html_contents/d${++drafts}`, html, version: 1 }
       api.history.push(html)
+      savedErases(html)
       return itemNow()
     }
     const at = current()
@@ -55,7 +90,12 @@ export function createWorld(start: Start = {}) {
     }
     Object.assign(at, { html, version: at.version + 1 })
     api.history.push(html)
+    savedErases(html)
     return itemNow()
+  }
+
+  function savedErases(html: string) {
+    [...erasedUnsaved].filter(word => !words(html).includes(word)).forEach(word => erasedUnsaved.delete(word))
   }
 
   function apiFor(from: number): FieldApi {
@@ -93,11 +133,18 @@ export function createWorld(start: Start = {}) {
     }
   }
 
-  const allowedGone = new Set<string>()
   const outsideWords = new Set<string>()
   const typed: string[] = []
   const trace: string[] = []
-  let deliveries: { to: Server, update: Uint8Array }[] = []
+  const removed = new Set<string>()
+  const erased = new Set<string>()
+  const mayComeBack = new Set<string>()
+  const rewrites: { kind: string, version: number }[] = []
+  const cuts: { kind: string, version: number }[] = []
+  const typedWhileCut = new Set<string>()
+  const erasedUnsaved = new Set<string>()
+  const mayBeGone = new Set<string>()
+  let deliveries: { from?: Server, to: Server, update: Uint8Array }[] = []
   const servers: Server[] = []
   let counter = 0
 
@@ -112,7 +159,7 @@ export function createWorld(start: Start = {}) {
     server.field = createSharedField(doc, LIVE, 'html', apiFor(index), texts, 'server', { outside: () => server.outside++ })
     servers[index] = server
     doc.on('update', (update: Uint8Array, origin: unknown) => {
-      origin !== 'redis' && servers.filter(other => other !== server).forEach(other => deliveries.push({ to: other, update }))
+      origin !== 'redis' && servers.filter(other => other !== server).forEach(other => deliveries.push({ from: server, to: other, update }))
     })
     servers.filter(other => other !== server).forEach(other => deliveries.push({ to: server, update: Y.encodeStateAsUpdate(other.doc) }))
     queue(server, 'load', () => server.field.load('cookie'))
@@ -120,16 +167,49 @@ export function createWorld(start: Start = {}) {
   }
 
   function outside(html: string, label: string) {
-    words(current().html).filter(word => !words(html).includes(word)).forEach(word => allowedGone.add(word))
+    const [before, after] = [words(current().html), words(html)]
+    before.filter(word => !after.includes(word)).forEach(word => removed.add(word))
+    after.filter(word => !before.includes(word)).forEach(word => (removed.delete(word), erasedUnsaved.has(word) && mayBeGone.add(word)))
+    const kept = textblocks(texts.parse(html)).map(({ node }) => node.textContent)
+    const changed = textblocks(texts.parse(current().html)).filter(({ node }) => !kept.includes(node.textContent))
+    changed.forEach(({ node }) => words(node.textContent).filter(word => erased.has(word)).forEach(word => mayComeBack.add(word)))
+    const fewer = textblocks(texts.parse(html)).length < textblocks(texts.parse(current().html)).length
     const at = current()
     Object.assign(at, { html, version: at.version + 1 })
+    const place = { kind: api.draft ? api.draft.iri : 'l', version: at.version }
+    changed.length && rewrites.push(place)
+    fewer && cuts.push(place)
+    fewer && typed.filter(word => !before.includes(word) && servers.some(server => !words(texts.toHtml(server.doc) ?? '').includes(word))).forEach(word => typedWhileCut.add(word))
     api.history.push(html)
     trace.push(`outside: ${label}`)
   }
 
-  function paragraphs(server: Server) {
-    return server.doc.getXmlFragment(FIELD).toArray().filter((node): node is Y.XmlElement => node instanceof Y.XmlElement && node.get(0) instanceof Y.XmlText)
+  function takingIn(server: Server, changes = rewrites) {
+    const last = changes.at(-1)
+    const seen = [...server.doc.getMap('cwa:stored').keys()].filter(key => key.startsWith('@')).map(key => key.slice(1).split(' '))
+    return !!last && !seen.some(([kind, version]) => kind === last.kind && Number(version) >= last.version)
   }
+
+  function userEdit(server: Server, change: (tr: Transform) => unknown, label: string) {
+    const tr = new Transform(texts.read(server.doc))
+    if (!server.doc.getXmlFragment(FIELD).length || change(tr) === false || !tr.docChanged) {
+      return false
+    }
+    server.doc.transact(() => updateYFragment(server.doc, server.doc.getXmlFragment(FIELD), tr.doc, { mapping: new Map(), isOMark: new Map() }), 'user')
+    trace.push(label)
+    return true
+  }
+
+  function outsideEdit(change: (tr: Transform) => unknown, label: string) {
+    const tr = new Transform(texts.parse(current().html))
+    if (change(tr) === false || !tr.docChanged) {
+      return false
+    }
+    outside(texts.serialize(tr.doc), label)
+    return true
+  }
+
+  const synced = (server: Server) => !deliveries.some(delivery => delivery.to === server || delivery.from === server)
 
   const world = {
     verbose: false,
@@ -137,27 +217,58 @@ export function createWorld(start: Start = {}) {
     servers,
     trace,
     start: startServer,
-    type(at: number, where: 'start' | 'end' = 'end', paragraph = -1) {
-      const all = paragraphs(servers[at]!)
-      const text = all.at(paragraph % (all.length || 1))?.get(0) as Y.XmlText | undefined
-      if (!text) {
-        return undefined
-      }
-      const word = `t${++counter}`
-      typed.push(word)
-      where === 'end' ? text.insert(text.length, ` ${word}`) : text.insert(0, `${word} `)
-      trace.push(`server ${at} types ${word}`)
-      return word
+    type(at: number, where: 'start' | 'end' = 'end', pick = -1) {
+      const word = `t${counter + 1}`
+      const done = userEdit(servers[at]!, (tr) => {
+        const block = textblocks(tr.doc).at(pick % (textblocks(tr.doc).length || 1))
+        if (!block) {
+          return false
+        }
+        const empty = !block.node.content.size
+        tr.insert(where === 'end' ? block.pos + 1 + block.node.content.size : block.pos + 1, texts.schema.text(empty ? word : where === 'end' ? ` ${word}` : `${word} `))
+      }, `server ${at} types ${word}`)
+      done && takingIn(servers[at]!, cuts) && typedWhileCut.add(word)
+      return done ? (typed.push(word), counter++, word) : undefined
     },
-    newParagraph(at: number) {
-      const word = `t${++counter}`
-      typed.push(word)
-      const paragraph = new Y.XmlElement('paragraph')
-      paragraph.insert(0, [new Y.XmlText(word)])
-      const fragment = servers[at]!.doc.getXmlFragment(FIELD)
-      fragment.insert(fragment.length, [paragraph])
-      trace.push(`server ${at} types ${word} in a new paragraph`)
-      return word
+    newParagraph(at: number, pick?: number) {
+      const word = `t${counter + 1}`
+      const done = userEdit(servers[at]!, (tr) => {
+        const block = pick === undefined ? undefined : textblocks(tr.doc).at(pick % textblocks(tr.doc).length)
+        tr.insert(block ? block.pos + block.node.nodeSize : tr.doc.content.size, texts.schema.nodes.paragraph!.create(null, texts.schema.text(word)))
+      }, `server ${at} types ${word} in a new paragraph`)
+      done && takingIn(servers[at]!, cuts) && typedWhileCut.add(word)
+      return done ? (typed.push(word), counter++, word) : undefined
+    },
+    erase(at: number, pick: number) {
+      let word = ''
+      return userEdit(servers[at]!, (tr) => {
+        const all = wordsIn(tr.doc)
+        const found = all[pick % (all.length || 1)]
+        if (!found) {
+          return false
+        }
+        word = found.word
+        const text = tr.doc.textBetween(found.from - 1, Math.min(found.to + 1, tr.doc.content.size), '\n', '\n')
+        tr.delete(text.startsWith(' ') ? found.from - 1 : found.from, !text.startsWith(' ') && text.endsWith(' ') ? found.to + 1 : found.to)
+        removed.add(word)
+        erased.add(word)
+        erasedUnsaved.add(word)
+        takingIn(servers[at]!) && mayComeBack.add(word)
+      }, `server ${at} erases a word`) && (trace[trace.length - 1] += ` ${word}`, true)
+    },
+    retype(at: number, pick: number) {
+      return synced(servers[at]!) && userEdit(servers[at]!, (tr) => {
+        const block = textblocks(tr.doc)[pick % textblocks(tr.doc).length]!
+        const heading = block.node.type.name === 'heading'
+        tr.setBlockType(block.pos + 1, block.pos + 1, heading ? texts.schema.nodes.paragraph! : texts.schema.nodes.heading!, heading ? null : { level: 2 })
+      }, `server ${at} changes a block's type`)
+    },
+    mark(at: number, pick: number) {
+      return userEdit(servers[at]!, (tr) => {
+        const all = wordsIn(tr.doc)
+        const found = all[pick % (all.length || 1)]
+        return !!found && tr.addMark(found.from, found.to, texts.schema.marks.bold!.create())
+      }, `server ${at} bolds a word`)
     },
     save(at: number) {
       queue(servers[at]!, 'save', () => servers[at]!.field.save('cookie'))
@@ -227,29 +338,35 @@ export function createWorld(start: Start = {}) {
       trace.push('outside: publish')
       return true
     },
-    outsideAdds() {
+    outsideAdds(pick = -1) {
       const word = `o${++counter}`
       outsideWords.add(word)
-      outside(current().html.replace(/<\/p>$/, ` ${word}</p>`), `edit adds ${word}`)
+      outsideEdit((tr) => {
+        const block = textblocks(tr.doc).at(pick % textblocks(tr.doc).length)!
+        tr.insert(block.pos + 1 + block.node.content.size, texts.schema.text(block.node.content.size ? ` ${word}` : word))
+      }, `edit adds ${word}`)
       return word
     },
     outsideRemoves(pick: number) {
-      const there = words(current().html)
-      if (!there.length) {
-        return false
-      }
-      const word = there[pick % there.length]!
-      outside(current().html.replace(new RegExp(` ?\\b${word}\\b ?`), ' ').replace(/<p> /g, '<p>').replace(/ <\/p>/g, '</p>').replace(/<p><\/p>/g, '<p></p>'), `edit removes ${word}`)
-      return true
+      return outsideEdit((tr) => {
+        const all = wordsIn(tr.doc)
+        const found = all[pick % (all.length || 1)]
+        if (!found) {
+          return false
+        }
+        const text = tr.doc.textBetween(found.from - 1, Math.min(found.to + 1, tr.doc.content.size), '\n', '\n')
+        tr.delete(text.startsWith(' ') ? found.from - 1 : found.from, !text.startsWith(' ') && text.endsWith(' ') ? found.to + 1 : found.to)
+      }, 'edit removes a word')
     },
     outsideCuts(pick: number) {
-      const all = current().html.match(/<p>.*?<\/p>/g) ?? []
-      if (all.length < 2) {
-        return false
-      }
-      const cut = all[pick % all.length]!
-      outside(all.filter(paragraph => paragraph !== cut).join(''), `edit removes the paragraph ${cut}`)
-      return true
+      return outsideEdit(tr => withoutBlock(tr, textblocks(tr.doc)[pick % textblocks(tr.doc).length]!.pos), 'edit removes a block')
+    },
+    outsideBolds(pick: number) {
+      return outsideEdit((tr) => {
+        const all = wordsIn(tr.doc)
+        const found = all[pick % (all.length || 1)]
+        return !!found && tr.addMark(found.from, found.to, texts.schema.marks.bold!.create())
+      }, 'edit bolds a word')
     },
     restore(pick: number) {
       outside(api.history[pick % api.history.length]!, 'restore')
@@ -271,7 +388,13 @@ export function createWorld(start: Start = {}) {
         case 'type':
           return !!world.type(index, pick % 2 ? 'end' : 'start', pick)
         case 'paragraph':
-          return !!paragraphs(servers[index]!).length && !!world.newParagraph(index)
+          return !!world.newParagraph(index, pick)
+        case 'erase':
+          return world.erase(index, pick)
+        case 'retype':
+          return world.retype(index, pick)
+        case 'mark':
+          return world.mark(index, pick)
         case 'save':
           world.save(index)
           return true
@@ -301,12 +424,14 @@ export function createWorld(start: Start = {}) {
         case 'publish':
           return world.publish()
         case 'edit':
-          world.outsideAdds()
+          world.outsideAdds(pick)
           return true
         case 'remove':
           return world.outsideRemoves(pick)
         case 'cut':
           return world.outsideCuts(pick)
+        case 'bold':
+          return world.outsideBolds(pick)
         case 'restore':
           world.restore(pick)
           return true
@@ -354,10 +479,14 @@ export function createWorld(start: Start = {}) {
       servers.some(server => !texts.shows(server.doc, stored)) && found.push(`stored differs: ${stored} vs ${htmls[0]}`)
       for (const [where, html] of [...htmls.map((html, index) => [`server ${index}`, html] as const), ['stored', stored] as const]) {
         const seen = words(html)
-        const lost = [...typed, ...outsideWords].filter(word => !allowedGone.has(word) && !seen.includes(word))
+        const lost = [...typed, ...outsideWords].filter(word => !removed.has(word) && !mayBeGone.has(word) && !seen.includes(word))
         const twice = [...new Set(seen)].filter(word => seen.filter(other => other === word).length > 1)
-        lost.length && found.push(`${where} lost ${lost.join(' ')}`)
+        const back = [...new Set(seen)].filter(word => removed.has(word) && !mayComeBack.has(word))
+        const [whileCut, otherwise] = [lost.filter(word => typedWhileCut.has(word)), lost.filter(word => !typedWhileCut.has(word))]
+        otherwise.length && found.push(`${where} lost ${otherwise.join(' ')}`)
+        whileCut.length && found.push(`${where} lost ${whileCut.join(' ')}, typed while a change from outside that removed a block was on its way, or not yet on every server when it was made`)
         twice.length && found.push(`${where} repeats ${twice.join(' ')}`)
+        back.length && found.push(`${where} brings back ${back.join(' ')}`)
       }
       found.push(...servers.flatMap(server => server.failures.filter(failure => !failure.includes('Others kept saving first'))))
       return found

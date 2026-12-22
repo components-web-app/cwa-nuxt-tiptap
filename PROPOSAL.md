@@ -119,7 +119,7 @@ Each site's own Nuxt server holds the texts being edited, with Hocuspocus at `/_
 - **Who may join.** The server refuses a connection with no cookie, a bad name or a cookie the API refuses. Signing out closes the tab's connection.
 - Visitors open no socket and load none of this.
 
-### Taking in a change made outside (design for review)
+### Taking in a change made outside (two designs, for Daniel to choose)
 
 **The problem.** A save writes the Yjs state, then the HTML, each with `If-Match`. When something else writes the HTML (the API, a restore, a publish, a server that missed a message), the server must take that HTML in without losing typing it has not saved. It used to edit its document straight from what it held to the new HTML, and to tell its own saves from outside ones by IRI and version. CK's scaled run and a model test (thousands of random interleavings of typing, saves, Redis deliveries, outside writes, publishes and restores across two or three servers) found three ways that loses or repeats words:
 
@@ -127,24 +127,41 @@ Each site's own Nuxt server holds the texts being edited, with Hocuspocus at `/_
 2. A save to the live IRI makes a new draft IRI, which the IRI rule did not count as the server's own save, so another server took that save in as an outside change.
 3. The record sorted entries by version across IRIs. The live IRI's versions run far ahead of a new draft's, so the draft's newest entries were trimmed first.
 
-**The rule.** A change made outside is applied three ways: from the HTML it replaced to the HTML it stored, onto the document as it is now.
+**What both designs share.** A change made outside is applied three ways: from the HTML it replaced (the base) to the HTML it stored, onto the document as it is now. The shared document keeps the stored HTML it knows in the map `cwa:stored`, inside the Yjs state. A change is taken in only through a state write with `If-Match`; on `404` or `412` the server reads again and starts over. Restoring an old version writes a new version, so it is still a change from outside. Daniel chooses between two ways to do this.
 
-- The shared document keeps, in the map `cwa:stored`, the HTML last stored under its place: live or draft, and version (`l20`). A server puts it in the state it creates, when its HTML write succeeds (and then writes the state once more so it is kept), and in the same state write as each change it takes in. Adding one drops the older places, so the map holds one place, or a few when servers add at once.
-- A version already in the map is nothing to take in. Otherwise the base of a change is the HTML of the newest place the stored version can follow: the same text at a later version, a publish of the draft, or a draft just made from the live text. With no such place the base is the HTML of the Yjs state.
-- On a copy of the document, step one changes it to the base, and step two to the stored HTML. Only step two's inserts and deletes are sent, so typing that is not in the base is never deleted, and text deleted since the base stays deleted. Both steps change whole words, not letters: a replacement goes where the first word it replaces was, and a word removed takes with it the space typed with it, so words typed beside it on another server stay apart.
-- A change is taken in only through a state write with `If-Match`; on `404` or `412` the server reads again and starts over. Takes are serialized, so no two servers take the same change.
-- A server knows its own saves by the record in `htmlHash`: each save's HTML hash and the place it replaced, `l` or `d` and the version (`hash@l20`). The record no longer holds IRIs, so a save to the live IRI that made a draft still counts as the server's own, and trimming keeps the newest by order, not by version.
-- The version rule stays: restoring an old version of the text writes a new version, so a restore is still an outside change.
+**Design A, three-way (`three-way` branch, hocus.8).**
 
-**The fallback.** When the outside change removes a whole paragraph that holds typing not yet saved, that typing is kept as a new paragraph where the removed one was.
+- The map holds the HTML of each place, live or draft and version (`l20`). A server adds it when its HTML write succeeds and then writes the state again. It knows its own saves from a record in `htmlHash`, of each save's hash and the place it replaced (`hash@l20`).
+- On a copy of the document, step one goes to the base and step two to the stored HTML. Only step two's inserts and deletes are sent, through the Yjs delete set written by hand and inserts placed with `Y.Item`, word by word.
+- A paragraph removed with unsaved typing in it is kept as a new paragraph, but only for top-level paragraphs.
 
-**The trade-offs.**
+**Design B, ProseMirror merge (`pm-merge` branch, hocus.9).**
 
-- Each save that writes the HTML writes the state once more, so other servers know which HTML is stored.
-- If a server stops between its HTML write and that state write, and the text is changed outside before the next save, another server can take the change from an older base and repeat the words of that one save. Nothing is lost.
-- Typing in a paragraph the outside change removed comes back as its own paragraph, not inside the paragraph that took its place.
-- Two words typed at the same place, one by the change and one not yet saved, come out in either order.
-- `outsideEdit` writes the Yjs delete set itself and places step two's inserts with `Y.Item`: that leans on Yjs's update format and item API, which are stable but not documented as public. Its tests pin the behaviour.
+- Each save first claims, in the state it writes before the HTML: the place it replaces, the hash of its HTML, and the HTML (`>l 20 <hash>`). A version whose hash matches a claim on the place it follows is the server's own. When the HTML write succeeds, the server adds the version (`@l 21`) and writes the state again, retrying on `412`. When it fails, the server drops its claim. Bases are only versions in the map, never claims, so a save that was refused is never taken for stored. A version taken in with no change, or one the document already shows, is added too, so a base is always there. `htmlHash` is the hash of the HTML stored; the record is gone.
+- The merge uses ProseMirror only. Blocks are matched by content at every depth. A paragraph turned into a heading keeps its place, so the change outside still goes into it. Words are matched one by one, with the space before each. Marks are changed apart from text, so bolding a word cannot bring it back. Typing inside a removed block, at any depth, is kept as a paragraph where the block was, each run apart, with its marks. The result is written back to Yjs: with inserts before deletes inside each paragraph, so a word deleted since can stay deleted, and `updateYFragment` for the rest. It uses no Yjs internals.
+
+**What the model found.** Model of two or three servers with typing, saves, refusals, Redis delays and changes from outside. Flat paragraphs, and nested quotes, lists and headings with erasing, retyping and marks:
+
+| | Design A | Design B |
+|---|---|---|
+| Flat, seeds 1 to 300 (the same model for both) | 15 fail | 1 fails |
+| Nested, seeds 1 to 300 (the same model for both) | 24 fail | 10 fail, all the case below |
+| Flat, seeds 1 to 6,000 | not run | 4 fail: a word removed from outside comes back |
+| Nested, seeds 1 to 6,000 | not run | 164 the case below; 27 others (21 lost, 6 come back) |
+| Unsaved typing in an inner paragraph that the change removes (tests) | lost | kept |
+| A block retyped, then changed outside (tests) | change dropped | taken in |
+| Unsaved runs in a removed paragraph (tests) | glued, marks dropped | apart, marks kept |
+| A refused save's state, read by a server that loads meanwhile | repeats that save's words | keeps them |
+| Code against main (server files) | +257 lines, and Yjs internals | +290 lines, public APIs |
+
+**The case neither design keeps.** When a change from outside removes a block, a word typed into that block on another server before that server receives the change is lost. Yjs drops an insert whose parent is deleted. Keeping it would mean emptying removed blocks first, and removing them at the next save once nothing was typed in them. Until then a reader would see empty blocks there. The model keeps these seeds as a test of their own, which fails if anything else is lost.
+
+**What Design B allows.** A word erased on one server can come back when, at the same moment, a server takes in a change from outside that rewrote that word's block, and the erase had not reached it yet. The model allows this only for a word erased while a change from outside that rewrote a block was on its way to that server, and still stored.
+
+**Trade-offs of Design B.**
+
+- If a server stops between its HTML write and the state write after it, and the text is changed outside again before anyone saves, a later reader takes the change from the older base. That one save's words can then come twice. Design A has the same window.
+- Saves of the same HTML from the same version by two servers share one claim. One server's refusal can drop the claim the other relies on. The state write after a successful save covers this.
 
 ## Order of work
 
