@@ -6,7 +6,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
-- The site's server refuses a window's update to the records it keeps in a shared text, and any message over 1 MB
+- The site's server refuses a window's message over 1 MB
 - A save the API refuses as too large is reported failed once, not tried again
 - A linked server ignores a catch-up message it cannot read
 

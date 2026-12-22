@@ -22,7 +22,7 @@ import { textFor } from './access/site-host'
 import type { CwaCollaborationRequest } from './access/site-host'
 import { readSharedTextName } from '../co-editing/shared-text'
 import { refuse } from './access/refuse'
-import { guardServerRecords } from './text/server-records'
+import { limitMessages } from './text/message-limit'
 
 interface Person { key: string, cookie: string, host: string, iri: string, field: string }
 
@@ -120,7 +120,7 @@ export function createCollaboration() {
 
   const collaboration = new Hocuspocus({
     quiet: true,
-    extensions: [guardServerRecords(), access.extension, ...(import.meta.dev ? [new Logger()] : [])],
+    extensions: [limitMessages(), access.extension, ...(import.meta.dev ? [new Logger()] : [])],
     debounce: 500,
     maxDebounce: 2000,
     async onAuthenticate({ requestHeaders, documentName, context }) {
