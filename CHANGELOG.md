@@ -19,7 +19,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 - The site's server saves a change made elsewhere as somebody still editing the text; with nobody there, the save waits for the next person to join rather than showing as failed.
 - Only the site's server's saves count as an admin being active, not its reads and checks.
 - The first window to edit a published text keeps showing its saves (saving, then saved) after its first save makes the draft, rather than staying on "Saving…".
-- Publishing a draft while others type, on a site with several servers, no longer removes the words typed since the draft was last saved.
+- On a site with several servers, a publish or a change made outside the editor no longer removes words typed since, when one server last knew an older or deleted version of the text.
 
 ## [0.1.0-alpha.5] - 2026-12-21
 

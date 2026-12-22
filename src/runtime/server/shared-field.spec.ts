@@ -323,3 +323,89 @@ describe('a field\'s shared text kept in a draft', () => {
     expect([texts.toHtml(other.doc), other.outside, api.live.html]).toEqual(['<p>A B C</p>', [], '<p>A B C</p>'])
   })
 })
+
+describe('a text two servers hold while its draft is replaced', () => {
+  const GONE = '/_api/component/html_contents/a307ab5d'
+  const NEW = '/_api/component/html_contents/6ed1f4cd'
+
+  function replacedDraftApi() {
+    const api = {
+      live: { html: '<p>Start</p>', version: 16 },
+      drafts: new Map<string, { html: string, version: number }>([[GONE, { html: '<p>Start</p>', version: 46 }]]),
+      current: GONE as string | undefined,
+      state: undefined as undefined | { state: string, htmlHash: string, version: number },
+      patched: [] as string[],
+    }
+    const itemOf = (iri: string, at: { html: string, version: number }) => ({ '@id': iri, 'html': at.html, '_metadata': { version: at.version } })
+    const stateItem = () => api.state && { '@id': '/_api/_/collaboration_states/1', 'state': api.state.state, 'htmlHash': api.state.htmlHash, '_metadata': { version: api.state.version } }
+    const refused = (status: number, data?: unknown) => Object.assign(new Error(String(status)), { response: { status }, data })
+    const fields: FieldApi = {
+      resource: async () => api.current ? itemOf(api.current, api.drafts.get(api.current)!) : itemOf(LIVE, api.live),
+      async write(_cookie, iri, version, body) {
+        if (iri === LIVE || api.drafts.has(iri) || iri === GONE || iri === NEW) {
+          api.patched.push(iri)
+          const at = iri === LIVE ? api.live : api.drafts.get(iri)
+          if (!at) {
+            throw refused(404)
+          }
+          if (version !== at.version) {
+            throw refused(412)
+          }
+          Object.assign(at, { html: body.html as string, version: at.version + 1 })
+          return itemOf(iri, at)
+        }
+        if (version !== api.state!.version) {
+          throw refused(412, stateItem())
+        }
+        api.state = { ...(body as { state: string, htmlHash: string }), version: api.state!.version + 1 }
+        return stateItem()!
+      },
+      state: async () => stateItem(),
+      async createState(_cookie, _iri, _field, body) {
+        if (api.state) {
+          throw refused(422)
+        }
+        api.state = { ...(body as { state: string, htmlHash: string }), version: 1 }
+        return stateItem()!
+      },
+    }
+    return { api, fields }
+  }
+
+  function linked(...docs: Y.Doc[]) {
+    docs.forEach(doc => doc.on('update', (update: Uint8Array, origin: unknown) => {
+      origin !== 'redis' && docs.filter(other => other !== doc).forEach(other => Y.applyUpdate(other, update, 'redis'))
+    }))
+  }
+
+  test('a server that last knew a deleted draft keeps every word typed once it finds the new draft, and saves into it', async () => {
+    const { api, fields } = replacedDraftApi()
+    const one = serverWatching(fields)
+    await one.field.load('cookie')
+
+    api.drafts.delete(GONE)
+    api.drafts.set(NEW, { html: '<p>Start</p>', version: 0 })
+    api.current = NEW
+    const two = serverWatching(fields)
+    linked(one.doc, two.doc)
+    await two.field.load('cookie')
+    for (let save = 0; save < 13; save++) {
+      type(two.doc, ` s${save}`)
+      await two.field.save('cookie')
+    }
+
+    api.live = { html: '<p>Fresh</p>', version: api.live.version + 1 }
+    api.drafts.set(NEW, { html: '<p>Fresh</p>', version: api.drafts.get(NEW)!.version + 1 })
+    await two.field.refresh('cookie')
+    const outsideFromSetup = [...one.outside, ...two.outside].length
+
+    const words = ['w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7']
+    words.forEach((word, index) => type(index % 2 ? one.doc : two.doc, ` ${word}`))
+    api.patched.length = 0
+
+    await one.field.save('cookie')
+
+    const html = texts.toHtml(one.doc)!
+    expect([outsideFromSetup, words.filter(word => !html.includes(word)), [...one.outside, ...two.outside].length, api.patched.filter(iri => iri !== GONE), api.drafts.get(NEW)!.html.includes('w7')]).toEqual([1, [], 1, [NEW], true])
+  })
+})

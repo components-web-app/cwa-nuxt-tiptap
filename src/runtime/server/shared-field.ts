@@ -14,6 +14,7 @@ export interface FieldApi {
 }
 
 const RECENT = 16
+const TAKEN = 'cwa:taken'
 const TRIES = 8
 
 export function statusOf(error: unknown) {
@@ -38,6 +39,7 @@ function withoutWriter(item: Item): Item {
 }
 
 export function createSharedField(doc: Y.Doc, published: string, field: string, api: FieldApi, texts: Texts, origin: unknown, { refused = () => {}, outside = () => {} }: { refused?: (status: number) => void, outside?: () => void } = {}) {
+  const taken = doc.getMap<string>(TAKEN)
   let stored: { iri: string, version: number | undefined, html: Html, item: Item } | undefined
   let state: { iri: string, version: number | undefined, sent?: string } | undefined
   // Each HTML the shared document tried to save, as its hash and the version it was to replace.
@@ -64,14 +66,17 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     const at = `${item['@id']}@${versionOf(item)}`
     const same = stored && stored.html === html
     stored = { iri: item['@id'], version: versionOf(item), html, item }
-    if (same || !known || at === known.at || isShared(html, item, known)) {
+    if (same || !known || at === known.at || taken.get(TAKEN) === at || isShared(html, item, known)) {
       return
     }
     const then = new Y.Doc()
     Y.applyUpdate(then, known.update)
     if (!texts.shows(then, html)) {
       outside()
-      Y.applyUpdate(doc, texts.edit(known.update, html), origin)
+      doc.transact(() => {
+        Y.applyUpdate(doc, texts.edit(known.update, html), origin)
+        taken.set(TAKEN, at)
+      }, origin)
     }
     then.destroy()
   }
