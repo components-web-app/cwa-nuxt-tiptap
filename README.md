@@ -2,7 +2,7 @@
 
 The rich-text editor for [Components Web App](https://github.com/components-web-app/components-web-app) sites: [TipTap](https://tiptap.dev), edited on the page, with live co-editing. Visitors get plain HTML and never load the editor.
 
-It needs [`@cwa/nuxt`](https://github.com/components-web-app/cwa-nuxt-module) 2.0.0-alpha.85 or later. Co-editing keeps its state in the API from `api-components-bundle` 2.0.0-alpha.37. During the alpha, any release may have breaking changes: read the [changelog](./CHANGELOG.md).
+It needs [`@cwa/nuxt`](https://github.com/components-web-app/cwa-nuxt-module) 2.0.0-alpha.86 or later. Co-editing keeps its state in the API from `api-components-bundle` 2.0.0-alpha.37. During the alpha, any release may have breaking changes: read the [changelog](./CHANGELOG.md).
 
 ## Install
 
@@ -126,12 +126,13 @@ Each save goes to the API as one admin: the last to change the text since the sa
 
 ### A change made outside the editor
 
-A restore from History, or a write to the API by anything else, replaces the shared text for everyone editing it at once. Whoever typed since the last save is asked, in the save bar, to keep theirs or use the new version; the admin who made the change is not asked. Each person answers for themselves: using the new version changes nothing, and keeping theirs puts their text back for everyone, as their next save. Nobody answering leaves the new version in place, and leaving the page without answering drops that person's version. Publishing is not a change made outside: editing goes on in the new draft.
+A restore from History, or a write to the API by anything else, replaces the shared text for everyone editing it at once. Whoever typed since the last save is asked, in the save bar, to keep theirs or use the new version; the admin who made the change is not asked, in any of their windows, since their other windows simply show what they did. Each person answers for themselves: using the new version changes nothing, and keeping theirs puts their text back for everyone, as their next save. Nobody answering leaves the new version in place, and leaving the page without answering drops that person's version. Publishing is not a change made outside: editing goes on in the new draft.
 
 ### Known limits
 
 - Two people editing the same spot in the same instant can garble a word: one erasing a word while the other types right beside it, or one turning a paragraph into a heading while the other types in it. This is a limit of TipTap's co-editing.
 - On a site run on several servers, a server that crashes in the instant after sending typing to the others, just as a restore lands, can lose that typing. A normal stop or deploy saves first.
+- Keep mine puts back the text from just before the change, so a word typed in the moment between the change arriving and the answer is not kept.
 - A server that stops while the API is down can't save what was typed since the last save. It warns, naming each text; on a site run on several servers, another server where someone is still editing saves it.
 - With WebSocket support on, Nitro's Node server accepts a WebSocket upgrade on any path. Only `/_cwa/collaboration` does anything with it.
 
