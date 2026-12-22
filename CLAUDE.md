@@ -34,7 +34,7 @@ A site's own extensions and `toStoredHtml` go in `app/tiptap.config.ts`. Only th
 
 ## Co-editing rules
 
-- **Only the site's server saves** a shared text: to the API, with `If-Match`, with the cookie of someone still editing. It reports saving, saved and failed to `useCwaFieldSaver`; Publish waits for that save, or 10 seconds.
+- **Only the site's server saves** a shared text: to the API, with `If-Match`, only with the cookie of someone connected who typed since the last save, never retried as another. A cookie is held only while its connection is open: someone leaving with typing unsaved is saved as at once, and someone refused has their unsaved typing taken back out. It reports saving, saved and failed to `useCwaFieldSaver`; Publish waits for that save, or 10 seconds.
 - **One text per version**, named by the published IRI and the field. A component not added yet, and the live version shown beside a draft, are edited alone through the model.
 - **A publish, or a save of the text's own, is never a change from outside.**
 - **A change from outside** (a restore, an API write) is applied for everyone. Before that, the server asks the linked servers for typing still crossing Redis, and which windows they hold, for up to 2 seconds. It keeps the text from just before in the Y map `cwa:outside`. Only windows that typed since the last save are asked, never the admin who made the change. Each person decides: Use theirs changes nothing, and Keep mine puts their text back as an edit. Nobody answering changes nothing. A text is read-only while its window is asked.

@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest'
-import { createAccess, RECHECK_MS } from './access'
+import { createAccess, personKey, RECHECK_MS } from './access'
 
 const answer = (status: number) => Object.assign(new Error(String(status)), { response: { status } })
 const who = (key: string) => ({ key })
@@ -44,14 +44,6 @@ describe('access to a shared text, checked again while connected', () => {
     later(RECHECK_MS)
 
     expect([await access.confirm(who('user=other')), asked, sentAway]).toEqual([false, ['user=other'], ['user=other']])
-  })
-
-  test('asking afresh about somebody who has gone answers yes, no once refused, or nothing while the API cannot answer', async () => {
-    const { access, asked, later } = setUp({ 'user=out': 401, 'user=down': 503 })
-    access.letIn(who('user=fine'))
-    later(1)
-
-    expect([await access.ask(who('user=fine')), await access.ask(who('user=out')), await access.ask(who('user=down')), await access.ask(who('user=out')), asked]).toEqual([true, false, undefined, false, ['user=fine', 'user=out', 'user=down']])
   })
 
   test('once refused, a person stays refused without asking the API again', async () => {
@@ -152,56 +144,37 @@ describe('access to a shared text, checked again while connected', () => {
     await expect(access.extension.beforeHandleMessage!({ context: who('user=admin') } as never)).resolves.toBeUndefined()
   })
 
-  test('before a save, everyone who changed the text since the last save is asked about again, even within the period', async () => {
+  test('before a save, everyone it may carry the typing of is asked about again, even within the period, and those refused are sent away', async () => {
     const { access, asked, sentAway, answers } = setUp({})
     access.letIn(who('user=admin'))
     access.letIn(who('user=other'))
-    access.changedBy('doc', who('user=other'))
-    access.changedBy('doc', who('user=admin'))
-    access.changedBy('doc', who('user=other'))
     answers['user=other'] = 403
 
-    await access.confirmChanges('doc')
+    await access.confirmAll([who('user=other'), who('user=admin'), who('user=other')])
     expect([asked.sort(), sentAway]).toEqual([['user=admin', 'user=other'], ['user=other']])
   })
 
-  test('only those who changed it since the last save are asked about, and only the text they changed', async () => {
-    const { access, asked } = setUp({})
-    access.letIn(who('user=admin'))
-    access.letIn(who('user=other'))
-    access.changedBy('doc', who('user=admin'))
-    access.changedBy('another', who('user=other'))
-    await access.confirmChanges('doc')
-
-    await access.confirmChanges('doc')
-    expect(asked).toEqual(['user=admin'])
-  })
-
-  test('a save waits while the API cannot confirm somebody who changed the text, sending nobody away, and asks again on the next try', async () => {
+  test('a save waits while the API cannot confirm somebody it carries the typing of, sending nobody away', async () => {
     const { access, asked, sentAway, answers, later } = setUp({})
     access.letIn(who('user=admin'))
-    access.changedBy('doc', who('user=admin'))
     answers['user=admin'] = 503
     later(3 * RECHECK_MS)
 
-    await expect(access.confirmChanges('doc')).rejects.toThrow()
+    await expect(access.confirmAll([who('user=admin')])).rejects.toThrow()
     delete answers['user=admin']
-    await expect(access.confirmChanges('doc')).resolves.toBeUndefined()
+    await expect(access.confirmAll([who('user=admin')])).resolves.toBeUndefined()
     expect([asked, sentAway]).toEqual([['user=admin', 'user=admin'], []])
   })
 
-  test('nothing is kept of the people who came and went, or of the texts closed', async () => {
+  test('nothing is kept of the people who came and went', async () => {
     const { access, answers } = setUp({})
     for (let index = 0; index < 100; index++) {
       const person = who(`user=${index}`)
       answers[person.key] = index % 2 ? 403 : 0
       access.letIn(person)
-      access.changedBy(`doc${index}`, person)
-      await access.confirmChanges(`doc${index}`)
-      access.changedBy(`doc${index}`, person)
+      await access.confirmAll([person])
       await access.confirm(person, true)
       access.forget(person.key)
-      access.forgetText(`doc${index}`)
     }
 
     expect(access.size()).toBe(0)
@@ -214,5 +187,13 @@ describe('access to a shared text, checked again while connected', () => {
 
     await access.confirm(who('user=admin'))
     expect(asked).toEqual(['user=admin'])
+  })
+})
+
+describe('the key a person is known by', () => {
+  test('is a hash of the site and the cookie, never the cookie, the same for the same pair and another for any other', () => {
+    const keys = [personKey('site.test', 'session=a'), personKey('site.test', 'session=a'), personKey('site.test', 'session=b'), personKey('other.test', 'session=a')]
+
+    expect([keys.some(key => key.includes('session') || key.includes('site.test')), keys[0] === keys[1], new Set(keys).size, keys[0]]).toEqual([false, true, 3, expect.stringMatching(/^[\w-]{43}$/)])
   })
 })

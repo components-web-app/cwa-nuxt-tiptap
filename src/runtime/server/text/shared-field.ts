@@ -303,5 +303,5 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     return ![stored.html, ...savedSince].some(html => texts.shows(doc, html))
   }
 
-  return { load, save, refresh, keepMine, unsaved }
+  return { load, save, refresh, keepMine, unsaved, stored: () => stored && withoutWriter(stored.item) }
 }
