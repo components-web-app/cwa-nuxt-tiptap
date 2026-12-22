@@ -2,7 +2,9 @@
 
 Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version's section as its GitHub release notes.
 
-## Unreleased
+## [0.1.0-alpha.7] - 2026-12-22
+
+Co-editing now runs on Hocuspocus inside the site's own Nuxt server, linked through Redis when the site runs on several servers. This release replaces 0.1.0-alpha.6, which was never published. It is the beta release candidate.
 
 ### Changed
 
@@ -42,6 +44,12 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 - A text with nothing unsaved unloads once everyone has left, also after another linked server saved it, instead of staying in memory until someone opens it again, and a server stopping no longer names it as unsaved. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
 - With servers linked by Redis, a server counts as unsaved only what its own windows typed: a text whose last window closed there unloads as soon as a linked server's save holds that typing, and a server stopping no longer names a text another server's windows are typing in. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
 - An admin the site's server refuses, such as after signing out in another tab, sees the text go read-only at once instead of about 30 seconds later. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+
+### Known issues
+
+- Two people editing the same spot in the same instant can garble a word: one erasing a word while the other types right beside it, or one turning a paragraph into a heading while the other types in it.
+- On a site run on several servers, a server that crashes in the instant after sending typing to the others, just as a restore lands, can lose that typing.
+- Someone signed out in another tab can have the words they type in the next couple of seconds saved, until the server's next check refuses them.
 
 ## [0.1.0-alpha.6] - 2026-12-21
 
