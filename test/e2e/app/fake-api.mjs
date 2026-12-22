@@ -38,6 +38,8 @@ http.createServer(async (req, res) => {
     if (!user) return no(401); if (!S.users[user]) return no(403)
     if (!write) return send(200, { member: S.state ? [state()] : [] })
     const b = JSON.parse(body)
+    const invalid = [...(S.invalidState ? [['htmlHash', 'This value is too long. It should have 255 characters or less.']] : []), ...(b.htmlHash === null || b.htmlHash === undefined ? [['htmlHash', 'This value should not be null.']] : String(b.htmlHash).length > 255 ? [['htmlHash', 'This value is too long. It should have 255 characters or less.']] : []), ...(!b.state ? [['state', 'This value should not be blank.']] : String(b.state).length > 8388608 ? [['state', 'This value is too long.']] : []), ...(req.method === 'POST' && (!b.field || String(b.field).length > 255) ? [['field', 'This value should not be blank.']] : [])]
+    if (invalid.length) { S.log.push(`${req.method} state 422 ${user}`); return send(422, { violations: invalid.map(([propertyPath, message]) => ({ propertyPath, message })) }) }
     if (req.method === 'POST') { if (S.state) return no(422); S.state = { ...b, v: 1 }; return send(201, state()) }
     if (!S.state) return no(404)
     if (req.headers['if-match'] !== `"${S.state.v}"`) { S.log.push(`PATCH state 412 ${user}`); return send(412, state()) }

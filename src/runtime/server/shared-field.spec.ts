@@ -9,20 +9,29 @@ import { FIELD } from './y-document'
 const LIVE = '/_api/component/html_contents/1'
 const texts = createTexts([])
 
-function fakeApi(html: string) {
+function invalidState(body: Record<string, unknown>, field?: string) {
+  const violations = [
+    ...(body.htmlHash === null || body.htmlHash === undefined ? [{ propertyPath: 'htmlHash', message: 'This value should not be null.' }] : String(body.htmlHash).length > 255 ? [{ propertyPath: 'htmlHash', message: 'This value is too long. It should have 255 characters or less.' }] : []),
+    ...(!body.state ? [{ propertyPath: 'state', message: 'This value should not be blank.' }] : String(body.state).length > 8388608 ? [{ propertyPath: 'state', message: 'This value is too long.' }] : []),
+    ...(field !== undefined && (!field || field.length > 255) ? [{ propertyPath: 'field', message: 'This value should not be blank.' }] : []),
+  ]
+  return violations.length ? Object.assign(new Error('422'), { response: { status: 422 }, data: { violations } }) : undefined
+}
+
+function fakeApi(html: string, at = LIVE) {
   const api = {
     live: { html, version: 1 },
     state: undefined as undefined | { state: string, htmlHash: string, version: number },
     writes: [] as string[],
     refuseNext: 0,
   }
-  const item = () => ({ '@id': LIVE, 'html': api.live.html, '_metadata': { version: api.live.version } })
+  const item = () => ({ '@id': at, 'html': api.live.html, '_metadata': { version: api.live.version } })
   const stateItem = () => api.state && { '@id': '/_api/_/collaboration_states/1', 'state': api.state.state, 'htmlHash': api.state.htmlHash, '_metadata': { version: api.state.version } }
   const refused = (status: number, data?: unknown) => Object.assign(new Error(String(status)), { response: { status }, data })
   const fields: FieldApi = {
     resource: async () => item(),
     async write(_cookie, iri, version, body) {
-      if (iri === LIVE) {
+      if (iri === at) {
         if (api.refuseNext && api.refuseNext--) {
           throw refused(412)
         }
@@ -33,6 +42,10 @@ function fakeApi(html: string) {
         api.writes.push(api.live.html)
         return item()
       }
+      const invalid = invalidState(body)
+      if (invalid) {
+        throw invalid
+      }
       if (version !== api.state!.version) {
         throw refused(412, stateItem())
       }
@@ -40,7 +53,11 @@ function fakeApi(html: string) {
       return stateItem()!
     },
     state: async () => stateItem(),
-    async createState(_cookie, _iri, _field, body) {
+    async createState(_cookie, _iri, field, body) {
+      const invalid = invalidState(body, field)
+      if (invalid) {
+        throw invalid
+      }
       if (api.state) {
         throw refused(422)
       }
@@ -252,6 +269,10 @@ function draftsApi({ live, draft }: { live: { html: string, version: number }, d
         Object.assign(at, { html: body.html as string, version: at.version + 1 })
         return itemOf(iri, at)
       }
+      const invalid = invalidState(body)
+      if (invalid) {
+        throw invalid
+      }
       if (version !== api.state!.version) {
         throw refused(412, stateItem())
       }
@@ -259,7 +280,11 @@ function draftsApi({ live, draft }: { live: { html: string, version: number }, d
       return stateItem()!
     },
     state: async () => stateItem(),
-    async createState(_cookie, _iri, _field, body) {
+    async createState(_cookie, _iri, field, body) {
+      const invalid = invalidState(body, field)
+      if (invalid) {
+        throw invalid
+      }
       if (api.state) {
         throw refused(422)
       }
@@ -354,6 +379,10 @@ describe('a text two servers hold while its draft is replaced', () => {
           Object.assign(at, { html: body.html as string, version: at.version + 1 })
           return itemOf(iri, at)
         }
+        const invalid = invalidState(body)
+        if (invalid) {
+          throw invalid
+        }
         if (version !== api.state!.version) {
           throw refused(412, stateItem())
         }
@@ -361,7 +390,11 @@ describe('a text two servers hold while its draft is replaced', () => {
         return stateItem()!
       },
       state: async () => stateItem(),
-      async createState(_cookie, _iri, _field, body) {
+      async createState(_cookie, _iri, field, body) {
+        const invalid = invalidState(body, field)
+        if (invalid) {
+          throw invalid
+        }
         if (api.state) {
           throw refused(422)
         }
@@ -407,5 +440,64 @@ describe('a text two servers hold while its draft is replaced', () => {
 
     const html = texts.toHtml(one.doc)!
     expect([outsideFromSetup, words.filter(word => !html.includes(word)), [...one.outside, ...two.outside].length, api.patched.filter(iri => iri !== GONE), api.drafts.get(NEW)!.html.includes('w7')]).toEqual([1, [], 1, [NEW], true])
+  })
+})
+
+describe('the record of saves a shared text keeps with its state', () => {
+  test('fits the API\'s 255 characters whatever the IRIs and however many saves, and still knows its own saves', async () => {
+    const long = `/_api/component/html_contents/${'0123456789abcdef'.repeat(12)}`
+    const { api, fields } = fakeApi('<p>Start</p>', long)
+    const one = { doc: new Y.Doc(), outside: [] as string[] }
+    const field = createSharedField(one.doc, long, 'html', fields, texts, 'server', { outside: () => one.outside.push('outside') })
+    await field.load('cookie')
+    for (let save = 0; save < 40; save++) {
+      type(one.doc, ` s${save}`)
+      await field.save('cookie')
+    }
+    const other = { doc: new Y.Doc(), outside: [] as string[] }
+    const again = createSharedField(other.doc, long, 'html', fields, texts, 'server', { outside: () => other.outside.push('outside') })
+
+    await again.load('cookie')
+
+    expect([api.state!.htmlHash.length <= 255, api.state!.htmlHash.split('|')[0]!.split(',').length >= 8, one.outside, other.outside, texts.toHtml(other.doc)]).toEqual([true, true, [], [], texts.toHtml(one.doc)])
+  })
+
+  test('a state the API refuses as invalid is a failure after one request, naming what was invalid, never a merge tried again', async () => {
+    const { fields } = fakeApi('<p>Start</p>')
+    const { doc, field } = server(fields)
+    await field.load('cookie')
+    const requests: string[] = []
+    const write = fields.write
+    fields.write = async (cookie, iri, version, body) => {
+      requests.push(iri === LIVE ? 'html' : 'state')
+      if (iri !== LIVE) {
+        throw Object.assign(new Error('422'), { response: { status: 422 }, data: { violations: [{ propertyPath: 'htmlHash', message: 'This value is too long. It should have 255 characters or less.' }] } })
+      }
+      return write(cookie, iri, version, body)
+    }
+    const state = fields.state
+    fields.state = async (...args) => {
+      requests.push('read state')
+      return state(...args)
+    }
+    type(doc, ' typed')
+
+    const failed = await field.save('cookie').catch((error: unknown) => error)
+
+    expect([requests, (failed as { reason?: string }).reason]).toEqual([['state'], 'htmlHash: This value is too long. It should have 255 characters or less.'])
+  })
+
+  test('the stored version a text took in from outside is kept once, however many it takes in', async () => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    const { doc, field } = server(fields)
+    await field.load('cookie')
+    for (let change = 0; change < 30; change++) {
+      type(doc, ` t${change}`)
+      await field.save('cookie')
+      api.live = { html: `<p>Changed ${change}</p>`, version: api.live.version + 1 }
+      await field.refresh('cookie')
+    }
+
+    expect([...doc.getMap('cwa:taken').keys()].length).toBe(1)
   })
 })

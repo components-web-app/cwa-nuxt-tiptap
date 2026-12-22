@@ -11,6 +11,7 @@ const URL_ = `http://127.0.0.1:${PORT}`
 let api: ChildProcess
 let server: ChildProcess | undefined
 const open: BrowserContext[] = []
+const serverLog: string[] = []
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 const control = (body: object) => fetch('http://127.0.0.1:4950/control', { method: 'POST', body: JSON.stringify(body) }).then(response => response.json())
@@ -20,7 +21,8 @@ async function stored() {
 }
 
 async function up(file: string, port: number, ready: string) {
-  const child = spawn('node', [file], { cwd: APP, env: { ...process.env, PORT: String(port), HOST: '127.0.0.1' }, stdio: 'ignore' })
+  const child = spawn('node', [file], { cwd: APP, env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', NUXT_CWA_COLLABORATION_LOG: 'true' }, stdio: ['ignore', 'pipe', 'ignore'] })
+  child.stdout!.on('data', (chunk: Buffer) => serverLog.push(...String(chunk).split('\n').filter(Boolean)))
   for (let tries = 0; tries < 100; tries++) {
     try {
       await fetch(ready, file.includes('fake') ? { method: 'POST', body: '{}' } : {})
@@ -224,6 +226,21 @@ test('a publish while both type loses no word typed around it', async ({ browser
 
   await expectEverywhere([a, b], words)
   expect((await control({})).published).toBe(1)
+})
+
+test('a state the API refuses as invalid is reported once and tried again only with backoff, never in a loop', async ({ browser }) => {
+  const a = await window(browser)
+  await expectEverywhere([a], await typeWords(a, 'a', 2, 'end'))
+  await control({ set: { invalidState: true } })
+  serverLog.length = 0
+  const before = (await control({})).log.length
+
+  await typeWords(a, 'b', 10, 'end', 400)
+  await wait(4000)
+
+  const refusals = (await control({})).log.slice(before).filter((line: string) => line.includes('state 422'))
+  const reported = serverLog.filter(line => line.includes(' failed ') && line.includes('reason=htmlHash'))
+  expect([refusals.length > 0 && refusals.length <= 12, reported.length]).toEqual([true, 1])
 })
 
 test('a long text crosses whole', async ({ browser }) => {

@@ -1,6 +1,7 @@
 // Loads one field's shared document from the API and saves it back, taking in what others stored meanwhile.
 import * as Y from 'yjs'
 import type { Texts } from './text'
+import { numberFrom } from './text'
 import { decodeUpdate, encodeUpdate } from '../co-editing/shared-text'
 
 type Html = string | null | undefined
@@ -14,6 +15,7 @@ export interface FieldApi {
 }
 
 const RECENT = 16
+const RECORD_MAX = 255
 const TAKEN = 'cwa:taken'
 const TRIES = 8
 
@@ -27,6 +29,34 @@ function newest(saves: string[]) {
 
 function versionOf(item: Item) {
   return item._metadata?.version
+}
+
+function idOf(iri: string) {
+  return numberFrom(iri).toString(36)
+}
+
+function atOf(iri: string, version: number | undefined) {
+  return `${idOf(iri)}@${version}`
+}
+
+function record(hashes: string[], at: string) {
+  const kept = [...hashes]
+  while (kept.length && `${kept.join()}|${at}`.length > RECORD_MAX) {
+    kept.pop()
+  }
+  return `${kept.join()}|${at}`
+}
+
+const CONFLICTS = ['component', 'pageData']
+
+function invalidReason(error: unknown) {
+  const violations: { propertyPath?: string, message?: string }[] = (error as { data?: { violations?: [] } }).data?.violations ?? []
+  return violations.filter(({ propertyPath }) => !CONFLICTS.includes(propertyPath ?? '')).map(({ propertyPath, message }) => `${propertyPath}: ${message}`).join('; ')
+}
+
+function asInvalid(error: unknown) {
+  const reason = statusOf(error) === 422 && invalidReason(error)
+  return reason ? Object.assign(error as object, { reason }) : undefined
 }
 
 function withoutWriter(item: Item): Item {
@@ -58,12 +88,12 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   function isShared(html: Html, item: Item, { saves }: Known) {
     const hash = texts.hash(html)
     const isLive = item['@id'] === published
-    return saves.some(([saved, base, iri]) => saved === hash && (iri === item['@id'] ? Number(base) + 1 === versionOf(item) : isLive && !!iri))
+    return saves.some(([saved, base, iri]) => saved === hash && (iri === idOf(item['@id']) ? Number(base) + 1 === versionOf(item) : isLive && !!iri))
   }
 
   function takeResource(item: Item, known?: Known) {
     const html: Html = item[field]
-    const at = `${item['@id']}@${versionOf(item)}`
+    const at = atOf(item['@id'], versionOf(item))
     const same = stored && stored.html === html
     stored = { iri: item['@id'], version: versionOf(item), html, item }
     if (same || !known || at === known.at || taken.get(TAKEN) === at || isShared(html, item, known)) {
@@ -105,10 +135,10 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     }
     const update = texts.seed(item[field])
     try {
-      takeState(await api.createState(cookie, published, field, { state: encodeUpdate(update), htmlHash: `${texts.hash(item[field])}@0|${item['@id']}@${versionOf(item)}` }))
+      takeState(await api.createState(cookie, published, field, { state: encodeUpdate(update), htmlHash: record([`${texts.hash(item[field])}@0@${idOf(item['@id'])}`], atOf(item['@id'], versionOf(item))) }))
     }
     catch (error) {
-      if (statusOf(error) !== 422) {
+      if (statusOf(error) !== 422 || asInvalid(error)) {
         throw error
       }
       await refresh(cookie)
@@ -116,9 +146,9 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   }
 
   async function saveState(cookie: string, html: Html) {
-    const save = `${texts.hash(html)}@${stored!.version}@${stored!.iri}`
+    const save = `${texts.hash(html)}@${stored!.version}@${idOf(stored!.iri)}`
     const hashes = newest([save, ...recent])
-    const body = { state: encodeUpdate(Y.encodeStateAsUpdate(doc)), htmlHash: `${hashes.join()}|${stored!.iri}@${stored!.version}` }
+    const body = { state: encodeUpdate(Y.encodeStateAsUpdate(doc)), htmlHash: record(hashes, atOf(stored!.iri, stored!.version)) }
     const sent = `${body.htmlHash}#${body.state}`
     if (state?.sent === sent) {
       return true
@@ -130,7 +160,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
       return true
     }
     catch (error) {
-      if (![404, 412, 422].includes(statusOf(error)!)) {
+      if (![404, 412, 422].includes(statusOf(error)!) || asInvalid(error)) {
         throw error
       }
       refused(statusOf(error)!)

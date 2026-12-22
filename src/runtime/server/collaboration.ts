@@ -27,6 +27,7 @@ const texts = createTexts(configs)
 const ORIGIN = { source: 'local' as const }
 const fields = new WeakMap<Document, ReturnType<typeof createSharedField>>()
 const retries = new WeakMap<Document, number>()
+const reasons = new WeakMap<Document, string>()
 
 interface Person { key: string, cookie: string, host: string, iri: string, field: string }
 
@@ -144,6 +145,7 @@ export const collaboration = new Hocuspocus({
       const saved = await asSomebody(document, lastContext as Partial<Person> | undefined, cookie => fields.get(document)!.save(cookie), save => reportedSave(message => document.broadcastStateless(message), save))
       log('saved', { document: document.name, version: saved._metadata?.version })
       retries.delete(document)
+      reasons.delete(document)
     }
     catch (error) {
       if (error instanceof NobodyToSaveAs) {
@@ -154,7 +156,9 @@ export const collaboration = new Hocuspocus({
       }
       const tries = (retries.get(document) ?? 0) + 1
       retries.set(document, tries)
-      log('failed', { document: document.name, status: statusOf(error) ?? 0, tries })
+      const reason = (error as { reason?: string }).reason
+      log('failed', { document: document.name, status: statusOf(error) ?? 0, tries, reason: reason !== reasons.get(document) ? reason : undefined })
+      reason && reasons.set(document, reason)
       setTimeout(() => {
         !collaboration.isShuttingDown && collaboration.documents.get(document.name) === document && collaboration.storeDocumentHooks(document, payload, true)
       }, Math.min(500 * 2 ** tries, 15_000)).unref()

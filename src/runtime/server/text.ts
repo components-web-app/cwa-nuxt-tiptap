@@ -11,7 +11,7 @@ import type { CwaTipTapConfig } from '../tiptap/config'
 
 type Html = string | null | undefined
 
-function numberFrom(text: string) {
+export function numberFrom(text: string) {
   let hash = 0x811C9DC5
   for (const char of text) {
     hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193) >>> 0
