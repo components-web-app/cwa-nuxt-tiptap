@@ -2,16 +2,13 @@
 import * as Y from 'yjs'
 import type { Node } from '@tiptap/pm/model'
 import { prosemirrorToYXmlFragment } from '@tiptap/y-tiptap'
+import { hashText } from './hash'
 
 export const FIELD = 'default'
 const SEED_VERSION = 'cwa-yjs-seed:1:'
 
 export function seedClientId(html: string) {
-  let hash = 0x811C9DC5
-  for (const char of SEED_VERSION + html) {
-    hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193) >>> 0
-  }
-  return hash || 1
+  return hashText(SEED_VERSION + html)
 }
 
 export function seedUpdate(html: string | null | undefined, content: Node, clientId = seedClientId(html || '')) {
