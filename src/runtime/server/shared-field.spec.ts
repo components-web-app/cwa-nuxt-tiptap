@@ -460,6 +460,33 @@ describe('a field\'s shared text kept in a draft', () => {
 
     expect([texts.toHtml(other.doc), other.outside, api.live.html]).toEqual(['<p>A B C</p>', [], '<p>A B C</p>'])
   })
+
+  test('a publish that copies the draft as it was a save or two before is no change from outside, also when the other server made that save, and every word typed since is kept', async () => {
+    const { api, fields } = draftsApi({ live: { html: '<p>A</p>', version: 5 }, draft: { html: '<p>A</p>', version: 1 } })
+    const one = serverWatching(fields)
+    const two = serverWatching(fields)
+    for (const [doc, other] of [[one.doc, two.doc], [two.doc, one.doc]] as const) {
+      doc.on('update', (update: Uint8Array, origin: unknown) => origin !== 'redis' && Y.applyUpdate(other, update, 'redis'))
+    }
+    await one.field.load('cookie')
+    await two.field.load('cookie')
+    type(one.doc, ' B')
+    await two.field.save('cookie')
+    const older = api.draft!.html
+    type(one.doc, ' C')
+    await one.field.save('cookie')
+    type(one.doc, ' D')
+    await one.field.save('cookie')
+    type(one.doc, ' E')
+    api.live = { html: older, version: api.live.version + 1 }
+    api.draft = undefined
+
+    await one.field.refresh('cookie')
+    await two.field.refresh('cookie')
+    await one.field.save('cookie')
+
+    expect([one.outside, two.outside, texts.toHtml(one.doc), api.live.html]).toEqual([[], [], '<p>A B C D E</p>', '<p>A B C D E</p>'])
+  })
 })
 
 describe('a text two servers hold while its draft is replaced', () => {

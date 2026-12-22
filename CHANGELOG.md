@@ -6,6 +6,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Changed
 
+- A publish that copies the draft as it was a save or two before, as when it crosses a save, is no longer taken as a change from outside, so no word typed since is lost. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
 - While the save bar asks whether to keep a text that a change from outside replaced, the text is read-only, so no word is typed into a version that may be dropped. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
 - Needs `@cwa/nuxt` 2.0.0-alpha.86 or later, for `useCwaFieldSaver` with its conflict prompt and Retry for a failed Keep mine, `CwaRuntimeConfig`, and `createCwaServerFetch` from `@cwa/nuxt/server`, which reaches an API under a path itself. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
 - Admins edit a text together through the site's own server with Hocuspocus, which holds and saves each shared text; the browser-to-browser sync is gone. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
