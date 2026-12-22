@@ -5,9 +5,14 @@ import { COLLABORATION_ROUTE, siteTextName } from './shared-text'
 let socket: HocuspocusProviderWebsocket | undefined
 const texts = new Map<string, { provider: HocuspocusProvider, holders: number }>()
 
-function tabSocket() {
+export function collaborationUrl(page: Pick<Location, 'protocol' | 'host'>, baseURL: string) {
+  const path = `/${baseURL}/${COLLABORATION_ROUTE}`.replace(/\/{2,}/g, '/')
+  return `${page.protocol === 'https:' ? 'wss' : 'ws'}://${page.host}${path}`
+}
+
+function tabSocket(baseURL: string) {
   return socket ??= new HocuspocusProviderWebsocket({
-    url: `${location.origin.replace(/^http/, 'ws')}${COLLABORATION_ROUTE}`,
+    url: collaborationUrl(location, baseURL),
     delay: 1000,
     factor: 2,
     maxDelay: 30_000,
@@ -15,10 +20,10 @@ function tabSocket() {
   })
 }
 
-export function holdSharedText(name: string) {
+export function holdSharedText(name: string, baseURL: string) {
   let held = texts.get(name)
   if (!held) {
-    const provider = new HocuspocusProvider({ websocketProvider: tabSocket(), name: siteTextName(location.host, name) })
+    const provider = new HocuspocusProvider({ websocketProvider: tabSocket(baseURL), name: siteTextName(location.host, name) })
     provider.attach()
     held = { provider, holders: 0 }
     texts.set(name, held)

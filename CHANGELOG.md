@@ -13,6 +13,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 - A site with several servers links them through Redis when `NUXT_CWA_REDIS_URL` is set (password in it or in `NUXT_CWA_REDIS_PASSWORD`), so typing crosses between servers at once; while Redis is away each server carries on and saves still merge.
 - `NUXT_CWA_COLLABORATION_LOG=true` logs one line per connection, save and Redis change on each server, with no cookies or text.
 - Each text shows as saving as soon as the site's server starts to save it.
+- Co-editing works on a site served under an `app.baseURL` such as `/sub/`.
 - Hardening of the co-editing connection, including more frequent access checks.
 - Each text is shared by the host it was opened on, so sites served by one Nuxt server never share one, and a Nitro plugin can add headers to the server's API calls for a site with the `cwa:collaboration:request` hook.
 - Another window's caret is named as you see that person: their name once presence knows them, or "You (other window)" for your own other windows.
