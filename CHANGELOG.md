@@ -49,7 +49,7 @@ Co-editing now runs on Hocuspocus inside the site's own Nuxt server, linked thro
 
 - Two people editing the same spot in the same instant can garble a word: one erasing a word while the other types right beside it, or one turning a paragraph into a heading while the other types in it.
 - On a site run on several servers, a server that crashes in the instant after sending typing to the others, just as a restore lands, can lose that typing.
-- Someone signed out in another tab can have the words they type in the next couple of seconds saved, until the server's next check refuses them.
+- Someone signed out in another tab can have the words they type in the next couple of seconds saved; signed out in another browser, or with their access removed, for up to about 15 seconds, until the server's next check refuses them.
 
 ## [0.1.0-alpha.6] - 2026-12-21
 
