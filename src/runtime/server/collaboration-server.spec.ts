@@ -7,7 +7,7 @@ vi.mock('./collaboration', () => {
   made.loaded++
   return {
     createCollaboration: () => {
-      const server = { hocuspocus: { handleConnection: vi.fn(() => ({})) }, linked: new Promise<void>(resolve => setTimeout(resolve, 10)), stop: vi.fn(async () => {}) }
+      const server = { hocuspocus: { handleConnection: vi.fn((..._: unknown[]) => ({})) }, linked: new Promise<void>(resolve => setTimeout(resolve, 10)), stop: vi.fn(async () => {}) }
       made.created.push(server)
       return server
     },
@@ -63,6 +63,14 @@ describe('the site\'s Hocuspocus', () => {
 
     expect(made.created).toHaveLength(1)
     expect(made.created[0]!.hocuspocus.handleConnection).toHaveBeenCalledTimes(2)
+  })
+
+  test('is handed the socket\'s own address for a connection that came without a proxy', async () => {
+    const { route } = await load()
+    await route.upgrade(upgrade())
+    route.open({ ...peer(), remoteAddress: '192.0.2.4' })
+
+    expect(made.created[0]!.hocuspocus.handleConnection.mock.calls[0]).toEqual([{}, expect.any(Object), { address: '192.0.2.4' }])
   })
 
   test('is stopped with the server once it was made', async () => {

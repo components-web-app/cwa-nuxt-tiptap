@@ -175,9 +175,6 @@ importers:
       '@hocuspocus/extension-redis':
         specifier: 4.11.0
         version: 4.11.0(srvx@1.0.10)(supports-color@10.2.2)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
-      '@hocuspocus/extension-throttle':
-        specifier: 4.11.0
-        version: 4.11.0(srvx@1.0.10)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
       '@hocuspocus/provider':
         specifier: 4.11.0
         version: 4.11.0(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
@@ -879,9 +876,6 @@ packages:
     peerDependencies:
       y-protocols: ^1.0.6
       yjs: ^13.6.8
-
-  '@hocuspocus/extension-throttle@4.11.0':
-    resolution: {integrity: sha512-//4FTZwmpNBbJ4wEy9xIQLL7HVPssF6Hdft6Ws2uK3M97lqjsb8GOD+tsml5J67aVuQUtO0vV+c4moN8JXOWCA==}
 
   '@hocuspocus/provider@4.11.0':
     resolution: {integrity: sha512-X0aYuC33vU3hZAfJ8xirrzBjTmZ1bEr4U1oks9NRfQlpyJ33F6PpIaeG2lhMq5DuLVqImT0MHTx6ll/OtcDbHg==}
@@ -6350,14 +6344,6 @@ snapshots:
     transitivePeerDependencies:
       - srvx
       - supports-color
-
-  '@hocuspocus/extension-throttle@4.11.0(srvx@1.0.10)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)':
-    dependencies:
-      '@hocuspocus/server': 4.11.0(srvx@1.0.10)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
-    transitivePeerDependencies:
-      - srvx
-      - y-protocols
-      - yjs
 
   '@hocuspocus/provider@4.11.0(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)':
     dependencies:
