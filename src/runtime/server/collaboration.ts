@@ -39,7 +39,7 @@ export function createCollaboration() {
   const settings = useRuntimeConfig().cwa
   const log = createCollaborationLog({ enabled: collaborationLogOn(settings?.collaborationLog), host: hostname() })
   let redis = false
-  let catchUp: ((name: string, doc: Document) => Promise<void>) | undefined
+  let catchUp: ((name: string, doc: Document) => Promise<number[]>) | undefined
 
   async function siteHeaders(host: string) {
     const request: CwaCollaborationRequest = { host, headers: {} }
@@ -143,7 +143,7 @@ export function createCollaboration() {
         refused: status => log('refused', { document: documentName, status, then: 'read again and retried' }),
         outside: () => log('outside-change', { document: documentName }),
         windows: () => [...document.awareness.getStates().keys()],
-        catchUp: async () => catchUp?.(documentName, document),
+        catchUp: async () => await catchUp?.(documentName, document) ?? [],
       })
       await shared.load((context as Person).cookie)
       fields.set(document, shared)

@@ -1,5 +1,6 @@
-// Asks the site's other servers, through Redis, for what they hold of a text before a change from outside is applied to it, and waits for every answer or 2 s.
+// Asks the site's other servers, through Redis, for what they hold of a text and which windows they hold it for before a change from outside is applied to it, and waits for every answer or 2 s.
 import * as Y from 'yjs'
+import type { Document } from '@hocuspocus/server'
 
 export const REQUESTS = 'cwa-catch-up'
 export const CATCH_UP_MS = 2000
@@ -14,29 +15,31 @@ const repliesTo = (id: string) => `${REQUESTS}:${id}`
 const encoded = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64')
 const decoded = (text: string) => new Uint8Array(Buffer.from(text, 'base64'))
 
-export function createCatchUp(bus: Bus, id: string, docOf: (name: string) => Y.Doc | undefined, origin: unknown, wait = CATCH_UP_MS) {
-  const waiting = new Map<string, { doc: Y.Doc, left: number, done: () => void }>()
+export function createCatchUp(bus: Bus, id: string, docOf: (name: string) => Document | undefined, origin: unknown, wait = CATCH_UP_MS) {
+  const waiting = new Map<string, { doc: Y.Doc, windows: Set<number>, left: number, done: () => void }>()
   let asked = 0
 
   const listening = bus.listen((channel, message) => {
-    const data = JSON.parse(message) as { from?: string, nonce: string, name?: string, vector?: string, update?: string }
+    const data = JSON.parse(message) as { from?: string, nonce: string, name?: string, vector?: string, update?: string, windows?: number[] }
     if (channel === REQUESTS) {
       const doc = data.from === id ? undefined : docOf(data.name!)
-      data.from !== id && bus.publish(repliesTo(data.from!), JSON.stringify({ nonce: data.nonce, update: doc ? encoded(Y.encodeStateAsUpdate(doc, decoded(data.vector!))) : '' })).catch(() => {})
+      data.from !== id && bus.publish(repliesTo(data.from!), JSON.stringify({ nonce: data.nonce, update: doc ? encoded(Y.encodeStateAsUpdate(doc, decoded(data.vector!))) : '', windows: doc ? [...doc.awareness.getStates().keys()] : [] })).catch(() => {})
       return
     }
     const question = waiting.get(data.nonce)
     data.update && question && Y.applyUpdate(question.doc, decoded(data.update), origin)
+    question && data.windows?.forEach(window => question.windows.add(window))
     question && !--question.left && question.done()
   }, [REQUESTS, repliesTo(id)])
 
-  return (name: string, doc: Y.Doc) => new Promise<void>((resolve) => {
+  return (name: string, doc: Y.Doc) => new Promise<number[]>((resolve) => {
     const nonce = `${id} ${++asked}`
+    const windows = new Set<number>()
     const timer = setTimeout(() => done(), wait)
     const done = () => {
       clearTimeout(timer)
       waiting.delete(nonce)
-      resolve()
+      resolve([...windows])
     }
     ;(async () => {
       await listening
@@ -44,7 +47,7 @@ export function createCatchUp(bus: Bus, id: string, docOf: (name: string) => Y.D
       if (peers < 1) {
         return done()
       }
-      waiting.set(nonce, { doc, left: peers, done })
+      waiting.set(nonce, { doc, windows, left: peers, done })
       await bus.publish(REQUESTS, JSON.stringify({ from: id, nonce, name, vector: encoded(Y.encodeStateVector(doc)) }))
     })().catch(done)
   })

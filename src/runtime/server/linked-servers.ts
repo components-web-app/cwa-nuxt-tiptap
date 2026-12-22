@@ -1,7 +1,6 @@
 // Links the site's servers through Redis when NUXT_CWA_REDIS_URL is set, so typing crosses between them at once; without it, or while Redis is away, each server carries on and saves still merge through the API.
 import { randomUUID } from 'node:crypto'
 import type { Extension, Hocuspocus } from '@hocuspocus/server'
-import type * as Y from 'yjs'
 import { createCatchUp } from './peer-catch-up'
 import type { Bus } from './peer-catch-up'
 
@@ -144,5 +143,5 @@ export async function linkServers(collaboration: Hocuspocus, setting: RedisSetti
   const extensions: Extension[] = collaboration.configuration.extensions
   extensions.unshift(redis as unknown as Extension)
   await redis.onConfigure({ instance: collaboration } as never)
-  return createCatchUp(busOf((redis as unknown as { pub: RedisClient }).pub), randomUUID(), name => collaboration.documents.get(name) as Y.Doc | undefined, { source: 'redis' })
+  return createCatchUp(busOf((redis as unknown as { pub: RedisClient }).pub), randomUUID(), name => collaboration.documents.get(name), { source: 'redis' })
 }
