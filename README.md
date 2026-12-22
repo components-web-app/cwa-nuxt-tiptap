@@ -124,6 +124,17 @@ An admin's access is checked again every 15 seconds while they stay connected. S
 
 Each save goes to the API as one admin: the last to change the text since the save before. So History names that admin for everything saved then, including what others typed in the same couple of seconds.
 
+### A change made outside the editor
+
+A restore from History, or a write to the API by anything else, replaces the shared text for everyone editing it at once. Whoever typed since the last save is asked, in the save bar, to keep theirs or use the new version; the admin who made the change is not asked. Each person answers for themselves: using the new version changes nothing, and keeping theirs puts their text back for everyone, as their next save. Nobody answering leaves the new version in place, and leaving the page without answering drops that person's version. Publishing is not a change made outside: editing goes on in the new draft.
+
+### Known limits
+
+- Two people editing the same spot in the same instant can garble a word: one erasing a word while the other types right beside it, or one turning a paragraph into a heading while the other types in it. This is a limit of TipTap's co-editing.
+- On a site run on several servers, a server that crashes in the instant after sending typing to the others, just as a restore lands, can lose that typing. A normal stop or deploy saves first.
+- A server that stops while the API is down can't save what was typed since the last save. It warns, naming each text; on a site run on several servers, another server where someone is still editing saves it.
+- With WebSocket support on, Nitro's Node server accepts a WebSocket upgrade on any path. Only `/_cwa/collaboration` does anything with it.
+
 ### Hosting
 
 The Nuxt server holds each shared text and each admin's WebSocket, so co-editing needs a long-running Node server: build with `node-server`, Nuxt's default, or another preset that keeps a server up. Serverless and edge presets, such as `vercel`, `netlify`, `aws-lambda` or `cloudflare-pages`, can't hold those connections, and the build warns when you use one.
