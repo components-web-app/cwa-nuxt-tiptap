@@ -1,7 +1,7 @@
 // Loads one field's shared document from the API and saves it back, applying what others stored meanwhile and keeping what it replaced for whoever typed.
 import * as Y from 'yjs'
 import type { Texts } from './text'
-import { decodeUpdate, encodeUpdate } from '../co-editing/shared-text'
+import { decodeUpdate, encodeUpdate } from './encoded-update'
 import { OUTSIDE } from '../co-editing/replaced'
 import type { Replaced } from '../co-editing/replaced'
 
