@@ -153,7 +153,11 @@ export function createWorld(start: Start = {}) {
       words(html).forEach(word => removed.delete(word))
     }
     const windows = () => servers.map(other => other.doc.clientID)
-    server.field = createSharedField(doc, LIVE, 'html', apiFor(index), texts, 'server', { outside: outsideTaken, windows })
+    const catchUp = async () => {
+      servers.filter(other => other !== server).forEach(other => Y.applyUpdate(doc, Y.encodeStateAsUpdate(other.doc, Y.encodeStateVector(doc)), 'redis'))
+      trace.push(`server ${index} takes in what the others hold`)
+    }
+    server.field = createSharedField(doc, LIVE, 'html', apiFor(index), texts, 'server', { outside: outsideTaken, windows, catchUp })
     servers[index] = server
     doc.on('update', (update: Uint8Array, origin: unknown) => {
       const [before, after] = [server.words, words(texts.toHtml(doc))]

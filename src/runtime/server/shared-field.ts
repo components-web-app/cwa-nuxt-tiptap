@@ -47,7 +47,7 @@ function withoutWriter(item: Item): Item {
   return { ...item, _metadata: { ...item._metadata, lastWrite: write } }
 }
 
-export function createSharedField(doc: Y.Doc, published: string, field: string, api: FieldApi, texts: Texts, origin: unknown, { refused = () => {}, outside = () => {}, windows = () => [] }: { refused?: (status: number) => void, outside?: (html: Html) => void, windows?: () => number[] } = {}) {
+export function createSharedField(doc: Y.Doc, published: string, field: string, api: FieldApi, texts: Texts, origin: unknown, { refused = () => {}, outside = () => {}, windows = () => [], catchUp = async () => {} }: { refused?: (status: number) => void, outside?: (html: Html) => void, windows?: () => number[], catchUp?: () => Promise<void> } = {}) {
   let stored: { iri: string, version: number | undefined, html: Html, item: Item } | undefined
   let state: { iri: string, version: number | undefined, sent?: string } | undefined
 
@@ -115,6 +115,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     if (!stateItem || isKnown(place, html) || moved(place, html) || texts.shows(doc, html)) {
       return true
     }
+    await catchUp()
     const written = await writeTaken(cookie, html, (taken) => {
       keepReplaced(taken, place, html)
       texts.replace(taken, html)

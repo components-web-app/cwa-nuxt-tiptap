@@ -1,4 +1,5 @@
 import { appendFileSync, readFileSync } from 'node:fs'
+import { seedRandom } from '../../../test/utils/seeded-random'
 import { describe, expect, test } from 'vitest'
 import { createWorld, NESTED, tick } from '../../../test/utils/shared-field-world'
 import type { Kind, Op } from '../../../test/utils/shared-field-world'
@@ -31,6 +32,7 @@ function opsFor(seed: number, mode: Mode, length = 70): { servers: number, ops: 
 }
 
 async function play(servers: number, ops: Op[], mode: Mode, verbose = false) {
+  seedRandom(ops.length * 7919 + servers)
   const world = createWorld(mode === 'nested' ? { live: { html: NESTED, version: 1 } } : {})
   world.verbose = verbose
   for (let index = 0; index < servers; index++) {
@@ -77,6 +79,16 @@ describe.each([['paragraphs', 'flat', CI_SEEDS], ['nested blocks, block types, m
     }
   }, 60_000)
 })
+
+test('a seed plays out the same way every time', async () => {
+  const runs = []
+  for (let run = 0; run < 3; run++) {
+    const { servers, ops } = opsFor(1083, 'flat')
+    runs.push((await play(servers, ops, 'flat')).trace.join('\n'))
+  }
+
+  expect(new Set(runs).size).toBe(1)
+}, 60_000)
 
 describe.runIf(process.env.MODEL_SEEDS || process.env.MODEL_SHRINK || process.env.MODEL_REPLAY)('exploring seeds', () => {
   const print = (...parts: unknown[]) => appendFileSync(process.env.MODEL_OUT ?? 'model-out.txt', `${parts.join(' ')}\n`)

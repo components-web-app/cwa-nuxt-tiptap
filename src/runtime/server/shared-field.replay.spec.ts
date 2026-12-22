@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'vitest'
-import { createWorld } from '../../../test/utils/shared-field-world'
+import { createWorld, texts, words } from '../../../test/utils/shared-field-world'
+import { OUTSIDE } from '../co-editing/replaced'
+import type { Replaced } from '../co-editing/replaced'
 
 type World = ReturnType<typeof createWorld>
 
@@ -155,4 +157,23 @@ describe('a server that refreshes between another\'s save making the draft and t
 
     expect(world.problems()).toEqual([])
   })
+})
+
+test('a server applying a change from outside first takes in typing still on its way from another server, so it keeps that typing and keeping theirs puts it back', async () => {
+  const world = createWorld()
+  world.start(0)
+  world.start(1)
+  await world.settle()
+  const typed = world.type(1)!
+  world.outsideAdds()
+
+  world.refresh(0)
+  await world.drain(0)
+  const replaced = world.servers[0]!.doc.getMap(OUTSIDE).get('replaced') as Replaced | undefined
+  world.keep(0)
+  await world.settle()
+  world.save(0)
+  await world.settle()
+
+  expect([words(replaced?.html), words(texts.toHtml(world.servers[0]!.doc)), world.problems()]).toEqual([[typed], [typed], []])
 })
