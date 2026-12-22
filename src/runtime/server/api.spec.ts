@@ -34,11 +34,21 @@ describe('the server\'s calls to the API', () => {
     await api.createState('user=admin', '/_api/component/html_contents/1', 'html', {})
 
     expect(calls).toEqual([
-      { 'x-site': 'demo-1' },
+      { 'x-site': 'demo-1', 'x-cwa-background': '1' },
       { 'x-site': 'demo-2', 'content-type': 'application/merge-patch+json', 'if-match': '"4"', 'x-cwa-client-id': SERVER_CLIENT_ID },
-      { 'x-site': 'demo-3' },
+      { 'x-site': 'demo-3', 'x-cwa-background': '1' },
       { 'x-site': 'demo-4', 'content-type': 'application/ld+json', 'x-cwa-client-id': SERVER_CLIENT_ID },
     ])
+  })
+
+  test('only a save counts as the person being active: reading and checking are marked as background', async () => {
+    const { calls, api } = recording()
+    await api.resource('user=admin', '/_api/component/html_contents/1')
+    await api.state('user=admin', '/_api/component/html_contents/1', 'html')
+    await api.write('user=admin', '/_api/component/html_contents/1', 4, { html: '' })
+    await api.createState('user=admin', '/_api/component/html_contents/1', 'html', {})
+
+    expect(calls.map(call => call.options.headers['x-cwa-background'])).toEqual(['1', '1', undefined, undefined])
   })
 
   test('ask for a page data\'s state as page data, and a component\'s as a component', async () => {

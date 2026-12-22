@@ -13,6 +13,8 @@ import configs from '#tiptap-server-config'
 import { createCwaServerFetch } from '#imports'
 import { createAccess, RECHECK_MS } from './access'
 import { reportedSave } from './reported-save'
+import { NobodyToSaveAs, saveAs } from './save-as'
+import { createWaitingSaves } from './waiting-saves'
 import { visitorAddress } from './visitor-address'
 import { hostname } from 'node:os'
 import { createCollaborationLog } from './collaboration-log'
@@ -21,7 +23,6 @@ import { textFor } from './site-host'
 import type { CwaCollaborationRequest } from './site-host'
 import { readSharedTextName } from '../co-editing/shared-text'
 
-const REFUSED = [401, 403]
 const texts = createTexts(configs)
 const ORIGIN = { source: 'local' as const }
 const fields = new WeakMap<Document, ReturnType<typeof createSharedField>>()
@@ -60,30 +61,25 @@ const access = createAccess<Person>({
   refuse: sendAway,
 })
 
-function people(document: Document, first?: Person) {
-  return [...new Map([first, ...document.getConnections().map(connection => connection.context as Person)].filter(person => person !== undefined).map(person => [person.key, person])).values()]
+function here(document: Document) {
+  return document.getConnections().map(connection => connection.context as Person)
 }
 
-// As the last to type, or anybody else there if the API refuses them, who is then sent away.
-async function asSomebody<T>(document: Document, first: Person | undefined, act: (cookie: string) => Promise<T>) {
-  let refusal: unknown = new Error('Nobody is there to save as')
-  for (const person of people(document, first)) {
-    if (!await access.confirm(person)) {
-      continue
-    }
-    try {
-      return await act(person.cookie)
-    }
-    catch (error) {
-      if (!REFUSED.includes(statusOf(error)!)) {
-        throw error
-      }
-      refusal = error
-      sendAway(person.key)
-    }
-  }
-  throw refusal
+function asSomebody<T>(document: Document, last: Partial<Person> | undefined, act: (cookie: string) => Promise<T>, report = <R>(save: () => Promise<R>) => save()) {
+  return saveAs(here(document), last, { confirm: person => access.confirm(person), ask: person => access.ask(person), sendAway, report }, act)
 }
+
+function storeAs(document: Document, lastContext: unknown) {
+  collaboration.storeDocumentHooks(document, { instance: collaboration, clientsCount: document.getConnectionsCount(), document, documentName: document.name, lastContext, lastTransactionOrigin: ORIGIN }, true)
+}
+
+// A save with nobody to go out as waits for the next person to join, and is let go if nobody joins.
+const waiting = createWaitingSaves<Document, Person>({
+  save: storeAs,
+  drop: (document) => {
+    collaboration.documents.get(document.name) === document && !document.getConnectionsCount() && collaboration.unloadDocument(document)
+  },
+})
 
 // Each field on a page connects once over the tab's socket, so an office behind one address opening busy pages
 // needs room: 300 a minute is about ten admins reloading a thirty-field page each minute. A ban lasts a minute.
@@ -110,13 +106,19 @@ export const collaboration = new Hocuspocus({
     access.letIn(person)
     return person
   },
-  async connected({ documentName }) {
+  async connected({ documentName, context }) {
     log('opened', { document: documentName, redis })
+    const document = collaboration.documents.get(documentName)
+    document && waiting.joined(document, context as Person)
   },
   async onDisconnect({ documentName, context }) {
     const { key } = context as Person
     connected().some(person => person.key === key) || access.forget(key)
     log('closed', { document: documentName, redis })
+  },
+  async beforeUnloadDocument({ documentName }) {
+    const document = collaboration.documents.get(documentName)
+    document && waiting.forget(document)
   },
   async afterUnloadDocument({ documentName }) {
     access.forgetText(documentName)
@@ -139,11 +141,17 @@ export const collaboration = new Hocuspocus({
     log('saving', { document: document.name })
     try {
       await access.confirmChanges(document.name)
-      const saved = await reportedSave(message => document.broadcastStateless(message), () => asSomebody(document, lastContext as Person | undefined, cookie => fields.get(document)!.save(cookie)))
+      const saved = await asSomebody(document, lastContext as Partial<Person> | undefined, cookie => fields.get(document)!.save(cookie), save => reportedSave(message => document.broadcastStateless(message), save))
       log('saved', { document: document.name, version: saved._metadata?.version })
       retries.delete(document)
     }
     catch (error) {
+      if (error instanceof NobodyToSaveAs) {
+        log('waiting', { document: document.name })
+        retries.delete(document)
+        waiting.wait(document)
+        throw error
+      }
       const tries = (retries.get(document) ?? 0) + 1
       retries.set(document, tries)
       log('failed', { document: document.name, status: statusOf(error) ?? 0, tries })
@@ -158,7 +166,7 @@ export const collaboration = new Hocuspocus({
       await document.saveMutex.runExclusive(() => asSomebody(document, connection.context as Person, cookie => fields.get(document)!.refresh(cookie)))
     }
     else if (payload === 'flush') {
-      collaboration.storeDocumentHooks(document, { instance: collaboration, clientsCount: document.getConnectionsCount(), document, lastContext: connection.context, lastTransactionOrigin: ORIGIN, documentName: document.name }, true)
+      storeAs(document, connection.context)
     }
   },
 })
@@ -170,7 +178,7 @@ export const linked = linkServers(collaboration, settings ?? {}, {
   },
   retryStore: ({ documentName, document }) => {
     const loaded = collaboration.documents.get(documentName)
-    loaded === document && collaboration.storeDocumentHooks(loaded, { instance: collaboration, clientsCount: loaded.getConnectionsCount(), document: loaded, documentName: loaded.name, lastContext: loaded.getConnections()[0]?.context, lastTransactionOrigin: ORIGIN }, true)
+    loaded === document && storeAs(loaded, loaded.getConnections()[0]?.context)
   },
 }).then((on) => {
   redis = on

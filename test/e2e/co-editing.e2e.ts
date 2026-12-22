@@ -167,6 +167,18 @@ test('a restored version reaches both windows, and typing after it is kept', asy
   expect(typed.filter(word => count(now, word))).toEqual([])
 })
 
+test('a change made elsewhere is saved as somebody connected, never with no cookie, also once the window has closed', async ({ browser }) => {
+  const a = await window(browser)
+  await control({ outside: '<p>Changed elsewhere</p>' })
+  await expect.poll(() => text(a), { timeout: 20_000 }).toBe('Changed elsewhere')
+  await a.context().close()
+  const b = await window(browser)
+  await expect.poll(() => text(b), { timeout: 20_000 }).toBe('Changed elsewhere')
+  await wait(3000)
+
+  expect((await control({})).log.filter((line: string) => / 40[13] undefined$/.test(line))).toEqual([])
+})
+
 test('a person who loses access elsewhere while another types on is sent away by the next save, and nothing they type after reaches anyone', async ({ browser }) => {
   const [a, b] = [await window(browser), await window(browser, 'other')]
   await expectEverywhere([a, b], await typeWords(b, 'b', 3, 'start'))

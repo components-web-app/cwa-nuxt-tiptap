@@ -15,6 +15,9 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 - Each text shows as saving as soon as the site's server starts to save it.
 - Hardening of the co-editing connection, including more frequent access checks.
 - Each text is shared by the host it was opened on, so sites served by one Nuxt server never share one, and a Nitro plugin can add headers to the server's API calls for a site with the `cwa:collaboration:request` hook.
+- Another window's caret is named as you see that person: their name once presence knows them, or "You (other window)" for your own other windows.
+- The site's server saves a change made elsewhere as somebody still editing the text; with nobody there, the save waits for the next person to join rather than showing as failed.
+- Only the site's server's saves count as an admin being active, not its reads and checks.
 
 ## [0.1.0-alpha.5] - 2026-12-21
 

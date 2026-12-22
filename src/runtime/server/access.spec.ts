@@ -46,6 +46,14 @@ describe('access to a shared text, checked again while connected', () => {
     expect([await access.confirm(who('user=other')), asked, sentAway]).toEqual([false, ['user=other'], ['user=other']])
   })
 
+  test('asking afresh about somebody who has gone answers yes, no once refused, or nothing while the API cannot answer', async () => {
+    const { access, asked, later } = setUp({ 'user=out': 401, 'user=down': 503 })
+    access.letIn(who('user=fine'))
+    later(1)
+
+    expect([await access.ask(who('user=fine')), await access.ask(who('user=out')), await access.ask(who('user=down')), await access.ask(who('user=out')), asked]).toEqual([true, false, undefined, false, ['user=fine', 'user=out', 'user=down']])
+  })
+
   test('once refused, a person stays refused without asking the API again', async () => {
     const { access, asked, later } = setUp({ 'user=other': 403 })
     access.letIn(who('user=other'))

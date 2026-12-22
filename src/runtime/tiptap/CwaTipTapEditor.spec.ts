@@ -16,6 +16,9 @@ import CwaTipTapEditor from './CwaTipTapEditor.vue'
 import { sharedTextName } from '../co-editing/shared-text'
 import { axe } from '../../../test/utils/axe'
 import { fakeCollaboration as server } from '../../../test/utils/fake-collaboration'
+import * as Y from 'yjs'
+import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from 'y-protocols/awareness'
+import { FIELD } from '../server/y-document'
 
 const siteConfigs = vi.hoisted(() => [] as CwaTipTapConfig[])
 vi.mock('#build/cwa-tiptap-config', () => ({ default: siteConfigs }))
@@ -46,8 +49,9 @@ const OLD = '<p>An old version</p>'
 
 const current = vi.hoisted(() => ({ cwa: undefined as unknown }))
 mockNuxtImport('useCwa', () => () => current.cwa)
-mockNuxtImport('useCwaRealtime', () => () => ({ peers: computed(() => []), send: () => true, on: () => () => {} }))
+mockNuxtImport('useCwaRealtime', () => () => ({ peers: computed(() => presence.value), send: () => true, on: () => () => {} }))
 
+const presence = ref<{ user: { id: string }, name: string, colour: string, isSelf: boolean }[]>([])
 const mounted: VueWrapper[] = []
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -80,6 +84,7 @@ function resourceModel(html: string | null) {
 function cwaFor(html: (iri: string) => string | null | undefined, versions: { published?: (iri: string) => string | undefined, draft?: (iri: string) => string | undefined } = {}) {
   return {
     services: new CwaServices(),
+    auth: { user: { '@id': '/users/me' } },
     resourcesManager: { registerPendingUpdate: vi.fn(() => () => {}) },
     resources: {
       isNewResource: (iri: string) => iri === NEW_RESOURCE_IRI,
@@ -528,6 +533,47 @@ describe('CwaTipTapEditor: two people in one text', () => {
 
     expect(first.editor().getHTML()).toBe('<p>Theirs: Hello</p>')
     await vi.waitFor(() => expect(second.editor().getHTML()).toBe('<p>Theirs: Hello</p>'))
+  })
+})
+
+describe('CwaTipTapEditor: another window\'s caret', () => {
+  async function withCaretOf(userId: string) {
+    presence.value = []
+    const mine = await mountEditor('<p>Hello there</p>')
+    await vi.waitFor(() => expect(isShared(mine.editor())).toBe(true))
+    const provider = server.providers(sharedTextName(LIVE, 'html'))[0]!
+    const theirs = new Awareness(new Y.Doc())
+    const at = Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(provider.document.getXmlFragment(FIELD), 0))
+    theirs.setLocalState({ user: { userId, color: '#a8a29e' }, cursor: { anchor: at, head: at } })
+    applyAwarenessUpdate(provider.awareness, encodeAwarenessUpdate(theirs, [theirs.clientID]), 'test')
+    return { mine, provider, labels: () => [...document.querySelectorAll('.cwa-tiptap-caret-label')].map(label => label.textContent) }
+  }
+
+  afterEach(() => {
+    presence.value = []
+  })
+
+  test('this window sends only its person\'s id and colour, never a name', async () => {
+    const { provider } = await withCaretOf('/users/sam')
+
+    const { name, ...rest } = provider.awareness.getLocalState()?.user ?? {}
+
+    expect([name ?? undefined, rest]).toEqual([undefined, { userId: '/users/me', color: '#a8a29e' }])
+  })
+
+  test('is named as this window\'s presence knows the person, also when presence arrives after the caret', async () => {
+    const { labels } = await withCaretOf('/users/sam')
+    await vi.waitFor(() => expect(labels()).toEqual(['Someone']))
+
+    presence.value = [{ user: { id: '/users/sam' }, name: 'Sam', colour: '#c084fc', isSelf: false }]
+
+    await vi.waitFor(() => expect(labels()).toEqual(['Sam']))
+  })
+
+  test('the same person\'s other window is named as yours', async () => {
+    const { labels } = await withCaretOf('/users/me')
+
+    await vi.waitFor(() => expect(labels()).toEqual(['You (other window)']))
   })
 })
 

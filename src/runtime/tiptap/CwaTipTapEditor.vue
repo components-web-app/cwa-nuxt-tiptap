@@ -126,12 +126,11 @@ import { focusEnd } from './focus-end'
 import { useTouchPanel } from './touch-panel'
 import { sharedTextName } from '../co-editing/shared-text'
 import { closeTabSocket, holdSharedText } from '../co-editing/socket'
-import { caretFor } from './caret'
+import { caretFor, relabel } from './caret'
 import siteConfigs from '#build/cwa-tiptap-config'
 import { useCwa, useCwaFieldSaver, useCwaInlineEditor, useCwaRealtime, useNuxtApp } from '#imports'
 import { CwaUiFieldPresence, CwaUiLanguagePopover, CwaUiLinkPopover, CwaUiRemoteChangeConflict } from '#components'
 import type { HtmlEditorProps } from '../html-field/html-editor'
-import type { RealtimePeer } from '#cwa/composables/cwa-realtime'
 
 type CwaResource = NonNullable<Parameters<ReturnType<typeof useCwaFieldSaver>['saved']>[0]>
 
@@ -174,8 +173,8 @@ let flushed: ((resource: CwaResource | false) => void) | undefined
 const disabled = computed(() => props.disabled || readOnly.value || signedOut.value)
 const besideDraft = computed(() => ($cwa.resources.findDraftComponentIri(props.iri).value ?? props.iri) !== props.iri)
 const alone = computed(() => $cwa.resources.isNewResource(props.iri) || besideDraft.value)
-const self = computed<RealtimePeer | undefined>(() => peers.value.find(peer => peer.isSelf))
-const me = computed(() => ({ name: self.value?.name ?? 'Someone', color: self.value?.colour ?? '#a8a29e', userId: self.value?.user.id }))
+const me = computed(() => ({ userId: $cwa.auth?.user?.['@id'] as string | undefined, color: '#a8a29e' }))
+const carets = caretFor({ ownUserId: () => me.value.userId, peer: userId => peers.value.find(peer => peer.user.id === userId) })
 const name = computed(() => sharedTextName($cwa.resources.findPublishedComponentIri(props.iri).value ?? props.iri, props.field))
 const savesTo = computed(() => disabled.value || alone.value ? undefined : savedTo.value ?? props.iri)
 const saver = useCwaFieldSaver(savesTo, props.field, { flush, label: props.label ?? 'Content' })
@@ -194,7 +193,7 @@ function editorExtensions(with_?: Shared) {
     ...(with_
       ? [
           Collaboration.configure({ document: with_.doc }),
-          CollaborationCaret.configure({ provider: with_.provider, user: me.value, ...caretFor(() => me.value.userId) }),
+          CollaborationCaret.configure({ provider: with_.provider, user: me.value, render: carets.render, selectionRender: carets.selectionRender }),
         ]
       : []),
     ...site.extensions,
@@ -401,6 +400,7 @@ watch(html, (value) => {
 watch(storedHtml, () => shared.value?.provider.sendStateless('refresh'))
 
 watch(me, user => editor.value?.commands.updateUser?.(user))
+watch(peers, () => editor.value && relabel(editor.value.view.dom, carets))
 
 watch([disabled, alone, name, readOnly], ([isDisabled, isAlone, text], [wasDisabled, wasAlone, before, wasViewing]) => {
   if (isDisabled === wasDisabled && isAlone === wasAlone && text === before) {

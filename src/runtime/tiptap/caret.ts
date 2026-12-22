@@ -1,27 +1,53 @@
-// Draws another admin's caret and selection in their presence colour, with square corners, without moving the text.
+// Draws another window's caret and selection with square corners, named and coloured as this window's presence knows that person.
 export interface CaretUser {
-  name: string
-  color: string
   userId?: string
+  color: string
 }
 
-export function caretFor(ownUserId: () => string | undefined) {
+export interface CaretPeer {
+  name: string
+  colour: string
+}
+
+const OWN_OTHER_WINDOW = 'You (other window)'
+const UNKNOWN = 'Someone'
+
+export function caretFor({ ownUserId, peer }: { ownUserId: () => string | undefined, peer: (userId: string) => CaretPeer | undefined }) {
+  function seen(user: CaretUser) {
+    const known = user.userId ? peer(user.userId) : undefined
+    const own = !!user.userId && user.userId === ownUserId()
+    return { name: own ? OWN_OTHER_WINDOW : known?.name ?? UNKNOWN, colour: known?.colour ?? user.color }
+  }
+
+  function paint(element: HTMLElement, user: CaretUser) {
+    const { name, colour } = seen(user)
+    element.style.borderLeftColor = colour
+    const label = element.querySelector<HTMLElement>('.cwa-tiptap-caret-label')!
+    label.textContent = name
+    label.style.backgroundColor = colour
+  }
+
   return {
     render(user: CaretUser) {
       const element = document.createElement('span')
       element.className = 'cwa-tiptap-caret'
-      element.hidden = !!user.userId && user.userId === ownUserId()
-      element.style.borderLeftColor = user.color
+      element.dataset.cwaUser = user.userId ?? ''
+      element.dataset.cwaColour = user.color
       const label = document.createElement('span')
       label.className = 'cwa-tiptap-caret-label'
-      label.textContent = user.name
-      label.style.backgroundColor = user.color
       element.append(label)
+      paint(element, user)
       return element
     },
     selectionRender(user: CaretUser) {
-      const own = !!user.userId && user.userId === ownUserId()
-      return { class: 'cwa-tiptap-selection', style: own ? '' : `background-color: ${user.color}40` }
+      return { class: 'cwa-tiptap-selection', style: `background-color: ${seen(user).colour}40` }
     },
+    paint,
   }
+}
+
+export function relabel(root: ParentNode, carets: ReturnType<typeof caretFor>) {
+  root.querySelectorAll<HTMLElement>('.cwa-tiptap-caret').forEach((element) => {
+    carets.paint(element, { userId: element.dataset.cwaUser || undefined, color: element.dataset.cwaColour ?? '' })
+  })
 }

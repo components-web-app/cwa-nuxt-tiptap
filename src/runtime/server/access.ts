@@ -72,6 +72,7 @@ export function createAccess<Who extends { key: string }>({ check, refuse, now =
       seen.set(who.key, { good: now(), asked: now() })
     },
     confirm,
+    ask: (who: Who) => refused.has(who.key) ? Promise.resolve(false) : answer(who, true),
     changedBy(text: string, who: Who) {
       changers.set(text, (changers.get(text) ?? new Map()).set(who.key, who))
     },
