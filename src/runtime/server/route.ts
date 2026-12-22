@@ -1,10 +1,12 @@
 // The WebSocket an editor opens to share a text with the site's server.
-import { defineWebSocketHandler } from 'h3'
+import { defineWebSocketHandler } from '#imports'
 import type { Peer } from 'crossws'
-import { collaboration, linked } from './collaboration'
+import type { Collaboration } from './collaboration'
+import { collaborationServer } from './collaboration-server'
 import { siteHost } from './site-host'
 
-const connections = new WeakMap<Peer, ReturnType<typeof collaboration.handleConnection>>()
+let collaboration: Collaboration | undefined
+const connections = new WeakMap<Peer, ReturnType<Collaboration['hocuspocus']['handleConnection']>>()
 
 function sameSite(headers: Headers) {
   const origin = headers.get('origin')
@@ -21,10 +23,10 @@ export default defineWebSocketHandler({
     if (!sameSite(request.headers as Headers)) {
       throw new Response('Forbidden', { status: 403 })
     }
-    await linked
+    collaboration = await collaborationServer()
   },
   open(peer) {
-    connections.set(peer, collaboration.handleConnection(peer.websocket as WebSocket, peer.request as Request))
+    connections.set(peer, collaboration!.hocuspocus.handleConnection(peer.websocket as WebSocket, peer.request as Request))
   },
   message(peer, message) {
     connections.get(peer)?.handleMessage(message.uint8Array())

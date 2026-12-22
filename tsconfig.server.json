@@ -1,0 +1,6 @@
+{
+  "extends": "./.nuxt/tsconfig.server.json",
+  "compilerOptions": { "lib": ["esnext", "dom", "dom.iterable"] },
+  "include": [".nuxt/types/nitro.d.ts", ".nuxt/types/nitro-nuxt.d.ts", "src/module.ts", "src/runtime/server"],
+  "exclude": ["**/*.spec.ts"]
+}

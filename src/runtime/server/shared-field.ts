@@ -271,5 +271,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     throw new Error('Others kept saving first')
   }
 
-  return { load, save, refresh, keepMine }
+  const unsaved = () => !!stored && !texts.shows(doc, stored.html)
+
+  return { load, save, refresh, keepMine, unsaved }
 }
