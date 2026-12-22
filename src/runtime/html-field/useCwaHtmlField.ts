@@ -1,12 +1,10 @@
 // The model of a resource's HTML field, when its editor is disabled, and when the editor is ready.
 import { computed, nextTick, ref, watch } from 'vue'
 import type { ComputedRef, Ref } from 'vue'
-import { useRestoredHtml } from './restored-html'
-import type { RestoredHtml } from './restored-html'
 import { useCwaResourceModel, useCwa } from '#imports'
 
 export interface CwaHtmlFieldState {
-  resourceModel: ReturnType<typeof useCwaResourceModel<string>> & { restored: RestoredHtml }
+  resourceModel: ReturnType<typeof useCwaResourceModel<string>>
   disableEditor: ComputedRef<boolean>
   editorReady: Ref<boolean>
 }
@@ -27,7 +25,6 @@ export const useCwaHtmlField = (iriRef: Ref<string>, field = 'html'): CwaHtmlFie
   }
 
   const model = useCwaResourceModel<string>(iriRef, field)
-  const resourceModel = { ...model, restored: useRestoredHtml(model) }
   const disableEditor = computed(() => {
     const current = stack.currentIri.value
     const sameComponent = componentOf(current) === componentOf(iriRef.value)
@@ -35,7 +32,7 @@ export const useCwaHtmlField = (iriRef: Ref<string>, field = 'html'): CwaHtmlFie
   })
 
   // instantly update focus when the UI sze changes
-  watch([disableEditor, resourceModel.model], async () => {
+  watch([disableEditor, model.model], async () => {
     await nextTick()
     $cwa.admin.resourceStackManager.redrawFocus()
   }, {
@@ -49,7 +46,7 @@ export const useCwaHtmlField = (iriRef: Ref<string>, field = 'html'): CwaHtmlFie
   })
 
   return {
-    resourceModel,
+    resourceModel: model,
     disableEditor,
     editorReady,
   }

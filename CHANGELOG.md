@@ -2,6 +2,55 @@
 
 Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version's section as its GitHub release notes.
 
+## [0.1.0-alpha.7] - 2026-12-22
+
+Co-editing now runs on Hocuspocus inside the site's own Nuxt server, linked through Redis when the site runs on several servers. This release replaces 0.1.0-alpha.6, which was never published. It is the beta release candidate.
+
+### Changed
+
+- A change from outside applied by a server loading the text fresh, as when the restorer's own editor closed for History, now asks the windows on linked servers that typed since the last save, and Keep mine puts their words back. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+- A publish that copies the draft as it was a save or two before, as when it crosses a save, is no longer taken as a change from outside, so no word typed since is lost. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+- While the save bar asks whether to keep a text that a change from outside replaced, the text is read-only, so no word is typed into a version that may be dropped. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+- Needs `@cwa/nuxt` 2.0.0-alpha.87 or later, for `useCwaFieldSaver` with its conflict prompt and Retry for a failed Keep mine, following the selection to live when someone else publishes the draft, `CwaRuntimeConfig`, and `createCwaServerFetch` from `@cwa/nuxt/server`, which reaches an API under a path itself. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+- Admins edit a text together through the site's own server with Hocuspocus, which holds and saves each shared text; the browser-to-browser sync is gone. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+- Publish waits for the site's server to save each open text. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+- Signing out closes the co-editing connection and leaves each text read-only. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+- A site with several servers links them through Redis when `NUXT_CWA_REDIS_URL` is set (password in it or in `NUXT_CWA_REDIS_PASSWORD`), so typing crosses between servers at once; while Redis is away each server carries on and saves still merge. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+- `NUXT_CWA_COLLABORATION_LOG=true` logs one line per connection, save and Redis change on each server, with no cookies or text. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+- Each text shows as saving as soon as the site's server starts to save it. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+- Co-editing works on a site served under an `app.baseURL` such as `/sub/`. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+- Hardening of the co-editing connection, including more frequent access checks. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+- Each text is shared by the host it was opened on, so sites served by one Nuxt server never share one, and a Nitro plugin can add headers to the server's API calls for a site with the `cwa:collaboration:request` hook. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+- Another window's caret is named as you see that person: their name once presence knows them, or "You (other window)" for your own other windows. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+- The site's server saves a change made elsewhere as somebody still editing the text; with nobody there, the save waits for the next person to join rather than showing as failed. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+- Only the site's server's saves count as an admin being active, not its reads and checks. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+- A text right after a Publish stays shared when its first save makes a draft; it is edited alone beside a draft only when the published version is chosen while the draft is there. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+- A change stored from outside, such as a restore, is applied to the shared text for every window. Whoever typed since the last save is asked, with `@cwa/nuxt`'s own prompt, to keep theirs or use the new version; the admin who made the change is not asked. A publish or a save of the text's own is never such a change. Before applying it, a server takes in, for up to 2 s, what the site's other linked servers hold of the text. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+- The first window to edit a published text keeps showing its saves (saving, then saved) after its first save makes the draft, rather than staying on "Saving…". [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+- On a site with several servers, a publish or a change made outside the editor no longer removes words typed since, when one server last knew an older or deleted version of the text. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+- A save the API refuses as invalid is logged once with the reason and tried again only with the usual backoff. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+- Editing a text while its draft appears or is published keeps the same editor, its focus and its typing; the published version is edited on its own whenever an admin chose to edit it, also in a window that saved the draft. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+- A text the site's server no longer lets someone edit, as once they have signed out elsewhere, goes read-only and says so until they sign in again. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+- The site's server makes its Hocuspocus, and connects to Redis, only when the first editor connects, so a server no editor uses, or a build, pays nothing for it. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+- A server that stops before it can save a text, as while the API is down or too slow, still exits within Nitro's shutdown time and warns naming each text whose typing it did not save. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+
+- The build warns when its Nitro preset runs no long-running server, as co-editing needs one; the README lists the co-editing environment variables. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+
+### Fixed
+
+- Other modules can compile `.vue` files in the server build: only a `.vue` file imported from `tiptap.config` stops it. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+- `NUXT_CWA_COLLABORATION_LOG=1` turns the collaboration log on, as `true` does. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+- The `cwa:collaboration:request` hook is typed in a site's own server plugins. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+- A text with nothing unsaved unloads once everyone has left, also after another linked server saved it, instead of staying in memory until someone opens it again, and a server stopping no longer names it as unsaved. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+- With servers linked by Redis, a server counts as unsaved only what its own windows typed: a text whose last window closed there unloads as soon as a linked server's save holds that typing, and a server stopping no longer names a text another server's windows are typing in. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+- An admin the site's server refuses, such as after signing out in another tab, sees the text go read-only at once instead of about 30 seconds later. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+
+### Known issues
+
+- Two people editing the same spot in the same instant can garble a word: one erasing a word while the other types right beside it, or one turning a paragraph into a heading while the other types in it.
+- On a site run on several servers, a server that crashes in the instant after sending typing to the others, just as a restore lands, can lose that typing.
+- Someone signed out in another tab can have the words they type in the next couple of seconds saved, until the server's next check refuses them.
+
 ## [0.1.0-alpha.6] - 2026-12-21
 
 ### Fixed

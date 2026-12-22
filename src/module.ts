@@ -1,8 +1,24 @@
 // Nuxt module for the CWA rich-text editor: registers its components and composable, and keeps its code from visitors.
 import { relative } from 'node:path'
-import { addComponent, addImports, createResolver, defineNuxtModule } from '@nuxt/kit'
-import { addTipTapConfig } from './build/tiptap-config'
+import { addComponent, addImports, addServerHandler, addServerImports, addServerPlugin, addServerTemplate, addTypeTemplate, createResolver, defineNuxtModule, useLogger } from '@nuxt/kit'
+import { addTipTapConfig, siteConfigModule } from './build/tiptap-config'
 import { keepEditorFromVisitors } from './build/visitor-chunks'
+import { hostingWarning } from './build/hosting'
+import { refuseVueFiles, SERVER_CONFIG } from './build/server-config'
+import { serverHooksTypes } from './build/server-hooks'
+import { COLLABORATION_ROUTE } from './runtime/co-editing/shared-text'
+import type {} from '@cwa/nuxt'
+import type { CwaCollaborationRequest } from './runtime/server/site-host'
+
+export type { CwaCollaborationRequest }
+
+declare module '@cwa/nuxt' {
+  interface CwaRuntimeConfig {
+    redisUrl: string
+    redisPassword: string
+    collaborationLog: boolean | number | string
+  }
+}
 
 export default defineNuxtModule({
   meta: {
@@ -10,7 +26,7 @@ export default defineNuxtModule({
     compatibility: { nuxt: '>=4.6.4' },
   },
   moduleDependencies: {
-    '@cwa/nuxt': { version: '>=2.0.0-alpha.69' },
+    '@cwa/nuxt': { version: '>=2.0.0-alpha.87' },
   },
   setup(_options, nuxt) {
     const { resolve } = createResolver(import.meta.url)
@@ -21,6 +37,22 @@ export default defineNuxtModule({
     addImports({ name: 'useCwaHtmlField', from: resolve('./runtime/html-field/useCwaHtmlField') })
     addImports({ name: 'defineCwaTipTapConfig', from: resolve('./runtime/tiptap/config') })
     addTipTapConfig(nuxt, resolve('./runtime/tiptap/config'))
+    addServerHandler({ route: COLLABORATION_ROUTE, handler: resolve('./runtime/server/route') })
+    addServerPlugin(resolve('./runtime/server/shutdown'))
+    addTypeTemplate({ filename: 'types/cwa-tiptap-server-hooks.d.ts', getContents: () => serverHooksTypes(resolve('./runtime/server/site-host')) }, { nitro: true, nuxt: true })
+    addServerImports([{ name: 'defineCwaTipTapConfig', from: resolve('./runtime/tiptap/config') }])
+    nuxt.options.runtimeConfig.cwa = Object.assign({ redisUrl: '', redisPassword: '', collaborationLog: false }, nuxt.options.runtimeConfig.cwa)
+    nuxt.options.nitro.experimental = { ...nuxt.options.nitro.experimental, websocket: true }
+    addServerTemplate({ filename: SERVER_CONFIG, getContents: () => siteConfigModule(nuxt) })
+    nuxt.hook('nitro:config', (config) => {
+      config.rollupConfig = { ...config.rollupConfig, plugins: [...[config.rollupConfig?.plugins ?? []].flat(), refuseVueFiles()] }
+    })
+    nuxt.hook('nitro:init', (nitro) => {
+      const warning = hostingWarning(nitro.options.preset)
+      if (warning) {
+        useLogger('@cwa/nuxt-tiptap').warn(warning)
+      }
+    })
     nuxt.hooks.beforeEach(({ name, args }) => {
       if (name === 'build:manifest') {
         keepEditorFromVisitors(args[0], relative(nuxt.options.srcDir, editor))

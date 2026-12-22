@@ -9,3 +9,6 @@ coverage
 .idea
 /.claude/
 /HANDOVER.md
+test/e2e/app/.nuxt
+test/e2e/app/.output
+test/e2e/results

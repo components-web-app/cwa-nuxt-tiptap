@@ -97,49 +97,43 @@
       @remove="removeLanguage"
     />
     <CwaUiRemoteChangeConflict
-      v-if="remoteChange"
-      :change="remoteChange"
+      v-if="shownChange"
+      :change="shownChange"
       class="cwa-tiptap-conflict"
     />
   </CwaUiFieldPresence>
 </template>
 
 <script lang="ts" setup>
-import { StarterKit } from '@tiptap/starter-kit'
 import { Placeholder } from '@tiptap/extensions'
-import { Link } from '@tiptap/extension-link'
 import { Collaboration } from '@tiptap/extension-collaboration'
-import { ySyncPluginKey } from '@tiptap/y-tiptap'
+import { CollaborationCaret } from '@tiptap/extension-collaboration-caret'
+import type { HocuspocusProvider } from '@hocuspocus/provider'
 import {
   Editor,
   EditorContent,
 } from '@tiptap/vue-3'
 import { BubbleMenu, FloatingMenu } from '@tiptap/vue-3/menus'
-import { getSchema } from '@tiptap/core'
-import type { Editor as CoreEditor } from '@tiptap/core'
-import type { Transaction } from '@tiptap/pm/state'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import * as Y from 'yjs'
+import type * as Y from 'yjs'
 import { BLOCKS, SELECTION_MENU, STYLES, press, shown, shows } from './buttons'
 import type { EditorButtons } from './buttons'
-import { applyRemoteContent, sameContent } from './remote-content'
+import { applyRemoteContent } from './remote-content'
 import { mergeConfigs } from './config'
-import { HeadingId } from './heading-id'
+import { parseOptions, textExtensions } from './extensions'
 import { holdKeys } from './held-keys'
-import { Language } from './language'
 import { focusEnd } from './focus-end'
-import { LinkWithRel } from './link-rel'
 import { useTouchPanel } from './touch-panel'
-import { createCursorChannel, YRemoteCursors } from './y-cursors'
-import { RECENT_MS } from '../html-field/restored-html'
-import { ANSWER_MS, acquireYSession } from '../co-editing/y-session'
-import { htmlEdit, yjsContent } from './y-seed'
-import { createCollaborationState } from '../co-editing/y-state'
-import type { YSyncData } from '../co-editing/y-sync'
+import { FORBIDDEN, sharedTextName } from '../co-editing/shared-text'
+import { closeTabSocket, holdSharedText } from '../co-editing/socket'
+import { askAboutReplaced } from '../co-editing/replaced'
+import { caretFor, relabel } from './caret'
 import siteConfigs from '#build/cwa-tiptap-config'
-import { CwaResourceTypes, useCwa, useCwaInlineEditor, useCwaRealtime } from '#imports'
+import { useCwa, useCwaFieldSaver, useCwaInlineEditor, useCwaRealtime, useNuxtApp, useRuntimeConfig } from '#imports'
 import { CwaUiFieldPresence, CwaUiLanguagePopover, CwaUiLinkPopover, CwaUiRemoteChangeConflict } from '#components'
 import type { HtmlEditorProps } from '../html-field/html-editor'
+
+type CwaResource = NonNullable<Parameters<ReturnType<typeof useCwaFieldSaver>['saved']>[0]>
 
 const props = defineProps<HtmlEditorProps & {
   label?: string
@@ -157,146 +151,68 @@ const emit = defineEmits<{ ready: [] }>()
 const appendToBody = () => document.body
 
 const site = mergeConfigs(siteConfigs)
-const parseOptions = { preserveWhitespace: true } as const
-const SETTLE_MS = 1500
+const FLUSH_MS = 10_000
 
-const { model: html, remoteChange, focusedBy, focusListeners, state, readOnly, restored } = props.model
+const { model: html, remoteChange, focusListeners, readOnly } = props.model
 const $cwa = useCwa()
-const event = `yjs:${props.field}`
-const { send, on, peers } = useCwaRealtime<Record<string, YSyncData>>(() => props.iri)
+const baseURL = useRuntimeConfig().app.baseURL
+const { peers } = useCwaRealtime(() => props.iri)
 
-type Shared = { doc: Y.Doc, channel: ReturnType<typeof createCursorChannel> }
+type Shared = { doc: Y.Doc, provider: HocuspocusProvider }
 type Caret = { from: number, to: number } | undefined
 
 const editor = shallowRef<Editor>()
 // The menus register their plugin on mount only, so their wrapper remounts on each new editor (#222).
 const editorKey = ref(0)
-const session = shallowRef<ReturnType<typeof acquireYSession>>()
-const ready = ref(false)
-const heard = ref(0)
-const senders = new Map<string, { name: string, colour: string }>()
-let cursorChannel: Shared['channel'] | undefined
+const shared = shallowRef<Shared & { release: () => void }>()
+const signedOut = ref(false)
+const refused = ref(false)
+const savedTo = ref<string>()
+let unsaved = false
 let keys: ReturnType<typeof holdKeys> | undefined
-let stopHearing: (() => void) | undefined
-let settleTimer: ReturnType<typeof setTimeout> | undefined
 let bound = false
-let holding = false
-let typed = false
-let merging = false
-let unanswered: { base: Uint8Array, timer: ReturnType<typeof setTimeout> } | undefined
+let flushed: ((resource: CwaResource | false) => void) | undefined
 
-let draft: { iri: string, published: string, html: string | null | undefined } | undefined
+const disabled = computed(() => props.disabled || readOnly.value || signedOut.value || refused.value)
+const hasDraft = computed(() => ($cwa.resources.findDraftComponentIri(props.iri).value ?? props.iri) !== props.iri)
+const choseLive = ref(false)
+watch(() => [$cwa.admin?.resourceStackManager.forcePublishedVersion?.value === true, hasDraft.value] as const, ([forced, draft], before) => {
+  choseLive.value = forced && draft && !before?.[0]
+}, { immediate: true })
+const publishedOf = new Map<string, string>()
+function publishedIri(iri: string) {
+  const published = $cwa.resources.findPublishedComponentIri(iri).value
+  published && publishedOf.set(iri, published)
+  return published ?? publishedOf.get(iri) ?? iri
+}
+const alone = computed(() => $cwa.resources.isNewResource(props.iri) || choseLive.value)
+const me = computed(() => ({ userId: $cwa.auth?.user?.['@id'] as string | undefined, color: '#a8a29e' }))
+const carets = caretFor({ ownUserId: () => me.value.userId, peer: userId => peers.value.find(peer => peer.user.id === userId) })
+const name = computed(() => sharedTextName(publishedIri(props.iri), props.field))
+const savesTo = computed(() => (disabled.value && !refused.value) || alone.value ? undefined : savedTo.value ?? props.iri)
+const saver = useCwaFieldSaver(savesTo, props.field, { flush, label: props.label ?? 'Content' })
+const shownChange = computed(() => saver.remoteChange.value ?? remoteChange.value)
+watch(name, () => savedTo.value = undefined)
+watch(() => !!saver.remoteChange.value, deciding => bound && !disabled.value && editor.value?.setEditable(!deciding))
 
-const disabled = computed(() => props.disabled || readOnly.value)
-const besideDraft = computed(() => ($cwa.resources.findDraftComponentIri(props.iri).value ?? props.iri) !== props.iri)
-const alone = computed(() => $cwa.resources.isNewResource(props.iri) || besideDraft.value)
-const live = computed(() => peers.value.map(peer => peer.clientId))
-const inField = computed(() => focusedBy.value.flatMap(peer => peer.clientIds))
-const company = computed(() => heard.value >= 0 && !!session.value?.sync.peers().some(peer => live.value.includes(peer.clientId)))
-const caughtUp = computed(() => company.value && !!session.value?.sync.caughtUp())
-const saver = computed(() => heard.value >= 0 && (!session.value || session.value.sync.isSaver(live.value)))
+function storedHtml(): string | null | undefined {
+  return $cwa.resources.getResource(props.iri).value?.data?.[props.field]
+}
 
-on(event, ({ clientId, name, colour, data }) => {
-  senders.set(clientId, { name, colour })
-  session.value?.sync.receive(clientId, data)
-})
-
-function editorExtensions(shared?: Shared) {
+function editorExtensions(with_?: Shared) {
   return [
-    StarterKit.configure({
-      // TipTap v3 StarterKit includes Link by default — disable it here and
-      // register it explicitly below so we can apply custom configuration.
-      link: false,
-      trailingNode: false,
-      ...(shared ? { undoRedo: false as const } : {}),
-    }),
-    HeadingId,
-    Language,
-    Placeholder.configure({
+    ...textExtensions(!!with_, [Placeholder.configure({
       placeholder: 'Write something …',
       emptyEditorClass: 'is-editor-empty',
-    }),
-    LinkWithRel.configure({
-      openOnClick: false,
-      defaultProtocol: 'https',
-      HTMLAttributes: { target: null },
-    }),
-    ...(shared ? [Collaboration.configure({ document: shared.doc }), YRemoteCursors.configure({ channel: shared.channel })] : []),
+    })]),
+    ...(with_
+      ? [
+          Collaboration.configure({ document: with_.doc }),
+          CollaborationCaret.configure({ provider: with_.provider, user: me.value, render: carets.render, selectionRender: carets.selectionRender }),
+        ]
+      : []),
     ...site.extensions,
   ]
-}
-
-const schema = getSchema(editorExtensions())
-// Until 0.1.0-alpha.4 every link without a rel was read as having one, so states stored then still hold it.
-const alpha4Schema = getSchema(editorExtensions().map(extension => extension.name === 'link' ? Link.configure({ HTMLAttributes: { target: null } }) : extension))
-
-function storedHtml(iri = props.iri): string | null | undefined {
-  return $cwa.resources.getResource(iri).value?.data?.[props.field]
-}
-
-function metadata() {
-  return $cwa.resources.getResource(props.iri).value?.data?._metadata
-}
-
-function version() {
-  const number = metadata()?.version
-  return number === undefined ? undefined : `${props.iri}@${number}`
-}
-
-function draftDeleted() {
-  return !!draft && !$cwa.resources.getResource(draft.iri).value && (storedHtml(draft.published) ?? null) !== (draft.html ?? null)
-}
-
-function save(current: CoreEditor) {
-  const value = current.isEmpty ? null : site.toStoredHtml(current.getHTML())
-  html.value = value
-}
-
-function isLocal(transaction: Transaction) {
-  const sync = transaction.getMeta(ySyncPluginKey)
-  return !sync?.isChangeOrigin || !!sync.isUndoRedoOperation
-}
-
-function settle() {
-  const current = editor.value
-  if (!ready.value || holding || !saver.value || !current) {
-    return
-  }
-  if (!sameContent(current, html.value)) {
-    save(current)
-  }
-  else if (!session.value?.sync.hasPeers() && !['pending', 'saving'].includes(state.value.status)) {
-    merging = false
-  }
-  session.value?.state.save(storedHtml())
-}
-
-function settleSoon() {
-  clearTimeout(settleTimer)
-  settleTimer = setTimeout(settle, SETTLE_MS)
-}
-
-function isPeer(clientId: string | undefined) {
-  return !!session.value?.sync.peers().some(peer => peer.clientId === clientId)
-}
-
-function isMerging() {
-  merging ||= !!session.value?.sync.hasPeers()
-  return merging
-}
-
-function peersChanged() {
-  heard.value++
-  isMerging() && !session.value?.sync.hasPeers() && settleSoon()
-}
-
-function isRestoredDraft(iri: string) {
-  const published = $cwa.resources.findPublishedComponentIri(iri).value
-  return !!published && published !== iri && isUnsigned()
-}
-
-function isUnsigned() {
-  return !!version() && !metadata()?.lastWrite
 }
 
 function caretIn(previous: Editor | undefined): Caret {
@@ -323,16 +239,15 @@ function besideClicked() {
   return !!clicked && clicked !== editorElement() && document.activeElement !== document.body && !!document.activeElement?.contains(clicked)
 }
 
-function build(shared?: Shared, wantsFocus = false, pressed?: ReturnType<typeof holdKeys>) {
+function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof holdKeys>) {
   const previous = editor.value
   const focus = wantsFocus && !focusTaken() && !besideClicked()
   const caret = focus ? caretIn(previous) : undefined
-  let rendered = !shared
-  const editable = !disabled.value && (!!shared || alone.value)
-  cursorChannel = shared?.channel
-  bound = !!shared
+  let rendered = !with_
+  const editable = !disabled.value && (!!with_ || alone.value) && !(with_ && saver.remoteChange.value)
+  bound = !!with_
   editor.value = new Editor({
-    ...(shared ? {} : { content: html.value }),
+    ...(with_ ? {} : { content: html.value }),
     parseOptions,
     editorProps: {
       attributes: {
@@ -340,7 +255,7 @@ function build(shared?: Shared, wantsFocus = false, pressed?: ReturnType<typeof 
         class: props.editorClasses || '',
       },
     },
-    extensions: editorExtensions(shared),
+    extensions: editorExtensions(with_),
     onCreate: ({ editor: created }) => {
       rendered = true
       if (focus && !focusTaken()) {
@@ -350,18 +265,11 @@ function build(shared?: Shared, wantsFocus = false, pressed?: ReturnType<typeof 
       created.view.hasFocus() && pressed?.typeInto(created.view)
       pressed?.stop()
     },
-    onUpdate: ({ editor: changed, transaction }) => {
-      if (!editable || !(rendered || changed.view.hasFocus())) {
+    onUpdate: ({ editor: changed }) => {
+      if (with_ || !editable || !(rendered || changed.view.hasFocus())) {
         return
       }
-      if (!shared) {
-        save(changed)
-        return
-      }
-      if (isLocal(transaction)) {
-        holding ? typed = true : save(changed)
-      }
-      saver.value && settleSoon()
+      html.value = changed.isEmpty ? null : site.toStoredHtml(changed.getHTML())
     },
     editable,
   })
@@ -369,125 +277,112 @@ function build(shared?: Shared, wantsFocus = false, pressed?: ReturnType<typeof 
   previous && nextTick(() => previous.destroy())
 }
 
-function showRemoteCursors() {
-  cursorChannel?.setRemote((session.value?.sync.peers() ?? []).filter(peer => inField.value.includes(peer.clientId)).map(peer => ({
-    ...peer,
-    name: senders.get(peer.clientId)?.name ?? 'Someone',
-    colour: senders.get(peer.clientId)?.colour ?? '#a8a29e',
-  })))
+function lastWriteOf(iri: string) {
+  const metadata = ($cwa.resources.getResource(iri).value?.data as CwaResource | undefined)?._metadata as { version?: number, lastWrite?: { userId?: string } } | undefined
+  return metadata?.lastWrite?.userId ? { version: metadata.version, userId: metadata.lastWrite.userId } : undefined
 }
 
-function letGo() {
-  const current = editor.value
-  typed && current && !sameContent(current, html.value) && save(current)
-  holding = typed = false
+function writerOf(id: string) {
+  const [kind, version] = id.split(' ')
+  const written = lastWriteOf(kind === 'l' ? publishedIri(props.iri) : kind!)
+  if (!written || String(written.version) !== version) {
+    return undefined
+  }
+  const peer = peers.value.find(found => found.user.id === written.userId)
+  return { self: written.userId === me.value.userId, ...(peer && { user: { id: written.userId, name: peer.name, isSelf: peer.isSelf } }) }
 }
 
-function applyAsEdit(base: Uint8Array | undefined, value = html.value) {
-  const current = editor.value
-  const doc = session.value?.doc
-  if (base && doc && current && !sameContent(current, value)) {
-    Y.applyUpdate(doc, htmlEdit(base, value, schema, parseOptions))
+function askToSave() {
+  shared.value?.provider.sendStateless('flush')
+}
+
+function heard(payload: string) {
+  const message = JSON.parse(payload) as { saving?: boolean, saved?: CwaResource, failed?: number }
+  if (message.saving) {
+    saver.saving()
+  }
+  else if (message.saved) {
+    unsaved = false
+    savedTo.value = message.saved['@id'] === props.iri ? undefined : message.saved['@id']
+    saver.saved(message.saved)
+    flushed?.(message.saved)
+  }
+  else if (message.failed !== undefined) {
+    saver.failed(`The site's server could not save this text (${message.failed})`, askToSave)
+    flushed?.(false)
   }
 }
 
-function takeRestored() {
-  const back = restored.value
-  restored.value = undefined
-  return back
+function flush(): Promise<CwaResource | false> {
+  if (!shared.value) {
+    return Promise.resolve(($cwa.resources.getResource(props.iri).value?.data as CwaResource | undefined) ?? false)
+  }
+  return new Promise<CwaResource | false>((resolve) => {
+    const timer = setTimeout(() => settle(false), FLUSH_MS)
+    function settle(resource: CwaResource | false) {
+      clearTimeout(timer)
+      flushed = undefined
+      resolve(resource)
+    }
+    flushed = settle
+    askToSave()
+  })
 }
 
-function reconcile() {
-  const current = editor.value
-  if (!current || unanswered || sameContent(current, html.value)) {
-    return
-  }
-  if (isMerging()) {
-    const back = takeRestored()
-    back && applyAsEdit(Y.encodeStateAsUpdate(session.value!.doc), back.html)
-    settleSoon()
-    return
-  }
-  if (!live.value.length) {
-    applyRemoteContent(current, html.value)
-    return
-  }
-  holding = true
-  unanswered = { base: Y.encodeStateAsUpdate(session.value!.doc), timer: setTimeout(() => answer(false), ANSWER_MS) }
-}
-
-function answer(heardBack: boolean) {
-  if (!unanswered) {
-    return
-  }
-  clearTimeout(unanswered.timer)
-  const { base } = unanswered
-  unanswered = undefined
-  heardBack || applyAsEdit(base)
-  letGo()
-}
-
-function endSession() {
-  stopHearing?.()
-  stopHearing = undefined
-  clearTimeout(settleTimer)
-  clearTimeout(unanswered?.timer)
+function disconnect() {
   keys?.stop()
   keys = undefined
-  unanswered = undefined
-  holding = typed = false
-  merging = false
-  const deleted = draftDeleted()
-  if (deleted) {
-    ready.value && saver.value && session.value?.state.save(draft!.html)
-    draft = undefined
-  }
-  session.value?.release(deleted || readOnly.value)
-  session.value = undefined
-  ready.value = false
+  flushed?.(false)
+  shared.value?.release()
+  shared.value = undefined
 }
 
-async function startSession(focus: boolean) {
-  const startedAt = Date.now()
-  endSession()
+function connect(focus: boolean) {
+  disconnect()
   keys = focus ? holdKeys(() => !focusTaken()) : undefined
-  const published = $cwa.resources.findPublishedComponentIri(props.iri).value ?? props.iri
-  const held = acquireYSession($cwa, `${published}#${props.field}`, {
-    send: data => send(event, data),
-    others: () => live.value.length > 0,
-    html: () => html.value,
-    ...yjsContent(schema, parseOptions),
-    state: doc => createCollaborationState($cwa.cwaFetch.fetch, { iri: () => published, isPageData: () => $cwa.resources.getResourceTypeFromIri(published) === CwaResourceTypes.PAGE_DATA, field: props.field, encode: () => Y.encodeStateAsUpdate(doc) }),
-    frozen: () => readOnly.value,
-    outside: () => !isPeer(metadata()?.lastWrite?.clientId),
-  })
-  session.value = held
-  const stop = held.sync.onChange(peersChanged)
-  if (!await held.loaded || session.value !== held) {
-    stop()
-    return
+  const { provider, release } = holdSharedText(name.value, baseURL)
+  const doc = provider.document
+  const onStateless = ({ payload }: { payload: string }) => heard(payload)
+  const onFailed = () => {
+    refused.value = true
+    saver.failed('You can no longer edit this text. Sign in again to go on.')
   }
-  stopHearing = stop
-  build({ doc: held.doc, channel: createCursorChannel(cursor => held.sync.setCursor(cursor)) }, focus, keys)
-  showRemoteCursors()
-  holding = !sameContent(editor.value!, html.value)
-  await held.ready
-  if (session.value !== held) {
-    return
+  const onClose = ({ event }: { event?: { code?: number } }) => event?.code === FORBIDDEN && onFailed()
+  const asked = askAboutReplaced(doc, saver, id => provider.sendStateless(JSON.stringify({ keep: id })), writerOf)
+  const stopWriter = watch(() => lastWriteOf(publishedIri(props.iri)) ?? lastWriteOf(props.iri), () => asked.check())
+  const onUpdate = (_update: Uint8Array, origin: unknown) => {
+    if (origin !== provider && !unsaved) {
+      unsaved = true
+      saver.pending()
+    }
   }
-  const start = held.claim()
-  ready.value = true
-  const back = takeRestored()
-  const unchangedSinceAlpha4 = start === 'ahead' && yjsContent(alpha4Schema, parseOptions).shows(held.doc, html.value)
-  if (start === 'stale' || unchangedSinceAlpha4 || (start === 'ahead' && back && back.html === html.value)) {
-    applyAsEdit(held.base)
+  const current: Shared & { release: () => void } = {
+    doc,
+    provider,
+    release() {
+      provider.off('stateless', onStateless)
+      provider.off('authenticationFailed', onFailed)
+      provider.off('close', onClose)
+      provider.off('synced', onSynced)
+      doc.off('update', onUpdate)
+      asked.stop()
+      stopWriter()
+      release()
+    },
   }
-  else if (back && back.at > startedAt - RECENT_MS) {
-    applyAsEdit(Y.encodeStateAsUpdate(held.doc), back.html)
+  function onSynced() {
+    if (shared.value === current && !bound) {
+      build(current, focus, keys)
+      keys = undefined
+    }
   }
-  typed ||= start === 'ahead'
-  letGo()
-  settleSoon()
+  shared.value = current
+  provider.on('stateless', onStateless)
+  provider.on('authenticationFailed', onFailed)
+  provider.on('close', onClose)
+  provider.on('synced', onSynced)
+  doc.on('update', onUpdate)
+  provider.synced && onSynced()
 }
 
 function editorElement() {
@@ -518,74 +413,48 @@ const stopReady = watch(editor, () => {
 
 onMounted(() => {
   build()
-  disabled.value || alone.value || startSession(false)
+  disabled.value || alone.value || connect(false)
 })
 
+const stopHooks = [
+  useNuxtApp().hook('cwa:auth:signed-out', () => {
+    signedOut.value = true
+    closeTabSocket()
+  }),
+  useNuxtApp().hook('cwa:auth:signed-in', () => {
+    signedOut.value = false
+    refused.value = false
+  }),
+]
+
 onBeforeUnmount(() => {
-  endSession()
+  stopHooks.forEach(stop => stop())
+  disconnect()
   editor.value?.destroy()
 })
 
-watch([() => props.iri, () => storedHtml()], ([iri, html]) => {
-  const published = $cwa.resources.findPublishedComponentIri(iri).value
-  if (published && published !== iri && $cwa.resources.getResource(iri).value?.data) {
-    draft = { iri, published, html }
-  }
-}, { immediate: true, flush: 'sync' })
-
-watch(readOnly, viewing => viewing && endSession(), { flush: 'sync' })
-
-watch(live, (now, before) => {
-  before.filter(clientId => !now.includes(clientId)).forEach(clientId => session.value?.sync.forget(clientId))
-})
-
-watch(saver, isSaver => isSaver && settleSoon())
-
-watch([heard, inField], showRemoteCursors)
-
-watch(() => state.value.status === 'saving', (submitting, before) => {
-  before && !submitting && saver.value && settleSoon()
-})
-
-watch([remoteChange, company], ([change], [before]) => {
+watch(html, (value) => {
   const current = editor.value
-  if (!change || !company.value || !current || (change === before && !isPeer(metadata()?.lastWrite?.clientId))) {
-    return
-  }
-  if (sameContent(current, change.value as string | null | undefined)) {
-    change.accept()
-    return
-  }
-  save(current)
-  change.keep()
+  current && !bound && applyRemoteContent(current, value)
 })
 
-watch([html, () => props.iri], ([value, iri], [, before]) => {
-  const current = editor.value
-  if (!current || (iri !== before && (!disabled.value || !!session.value) && !isRestoredDraft(iri)) || sameContent(current, value)) {
-    return
-  }
-  if (!bound) {
-    applyRemoteContent(current, value)
-    return
-  }
-  ready.value && reconcile()
-})
+watch(storedHtml, () => shared.value?.provider.sendStateless('refresh'))
 
-watch(caughtUp, isCaughtUp => isCaughtUp && answer(true))
+watch(me, user => editor.value?.commands.updateUser?.(user))
+watch(peers, () => editor.value && relabel(editor.value.view.dom, carets))
 
-watch([disabled, alone, () => props.iri, readOnly], ([disabled, isAlone], [wasDisabled, wasAlone, , wasViewing]) => {
-  if (disabled === wasDisabled && (disabled || (isAlone === wasAlone && !draftDeleted()))) {
+watch([disabled, alone, name, readOnly], ([isDisabled, isAlone, text], [wasDisabled, wasAlone, before, wasViewing]) => {
+  if (isDisabled === wasDisabled && isAlone === wasAlone && text === before) {
     return
   }
-  const focus = wasDisabled && !wasViewing
-  endSession()
-  if (disabled || isAlone) {
+  const focus = !!wasDisabled && !isDisabled && !wasViewing
+  disconnect()
+  if (isDisabled || isAlone) {
     build(undefined, focus)
     return
   }
   wasDisabled || build()
-  startSession(focus)
+  connect(focus)
 })
 
 const linkAt = ref<{ x: number, y: number }>()
@@ -700,5 +569,24 @@ defineExpose({
 }
 .cwa-tiptap-conflict {
   margin-top: 0.5rem;
+}
+
+.cwa-tiptap-caret {
+  position: relative;
+  margin: 0 -1px;
+  border-left: 2px solid;
+  pointer-events: none;
+}
+
+.cwa-tiptap-caret-label {
+  position: absolute;
+  bottom: 100%;
+  left: -2px;
+  padding: 1px 4px;
+  border-radius: 0;
+  font: 500 11px/1.2 sans-serif;
+  white-space: nowrap;
+  color: #1c1917;
+  user-select: none;
 }
 </style>

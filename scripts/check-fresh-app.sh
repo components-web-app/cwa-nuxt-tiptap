@@ -1,5 +1,5 @@
 #!/bin/sh
-# Packs the module, installs it in a new app with pnpm's default settings, then type-checks, builds and serves that app.
+# Packs the module, installs it in a new app with pnpm's default settings, then type-checks, builds and serves that app, and opens its collaboration socket.
 set -eu
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -33,6 +33,7 @@ pnpm exec nuxt build
 editors="$(grep -lr 'ProseMirror-separator' .output/public/_nuxt)"
 [ "$(echo "$editors" | wc -l | tr -d ' ')" = "1" ] || fail "Expected ProseMirror in one chunk, not: $editors"
 editor="$(basename "$editors")"
+[ "$(grep -lr HocuspocusProvider .output/public/_nuxt)" = "$editors" ] || fail "Expected the Hocuspocus provider in the editor's chunk alone."
 [ "$(grep -lr cwa-tiptap-panel .output/public/_nuxt)" = "$editors" ] || fail "Expected the touch panel in the editor's chunk alone."
 [ "$(grep -lr freshAppExtension .output/public/_nuxt)" = "$editors" ] || fail "Expected the app's tiptap.config.ts in the editor's chunk alone."
 
@@ -48,6 +49,7 @@ until curl -sf "http://127.0.0.1:$port/field" > "$work/page.html"; do
 done
 
 grep -q '<p>Sent by the server</p>' "$work/page.html" || fail "The server did not send the field's HTML."
+node "$root/scripts/check-collaboration-socket.mjs" "$port" || { cat "$work/server.log" >&2; fail "The built server's collaboration socket did not answer as ours."; }
 mentions="$(grep -Eo ".{0,120}($editor|CwaTipTapEditor).{0,60}" "$work/page.html" || true)"
 [ -z "$mentions" ] || fail "A visitor's page mentions the editor: $mentions"
 echo "The packed module works in a new app."

@@ -2,7 +2,7 @@
 
 The rich-text editor for [Components Web App](https://github.com/components-web-app/components-web-app) sites: [TipTap](https://tiptap.dev), edited on the page, with live co-editing. Visitors get plain HTML and never load the editor.
 
-It needs [`@cwa/nuxt`](https://github.com/components-web-app/cwa-nuxt-module) 2.0.0-alpha.69 or later. Co-editing keeps its state in the API from `api-components-bundle` 2.0.0-alpha.37. During the alpha, any release may have breaking changes: read the [changelog](./CHANGELOG.md).
+It needs [`@cwa/nuxt`](https://github.com/components-web-app/cwa-nuxt-module) 2.0.0-alpha.87 or later. Co-editing keeps its state in the API from `api-components-bundle` 2.0.0-alpha.37. During the alpha, any release may have breaking changes: read the [changelog](./CHANGELOG.md).
 
 ## Install
 
@@ -115,6 +115,61 @@ Otherwise:
    - The language button is on. Where a field allows only some buttons, add `language: false`.
 6. Remove `yjs`, `y-protocols` and every `@tiptap/*` package from your `package.json`, except those your own extensions import. Then install again.
 7. Run `pnpm why yjs` and `pnpm why @tiptap/core`. Each should list one version.
+
+## Co-editing
+
+Admins share a text through your site's own Nuxt server. The server saves each text to the API as one of the admins editing it, with their cookies. A component not added yet, and the published version of a component with a draft, are edited alone and saved like any other field.
+
+An admin's access is checked again every 15 seconds while they stay connected. Someone signed out in another browser, or whose access is removed, can keep receiving the text until the next check refuses them, so for up to about 15 seconds. When the API answers with an error instead, the check must fail for about 30 seconds before it closes the connection. One refusal (401 or 403) closes it. Signing out with the admin's own button closes the connection at once.
+
+Each save goes to the API as one admin: the last to change the text since the save before. So History names that admin for everything saved then, including what others typed in the same couple of seconds.
+
+### A change made outside the editor
+
+A restore from History, or a write to the API by anything else, replaces the shared text for everyone editing it at once. Whoever typed since the last save is asked, in the save bar, to keep theirs or use the new version; the admin who made the change is not asked, in any of their windows, since their other windows simply show what they did. Until they answer, the text is read-only for them, so nothing is typed into a version they may not keep. Each person answers for themselves: using the new version changes nothing, and keeping theirs puts their text back for everyone, as their next save. Nobody answering leaves the new version in place, and leaving the page without answering drops that person's version. Publishing is not a change made outside: editing goes on in the new draft.
+
+### Known limits
+
+- Two people editing the same spot in the same instant can garble a word: one erasing a word while the other types right beside it, or one turning a paragraph into a heading while the other types in it. This is a limit of TipTap's co-editing.
+- On a site run on several servers, a server that crashes in the instant after sending typing to the others, just as a restore lands, can lose that typing. A normal stop or deploy saves first.
+- A server that stops while the API is down can't save what was typed since the last save. It warns, naming each text; on a site run on several servers, another server where someone is still editing saves it.
+- With WebSocket support on, Nitro's Node server accepts a WebSocket upgrade on any path. Only `/_cwa/collaboration` does anything with it.
+
+### Hosting
+
+The Nuxt server holds each shared text and each admin's WebSocket, so co-editing needs a long-running Node server: build with `node-server`, Nuxt's default, or another preset that keeps a server up. Serverless and edge presets, such as `vercel`, `netlify`, `aws-lambda` or `cloudflare-pages`, can't hold those connections, and the build warns when you use one.
+
+| Environment variable | What it does |
+|---|---|
+| `NUXT_CWA_REDIS_URL` | Only for a site run on several Nuxt servers (the template's scaled mode): links them through Redis, so typing crosses between them at once. Use `rediss://` for TLS. The database is the path, such as `redis://redis:6379/1`. Leave it unset for one server |
+| `NUXT_CWA_REDIS_PASSWORD` | The Redis password, when it isn't in the URL |
+| `NUXT_CWA_COLLABORATION_LOG` | `true` or `1` logs one line per connection, save and Redis change on each server, with no cookies or text |
+
+### Your proxy
+
+The module adds a WebSocket route at `/_cwa/collaboration`. A proxy in front of the Nuxt server must:
+
+- pass WebSocket upgrades on that path through, with long idle timeouts and no buffering;
+- set `X-Forwarded-For` to the visitor's address, and `X-Forwarded-Host` to the host they reached, overwriting whatever the visitor sent, never adding to it.
+
+The server checks a connection's `Origin` against `X-Forwarded-Host`, and limits connections by the last `X-Forwarded-For` address. Behind a proxy that passes the visitor's own headers through, neither check holds, so don't run co-editing behind one. The CWA template's Caddy does both.
+
+### One server for several sites
+
+Each text is shared by the host it was opened on, so two sites served by one Nuxt server never share a text, even when their API addresses match. Make a site reachable on one host, redirecting the others (such as `www.`), so everyone editing it shares one text.
+
+The server's calls to the API for a text happen outside any page request. To add headers to them for a site, such as one that tells your API which site it is, hook into them from a Nitro plugin:
+
+```ts
+// server/plugins/site-headers.ts
+export default defineNitroPlugin((nitro) => {
+  nitro.hooks.hook('cwa:collaboration:request', ({ host, headers }) => {
+    headers['x-site'] = host
+  })
+})
+```
+
+`host` is the host the text was opened on, and every call for that text (joining, the regular access checks, loading, saving and refreshing) carries the headers you add.
 
 If your service worker leaves out chunks marked `adminOnly`, keep that: the editor is still marked. Stored text and co-editing state need no change.
 
