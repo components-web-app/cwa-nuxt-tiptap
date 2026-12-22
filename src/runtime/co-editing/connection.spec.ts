@@ -58,7 +58,7 @@ function connection(options: { synced?: boolean } = {}) {
     saver: () => saver,
     saves,
     writer: { writerOf: () => undefined, lastWrite: () => undefined },
-    focusTaken: () => false,
+    holdKeys: () => ({ stop: () => calls.push(['keys stopped']) }),
     bound: () => bound,
     build: (shared, focus, keys) => {
       bound = true
@@ -110,6 +110,16 @@ describe('the connection to a field\'s shared text', () => {
     synced.connect(false)
 
     expect([before, text.builds.length, text.builds[0]![0], text.builds[0]![1], !!text.builds[0]![2], synced.builds.map(([, focus, keys]) => [focus, keys])]).toEqual([0, 1, text.shared.value, true, true, [[false, undefined]]])
+  })
+
+  test('keys held for an editor still to build are let go when it disconnects first', () => {
+    const text = connection()
+    text.connect(true)
+
+    text.disconnect()
+    text.disconnect()
+
+    expect(text.calls).toEqual([['keys stopped']])
   })
 
   test('a text it has left never builds the editor', () => {

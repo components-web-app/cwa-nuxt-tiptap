@@ -3,30 +3,28 @@ import { ref, shallowRef, watch } from 'vue'
 import type { HocuspocusProvider } from '@hocuspocus/provider'
 import type * as Y from 'yjs'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
-import { holdKeys } from '../tiptap/held-keys'
 import { askAboutReplaced } from './replaced'
 import type { ConflictSaver, Writer } from './replaced'
 import { FORBIDDEN } from './shared-text'
 import { holdSharedText } from './socket'
 
 export type Shared = { doc: Y.Doc, provider: HocuspocusProvider }
-export type HeldKeys = ReturnType<typeof holdKeys>
 
-export interface ConnectionDeps {
+export interface ConnectionDeps<Keys extends { stop: () => void }> {
   name: () => string
   baseURL: string
   saver: () => ConflictSaver & Pick<CwaFieldSaver, 'failed'>
   saves: { heard: (payload: string) => void, typed: () => void, stopWaiting: () => void }
   writer: { writerOf: (id: string) => Writer | undefined, lastWrite: () => unknown }
-  focusTaken: () => boolean
+  holdKeys: () => Keys
   bound: () => boolean
-  build: (shared: Shared, focus: boolean, keys: HeldKeys | undefined) => void
+  build: (shared: Shared, focus: boolean, keys: Keys | undefined) => void
 }
 
-export function useConnection({ name, baseURL, saver, saves, writer, focusTaken, bound, build }: ConnectionDeps) {
+export function useConnection<Keys extends { stop: () => void }>({ name, baseURL, saver, saves, writer, holdKeys, bound, build }: ConnectionDeps<Keys>) {
   const shared = shallowRef<Shared & { release: () => void }>()
   const refused = ref(false)
-  let keys: HeldKeys | undefined
+  let keys: Keys | undefined
 
   function disconnect() {
     keys?.stop()
@@ -38,7 +36,7 @@ export function useConnection({ name, baseURL, saver, saves, writer, focusTaken,
 
   function connect(focus: boolean) {
     disconnect()
-    keys = focus ? holdKeys(() => !focusTaken()) : undefined
+    keys = focus ? holdKeys() : undefined
     const { provider, release } = holdSharedText(name(), baseURL)
     const doc = provider.document
     const onStateless = ({ payload }: { payload: string }) => saves.heard(payload)

@@ -121,6 +121,7 @@ import { applyRemoteContent } from './remote-content'
 import { mergeConfigs } from './config'
 import { parseOptions, textExtensions } from './extensions'
 import { focusEnd } from './focus-end'
+import { holdKeys } from './held-keys'
 import { useMarkPopover } from './mark-popover'
 import { besideClicked, caretIn, focusTaken } from './focus-keep'
 import { useTouchPanel } from './touch-panel'
@@ -129,7 +130,7 @@ import { closeTabSocket } from '../co-editing/socket'
 import { writerFor } from '../co-editing/writer'
 import { serverSavesFor } from '../co-editing/server-saves'
 import { useConnection } from '../co-editing/connection'
-import type { HeldKeys, Shared } from '../co-editing/connection'
+import type { Shared } from '../co-editing/connection'
 import { caretFor, relabel } from './caret'
 import siteConfigs from '#build/cwa-tiptap-config'
 import { useCwa, useCwaFieldSaver, useCwaInlineEditor, useCwaRealtime, useNuxtApp, useRuntimeConfig } from '#imports'
@@ -166,7 +167,6 @@ const editorKey = ref(0)
 const signedOut = ref(false)
 let bound = false
 
-const disabled = computed(() => props.disabled || readOnly.value || signedOut.value || refused.value)
 const { publishedIri, alone, name } = useSharedTarget({
   iri: () => props.iri,
   field: () => props.field,
@@ -194,10 +194,11 @@ const { shared, refused, connect, disconnect } = useConnection({
   saver: () => saver,
   saves,
   writer,
-  focusTaken: () => focusTaken(editorElement()),
+  holdKeys: () => holdKeys(() => !focusTaken(editorElement())),
   bound: () => bound,
   build,
 })
+const disabled = computed(() => props.disabled || readOnly.value || signedOut.value || refused.value)
 const savesTo = computed(() => (disabled.value && !refused.value) || alone.value ? undefined : saves.savedTo.value ?? props.iri)
 const saver = useCwaFieldSaver(savesTo, props.field, { flush: saves.flush, label: props.label ?? 'Content' })
 const shownChange = computed(() => saver.remoteChange.value ?? remoteChange.value)
@@ -224,7 +225,7 @@ function editorExtensions(with_?: Shared) {
   ]
 }
 
-function build(with_?: Shared, wantsFocus = false, pressed?: HeldKeys) {
+function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof holdKeys>) {
   const previous = editor.value
   const focus = wantsFocus && !focusTaken(editorElement()) && !besideClicked(editorElement())
   const caret = focus ? caretIn(previous) : undefined
