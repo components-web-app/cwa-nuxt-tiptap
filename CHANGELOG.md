@@ -19,7 +19,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 - The site's server saves a change made elsewhere as somebody still editing the text; with nobody there, the save waits for the next person to join rather than showing as failed.
 - Only the site's server's saves count as an admin being active, not its reads and checks.
 - A text right after a Publish stays shared when its first save makes a draft; it is edited alone beside a draft only when the published version is chosen while the draft is there.
-- A change stored from outside, such as a restore, is applied to the shared text for every window. Whoever typed since the last save is asked, with `@cwa/nuxt`'s own prompt, to keep theirs or use the new version; the admin who made the change is not asked. A publish or a save of the text's own is never such a change.
+- A change stored from outside, such as a restore, is applied to the shared text for every window. Whoever typed since the last save is asked, with `@cwa/nuxt`'s own prompt, to keep theirs or use the new version; the admin who made the change is not asked. A publish or a save of the text's own is never such a change. Before applying it, a server takes in, for up to 2 s, what the site's other linked servers hold of the text.
 - The first window to edit a published text keeps showing its saves (saving, then saved) after its first save makes the draft, rather than staying on "Saving…".
 - On a site with several servers, a publish or a change made outside the editor no longer removes words typed since, when one server last knew an older or deleted version of the text.
 - A save the API refuses as invalid is logged once with the reason and tried again only with the usual backoff.

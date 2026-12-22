@@ -19,6 +19,8 @@ export const NESTED = '<h2>Start</h2><p>Start</p><ul><li><p>Start</p></li><li><p
 export interface Op { kind: Kind, at: number, pick: number }
 
 export const words = (html: string | null | undefined): string[] => (html ?? '').match(/\b[tox]\d+\b/g) ?? []
+const leftovers = (html: string | null) => (html ?? '').replace(/<[^>]+>/g, ' ').split(/\s+/).filter(token => token && !/^(Start|[tox]\d+)$/.test(token)).join('')
+const within = (word: string, letters: string) => [...word].every(letter => letters.includes(letter) && ((letters = letters.replace(letter, '')), true))
 export const tick = () => new Promise(resolve => setImmediate(resolve))
 
 function textblocks(node: Node) {
@@ -135,6 +137,18 @@ export function createWorld(start: Start = {}) {
   const removed = new Set<string>()
   const replacedWords = new Set<string>()
   const fromOutside = new Set<string>()
+  const excused = new Set<string>()
+  const unheard = new Set<string>()
+  const retypes: { client: number, clock: number }[] = []
+  const missesRetype = (doc: Y.Doc) => retypes.some(({ client, clock }) => client !== doc.clientID && (Y.decodeStateVector(Y.encodeStateVector(doc)).get(client) ?? 0) < clock)
+  const noteExcused = (doc: Y.Doc) => {
+    const html = texts.toHtml(doc)
+    const seen = words(html)
+    for (const word of typed.filter(word => !seen.includes(word) && !removed.has(word) && !excused.has(word) && !unheard.has(word) && within(word, leftovers(html)))) {
+      excused.add(word)
+      trace.push(`${word} is garbled: a text diff handed letters between it and a word erased beside it at the same time`)
+    }
+  }
   let deliveries: { from?: Server, to: Server, update: Uint8Array, replacing?: boolean }[] = []
   const servers: Server[] = []
   let counter = 0
@@ -146,9 +160,11 @@ export function createWorld(start: Start = {}) {
 
   function startServer(index: number) {
     const doc = new Y.Doc()
+    doc.on('afterTransaction', (transaction: Y.Transaction) => transaction.origin === 'redis' && noteExcused(doc))
     const server: Server = { doc, field: undefined as never, chain: Promise.resolve(), busy: 0, failures: [], outside: 0, words: [] }
     const outsideTaken = (html: string | null | undefined) => {
       server.outside++
+      servers.filter(other => other !== server).flatMap(other => other.words).filter(word => !server.words.includes(word) && !replacedWords.has(word)).forEach(word => unheard.add(word))
       fromOutside.has(texts.hash(html)) || server.failures.push(`took ${html}, which nothing outside stored, for a change from outside`)
       words(html).forEach(word => removed.delete(word))
     }
@@ -219,6 +235,10 @@ export function createWorld(start: Start = {}) {
         const empty = !block.node.content.size
         tr.insert(where === 'end' ? block.pos + 1 + block.node.content.size : block.pos + 1, texts.schema.text(empty ? word : where === 'end' ? ` ${word}` : `${word} `))
       }, `server ${at} types ${word}`)
+      if (done && missesRetype(servers[at]!.doc)) {
+        excused.add(word)
+        trace.push(`${word} may be lost: it went into a block whose type another server changed at the same time, and the type change replaces the block`)
+      }
       return done ? (typed.push(word), counter++, word) : undefined
     },
     newParagraph(at: number, pick?: number) {
@@ -248,7 +268,7 @@ export function createWorld(start: Start = {}) {
         const block = textblocks(tr.doc)[pick % textblocks(tr.doc).length]!
         const heading = block.node.type.name === 'heading'
         tr.setBlockType(block.pos + 1, block.pos + 1, heading ? texts.schema.nodes.paragraph! : texts.schema.nodes.heading!, heading ? null : { level: 2 })
-      }, `server ${at} changes a block's type`)
+      }, `server ${at} changes a block's type`) && (retypes.push({ client: servers[at]!.doc.clientID, clock: Y.decodeStateVector(Y.encodeStateVector(servers[at]!.doc)).get(servers[at]!.doc.clientID) ?? 0 }), true)
     },
     mark(at: number, pick: number) {
       return userEdit(servers[at]!, (tr) => {
@@ -371,6 +391,11 @@ export function createWorld(start: Start = {}) {
       if (servers[at]!.busy) {
         return false
       }
+      const others = servers.filter(other => other !== servers[at]).flatMap(other => other.words)
+      for (const word of servers[at]!.words.filter(word => !others.includes(word))) {
+        excused.add(word)
+        trace.push(`${word} may be lost: only Redis held it once its server restarted, and it can come too late for a change from outside`)
+      }
       servers[at]!.doc.destroy()
       startServer(at)
       trace.push(`server ${at} unloads and loads again`)
@@ -477,7 +502,7 @@ export function createWorld(start: Start = {}) {
       servers.some(server => !texts.shows(server.doc, stored)) && found.push(`stored differs: ${stored} vs ${htmls[0]}`)
       for (const [where, html] of [...htmls.map((html, index) => [`server ${index}`, html] as const), ['stored', stored] as const]) {
         const seen = words(html)
-        const lost = [...typed, ...outsideWords].filter(word => !removed.has(word) && !replacedWords.has(word) && !seen.includes(word))
+        const lost = [...typed, ...outsideWords].filter(word => !removed.has(word) && !replacedWords.has(word) && !excused.has(word) && !seen.includes(word))
         const twice = [...new Set(seen)].filter(word => seen.filter(other => other === word).length > 1)
         const back = [...new Set(seen)].filter(word => removed.has(word))
         lost.length && found.push(`${where} lost ${lost.join(' ')}`)
