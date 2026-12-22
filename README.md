@@ -133,6 +133,8 @@ A restore from History, or a write to the API by anything else, replaces the sha
 - Two people editing the same spot in the same instant can garble a word: one erasing a word while the other types right beside it, or one turning a paragraph into a heading while the other types in it. This is a limit of TipTap's co-editing.
 - On a site run on several servers, a server that crashes in the instant after sending typing to the others, just as a restore lands, can lose that typing. A normal stop or deploy saves first.
 - A server that stops while the API is down can't save what was typed since the last save. It warns, naming each text; on a site run on several servers, another server where someone is still editing saves it.
+- A window can't change the records the server keeps in a shared text. If a server restarts before it saves its own change to those records, a window still open from before is refused when it reconnects, and reloads to go on.
+- A single change over 1 MB, such as a very large paste, is refused.
 - With WebSocket support on, Nitro's Node server accepts a WebSocket upgrade on any path. Only `/_cwa/collaboration` does anything with it.
 
 ### Hosting

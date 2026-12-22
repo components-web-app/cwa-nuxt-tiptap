@@ -16,11 +16,15 @@ export interface FieldApi {
 }
 
 const TRIES = 8
-const STORED = 'cwa:stored'
+export const STORED = 'cwa:stored'
 const DRAFT_VERSIONS = 3
 
 export function statusOf(error: unknown) {
   return (error as { status?: number, response?: { status?: number } })?.response?.status ?? (error as { status?: number })?.status
+}
+
+export function retried(error: unknown) {
+  return statusOf(error) !== 422
 }
 
 function versionOf(item: Item) {
