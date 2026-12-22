@@ -197,6 +197,35 @@ test('a person who loses access elsewhere while another types on is sent away by
   expect([late.map(word => count(seen, word) + count(kept, word)), (await control({})).log.slice(saved).filter((line: string) => line.includes(' 200 other'))]).toEqual([[0, 0, 0], []])
 })
 
+test('typing kept in a draft is there again once the text has unloaded and is opened again', async ({ browser }) => {
+  await control({ reset: { drafts: true, live: { html: '<p>First</p><p>Last</p>' } }, set: { reword: 'none' } })
+  const a = await window(browser)
+  const typed = await typeWords(a, 'a', 5, 'end')
+  await expectEverywhere([a], typed)
+  await a.context().close()
+  await wait(4000)
+
+  const b = await window(browser)
+
+  await expectEverywhere([b], typed)
+  expect((await control({})).draft).toBeTruthy()
+})
+
+test('a publish while both type loses no word typed around it', async ({ browser }) => {
+  await control({ reset: { drafts: true, live: { html: '<p>First</p><p>Last</p>' } }, set: { reword: 'none' } })
+  const [a, b] = [await window(browser), await window(browser)]
+  const first = await typeWords(a, 'f', 2, 'end')
+  await expectEverywhere([a, b], first)
+  const typing = Promise.all([typeWords(a, 'a', 15, 'end', 150), typeWords(b, 'b', 15, 'start', 150)])
+  await wait(1500)
+  await control({ publish: true })
+
+  const words = [...first, ...(await typing).flat()]
+
+  await expectEverywhere([a, b], words)
+  expect((await control({})).published).toBe(1)
+})
+
 test('a long text crosses whole', async ({ browser }) => {
   const long = Array.from({ length: 400 }, (_, index) => `<p>Paragraph ${index} ${'lorem ipsum dolor sit amet '.repeat(10)}</p>`).join('')
   await control({ reset: { live: { html: long } }, set: { reword: 'none' } })

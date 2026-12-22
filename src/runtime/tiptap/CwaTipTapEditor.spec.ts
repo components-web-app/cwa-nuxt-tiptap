@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
-import { computed, nextTick, reactive, ref } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import type { Editor } from '@tiptap/core'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 import { useNuxtApp } from '#imports'
@@ -51,6 +51,7 @@ const current = vi.hoisted(() => ({ cwa: undefined as unknown }))
 mockNuxtImport('useCwa', () => () => current.cwa)
 mockNuxtImport('useCwaRealtime', () => () => ({ peers: computed(() => presence.value), send: () => true, on: () => () => {} }))
 
+const drafted = ref<Record<string, string>>({})
 const presence = ref<{ user: { id: string }, name: string, colour: string, isSelf: boolean }[]>([])
 const mounted: VueWrapper[] = []
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
@@ -90,7 +91,7 @@ function cwaFor(html: (iri: string) => string | null | undefined, versions: { pu
       isNewResource: (iri: string) => iri === NEW_RESOURCE_IRI,
       getResource: (iri: string) => computed(() => ({ data: { '@id': iri, 'html': html(iri), '_metadata': {} } })),
       findPublishedComponentIri: (iri: string) => computed(() => versions.published?.(iri)),
-      findDraftComponentIri: (iri: string) => computed(() => versions.draft?.(iri)),
+      findDraftComponentIri: (iri: string) => computed(() => versions.draft?.(iri) ?? drafted.value[iri]),
     },
   }
 }
@@ -123,6 +124,7 @@ function end(editor: Editor) {
 
 afterEach(() => {
   vi.useRealTimers()
+  drafted.value = {}
   saver.calls = []
   saver.retry = undefined
   siteConfigs.length = 0
@@ -721,6 +723,31 @@ describe('CwaTipTapEditor: the field\'s saved state while the site\'s server sav
     told({ saved: { '@id': DRAFT, 'html': '<p>Hello a</p>' } })
 
     expect(saver.iri!()).toBe(DRAFT)
+  })
+
+  test('the editor whose own save made the draft keeps its shared text and saver on that draft once the draft is stored', async () => {
+    const { editor, told } = await connected()
+    const named: (string | undefined)[] = []
+    const stop = watch(() => saver.iri!(), iri => named.push(iri), { flush: 'sync' })
+    editor().commands.insertContentAt(6, ' a')
+
+    told({ saving: true })
+    told({ saved: { '@id': DRAFT, 'html': '<p>Hello a</p>' } })
+    drafted.value = { [LIVE]: DRAFT }
+    await nextTick()
+    stop()
+
+    expect(named).toEqual([DRAFT])
+    expect([isShared(editor()), editor().isEditable, server.open().length]).toEqual([true, true, 1])
+  })
+
+  test('the saver moves back to the published version when a later save lands there, as after the draft is published', async () => {
+    const { told } = await connected()
+    told({ saved: { '@id': DRAFT, 'html': '<p>Hello a</p>' } })
+
+    told({ saved: { '@id': LIVE, 'html': '<p>Hello a</p>' } })
+
+    expect(saver.iri!()).toBe(LIVE)
   })
 
   test('an editor saving through the model names no IRI to the saver', async () => {

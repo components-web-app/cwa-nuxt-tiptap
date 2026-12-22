@@ -13,7 +13,7 @@ const changed = who => listeners.forEach(res => res.write(`data: ${JSON.stringif
 http.createServer(async (req, res) => {
   let body = ''; for await (const c of req) body += c
   const url = new URL(req.url, 'http://x'); const send = (c, b) => { res.writeHead(c, { 'content-type': 'application/ld+json' }); res.end(JSON.stringify(b ?? {})) }
-  if (url.pathname === '/control') { const o = JSON.parse(body || '{}'); o.reset && reset(o.reset); Object.assign(S, o.set); if ('outside' in o) { const t = S.draft ?? S.live; t.html = o.outside; t.v++; changed('outside') } return send(200, { live: S.live, draft: S.draft, state: S.state && { v: S.state.v, htmlHash: S.state.htmlHash }, log: S.log, sites: S.sites }) }
+  if (url.pathname === '/control') { const o = JSON.parse(body || '{}'); o.reset && reset(o.reset); Object.assign(S, o.set); if ('outside' in o) { const t = S.draft ?? S.live; t.html = o.outside; t.v++; changed('outside') } if (o.publish && S.draft) { S.live = { html: S.draft.html, v: S.live.v + 1 }; S.draft = undefined; S.published = (S.published ?? 0) + 1; changed('publish') } return send(200, { published: S.published ?? 0, live: S.live, draft: S.draft, state: S.state && { v: S.state.v, htmlHash: S.state.htmlHash }, log: S.log, sites: S.sites }) }
   if (url.pathname === '/events') { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.write(':\n\n'); listeners.add(res); req.on('close', () => listeners.delete(res)); return }
   if (S.down) return req.socket.destroy()
   const path = url.pathname.replace(P, ''); const user = /user=(\w+)/.exec(req.headers.cookie ?? '')?.[1]

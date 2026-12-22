@@ -171,7 +171,10 @@ let bound = false
 let flushed: ((resource: CwaResource | false) => void) | undefined
 
 const disabled = computed(() => props.disabled || readOnly.value || signedOut.value)
-const besideDraft = computed(() => ($cwa.resources.findDraftComponentIri(props.iri).value ?? props.iri) !== props.iri)
+const besideDraft = computed(() => {
+  const draft = $cwa.resources.findDraftComponentIri(props.iri).value ?? props.iri
+  return draft !== props.iri && draft !== savedTo.value
+})
 const alone = computed(() => $cwa.resources.isNewResource(props.iri) || besideDraft.value)
 const me = computed(() => ({ userId: $cwa.auth?.user?.['@id'] as string | undefined, color: '#a8a29e' }))
 const carets = caretFor({ ownUserId: () => me.value.userId, peer: userId => peers.value.find(peer => peer.user.id === userId) })
@@ -273,7 +276,7 @@ function heard(payload: string) {
   }
   else if (message.saved) {
     unsaved = false
-    message.saved['@id'] !== props.iri && (savedTo.value = message.saved['@id'])
+    savedTo.value = message.saved['@id'] === props.iri ? undefined : message.saved['@id']
     saver.saved(message.saved)
     flushed?.(message.saved)
   }

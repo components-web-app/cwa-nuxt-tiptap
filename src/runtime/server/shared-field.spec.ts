@@ -220,3 +220,106 @@ describe('a field\'s shared text on the site\'s server', () => {
     expect(api.live.html).toBe('<p>Start typed</p>')
   })
 })
+
+const DRAFT = '/_api/component/html_contents/1-draft'
+
+function draftsApi({ live, draft }: { live: { html: string, version: number }, draft?: { html: string, version: number } }) {
+  const api = {
+    live,
+    draft,
+    state: undefined as undefined | { state: string, htmlHash: string, version: number },
+    patched: [] as string[],
+    publish() {
+      api.live = { html: api.draft!.html, version: api.live.version + 1 }
+      api.draft = undefined
+    },
+  }
+  const itemOf = (iri: string, at: { html: string, version: number }) => ({ '@id': iri, 'html': at.html, '_metadata': { version: at.version } })
+  const stateItem = () => api.state && { '@id': '/_api/_/collaboration_states/1', 'state': api.state.state, 'htmlHash': api.state.htmlHash, '_metadata': { version: api.state.version } }
+  const refused = (status: number, data?: unknown) => Object.assign(new Error(String(status)), { response: { status }, data })
+  const fields: FieldApi = {
+    resource: async () => api.draft ? itemOf(DRAFT, api.draft) : itemOf(LIVE, api.live),
+    async write(_cookie, iri, version, body) {
+      if (iri === DRAFT || iri === LIVE) {
+        api.patched.push(iri)
+        const at = iri === DRAFT ? api.draft : api.live
+        if (!at) {
+          throw refused(404)
+        }
+        if (version !== at.version) {
+          throw refused(412)
+        }
+        Object.assign(at, { html: body.html as string, version: at.version + 1 })
+        return itemOf(iri, at)
+      }
+      if (version !== api.state!.version) {
+        throw refused(412, stateItem())
+      }
+      api.state = { ...(body as { state: string, htmlHash: string }), version: api.state!.version + 1 }
+      return stateItem()!
+    },
+    state: async () => stateItem(),
+    async createState(_cookie, _iri, _field, body) {
+      if (api.state) {
+        throw refused(422)
+      }
+      api.state = { ...(body as { state: string, htmlHash: string }), version: 1 }
+      return stateItem()!
+    },
+  }
+  return { api, fields }
+}
+
+function serverWatching(fields: FieldApi) {
+  const doc = new Y.Doc()
+  const outside: string[] = []
+  return { doc, outside, field: createSharedField(doc, LIVE, 'html', fields, texts, 'server', { outside: () => outside.push(texts.toHtml(doc)!) }) }
+}
+
+describe('a field\'s shared text kept in a draft', () => {
+  test('a fresh load beside a draft takes the draft as stored, changes nothing from outside, and saves into the draft', async () => {
+    const { api, fields } = draftsApi({ live: { html: '<p>A</p>', version: 5 }, draft: { html: '<p>A</p>', version: 1 } })
+    const first = serverWatching(fields)
+    await first.field.load('cookie')
+    type(first.doc, ' B')
+    await first.field.save('cookie')
+    const { doc, outside, field } = serverWatching(fields)
+
+    await field.load('cookie')
+    type(doc, ' C')
+    await field.save('cookie')
+
+    expect([texts.toHtml(doc), outside, api.patched, api.live.html]).toEqual(['<p>A B C</p>', [], [DRAFT, DRAFT], '<p>A</p>'])
+  })
+
+  test('after the draft is published, a save keeps every word typed since the draft was last saved', async () => {
+    const { api, fields } = draftsApi({ live: { html: '<p>A</p>', version: 5 }, draft: { html: '<p>A</p>', version: 1 } })
+    const { doc, outside, field } = serverWatching(fields)
+    await field.load('cookie')
+    type(doc, ' B')
+    await field.save('cookie')
+    type(doc, ' C')
+    api.publish()
+
+    await field.save('cookie')
+
+    expect([texts.toHtml(doc), outside, api.live.html]).toEqual(['<p>A B C</p>', [], '<p>A B C</p>'])
+  })
+
+  test('after the draft is published, another server that last knew the draft before it was saved keeps every word typed since', async () => {
+    const { api, fields } = draftsApi({ live: { html: '<p>A</p>', version: 5 }, draft: { html: '<p>A</p>', version: 1 } })
+    const saving = serverWatching(fields)
+    const other = serverWatching(fields)
+    await saving.field.load('cookie')
+    await other.field.load('cookie')
+    type(saving.doc, ' B')
+    await saving.field.save('cookie')
+    Y.applyUpdate(other.doc, Y.encodeStateAsUpdate(saving.doc), 'redis')
+    type(other.doc, ' C')
+    api.publish()
+
+    await other.field.save('cookie')
+
+    expect([texts.toHtml(other.doc), other.outside, api.live.html]).toEqual(['<p>A B C</p>', [], '<p>A B C</p>'])
+  })
+})

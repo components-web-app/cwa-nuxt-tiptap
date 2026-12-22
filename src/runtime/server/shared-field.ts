@@ -53,9 +53,10 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
 
   type Known = ReturnType<typeof takeState>
 
-  function isShared(html: Html, version: number | undefined, { saves }: Known) {
+  function isShared(html: Html, item: Item, { saves }: Known) {
     const hash = texts.hash(html)
-    return saves.some(([saved, base]) => saved === hash && Number(base) + 1 === version)
+    const isLive = item['@id'] === published
+    return saves.some(([saved, base, iri]) => saved === hash && (iri === item['@id'] ? Number(base) + 1 === versionOf(item) : isLive && !!iri))
   }
 
   function takeResource(item: Item, known?: Known) {
@@ -63,7 +64,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     const at = `${item['@id']}@${versionOf(item)}`
     const same = stored && stored.html === html
     stored = { iri: item['@id'], version: versionOf(item), html, item }
-    if (same || !known || at === known.at || isShared(html, versionOf(item), known)) {
+    if (same || !known || at === known.at || isShared(html, item, known)) {
       return
     }
     const then = new Y.Doc()
@@ -110,7 +111,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   }
 
   async function saveState(cookie: string, html: Html) {
-    const save = `${texts.hash(html)}@${stored!.version}`
+    const save = `${texts.hash(html)}@${stored!.version}@${stored!.iri}`
     const hashes = newest([save, ...recent])
     const body = { state: encodeUpdate(Y.encodeStateAsUpdate(doc)), htmlHash: `${hashes.join()}|${stored!.iri}@${stored!.version}` }
     const sent = `${body.htmlHash}#${body.state}`
