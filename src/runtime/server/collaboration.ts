@@ -139,15 +139,14 @@ export function createCollaboration() {
       access.letIn(person)
       return person
     },
-    async connected({ documentName }) {
+    async connected({ documentName, context }) {
       log('opened', { document: documentName, redis })
+      const document = collaboration.documents.get(documentName)
+      document && typing.typed(document).includes((context as Person).key) && storeAs(document, context as Person)
     },
     async onDisconnect({ document, documentName, context }) {
       const person = context as Person
-      if (!connectionsOf(document, person.key).length) {
-        typing.typed(document).includes(person.key) && await storeAs(document, person)
-        typing.left(document, person.key)
-      }
+      !connectionsOf(document, person.key).length && typing.typed(document).includes(person.key) && await storeAs(document, person)
       connected().some(other => other.key === person.key) || access.forget(person.key)
       person.cookie = ''
       log('closed', { document: documentName, redis })

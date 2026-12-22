@@ -12,11 +12,6 @@ export function createTyping<Text extends Y.Doc>() {
   const texts = new Map<Text, Map<string, { undo: Y.UndoManager, at: number }>>()
   let clock = 0
 
-  function forgetOne(text: Text, key: string) {
-    texts.get(text)?.get(key)?.undo.destroy()
-    texts.get(text)?.delete(key)
-  }
-
   return {
     watch(text: Text) {
       const people = new Map<string, { undo: Y.UndoManager, at: number }>()
@@ -45,10 +40,10 @@ export function createTyping<Text extends Y.Doc>() {
         while (typed?.undo.undoStack.length) {
           typed.undo.undo()
         }
-        forgetOne(text, key)
+        typed?.undo.destroy()
+        people.delete(key)
       }
     },
-    left: forgetOne,
     forget(text: Text) {
       texts.get(text)?.forEach(({ undo }) => undo.destroy())
       texts.delete(text)

@@ -52,16 +52,6 @@ describe('who typed in a text since it was last saved', () => {
 
     expect(typing.typed(doc)).toEqual(['b'])
   })
-
-  test('somebody who left is no longer named, in that text only, and their typing stays in it', () => {
-    const { typing, text, type } = setUp()
-    const [doc, other] = [text(), text()]
-    type(doc, by('a'), 'one ')
-    type(other, by('a'), 'one ')
-    typing.left(doc, 'a')
-
-    expect([typing.typed(doc), typing.typed(other), doc.getText('t').toString()]).toEqual([[], ['a'], 'one '])
-  })
 })
 
 describe('the typing of somebody sent away', () => {

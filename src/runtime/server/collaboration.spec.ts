@@ -121,6 +121,21 @@ describe('whose cookie the site\'s server saves a text with', { timeout: 15_000 
 
     expect([reaches(hocuspocus, 'session=a'), warn.mock.calls.some(call => call.join(' ').includes('session')), texts.toHtml(b.document), api.live.html]).toEqual([false, false, stored('<p>Typed by A</p>'), '<p>Start</p>'])
   })
+
+  test('typing that could not be saved as its typist left is saved as them when they come back, and as nobody else meanwhile', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { a, api, open, synced, writesFrom, from, close } = await both()
+    type(a, '<p>Typed by A</p>')
+    api.down = true
+    await close(a)
+    await new Promise(resolve => setTimeout(resolve, 1500))
+    api.down = false
+    await synced(open('session=a'))
+
+    await until(() => api.live.html === stored('<p>Typed by A</p>'))
+    expect(new Set(writesFrom(from))).toEqual(new Set(['session=a']))
+  })
 })
 
 test('a Redis the server cannot set up still lets the collaboration be made, so it is never made broken for good', async () => {
