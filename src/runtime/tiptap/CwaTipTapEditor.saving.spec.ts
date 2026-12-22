@@ -1,5 +1,6 @@
 // @vitest-environment nuxt
 import { afterEach, describe, expect, test, vi } from 'vitest'
+import type { MockInstance } from 'vitest'
 import { mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { computed, nextTick, ref } from 'vue'
@@ -9,11 +10,19 @@ import { useCwa } from '#imports'
 import CwaTipTapEditor from './CwaTipTapEditor.vue'
 import { sharedTextName } from '../co-editing/shared-text'
 import { fakeCollaboration as server } from '../../../test/utils/fake-collaboration'
+import { OUTSIDE } from '../co-editing/replaced'
+import type { ConflictSaver } from '../co-editing/replaced'
 
 vi.mock('#build/cwa-tiptap-config', () => ({ default: [] }))
 vi.mock('../co-editing/socket', async () => {
   const { fakeCollaboration } = await import('../../../test/utils/fake-collaboration')
   return { holdSharedText: (name: string) => fakeCollaboration.holdSharedText(name), closeTabSocket: () => fakeCollaboration.closeTab() }
+})
+const savers = vi.hoisted(() => [] as { conflict: MockInstance<ConflictSaver['conflict']>, resolved: MockInstance, pending: MockInstance }[])
+mockNuxtImport('useCwaFieldSaver', original => (...args: Parameters<typeof original>) => {
+  const saver = original(...args)
+  savers.push({ conflict: vi.spyOn(saver, 'conflict'), resolved: vi.spyOn(saver, 'resolved'), pending: vi.spyOn(saver, 'pending') })
+  return saver
 })
 mockNuxtImport('useCwaRealtime', () => () => ({ peers: computed(() => []), send: () => true, on: () => () => {} }))
 
@@ -50,6 +59,7 @@ function savingAnywhere() {
 
 afterEach(() => {
   writes.length = 0
+  savers.length = 0
   useCwa().admin.resourceStackManager.forcePublishedVersion.value = undefined
   mounted.splice(0).forEach(wrapper => wrapper.unmount())
   server.reset()
@@ -245,3 +255,44 @@ function isShared(editor: Editor) {
 function end(editor: Editor) {
   return editor.state.doc.content.size - 1
 }
+
+describe('CwaTipTapEditor when a change from outside replaced what was typed', () => {
+  async function windows() {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live() as never })
+    server.seeds[sharedTextName(LIVE, 'html')] = '<p>Hello</p>'
+    const opened = []
+    for (const tab of ['typing', 'reading']) {
+      server.inTab(tab)
+      const wrapper = mount(CwaTipTapEditor, { props: { model: model(() => LIVE) as never, iri: LIVE, field: 'html' }, attachTo: document.body })
+      mounted.push(wrapper)
+      await vi.waitFor(() => expect(editorOf(wrapper)?.extensionManager.extensions.some(extension => extension.name === 'collaboration')).toBe(true), { timeout: 4000 })
+      opened.push({ wrapper, saver: savers.at(-1)!, provider: server.providers(sharedTextName(LIVE, 'html')).at(-1)! })
+    }
+    const [typing, reading] = opened as [typeof opened[0], typeof opened[0]]
+    const replace = (replaced: object) => server.serverDoc(sharedTextName(LIVE, 'html')).getMap(OUTSIDE).set('replaced', { id: 'l 2', html: '<p>Hello typed</p>', theirs: 'Restored', asked: [typing.provider.document.clientID], ...replaced })
+    return { typing, reading, replace }
+  }
+
+  test('only the window that typed is asked, with the module\'s own prompt beside the text, and keeping theirs there reaches the site\'s server', async () => {
+    const { typing, reading, replace } = await windows()
+
+    replace({})
+    await vi.waitFor(() => expect(typing.wrapper.find('[data-testid="remote-change-keep"]').exists()).toBe(true))
+    await typing.wrapper.find('[data-testid="remote-change-keep"]').trigger('click')
+
+    expect([reading.saver.conflict.mock.calls.length, reading.wrapper.find('[data-testid="remote-change"]').exists(), typing.provider.stateless.at(-1), typing.saver.conflict.mock.lastCall![0].value]).toEqual([0, false, JSON.stringify({ keep: 'l 2' }), 'Restored'])
+  })
+
+  test('a window asked still tells its saver it typed, so the saver can save that once it is answered, and stops being asked once someone else kept theirs', async () => {
+    const { typing, replace } = await windows()
+    replace({})
+    await vi.waitFor(() => expect(typing.saver.conflict).toHaveBeenCalledTimes(1))
+
+    editorOf(typing.wrapper)!.commands.insertContentAt(6, ' more')
+    replace({ kept: true })
+
+    await vi.waitFor(() => expect(typing.saver.resolved).toHaveBeenCalledTimes(1))
+    expect(typing.saver.pending).toHaveBeenCalled()
+  })
+})

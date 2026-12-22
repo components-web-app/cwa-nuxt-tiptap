@@ -5,8 +5,8 @@ import type { Kind, Op } from '../../../test/utils/shared-field-world'
 
 type Mode = 'flat' | 'nested'
 const WEIGHTS: Record<Mode, [Kind, number][]> = {
-  flat: [['type', 12], ['paragraph', 2], ['save', 6], ['refresh', 2], ['deliver', 12], ['apply', 12], ['answer', 12], ['publish', 1], ['edit', 1], ['remove', 1], ['cut', 1], ['restore', 1], ['reload', 1]],
-  nested: [['type', 12], ['paragraph', 2], ['erase', 2], ['retype', 1], ['mark', 1], ['save', 6], ['refresh', 2], ['deliver', 12], ['apply', 12], ['answer', 12], ['publish', 1], ['edit', 2], ['remove', 1], ['cut', 1], ['bold', 1], ['restore', 1], ['reload', 1]],
+  flat: [['type', 12], ['paragraph', 2], ['save', 6], ['refresh', 2], ['deliver', 12], ['apply', 12], ['answer', 12], ['publish', 1], ['edit', 1], ['remove', 1], ['cut', 1], ['restore', 1], ['reload', 1], ['keep', 1]],
+  nested: [['type', 12], ['paragraph', 2], ['erase', 2], ['retype', 1], ['mark', 1], ['save', 6], ['refresh', 2], ['deliver', 12], ['apply', 12], ['answer', 12], ['publish', 1], ['edit', 2], ['remove', 1], ['cut', 1], ['bold', 1], ['restore', 1], ['reload', 1], ['keep', 1]],
 }
 
 function random(seed: number) {
@@ -65,27 +65,16 @@ async function shrink(servers: number, ops: Op[], mode: Mode) {
 
 const CI_SEEDS = [...Array.from({ length: 150 }, (_, index) => index + 1), 161, 898, 1510, 1589, 3885, 3969]
 
-const TYPED_INTO_A_REMOVED_BLOCK = [21, 70, 77, 103, 105, 109, 123, 130]
-
-const NESTED_SEEDS = [...Array.from({ length: 150 }, (_, index) => index + 1).filter(seed => !TYPED_INTO_A_REMOVED_BLOCK.includes(seed)), 245]
+const NESTED_SEEDS = Array.from({ length: 150 }, (_, index) => index + 1)
 
 describe.each([['paragraphs', 'flat', CI_SEEDS], ['nested blocks, block types, marks and erasing', 'nested', NESTED_SEEDS]] as const)('a field\'s shared text of %s on two or three servers, under random typing, saves, refusals, Redis delays and writes from outside', (_, mode, seeds) => {
-  test.each(seeds)('keeps every word once in every server and the stored HTML, but words removed, and brings none back (seed %i)', async (seed) => {
+  test.each(seeds)('keeps every word once in every server and the stored HTML, but words removed and typing a change from outside or a keep replaced, and brings none back (seed %i)', async (seed) => {
     const { servers, ops } = opsFor(seed, mode)
     const { found } = await play(servers, ops, mode)
     if (found.length) {
       const replay = await play(servers, await shrink(servers, ops, mode), mode)
       expect({ seed, found, trace: replay.trace }).toEqual({ seed, found: [], trace: [] })
     }
-  }, 60_000)
-})
-
-describe('a field\'s shared text of nested blocks, when a change from outside removes a block while another server types in it', () => {
-  test.each(TYPED_INTO_A_REMOVED_BLOCK)('loses only the words typed before that server received the change (seed %i)', async (seed) => {
-    const { servers, ops } = opsFor(seed, 'nested')
-    const { found } = await play(servers, ops, 'nested')
-
-    expect([found.length > 0, found.filter(problem => !problem.endsWith('typed while a change from outside that removed a block was on its way, or not yet on every server when it was made'))]).toEqual([true, []])
   }, 60_000)
 })
 
@@ -136,8 +125,7 @@ describe.runIf(process.env.MODEL_SEEDS || process.env.MODEL_SHRINK || process.en
       const { found } = await play(servers, ops, mode)
       if (found.length) {
         failing.push(seed)
-        const other = found.filter(problem => !problem.endsWith('or not yet on every server when it was made'))
-        print(other.length ? 'SEED' : 'KNOWN', seed, JSON.stringify(other.length ? other : found).slice(0, 300))
+        print('SEED', seed, JSON.stringify(found).slice(0, 300))
       }
     }
     print('FAILING', failing.length, 'of', seeds.length, JSON.stringify(failing))

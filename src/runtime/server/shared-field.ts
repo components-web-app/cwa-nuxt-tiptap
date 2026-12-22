@@ -1,7 +1,9 @@
-// Loads one field's shared document from the API and saves it back, taking in what others stored meanwhile.
+// Loads one field's shared document from the API and saves it back, applying what others stored meanwhile and keeping what it replaced for whoever typed.
 import * as Y from 'yjs'
 import type { Texts } from './text'
 import { decodeUpdate, encodeUpdate } from '../co-editing/shared-text'
+import { OUTSIDE } from '../co-editing/replaced'
+import type { Replaced } from '../co-editing/replaced'
 
 type Html = string | null | undefined
 interface Item { '@id': string, '_metadata'?: { version?: number, lastWrite?: { userId?: string } }, [field: string]: any }
@@ -15,6 +17,7 @@ export interface FieldApi {
 
 const TRIES = 8
 const STORED = 'cwa:stored'
+type Windows = () => Map<number, string | undefined>
 
 export function statusOf(error: unknown) {
   return (error as { status?: number, response?: { status?: number } })?.response?.status ?? (error as { status?: number })?.status
@@ -45,7 +48,7 @@ function withoutWriter(item: Item): Item {
   return { ...item, _metadata: { ...item._metadata, lastWrite: write } }
 }
 
-export function createSharedField(doc: Y.Doc, published: string, field: string, api: FieldApi, texts: Texts, origin: unknown, { refused = () => {}, outside = () => {} }: { refused?: (status: number) => void, outside?: () => void } = {}) {
+export function createSharedField(doc: Y.Doc, published: string, field: string, api: FieldApi, texts: Texts, origin: unknown, { refused = () => {}, outside = () => {}, windows = () => new Map() }: { refused?: (status: number) => void, outside?: (html: Html) => void, windows?: Windows } = {}) {
   let stored: { iri: string, version: number | undefined, html: Html, item: Item } | undefined
   let state: { iri: string, version: number | undefined, sent?: string } | undefined
 
@@ -82,55 +85,85 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     return known(doc).get(`@${place}`) === (html ?? '') || entries(doc).some(entry => entry.claim && entry.hash === texts.hash(html) && after(place, entry.at, true))
   }
 
-  function replacedBy(place: string, stateItem: Item) {
-    const rank = (entry: ReturnType<typeof entries>[number]) => [Number(kindOf(entry.at) === kindOf(place)), numberOf(entry.at)]
-    const [base] = entries(doc)
-      .filter(entry => !entry.claim && after(place, entry.at))
-      .sort((one, other) => rank(other)[0]! - rank(one)[0]! || rank(other)[1]! - rank(one)[1]! || one.key.localeCompare(other.key))
-    if (base) {
-      return known(doc).get(base.key)
+  const outsideOf = (target: Y.Doc) => target.getMap<unknown>(OUTSIDE)
+
+  function typedSince(target: Y.Doc, vector: unknown) {
+    const before = vector instanceof Uint8Array ? Y.decodeStateVector(vector) : new Map<number, number>()
+    const now = Y.decodeStateVector(Y.encodeStateVector(target))
+    return [...windows()].filter(([client]) => (now.get(client) ?? 0) > (before.get(client) ?? 0))
+  }
+
+  function moved(place: string, html: Html) {
+    return kindOf(place) === 'l' && entries(doc).some(entry => !entry.claim && kindOf(entry.at) !== 'l' && texts.hash(known(doc).get(entry.key)) === texts.hash(html))
+  }
+
+  function keepReplaced(target: Y.Doc, place: string, html: Html, item: Item) {
+    const map = outsideOf(target)
+    const by = item._metadata?.lastWrite?.userId
+    const asked = typedSince(target, map.get('saved')).filter(([, user]) => !by || user !== by).map(([client]) => client)
+    const before = map.get('replaced') as Replaced | undefined
+    if (!asked.length) {
+      return
     }
-    const then = new Y.Doc()
-    Y.applyUpdate(then, decodeUpdate(stateItem.state))
-    const html = texts.toHtml(then)
-    then.destroy()
-    return html
+    const same = before && !typedSince(target, map.get('since')).length
+    map.set('replaced', { id: place, html: same ? before.html : texts.toHtml(target), theirs: texts.plain(html), ...(by && { by }), asked })
+    map.set('since', Y.encodeStateVector(target))
   }
 
   async function takeResource(cookie: string, item: Item, stateItem: Item | undefined) {
     const [html, place]: [Html, string] = [item[field], placeOf(item['@id'], versionOf(item))]
     const was = stored
     stored = { iri: item['@id'], version: versionOf(item), html, item }
-    if (!stateItem || isKnown(place, html)) {
+    if (!stateItem || isKnown(place, html) || moved(place, html) || texts.shows(doc, html)) {
       return true
     }
-    const base = replacedBy(place, stateItem)
-    if (texts.shows(doc, html) || texts.hash(base) === texts.hash(html)) {
-      return true
-    }
+    const written = await writeTaken(cookie, html, (taken) => {
+      keepReplaced(taken, place, html, item)
+      texts.replace(taken, html)
+      remember(taken, `@${place}`, html, place)
+    })
+    written ? outside(html) : stored = was
+    return written
+  }
+
+  async function writeTaken(cookie: string, html: Html, change: (taken: Y.Doc) => void, as = origin) {
     const taken = new Y.Doc()
     Y.applyUpdate(taken, Y.encodeStateAsUpdate(doc))
     const since = Y.encodeStateVector(taken)
-    Y.applyUpdate(taken, texts.outside(doc, base, html))
-    remember(taken, `@${place}`, html, place)
+    taken.transact(() => change(taken))
     const edit = Y.encodeStateAsUpdate(taken, since)
     try {
       const written = await api.write(cookie, state!.iri, state!.version, { state: encodeUpdate(Y.encodeStateAsUpdate(taken)), htmlHash: texts.hash(html) })
       state = { iri: written['@id'], version: versionOf(written) }
-      outside()
-      Y.applyUpdate(doc, edit, origin)
+      Y.applyUpdate(doc, edit, as)
       return true
     }
     catch (error) {
       if (![404, 412].includes(statusOf(error)!)) {
         throw error
       }
-      stored = was
       return false
     }
     finally {
       taken.destroy()
     }
+  }
+
+  async function keepMine(cookie: string, id: string, by: unknown = origin) {
+    for (let tries = 0; tries < TRIES; tries++) {
+      const replaced = outsideOf(doc).get('replaced') as Replaced | undefined
+      if (!replaced || replaced.kept || replaced.id !== id) {
+        return false
+      }
+      if (await writeTaken(cookie, stored!.html, (taken) => {
+        texts.replace(taken, replaced.html)
+        outsideOf(taken).set('replaced', { ...replaced, kept: true })
+      }, by)) {
+        return true
+      }
+      await refresh(cookie)
+    }
+    throw new Error('Others kept saving first')
   }
 
   async function read(cookie: string) {
@@ -203,7 +236,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     }
   }
 
-  async function saveHtml(cookie: string, html: Html) {
+  async function saveHtml(cookie: string, html: Html, vector: Uint8Array) {
     if (stored!.html === html) {
       return true
     }
@@ -211,6 +244,10 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
       const item = await api.write(cookie, stored!.iri, stored!.version, { [field]: html })
       stored = { iri: item['@id'], version: versionOf(item), html: item[field], item }
       remember(doc, `@${placeOf(item['@id'], versionOf(item))}`, item[field], placeOf(item['@id'], versionOf(item)))
+      doc.transact(() => {
+        outsideOf(doc).set('saved', vector)
+        ;(outsideOf(doc).get('replaced') as Replaced | undefined)?.kept && outsideOf(doc).delete('replaced')
+      }, origin)
       return true
     }
     catch (error) {
@@ -226,7 +263,8 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   async function save(cookie: string) {
     for (let tries = 0; tries < TRIES; tries++) {
       const html = texts.shows(doc, stored!.html) ? stored!.html : texts.toHtml(doc)
-      if (await saveState(cookie, html) && await saveHtml(cookie, html)) {
+      const vector = Y.encodeStateVector(doc)
+      if (await saveState(cookie, html) && await saveHtml(cookie, html, vector)) {
         for (let again = 0; again < TRIES && !await saveState(cookie, stored!.html); again++);
         return withoutWriter(stored!.item)
       }
@@ -234,5 +272,5 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     throw new Error('Others kept saving first')
   }
 
-  return { load, save, refresh }
+  return { load, save, refresh, keepMine }
 }

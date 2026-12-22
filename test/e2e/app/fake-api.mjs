@@ -3,17 +3,17 @@ import http from 'node:http'
 
 const P = '/_api', LIVE = `${P}/component/html_contents/1`, DRAFT = `${P}/component/html_contents/1d`
 let S
-const reset = (o = {}) => { S = { live: { html: '<p>Start</p>', v: 1, ...o.live }, draft: undefined, state: undefined, users: { admin: true, other: true, visitor: false }, delay: 0, down: false, refuse: 0, reword: 'tidy', log: [], sites: [], drafts: !!o.drafts, sv: 0 } }
+const reset = (o = {}) => { S = { live: { html: '<p>Start</p>', v: 1, ...o.live }, draft: undefined, state: undefined, users: { admin: true, other: true, third: true, visitor: false }, delay: 0, down: false, refuse: 0, reword: 'tidy', log: [], sites: [], drafts: !!o.drafts, sv: 0 } }
 reset()
 const listeners = new Set()
 const tidy = h => h === null || h === undefined ? h : S.reword === 'tidy' ? h.replaceAll('<br>', '<br />').replaceAll('"', '&#34;').replace(/=&#34;(.*?)&#34;/g, '="$1"').replaceAll('&nbsp;', '\u00a0') : S.reword === 'drop' ? h.replaceAll('Q', '') : h
-const item = d => ({ '@id': d ? DRAFT : LIVE, '@type': 'HtmlContent', 'html': (d ? S.draft : S.live).html, '_metadata': { version: (d ? S.draft : S.live).v } })
+const item = d => ({ '@id': d ? DRAFT : LIVE, '@type': 'HtmlContent', 'html': (d ? S.draft : S.live).html, '_metadata': { version: (d ? S.draft : S.live).v, ...((d ? S.draft : S.live).by && { lastWrite: { userId: (d ? S.draft : S.live).by } }) } })
 const state = () => ({ '@id': `${P}/_/collaboration_states/1`, 'state': S.state.state, 'htmlHash': S.state.htmlHash, '_metadata': { version: S.state.v } })
 const changed = who => listeners.forEach(res => res.write(`data: ${JSON.stringify({ who })}\n\n`))
 http.createServer(async (req, res) => {
   let body = ''; for await (const c of req) body += c
   const url = new URL(req.url, 'http://x'); const send = (c, b) => { res.writeHead(c, { 'content-type': 'application/ld+json' }); res.end(JSON.stringify(b ?? {})) }
-  if (url.pathname === '/control') { const o = JSON.parse(body || '{}'); o.reset && reset(o.reset); Object.assign(S, o.set); if ('outside' in o) { const t = S.draft ?? S.live; t.html = o.outside; t.v++; changed('outside') } if (o.publish && S.draft) { S.live = { html: S.draft.html, v: S.live.v + 1 }; S.draft = undefined; S.published = (S.published ?? 0) + 1; changed('publish') } return send(200, { published: S.published ?? 0, live: S.live, draft: S.draft, state: S.state && { v: S.state.v, htmlHash: S.state.htmlHash }, log: S.log, sites: S.sites }) }
+  if (url.pathname === '/control') { const o = JSON.parse(body || '{}'); o.reset && reset(o.reset); Object.assign(S, o.set); if ('outside' in o) { const t = S.draft ?? S.live; t.html = o.outside; t.v++; t.by = o.by; changed('outside') } if (o.publish && S.draft) { S.live = { html: S.draft.html, v: S.live.v + 1 }; S.draft = undefined; S.published = (S.published ?? 0) + 1; changed('publish') } return send(200, { published: S.published ?? 0, live: S.live, draft: S.draft, state: S.state && { v: S.state.v, htmlHash: S.state.htmlHash }, log: S.log, sites: S.sites }) }
   if (url.pathname === '/events') { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.write(':\n\n'); listeners.add(res); req.on('close', () => listeners.delete(res)); return }
   if (S.down) return req.socket.destroy()
   const path = url.pathname.replace(P, ''); const user = /user=(\w+)/.exec(req.headers.cookie ?? '')?.[1]
@@ -31,9 +31,10 @@ http.createServer(async (req, res) => {
     if (req.headers['if-match'] && req.headers['if-match'] !== `"${t.v}"`) { S.log.push(`PATCH html 412 ${user}`); return send(412, item(d)) }
     if (S.drafts && !d) S.draft = { html: S.live.html, v: 0 }
     const w = S.draft ?? S.live
-    if ('html' in JSON.parse(body)) w.html = tidy(JSON.parse(body).html); w.v++
+    if ('html' in JSON.parse(body)) w.html = tidy(JSON.parse(body).html); w.v++; w.by = undefined
     S.log.push(`PATCH html 200 ${user} ${req.headers['x-cwa-client-id']?.slice(0, 4)}`); send(200, item(!!S.draft)); return changed('server')
   }
+  if (path === '/me') return user && S.users[user] ? send(200, { '@id': `${P}/users/${user}`, 'username': user, 'roles': ['ROLE_ADMIN'] }) : no(401)
   if (path.startsWith('/_/collaboration_states')) {
     if (!user) return no(401); if (!S.users[user]) return no(403)
     if (!write) return send(200, { member: S.state ? [state()] : [] })

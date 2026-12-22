@@ -130,8 +130,9 @@ export const collaboration = new Hocuspocus({
   async onLoadDocument({ document, documentName, context }) {
     const { host, iri, field } = readSharedTextName(documentName)!
     const shared = createSharedField(document, iri, field, apiFor(host), texts, ORIGIN, {
-      refused: status => log('refused', { document: documentName, status, then: 'merged and retried' }),
+      refused: status => log('refused', { document: documentName, status, then: 'read again and retried' }),
       outside: () => log('outside-change', { document: documentName }),
+      windows: () => new Map([...document.awareness.getStates()].map(([client, state]) => [client, (state as { user?: { userId?: string } }).user?.userId])),
     })
     await shared.load((context as Person).cookie)
     fields.set(document, shared)
@@ -170,6 +171,11 @@ export const collaboration = new Hocuspocus({
     }
     else if (payload === 'flush') {
       storeAs(document, connection.context)
+    }
+    else {
+      const { keep } = JSON.parse(payload) as { keep?: string }
+      const kept = keep && await document.saveMutex.runExclusive(() => asSomebody(document, connection.context as Person, cookie => fields.get(document)!.keepMine(cookie, keep, { source: 'local', context: connection.context })))
+      kept && log('outside-kept', { document: document.name })
     }
   },
 })

@@ -119,6 +119,7 @@ export function createFakeCollaboration() {
       tab = name
     },
     serverText: (name: string) => texts.get(name)?.doc.getXmlFragment(FIELD).toString(),
+    serverDoc: (name: string) => text(name).doc,
     providers: (name: string) => [...(texts.get(name)?.clients ?? [])],
     typeElsewhere(name: string, words: string) {
       const paragraph = text(name).doc.getXmlFragment(FIELD).get(0) as Y.XmlElement

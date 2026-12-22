@@ -190,6 +190,27 @@ test('a restored version reaches both windows, and typing after it is kept', asy
   expect(typed.filter(word => count(now, word))).toEqual([])
 })
 
+test('a restore while two people type asks only them, never the admin who restored: one keeps theirs, which every window then shows, the other loads the restore', async ({ browser }) => {
+  const [a, b, restorer] = [await window(browser), await window(browser, 'other'), await window(browser, 'third')]
+  const typed = [...await typeWords(a, 'a', 3, 'end'), ...await typeWords(b, 'b', 3, 'start'), ...await typeWords(restorer, 'c', 2, 'end')]
+  await expectEverywhere([a, b, restorer], typed)
+  await control({ set: { refuse: 1000 } })
+  const unsaved = [...await typeWords(a, 'x', 2, 'end'), ...await typeWords(b, 'y', 2, 'start'), ...await typeWords(restorer, 'z', 2, 'end')]
+  await control({ outside: '<p>An old version</p>', by: '/_api/users/third' })
+  await expect.poll(async () => [await text(a), await text(b), await text(restorer)], { timeout: 20_000 }).toEqual(['An old version', 'An old version', 'An old version'])
+  await expect(a.getByTestId('remote-change-keep')).toBeVisible()
+  await expect(b.getByTestId('remote-change-accept')).toBeVisible()
+  await wait(1000)
+  expect(await restorer.getByTestId('remote-change').count()).toBe(0)
+  await b.getByTestId('remote-change-accept').click()
+  await expect(b.getByTestId('remote-change')).toHaveCount(0)
+  expect([await text(a), await text(b)]).toEqual(['An old version', 'An old version'])
+  await control({ set: { refuse: 0 } })
+  await a.getByTestId('remote-change-keep').click()
+  await expectEverywhere([a, b, restorer], [...typed, ...unsaved], 40_000)
+  await expect.poll(() => Promise.all([a, b, restorer].map(page => page.getByTestId('remote-change').count()))).toEqual([0, 0, 0])
+})
+
 test('a change made elsewhere is saved as somebody connected, never with no cookie, also once the window has closed', async ({ browser }) => {
   const a = await window(browser)
   await control({ outside: '<p>Changed elsewhere</p>' })

@@ -97,8 +97,8 @@
       @remove="removeLanguage"
     />
     <CwaUiRemoteChangeConflict
-      v-if="remoteChange"
-      :change="remoteChange"
+      v-if="shownChange"
+      :change="shownChange"
       class="cwa-tiptap-conflict"
     />
   </CwaUiFieldPresence>
@@ -126,6 +126,7 @@ import { focusEnd } from './focus-end'
 import { useTouchPanel } from './touch-panel'
 import { FORBIDDEN, sharedTextName } from '../co-editing/shared-text'
 import { closeTabSocket, holdSharedText } from '../co-editing/socket'
+import { askAboutReplaced } from '../co-editing/replaced'
 import { caretFor, relabel } from './caret'
 import siteConfigs from '#build/cwa-tiptap-config'
 import { useCwa, useCwaFieldSaver, useCwaInlineEditor, useCwaRealtime, useNuxtApp } from '#imports'
@@ -189,6 +190,7 @@ const carets = caretFor({ ownUserId: () => me.value.userId, peer: userId => peer
 const name = computed(() => sharedTextName(publishedIri(props.iri), props.field))
 const savesTo = computed(() => (disabled.value && !refused.value) || alone.value ? undefined : savedTo.value ?? props.iri)
 const saver = useCwaFieldSaver(savesTo, props.field, { flush, label: props.label ?? 'Content' })
+const shownChange = computed(() => saver.remoteChange.value ?? remoteChange.value)
 watch(name, () => savedTo.value = undefined)
 
 function storedHtml(): string | null | undefined {
@@ -329,6 +331,10 @@ function connect(focus: boolean) {
     saver.failed('You can no longer edit this text. Sign in again to go on.')
   }
   const onClose = ({ event }: { event?: { code?: number } }) => event?.code === FORBIDDEN && onFailed()
+  const asked = askAboutReplaced(doc, saver, id => provider.sendStateless(JSON.stringify({ keep: id })), (userId) => {
+    const peer = peers.value.find(found => found.user.id === userId)
+    return peer && { id: userId, name: peer.name, isSelf: peer.isSelf }
+  })
   const onUpdate = (_update: Uint8Array, origin: unknown) => {
     if (origin !== provider && !unsaved) {
       unsaved = true
@@ -344,6 +350,7 @@ function connect(focus: boolean) {
       provider.off('close', onClose)
       provider.off('synced', onSynced)
       doc.off('update', onUpdate)
+      asked.stop()
       release()
     },
   }

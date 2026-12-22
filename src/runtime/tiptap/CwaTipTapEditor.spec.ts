@@ -39,6 +39,9 @@ mockNuxtImport('useCwaFieldSaver', () => {
         saver.retry = retry
         saver.calls.push(['failed', message])
       },
+      conflict: () => saver.calls.push(['conflict']),
+      resolved: () => saver.calls.push(['resolved']),
+      remoteChange: computed(() => undefined),
     }
   }
 })
