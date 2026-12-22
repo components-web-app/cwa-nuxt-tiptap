@@ -153,6 +153,9 @@ export function createCollaboration() {
     },
     async beforeUnloadDocument({ documentName }) {
       const document = collaboration.documents.get(documentName)
+      if (document && retries.has(document) && !collaboration.isShuttingDown) {
+        throw new Error()
+      }
       document && typing.forget(document)
       document && collaboration.isShuttingDown && stopping.unloading(document)
     },

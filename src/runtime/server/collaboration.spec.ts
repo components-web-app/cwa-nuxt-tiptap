@@ -122,6 +122,22 @@ describe('whose cookie the site\'s server saves a text with', { timeout: 15_000 
     expect([reaches(hocuspocus, 'session=a'), warn.mock.calls.some(call => call.join(' ').includes('session')), texts.toHtml(b.document), api.live.html]).toEqual([false, false, stored('<p>Typed by A</p>'), '<p>Start</p>'])
   })
 
+  test('typing the last to leave could not be saved stays held, with no cookie, until a warning names it as lost when the text unloads', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { open, synced, api, hocuspocus, close } = await start()
+    const a = open('session=a')
+    await synced(a)
+    type(a, '<p>Typed by A</p>')
+    api.down = true
+    await close(a)
+    await new Promise(resolve => setTimeout(resolve, 300))
+    const held = [hocuspocus.documents.size, reaches(hocuspocus, 'session=a')]
+    await until(() => !hocuspocus.documents.size, 4000)
+
+    expect([held, warn.mock.calls.map(call => call.join(' ')).filter(line => line.includes(LIVE) && line.includes('lost'))]).toEqual([[1, false], [expect.not.stringContaining('session')]])
+  })
+
   test('typing that could not be saved as its typist left is saved as them when they come back, and as nobody else meanwhile', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     vi.spyOn(console, 'error').mockImplementation(() => {})
