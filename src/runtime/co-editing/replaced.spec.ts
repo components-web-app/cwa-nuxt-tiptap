@@ -1,13 +1,13 @@
 import { describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { askAboutReplaced, OUTSIDE } from './replaced'
-import type { ConflictSaver, Replaced } from './replaced'
+import type { ConflictSaver, Replaced, Writer } from './replaced'
 
-function window() {
+function window(writers = new Map<string, Writer>()) {
   const doc = new Y.Doc()
   const saver = { conflict: vi.fn<ConflictSaver['conflict']>(), resolved: vi.fn() }
   const keep = vi.fn()
-  const asker = askAboutReplaced(doc, saver, keep, userId => userId === '/_api/users/2' ? { id: userId, name: 'Ann', isSelf: false } : undefined)
+  const asker = askAboutReplaced(doc, saver, keep, id => writers.get(id))
   const replace = (replaced: Partial<Replaced> | undefined) => replaced ? doc.getMap(OUTSIDE).set('replaced', { id: 'l 2', html: '<p>Mine</p>', theirs: 'Theirs', asked: [doc.clientID], ...replaced }) : doc.getMap(OUTSIDE).delete('replaced')
   const answer = (choice: 'keepMine' | 'loadNew') => saver.conflict.mock.lastCall![0][choice]()
   return { doc, saver, keep, asker, replace, answer }
@@ -15,16 +15,30 @@ function window() {
 
 describe('a window asked about a change from outside that replaced its typing', () => {
   test('is asked only when it typed, with the text of the version from outside and the name of whoever made it, when known', () => {
-    const typed = window()
+    const ann = { id: '/_api/users/2', name: 'Ann', isSelf: false }
+    const typed = window(new Map([['l 2', { self: false, user: ann }]]))
     const other = window()
+    const unknown = window(new Map([['l 2', { self: false }]]))
 
-    const unknown = window()
-
-    typed.replace({ by: '/_api/users/2' })
+    typed.replace({})
     other.replace({ asked: [typed.doc.clientID] })
-    unknown.replace({ by: '/_api/users/9' })
+    unknown.replace({})
 
     expect([typed.saver.conflict.mock.calls.map(([options]) => [options.user, options.value]), unknown.saver.conflict.mock.calls.map(([options]) => 'user' in options), other.saver.conflict.mock.calls.length, typed.asker.asking(), other.asker.asking()]).toEqual([[[{ id: '/_api/users/2', name: 'Ann', isSelf: false }, 'Theirs']], [false], 0, true, false])
+  })
+
+  test('is not asked about a change its own person made, and stops being asked once it learns that it was', () => {
+    const own = window(new Map([['l 2', { self: true }]]))
+    const writers = new Map<string, Writer>()
+    const later = window(writers)
+    own.replace({})
+    later.replace({})
+    const asked = later.asker.asking()
+
+    writers.set('l 2', { self: true })
+    later.asker.check()
+
+    expect([own.saver.conflict.mock.calls.length, asked, later.asker.asking(), later.saver.resolved.mock.calls.length]).toEqual([0, true, false, 1])
   })
 
   test('sends keeping theirs to the site\'s server, and loading the new version sends nothing', () => {

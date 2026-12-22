@@ -32,7 +32,10 @@ async function read() {
 onMounted(() => {
   read()
   const events = new EventSource('/fake/events')
-  events.onmessage = () => read()
+  events.onmessage = (event) => {
+    const { resource: changed } = JSON.parse(event.data)
+    changed ? resource.value = changed : read()
+  }
   onBeforeUnmount(() => events.close())
 })
 </script>

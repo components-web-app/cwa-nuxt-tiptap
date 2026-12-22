@@ -275,6 +275,21 @@ function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof h
   previous && nextTick(() => previous.destroy())
 }
 
+function lastWriteOf(iri: string) {
+  const metadata = ($cwa.resources.getResource(iri).value?.data as CwaResource | undefined)?._metadata as { version?: number, lastWrite?: { userId?: string } } | undefined
+  return metadata?.lastWrite?.userId ? { version: metadata.version, userId: metadata.lastWrite.userId } : undefined
+}
+
+function writerOf(id: string) {
+  const [kind, version] = id.split(' ')
+  const written = lastWriteOf(kind === 'l' ? publishedIri(props.iri) : kind!)
+  if (!written || String(written.version) !== version) {
+    return undefined
+  }
+  const peer = peers.value.find(found => found.user.id === written.userId)
+  return { self: written.userId === me.value.userId, ...(peer && { user: { id: written.userId, name: peer.name, isSelf: peer.isSelf } }) }
+}
+
 function askToSave() {
   shared.value?.provider.sendStateless('flush')
 }
@@ -331,10 +346,8 @@ function connect(focus: boolean) {
     saver.failed('You can no longer edit this text. Sign in again to go on.')
   }
   const onClose = ({ event }: { event?: { code?: number } }) => event?.code === FORBIDDEN && onFailed()
-  const asked = askAboutReplaced(doc, saver, id => provider.sendStateless(JSON.stringify({ keep: id })), (userId) => {
-    const peer = peers.value.find(found => found.user.id === userId)
-    return peer && { id: userId, name: peer.name, isSelf: peer.isSelf }
-  })
+  const asked = askAboutReplaced(doc, saver, id => provider.sendStateless(JSON.stringify({ keep: id })), writerOf)
+  const stopWriter = watch(() => lastWriteOf(publishedIri(props.iri)) ?? lastWriteOf(props.iri), () => asked.check())
   const onUpdate = (_update: Uint8Array, origin: unknown) => {
     if (origin !== provider && !unsaved) {
       unsaved = true
@@ -351,6 +364,7 @@ function connect(focus: boolean) {
       provider.off('synced', onSynced)
       doc.off('update', onUpdate)
       asked.stop()
+      stopWriter()
       release()
     },
   }

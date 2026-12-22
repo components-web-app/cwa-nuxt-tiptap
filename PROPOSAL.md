@@ -134,10 +134,10 @@ Each site's own Nuxt server holds the texts being edited, with Hocuspocus at `/_
 
 **What is kept** (`cwa:outside` in the Y document, so it crosses linked servers through Redis and survives a restart):
 - `saved`: the state vector of the document when the last saved HTML was made from it.
-- `replaced`: `{ id, html, theirs, by?, asked, kept? }`. `id` is the place of the change from outside; `html` the text before it; `theirs` the plain text of the version from outside, for the prompt; `by` the user IRI of whoever stored it (`lastWrite.userId`); `asked` the Yjs client IDs to ask.
+- `replaced`: `{ id, html, theirs, asked, kept? }`. `id` is the place of the change from outside; `html` the text before it; `theirs` the plain text of the version from outside, for the prompt; `asked` the Yjs client IDs to ask.
 - `since`: the state vector when `replaced` was written.
 
-**Who is asked.** The windows whose Yjs clients changed the document since `saved`, from the awareness states, which Hocuspocus shares across linked servers. A window whose awareness names the user who stored the change (`by`) is not asked: that recognises the restorer in every window of theirs, with no message from the editor. A window reloaded after the change has a new client ID and is not asked.
+**Who is asked.** The server lists the windows whose Yjs clients changed the document since `saved`, from the awareness states, which Hocuspocus shares across linked servers. It cannot tell who made the change: the API leaves `lastWrite` out of a `GET` (`LastWriteResolver` returns nothing for safe methods). Each window can, from the resource its store got through Mercure, or from the restore's own answer, which carry `lastWrite`: a window whose signed-in user wrote the version `id` names is not asked, in every window of that admin, and one asked stops being asked when its store learns it. The same `lastWrite` names the restorer in the prompt, through presence. A window reloaded after the change has a new client ID and is not asked.
 
 **Several changes in a row.** If nobody typed since `since`, a new change keeps the text from before the first change and moves `id` to the new one. If someone did, `html` is the text before the new change. If nobody at all typed since the last save, `replaced` stays as it is, for whoever has not answered.
 

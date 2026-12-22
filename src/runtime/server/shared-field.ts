@@ -17,7 +17,6 @@ export interface FieldApi {
 
 const TRIES = 8
 const STORED = 'cwa:stored'
-type Windows = () => Map<number, string | undefined>
 
 export function statusOf(error: unknown) {
   return (error as { status?: number, response?: { status?: number } })?.response?.status ?? (error as { status?: number })?.status
@@ -48,7 +47,7 @@ function withoutWriter(item: Item): Item {
   return { ...item, _metadata: { ...item._metadata, lastWrite: write } }
 }
 
-export function createSharedField(doc: Y.Doc, published: string, field: string, api: FieldApi, texts: Texts, origin: unknown, { refused = () => {}, outside = () => {}, windows = () => new Map() }: { refused?: (status: number) => void, outside?: (html: Html) => void, windows?: Windows } = {}) {
+export function createSharedField(doc: Y.Doc, published: string, field: string, api: FieldApi, texts: Texts, origin: unknown, { refused = () => {}, outside = () => {}, windows = () => [] }: { refused?: (status: number) => void, outside?: (html: Html) => void, windows?: () => number[] } = {}) {
   let stored: { iri: string, version: number | undefined, html: Html, item: Item } | undefined
   let state: { iri: string, version: number | undefined, sent?: string } | undefined
 
@@ -90,23 +89,22 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   function typedSince(target: Y.Doc, vector: unknown) {
     const before = vector instanceof Uint8Array ? Y.decodeStateVector(vector) : new Map<number, number>()
     const now = Y.decodeStateVector(Y.encodeStateVector(target))
-    return [...windows()].filter(([client]) => (now.get(client) ?? 0) > (before.get(client) ?? 0))
+    return windows().filter(client => (now.get(client) ?? 0) > (before.get(client) ?? 0))
   }
 
   function moved(place: string, html: Html) {
     return kindOf(place) === 'l' && entries(doc).some(entry => !entry.claim && kindOf(entry.at) !== 'l' && texts.hash(known(doc).get(entry.key)) === texts.hash(html))
   }
 
-  function keepReplaced(target: Y.Doc, place: string, html: Html, item: Item) {
+  function keepReplaced(target: Y.Doc, place: string, html: Html) {
     const map = outsideOf(target)
-    const by = item._metadata?.lastWrite?.userId
-    const asked = typedSince(target, map.get('saved')).filter(([, user]) => !by || user !== by).map(([client]) => client)
+    const asked = typedSince(target, map.get('saved'))
     const before = map.get('replaced') as Replaced | undefined
     if (!asked.length) {
       return
     }
     const same = before && !typedSince(target, map.get('since')).length
-    map.set('replaced', { id: place, html: same ? before.html : texts.toHtml(target), theirs: texts.plain(html), ...(by && { by }), asked })
+    map.set('replaced', { id: place, html: same ? before.html : texts.toHtml(target), theirs: texts.plain(html), asked })
     map.set('since', Y.encodeStateVector(target))
   }
 
@@ -118,7 +116,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
       return true
     }
     const written = await writeTaken(cookie, html, (taken) => {
-      keepReplaced(taken, place, html, item)
+      keepReplaced(taken, place, html)
       texts.replace(taken, html)
       remember(taken, `@${place}`, html, place)
     })

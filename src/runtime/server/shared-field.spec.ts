@@ -15,12 +15,11 @@ const texts = createTexts([])
 function fakeApi(html: string, at = LIVE) {
   const api = {
     live: { html, version: 1 },
-    by: undefined as string | undefined,
     state: undefined as undefined | { state: string, htmlHash: string, version: number },
     writes: [] as string[],
     refuseNext: 0,
   }
-  const item = () => ({ '@id': at, 'html': api.live.html, '_metadata': { version: api.live.version, ...(api.by && { lastWrite: { userId: api.by } }) } })
+  const item = () => ({ '@id': at, 'html': api.live.html, '_metadata': { version: api.live.version } })
   const stateItem = () => api.state && { '@id': '/_api/_/collaboration_states/1', 'state': api.state.state, 'htmlHash': api.state.htmlHash, '_metadata': { version: api.state.version } }
   const refused = (status: number, data?: unknown) => Object.assign(new Error(String(status)), { response: { status }, data })
   const fields: FieldApi = {
@@ -63,7 +62,7 @@ function fakeApi(html: string, at = LIVE) {
   return { api, fields }
 }
 
-function server(fields: FieldApi, windows = new Map<number, string>()) {
+function server(fields: FieldApi, windows: number[] = []) {
   const doc = new Y.Doc()
   return { doc, field: createSharedField(doc, LIVE, 'html', fields, texts, 'server', { windows: () => windows }) }
 }
@@ -209,7 +208,7 @@ describe('a field\'s shared text on the site\'s server', () => {
 
   test('a save refused by a change from outside applies that change, also after a version that changed nothing, and keeps the typing it replaced for whoever typed it', async () => {
     const { api, fields } = fakeApi('<p>Start</p>')
-    const { doc, field } = server(fields, new Map([[1, 'u1']]))
+    const { doc, field } = server(fields, [1])
     await field.load('cookie')
     api.live = { html: '<p>Start</p>', version: api.live.version + 1 }
     await field.refresh('cookie')
@@ -249,7 +248,7 @@ describe('a field\'s shared text on the site\'s server', () => {
     const { api, fields } = fakeApi('<p>Start</p>')
     const oneApi = { ...fields }
     const one = server(oneApi)
-    const two = server(fields, new Map([[1, 'u1']]))
+    const two = server(fields, [1])
     await one.field.load('cookie')
     await two.field.load('cookie')
     api.live = { html: '<p>Start o1</p>', version: api.live.version + 1 }
@@ -590,31 +589,30 @@ describe('the hash a shared text keeps with its state', () => {
 })
 
 describe('what a change from outside replaced', () => {
-  test('is kept in the same state write that applies the change, for the windows that typed since the last save, never for one of the admin who made the change', async () => {
+  test('is kept in the same state write that applies the change, for the windows that typed since the last save', async () => {
     const { api, fields } = fakeApi('<p>Start</p>')
-    const { doc, field } = server(fields, new Map([[1, 'u1'], [2, 'u2'], [3, 'u3'], [4, 'u1']]))
+    const { doc, field } = server(fields, [1, 2, 3, 4])
     await field.load('cookie')
     typeAs(doc, 3, ' saved')
     await field.save('cookie')
     typeAs(doc, 1, ' one')
     typeAs(doc, 2, ' two')
     api.live = { html: '<p>Restored</p>', version: api.live.version + 1 }
-    api.by = 'u2'
 
     await field.refresh('cookie')
 
     const written = storedDoc(api.state!.state)
     expect([texts.toHtml(written), replacedIn(written), texts.toHtml(doc), replacedIn(doc)]).toEqual([
       '<p>Restored</p>',
-      { id: 'l 3', html: '<p>Start saved one two</p>', theirs: 'Restored', by: 'u2', asked: [1] },
+      { id: 'l 3', html: '<p>Start saved one two</p>', theirs: 'Restored', asked: [1, 2] },
       '<p>Restored</p>',
-      { id: 'l 3', html: '<p>Start saved one two</p>', theirs: 'Restored', by: 'u2', asked: [1] },
+      { id: 'l 3', html: '<p>Start saved one two</p>', theirs: 'Restored', asked: [1, 2] },
     ])
   })
 
   test('is not kept when nobody typed since the last save', async () => {
     const { api, fields } = fakeApi('<p>Start</p>')
-    const { doc, field } = server(fields, new Map([[1, 'u1']]))
+    const { doc, field } = server(fields, [1])
     await field.load('cookie')
     typeAs(doc, 1, ' saved')
     await field.save('cookie')
@@ -627,7 +625,7 @@ describe('what a change from outside replaced', () => {
 
   test('is put back as an edit when someone keeps theirs, and the next save stores it as a new version after the change from outside', async () => {
     const { api, fields } = fakeApi('<p>Start</p>')
-    const { doc, field } = server(fields, new Map([[1, 'u1']]))
+    const { doc, field } = server(fields, [1])
     await field.load('cookie')
     typeAs(doc, 1, ' typed')
     api.live = { html: '<p>Restored</p>', version: api.live.version + 1 }
@@ -643,7 +641,7 @@ describe('what a change from outside replaced', () => {
 
   test('is put back once: keeping theirs for a change already kept, or no longer the newest, changes nothing', async () => {
     const { api, fields } = fakeApi('<p>Start</p>')
-    const { doc, field } = server(fields, new Map([[1, 'u1'], [2, 'u2']]))
+    const { doc, field } = server(fields, [1, 2])
     await field.load('cookie')
     typeAs(doc, 1, ' one')
     api.live = { html: '<p>First</p>', version: api.live.version + 1 }
@@ -662,7 +660,7 @@ describe('what a change from outside replaced', () => {
 
   test('several changes from outside in a row keep the text before the first while nobody types, and the text before the latest once someone has', async () => {
     const { api, fields } = fakeApi('<p>Start</p>')
-    const { doc, field } = server(fields, new Map([[1, 'u1'], [2, 'u2']]))
+    const { doc, field } = server(fields, [1, 2])
     await field.load('cookie')
     typeAs(doc, 1, ' one')
     api.live = { html: '<p>First</p>', version: api.live.version + 1 }
@@ -683,7 +681,7 @@ describe('what a change from outside replaced', () => {
 
   test('stays for whoever has not answered when a later change from outside finds nobody else typed since the last save', async () => {
     const { api, fields } = fakeApi('<p>Start</p>')
-    const { doc, field } = server(fields, new Map([[1, 'u1'], [2, 'u2']]))
+    const { doc, field } = server(fields, [1, 2])
     await field.load('cookie')
     typeAs(doc, 1, ' one')
     api.live = { html: '<p>First</p>', version: api.live.version + 1 }
@@ -699,7 +697,7 @@ describe('what a change from outside replaced', () => {
 
   test('crosses to a linked server and survives a restart, where keeping theirs puts it back too', async () => {
     const { api, fields } = fakeApi('<p>Start</p>')
-    const one = server(fields, new Map([[1, 'u1']]))
+    const one = server(fields, [1])
     const linked = server(fields)
     await one.field.load('cookie')
     await linked.field.load('cookie')

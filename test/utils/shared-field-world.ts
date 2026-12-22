@@ -152,7 +152,7 @@ export function createWorld(start: Start = {}) {
       fromOutside.has(texts.hash(html)) || server.failures.push(`took ${html}, which nothing outside stored, for a change from outside`)
       words(html).forEach(word => removed.delete(word))
     }
-    const windows = () => new Map(servers.map((other, at) => [other.doc.clientID, `u${at}`]))
+    const windows = () => servers.map(other => other.doc.clientID)
     server.field = createSharedField(doc, LIVE, 'html', apiFor(index), texts, 'server', { outside: outsideTaken, windows })
     servers[index] = server
     doc.on('update', (update: Uint8Array, origin: unknown) => {

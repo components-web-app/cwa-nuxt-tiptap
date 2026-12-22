@@ -132,7 +132,7 @@ export const collaboration = new Hocuspocus({
     const shared = createSharedField(document, iri, field, apiFor(host), texts, ORIGIN, {
       refused: status => log('refused', { document: documentName, status, then: 'read again and retried' }),
       outside: () => log('outside-change', { document: documentName }),
-      windows: () => new Map([...document.awareness.getStates()].map(([client, state]) => [client, (state as { user?: { userId?: string } }).user?.userId])),
+      windows: () => [...document.awareness.getStates().keys()],
     })
     await shared.load((context as Person).cookie)
     fields.set(document, shared)
