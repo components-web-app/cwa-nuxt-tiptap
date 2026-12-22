@@ -1,21 +1,21 @@
-// Makes the site's own Hocuspocus: holds each open text, and saves it as somebody who may still edit it.
+// Makes the site's own Hocuspocus: holds each open text, and saves it only as somebody connected who typed in it, holding each cookie no longer than its connection.
 import { Hocuspocus } from '@hocuspocus/server'
-import { Throttle } from '@hocuspocus/extension-throttle'
 import { Logger } from '@hocuspocus/extension-logger'
 import type { Document } from '@hocuspocus/server'
 import { useNitroApp, useRuntimeConfig } from '#imports'
 import type { $Fetch } from 'ofetch'
 import { createFieldApi } from './saving/api'
-import { createSharedField, statusOf } from './text/shared-field'
+import { createSharedField, retried, statusOf } from './text/shared-field'
 import { createTexts } from './text/text'
 import configs from '#tiptap-server-config'
 import { createCwaServerFetch } from '@cwa/nuxt/server'
-import { createAccess, RECHECK_MS } from './access/access'
+import { createAccess, personKey, RECHECK_MS } from './access/access'
 import { reportedSave } from './saving/reported-save'
-import { NobodyToSaveAs, saveAs } from './saving/save-as'
-import { createWaitingSaves } from './saving/waiting-saves'
+import { actAs, NobodyToSaveAs, saveAs, whoTyped } from './saving/save-as'
+import { createTyping } from './saving/typing'
 import { createStopping } from './saving/stopping'
-import { visitorAddress } from './access/visitor-address'
+import { createHolding } from './saving/holding'
+import { createJoinThrottle } from './access/join-throttle'
 import { hostname } from 'node:os'
 import { collaborationLogOn, createCollaborationLog } from './collaboration-log'
 import { linkServers } from './linking/linked-servers'
@@ -23,6 +23,7 @@ import { textFor } from './access/site-host'
 import type { CwaCollaborationRequest } from './access/site-host'
 import { readSharedTextName } from '../co-editing/shared-text'
 import { refuse } from './access/refuse'
+import { limitMessages } from './text/message-limit'
 
 interface Person { key: string, cookie: string, host: string, iri: string, field: string }
 
@@ -34,6 +35,8 @@ export function createCollaboration() {
   const fields = new WeakMap<Document, ReturnType<typeof createSharedField>>()
   const retries = new WeakMap<Document, number>()
   const reasons = new WeakMap<Document, string>()
+  const warned = new WeakSet<Document>()
+  const typing = createTyping<Document>()
 
   const stopping = createStopping<Document>({ name: document => document.name, unsaved: document => !!fields.get(document)?.unsaved() })
   const settings = useRuntimeConfig().cwa
@@ -51,14 +54,19 @@ export function createCollaboration() {
     return createFieldApi(cookie => createCwaServerFetch({ cookie }) as $Fetch, () => siteHeaders(host))
   }
 
-  function connected() {
+  function connected(): Person[] {
     return [...collaboration.documents.values()].flatMap(document => document.getConnections().map(connection => connection.context as Person))
+  }
+
+  function connectionsOf(document: Document, key: string) {
+    return document.getConnections().filter(connection => connection.context.key === key)
   }
 
   function sendAway(key: string) {
     for (const document of collaboration.documents.values()) {
-      document.getConnections().filter(connection => connection.context.key === key).forEach(refuse)
+      connectionsOf(document, key).forEach(refuse)
     }
+    typing.drop(key)
   }
 
   // Each person is asked about again with their own cookie, for a text they joined, so the API answers for them as it
@@ -72,70 +80,103 @@ export function createCollaboration() {
     return document.getConnections().map(connection => connection.context as Person)
   }
 
-  function asSomebody<T>(document: Document, last: Partial<Person> | undefined, act: (cookie: string) => Promise<T>, report = <R>(save: () => Promise<R>) => save()) {
-    return saveAs(here(document), last, { confirm: person => access.confirm(person), ask: person => access.ask(person), sendAway, report }, act)
+  function asThem<T>(person: Person, act: (cookie: string) => Promise<T>) {
+    return actAs(person, { confirm: who => access.confirm(who), sendAway }, act)
   }
 
-  function storeAs(document: Document, lastContext: unknown) {
-    collaboration.storeDocumentHooks(document, { instance: collaboration, clientsCount: document.getConnectionsCount(), document, documentName: document.name, lastContext, lastTransactionOrigin: ORIGIN }, true)
+  async function saveAsTypist(document: Document, last: Partial<Person> | undefined) {
+    await access.confirmAll(whoTyped(typing.typed(document), here(document), last))
+    const report = <R>(person: Person, save: () => Promise<R>) => reportedSave({
+      all: message => document.broadcastStateless(message),
+      own: message => connectionsOf(document, person.key).forEach(connection => connection.sendStateless(message)),
+    }, save)
+    return saveAs(typing.typed(document), here(document), last, { confirm: person => access.confirm(person), sendAway, report }, async (cookie) => {
+      const saved = typing.saving(document)
+      const item = await fields.get(document)!.save(cookie)
+      saved()
+      return item
+    })
   }
 
-  // A save with nobody to go out as and something unsaved waits for the next person to join, and is let go once a change, such as a linked server's save, leaves nothing unsaved, or if nobody joins.
-  const waiting = createWaitingSaves<Document, Person>({
-    unsaved: document => !!fields.get(document)?.unsaved(),
-    save: storeAs,
-    drop: (document) => {
-      collaboration.documents.get(document.name) === document && !document.getConnectionsCount() && collaboration.unloadDocument(document)
-    },
-  })
+  function storeAs(document: Document, lastContext?: Person) {
+    return collaboration.storeDocumentHooks(document, { instance: collaboration, clientsCount: document.getConnectionsCount(), document, documentName: document.name, lastContext, lastTransactionOrigin: ORIGIN }, true)
+  }
 
-  // Each field on a page connects once over the tab's socket, so an office behind one address opening busy pages
-  // needs room: 300 a minute is about ten admins reloading a thirty-field page each minute. A ban lasts a minute.
-  const throttle = new Throttle({
-    throttle: 300,
-    consideredSeconds: 60,
-    banTime: 1,
-    getIp: visitorAddress,
-  })
+  function nobodyToSaveAs(document: Document) {
+    const field = fields.get(document)
+    if (!field?.unsaved()) {
+      const stored = field?.stored()
+      stored && document.broadcastStateless(JSON.stringify({ saved: stored }))
+      log('unchanged', { document: document.name })
+      return
+    }
+    log('unsaved', { document: document.name })
+    warned.has(document) || !document.getConnectionsCount() || console.warn(`[@cwa/nuxt-tiptap] Nobody who typed in ${document.name} is still connected to save it as: the typing stays in the text for the next save of somebody who types there.`)
+    warned.add(document)
+  }
+
+  function letGo(document: Document) {
+    fields.get(document)?.unsaved() && console.warn(`[@cwa/nuxt-tiptap] Nobody who typed in ${document.name} came back to save it as: the typing is lost as the text unloads.`)
+  }
+
+  const holding = createHolding<Document>({ idle: document => !document.getConnectionsCount(), unload: document => collaboration.unloadDocument(document) })
+
+  // Each field on a page joins once over the tab's socket, so an office behind one address whose admins were signed
+  // out needs room: 300 failed joins a minute is about ten of them reloading a thirty-field page each minute.
+  const joins = createJoinThrottle({ limit: 300, windowMs: 60_000 })
 
   const collaboration = new Hocuspocus({
     quiet: true,
-    extensions: [throttle, access.extension, ...(import.meta.dev ? [new Logger()] : [])],
+    extensions: [limitMessages(), access.extension, ...(import.meta.dev ? [new Logger()] : [])],
     debounce: 500,
     maxDebounce: 2000,
-    async onAuthenticate({ requestHeaders, documentName }) {
+    async onAuthenticate({ requestHeaders, documentName, context }) {
       const text = textFor(documentName, requestHeaders)
       const cookie = requestHeaders.get('cookie')
-      if (!text || !cookie) {
-        throw new Error('Refused')
+      const key = text && cookie ? personKey(text.host, cookie) : ''
+      try {
+        return await joins.join((context as { address: string }).address, async () => {
+          if (!text || !cookie) {
+            throw new Error('Refused')
+          }
+          await apiFor(text.host).state(cookie, text.iri, text.field)
+          const person: Person = { key, cookie, ...text }
+          access.letIn(person)
+          return person
+        }, connected().some(person => person.key === key))
       }
-      await apiFor(text.host).state(cookie, text.iri, text.field)
-      const person: Person = { key: `${text.host} ${cookie}`, cookie, ...text }
-      access.letIn(person)
-      return person
+      catch (error) {
+        const cause = (error as Error).cause
+        log('refused', { document: documentName, status: statusOf(cause), then: cause ? 'not let in' : 'not let in after too many failed joins from its address' })
+        throw error
+      }
     },
     async connected({ documentName, context }) {
       log('opened', { document: documentName, redis })
       const document = collaboration.documents.get(documentName)
-      document && waiting.joined(document, context as Person)
+      document && typing.typed(document).includes((context as Person).key) && storeAs(document, context as Person)
     },
-    async onDisconnect({ documentName, context }) {
-      const { key } = context as Person
-      connected().some(person => person.key === key) || access.forget(key)
+    async onDisconnect({ document, documentName, context }) {
+      const person = context as Person
+      !connectionsOf(document, person.key).length && typing.typed(document).includes(person.key) && await storeAs(document, person)
+      connected().some(other => other.key === person.key) || access.forget(person.key)
+      person.cookie = ''
       log('closed', { document: documentName, redis })
     },
     async beforeUnloadDocument({ documentName }) {
       const document = collaboration.documents.get(documentName)
-      document && waiting.forget(document)
-      document && collaboration.isShuttingDown && stopping.unloading(document)
+      if (!document) {
+        return
+      }
+      if (!collaboration.isShuttingDown && (retries.has(document) || (typing.typed(document).length && holding.holds(document)))) {
+        throw new Error()
+      }
+      holding.forget(document)
+      collaboration.isShuttingDown ? stopping.unloading(document) : letGo(document)
+      typing.forget(document)
     },
     async afterUnloadDocument({ documentName }) {
-      access.forgetText(documentName)
       log('unloaded', { document: documentName, held: access.size() })
-    },
-    async onChange({ document, documentName, context }) {
-      context?.key && access.changedBy(documentName, context as Person)
-      waiting.changed(document)
     },
     async onLoadDocument({ document, documentName, context }) {
       const { host, iri, field } = readSharedTextName(documentName)!
@@ -146,50 +187,52 @@ export function createCollaboration() {
         catchUp: async () => await catchUp?.(documentName, document) ?? [],
       })
       await shared.load((context as Person).cookie)
+      typing.watch(document)
       fields.set(document, shared)
     },
     async onStoreDocument(payload) {
       const { document, lastContext } = payload
       log('saving', { document: document.name })
       try {
-        await access.confirmChanges(document.name)
-        const saved = await asSomebody(document, lastContext as Partial<Person> | undefined, cookie => fields.get(document)!.save(cookie), save => reportedSave(message => document.broadcastStateless(message), save))
+        const saved = await saveAsTypist(document, lastContext as Partial<Person> | undefined)
         log('saved', { document: document.name, version: saved._metadata?.version })
         retries.delete(document)
         reasons.delete(document)
+        warned.delete(document)
       }
       catch (error) {
         if (error instanceof NobodyToSaveAs) {
           retries.delete(document)
-          if (!waiting.wait(document)) {
-            log('unchanged', { document: document.name })
-            return
-          }
-          log('waiting', { document: document.name })
-          throw error
+          nobodyToSaveAs(document)
+          return
         }
         const tries = (retries.get(document) ?? 0) + 1
         retries.set(document, tries)
         const reason = (error as { reason?: string }).reason
         log('failed', { document: document.name, status: statusOf(error) ?? 0, tries, reason: reason !== reasons.get(document) ? reason : undefined })
         reason && reasons.set(document, reason)
-        setTimeout(() => {
+        retried(error) && setTimeout(() => {
           !collaboration.isShuttingDown && collaboration.documents.get(document.name) === document && collaboration.storeDocumentHooks(document, payload, true)
         }, Math.min(500 * 2 ** tries, 15_000)).unref()
         throw error
       }
     },
     async onStateless({ payload, document, connection }) {
-      if (payload === 'refresh') {
-        await document.saveMutex.runExclusive(() => asSomebody(document, connection.context as Person, cookie => fields.get(document)!.refresh(cookie)))
+      try {
+        if (payload === 'refresh') {
+          await document.saveMutex.runExclusive(() => asThem(connection.context as Person, cookie => fields.get(document)!.refresh(cookie)))
+        }
+        else if (payload === 'flush') {
+          storeAs(document, connection.context)
+        }
+        else {
+          const { keep } = JSON.parse(payload) as { keep?: string }
+          const kept = keep && await document.saveMutex.runExclusive(() => asThem(connection.context as Person, cookie => fields.get(document)!.keepMine(cookie, keep, { source: 'local', context: connection.context })))
+          kept && log('outside-kept', { document: document.name })
+        }
       }
-      else if (payload === 'flush') {
-        storeAs(document, connection.context)
-      }
-      else {
-        const { keep } = JSON.parse(payload) as { keep?: string }
-        const kept = keep && await document.saveMutex.runExclusive(() => asSomebody(document, connection.context as Person, cookie => fields.get(document)!.keepMine(cookie, keep, { source: 'local', context: connection.context })))
-        kept && log('outside-kept', { document: document.name })
+      catch (error) {
+        console.warn(`[@cwa/nuxt-tiptap] What a window asked of ${document.name} could not be done (${statusOf(error) ?? (error as Error).message}).`)
       }
     },
   })
@@ -201,7 +244,7 @@ export function createCollaboration() {
     },
     retryStore: ({ documentName, document }) => {
       const loaded = collaboration.documents.get(documentName)
-      loaded === document && storeAs(loaded, loaded.getConnections()[0]?.context)
+      loaded === document && storeAs(loaded)
     },
   }).then((on) => {
     redis = !!on
@@ -222,7 +265,11 @@ export function createCollaboration() {
     async stop() {
       clearInterval(rechecks)
       const nitroWaits = Number.parseInt(process.env.NITRO_SHUTDOWN_TIMEOUT || '', 10) || 30_000
-      await stopping.stop(() => collaboration.destroy(), () => [...collaboration.documents.values()], nitroWaits * 2 / 3, (names) => {
+      await stopping.stop(() => {
+        const destroyed = collaboration.destroy()
+        collaboration.documents.forEach(document => collaboration.unloadDocument(document))
+        return destroyed
+      }, () => [...collaboration.documents.values()], nitroWaits * 2 / 3, (names) => {
         console.warn(`[@cwa/nuxt-tiptap] The server stopped before saving what was typed in ${names.join(', ')}${redis ? '; a linked server where someone still edits a text saves it' : ''}.`)
       })
     },

@@ -19,7 +19,7 @@ export function createCatchUp(bus: Bus, id: string, docOf: (name: string) => Doc
   const waiting = new Map<string, { doc: Y.Doc, windows: Set<number>, left: number, done: () => void }>()
   let asked = 0
 
-  const listening = bus.listen((channel, message) => {
+  function heard(channel: string, message: string) {
     const data = JSON.parse(message) as { from?: string, nonce: string, name?: string, vector?: string, update?: string, windows?: number[] }
     if (channel === REQUESTS) {
       const doc = data.from === id ? undefined : docOf(data.name!)
@@ -30,6 +30,16 @@ export function createCatchUp(bus: Bus, id: string, docOf: (name: string) => Doc
     data.update && question && Y.applyUpdate(question.doc, decoded(data.update), origin)
     question && data.windows?.forEach(window => question.windows.add(window))
     question && !--question.left && question.done()
+  }
+
+  const listening = bus.listen((channel, message) => {
+    try {
+      heard(channel, message)
+    }
+    catch {
+      return false
+    }
+    return true
   }, [REQUESTS, repliesTo(id)])
 
   return (name: string, doc: Y.Doc) => new Promise<number[]>((resolve) => {

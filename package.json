@@ -36,7 +36,6 @@
   "dependencies": {
     "@hocuspocus/extension-logger": "4.11.0",
     "@hocuspocus/extension-redis": "4.11.0",
-    "@hocuspocus/extension-throttle": "4.11.0",
     "@hocuspocus/provider": "4.11.0",
     "@hocuspocus/server": "4.11.0",
     "@nuxt/kit": "^4.6.4",

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
 import { Document } from '@hocuspocus/server'
-import { createSharedField } from './shared-field'
+import { createSharedField, retried } from './shared-field'
 import type { FieldApi } from './shared-field'
 import { OUTSIDE } from '../../co-editing/replaced'
 import type { Replaced } from '../../co-editing/replaced'
@@ -674,6 +674,28 @@ describe('the hash a shared text keeps with its state', () => {
     const failed = await field.save('cookie').catch((error: unknown) => error)
 
     expect([requests, (failed as { reason?: string }).reason]).toEqual([['state'], 'htmlHash: This value is too long. It should have 255 characters or less.'])
+  })
+
+  test('a save the API refuses as too large is not tried again later, while one that found the API down is', async () => {
+    const { fields } = fakeApi('<p>Start</p>')
+    const { doc, field } = server(fields)
+    await field.load('cookie')
+    const write = fields.write
+    let answer: unknown
+    fields.write = async (cookie, iri, version, body) => {
+      if (iri !== LIVE) {
+        throw answer
+      }
+      return write(cookie, iri, version, body)
+    }
+    type(doc, ' typed')
+
+    answer = Object.assign(new Error('422'), { response: { status: 422 }, data: { violations: [{ propertyPath: 'state', message: 'This value is too long. It should have 8388608 characters or less.' }] } })
+    const tooLarge = await field.save('cookie').catch((error: unknown) => error)
+    answer = Object.assign(new Error('503'), { response: { status: 503 } })
+    const down = await field.save('cookie').catch((error: unknown) => error)
+
+    expect([retried(tooLarge), retried(down)]).toEqual([false, true])
   })
 
   test('the stored HTML a text keeps in its document is the last one only, however many it takes in', async () => {

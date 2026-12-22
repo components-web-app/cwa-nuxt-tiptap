@@ -95,4 +95,22 @@ describe('a server asking the others what they hold of a text before it applies 
 
     expect(windows).toEqual([])
   })
+
+  test('ignores a message it cannot read, and still takes in what the others hold', async () => {
+    const { busFor } = hub()
+    const [a, b] = [text('a'), text('b')]
+    const bus = busFor()
+    const catchUp = server(bus, 'a', a)
+    server(busFor(5), 'b', b)
+    for (const message of ['{', 'null', JSON.stringify({ from: 'c', nonce: 'c 1', name: 'text', vector: 'yAE=' })]) {
+      await bus.publish(REQUESTS, message)
+    }
+
+    const asking = catchUp('text', a)
+    await new Promise(resolve => setTimeout(resolve, 1))
+    await bus.publish(`${REQUESTS}:a`, JSON.stringify({ nonce: 'a 1', update: 'yAE=' }))
+    await asking
+
+    expect(a.getText('t').toString().split('').sort()).toEqual(['a', 'b'])
+  })
 })

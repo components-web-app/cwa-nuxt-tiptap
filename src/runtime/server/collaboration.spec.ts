@@ -1,0 +1,311 @@
+// @vitest-environment node
+import { afterEach, describe, expect, test, vi } from 'vitest'
+import type { Extension } from '@hocuspocus/server'
+import { fakeApi, LIVE, reaches, serve, texts, type, until } from '../../../test/utils/site-collaboration'
+
+const site = vi.hoisted(() => ({ fake: undefined as unknown as ReturnType<typeof import('../../../test/utils/site-collaboration').fakeApi>, settings: {} as Record<string, unknown> }))
+
+vi.mock('#imports', () => ({ useNitroApp: () => ({ hooks: { callHook: async () => {} } }), useRuntimeConfig: () => ({ cwa: site.settings }) }))
+vi.mock('@cwa/nuxt/server', () => ({ createCwaServerFetch: ({ cookie }: { cookie: string }) => site.fake.fetchFor(cookie) }))
+
+const running: (() => Promise<void>)[] = []
+afterEach(async () => {
+  await Promise.all(running.splice(0).map(stop => stop()))
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  site.settings = {}
+})
+
+async function start() {
+  site.fake = fakeApi()
+  const { createCollaboration } = await import('./collaboration')
+  const collaboration = createCollaboration()
+  await collaboration.linked
+  const contexts: { key: string, cookie?: string }[] = []
+  collaboration.hocuspocus.configuration.extensions.push({ async connected({ context }) {
+    contexts.push(context)
+  } } as Extension)
+  const sockets = await serve(collaboration)
+  running.push(async () => {
+    await sockets.stop()
+    await collaboration.stop()
+  })
+  const hocuspocus = collaboration.hocuspocus
+  const writesFrom = (index: number) => site.fake.api.requests.slice(index).filter(({ method }) => method !== 'GET').map(({ cookie }) => cookie)
+  return { collaboration, hocuspocus, contexts, writesFrom, ...sockets, ...site.fake }
+}
+
+async function both() {
+  const world = await start()
+  const a = world.open('session=a')
+  await world.synced(a)
+  const b = world.open('session=b')
+  await world.synced(b)
+  await until(() => world.contexts.length === 2)
+  await new Promise(resolve => setTimeout(resolve, 600))
+  return { ...world, a, b, from: world.api.requests.length }
+}
+
+const stored = (html: string) => texts.serialize(texts.parse(html))
+
+const MINUTES = 60_000
+const clock = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true })
+const left = (hocuspocus: { documents: Map<string, { getConnectionsCount: () => number }> }) => until(() => [...hocuspocus.documents.values()].every(document => !document.getConnectionsCount()))
+
+describe('whose cookie the site\'s server saves a text with', { timeout: 15_000 }, () => {
+  test('a save goes out only with the cookie of somebody who typed since the last save, even when another window asks for one', async () => {
+    const { a, b, api, writesFrom, from } = await both()
+    type(a, '<p>Typed by A</p>')
+    b.sendStateless('flush')
+
+    await until(() => api.live.html === stored('<p>Typed by A</p>'))
+    await new Promise(resolve => setTimeout(resolve, 600))
+    expect(new Set(writesFrom(from))).toEqual(new Set(['session=a']))
+  })
+
+  test('a save the API refuses for one person never goes out with another\'s cookie, and only their own windows hear it failed', async () => {
+    const { a, b, api, writesFrom, from } = await both()
+    api.refuse['session=a'] = { writes: 403 }
+    type(a, '<p>Typed by A</p>')
+
+    await until(() => a.refused)
+    await until(() => texts.toHtml(b.document) === stored('<p>Start</p>'))
+    await new Promise(resolve => setTimeout(resolve, 800))
+    expect([new Set(writesFrom(from)), b.heard.filter(message => message.includes('failed')), a.heard.filter(message => message.includes('failed')), api.live.html]).toEqual([new Set(['session=a']), [], [JSON.stringify({ failed: 403 })], '<p>Start</p>'])
+    expect(JSON.parse(b.heard.at(-1)!)).toEqual({ saved: expect.objectContaining({ '@id': LIVE }) })
+  })
+
+  test('typing of somebody sent away is taken out of the text, so the next save, as another, never carries it', async () => {
+    const { a, b, api } = await both()
+    api.refuse['session=a'] = { writes: 403 }
+    type(a, '<p>Typed by A</p>')
+    await until(() => a.refused && texts.toHtml(b.document) === stored('<p>Start</p>'))
+    type(b, '<p>Start, and B</p>')
+
+    await until(() => api.live.html === stored('<p>Start, and B</p>'))
+    expect(texts.toHtml(b.document)).toBe(stored('<p>Start, and B</p>'))
+  })
+
+  test('leaving with typing unsaved saves it at once, as the one who leaves, never as who stays', async () => {
+    const { a, b, api, writesFrom, from, close } = await both()
+    type(a, '<p>Typed by A</p>')
+    await until(() => texts.toHtml(b.document) === stored('<p>Typed by A</p>'))
+    await close(a)
+
+    await until(() => api.live.html === stored('<p>Typed by A</p>'), 400)
+    await new Promise(resolve => setTimeout(resolve, 600))
+    expect(new Set(writesFrom(from))).toEqual(new Set(['session=a']))
+  })
+
+  test('once a window closes, nothing the server keeps holds its cookie, nor is any key the cookie itself', async () => {
+    site.settings = { collaborationLog: true }
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    const { a, b, api, hocuspocus, contexts, close } = await both()
+    type(a, '<p>Typed by A</p>')
+    await close(a)
+    await until(() => api.live.html === stored('<p>Typed by A</p>'))
+    expect(reaches(hocuspocus, 'session=a')).toBe(false)
+    await until(() => texts.toHtml(b.document) === stored('<p>Typed by A</p>'))
+    type(b, '<p>Typed by B</p>')
+    await until(() => api.live.html === stored('<p>Typed by B</p>'))
+    await close(b)
+
+    await until(() => !hocuspocus.documents.size)
+    expect([reaches(hocuspocus, 'session='), contexts.map(({ cookie }) => cookie ?? ''), contexts.filter(({ key }) => key.includes('session')), info.mock.calls.map(([line]) => String(line)).filter(line => line.includes(' unloaded ')).map(line => line.replace(/.* held=/, ''))]).toEqual([false, ['', ''], [], ['0']])
+  })
+
+  test('typing nobody is left to save as is named in a warning, never with a cookie, and holds no cookie while the text stays', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { a, b, api, hocuspocus, close } = await both()
+    type(a, '<p>Typed by A</p>')
+    api.down = true
+    await close(a)
+    await until(() => warn.mock.calls.some(([line]) => String(line).includes(LIVE)), 4000)
+    api.down = false
+
+    expect([reaches(hocuspocus, 'session=a'), warn.mock.calls.some(call => call.join(' ').includes('session')), texts.toHtml(b.document), api.live.html]).toEqual([false, false, stored('<p>Typed by A</p>'), '<p>Start</p>'])
+  })
+
+  test('typing the last to leave could not be saved stays held ten minutes, with no cookie, until a warning names it as lost when the text unloads', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { open, synced, api, hocuspocus, close } = await start()
+    const a = open('session=a')
+    await synced(a)
+    type(a, '<p>Typed by A</p>')
+    api.down = true
+    clock()
+    await close(a)
+    const named = () => warn.mock.calls.map(call => call.join(' ')).filter(line => line.includes(LIVE))
+    await vi.advanceTimersByTimeAsync(10 * MINUTES - 2000)
+    const held = [hocuspocus.documents.size, reaches(hocuspocus, 'session=a'), named()]
+    await vi.advanceTimersByTimeAsync(4000)
+    await until(() => !hocuspocus.documents.size, 1000)
+
+    expect([held, named()]).toEqual([[1, false, []], [expect.stringContaining('lost')]])
+    expect(named()).toEqual([expect.not.stringContaining('session')])
+  })
+
+  test('a text held for the typist who left is let go at once as the server stops, and named as not saved', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { collaboration, open, synced, api, hocuspocus, close } = await start()
+    const a = open('session=a')
+    await synced(a)
+    type(a, '<p>Typed by A</p>')
+    api.down = true
+    clock()
+    await close(a)
+    await vi.advanceTimersByTimeAsync(MINUTES)
+    const asked = performance.now()
+    await collaboration.stop()
+
+    expect([performance.now() - asked < 2000, hocuspocus.documents.size, warn.mock.calls.map(call => call.join(' ')).filter(line => line.includes(LIVE))]).toEqual([true, 0, [expect.stringContaining('stopped before saving')]])
+  })
+
+  test('typing the last to leave could not be saved is saved as them when they come back from a new window within ten minutes, and as nobody else who comes meanwhile', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { open, synced, api, hocuspocus, close, writesFrom } = await start()
+    const a = open('session=a')
+    await synced(a)
+    type(a, '<p>Typed by A</p>')
+    api.down = true
+    clock()
+    await close(a)
+    await vi.advanceTimersByTimeAsync(9 * MINUTES)
+    api.down = false
+    const from = api.requests.length
+    await synced(open('session=b'))
+    await new Promise(resolve => setTimeout(resolve, 600))
+    await synced(open('session=a'))
+
+    await until(() => api.live.html === stored('<p>Typed by A</p>'))
+    expect([new Set(writesFrom(from)), hocuspocus.documents.size]).toEqual([new Set(['session=a']), 1])
+  })
+
+  test('typing that could not be saved as its typist left is saved as them when they come back, and as nobody else meanwhile', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { a, api, open, synced, writesFrom, from, close } = await both()
+    type(a, '<p>Typed by A</p>')
+    api.down = true
+    await close(a)
+    await new Promise(resolve => setTimeout(resolve, 1500))
+    api.down = false
+    await synced(open('session=a'))
+
+    await until(() => api.live.html === stored('<p>Typed by A</p>'))
+    expect(new Set(writesFrom(from))).toEqual(new Set(['session=a']))
+  })
+})
+
+test('a Redis the server cannot set up still lets the collaboration be made, so it is never made broken for good', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  site.settings = { redisUrl: 'not a url' }
+  const { collaboration } = await start()
+
+  await expect(collaboration.linked).resolves.toBeUndefined()
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('Redis could not be set up'), expect.any(String))
+})
+
+describe('an API outage that drops every window at once', { timeout: 20_000 }, () => {
+  const drop = (window: { configuration: { websocketProvider: { disconnect: () => void } } }) => window.configuration.websocketProvider.disconnect()
+  const back = (window: { configuration: { websocketProvider: { connect: () => Promise<unknown> } } }) => window.configuration.websocketProvider.connect()
+
+  test('windows that come back after the text unloaded are let in, and their typing that had crossed live is saved', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { a, b, api, hocuspocus } = await both()
+    type(a, '<p>Saved before</p>')
+    await until(() => api.live.html === stored('<p>Saved before</p>'))
+    type(b, '<p>Saved before, and crossed live</p>')
+    await until(() => texts.toHtml(a.document) === stored('<p>Saved before, and crossed live</p>'))
+    api.down = true
+    type(a, '<p>Saved before, and crossed live, and A</p>')
+    await until(() => texts.toHtml(b.document) === stored('<p>Saved before, and crossed live, and A</p>'))
+    await new Promise(resolve => setTimeout(resolve, 600))
+    clock()
+    drop(a)
+    drop(b)
+    type(b, '<p>Saved before, and crossed live, and A, and B offline</p>')
+    await left(hocuspocus)
+    await vi.advanceTimersByTimeAsync(11 * MINUTES)
+    await until(() => !hocuspocus.documents.size, 2000)
+    api.down = false
+    await Promise.all([back(a), back(b)])
+
+    await until(() => api.live.html === stored('<p>Saved before, and crossed live, and A, and B offline</p>'), 6000).catch(() => {})
+    expect([a.refused, b.refused, errors.mock.calls.map(call => String(call[0])).filter(line => line.includes('beforeSync')), api.live.html]).toEqual([false, false, [], stored('<p>Saved before, and crossed live, and A, and B offline</p>')])
+  })
+})
+
+describe('a window that comes back to a text that unloaded', { timeout: 20_000 }, () => {
+  test('a keystroke sent before the window\'s own sync lands is never refused, and is saved', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { a, b, api, hocuspocus, close } = await both()
+    await close(b)
+    type(a, '<p>Saved</p>')
+    await until(() => api.live.html === stored('<p>Saved</p>'))
+    api.down = true
+    clock()
+    a.configuration.websocketProvider.disconnect()
+    type(a, '<p>Saved, offline</p>')
+    await left(hocuspocus)
+    await vi.advanceTimersByTimeAsync(11 * MINUTES)
+    await until(() => !hocuspocus.documents.size, 2000)
+    api.down = false
+    const answer = site.fake.fetchFor
+    site.fake.fetchFor = cookie => async (...asked) => {
+      await new Promise(resolve => setTimeout(resolve, 150))
+      return answer(cookie)(...asked)
+    }
+    a.configuration.websocketProvider.connect()
+    await until(() => a.configuration.websocketProvider.status === 'connected', 3000)
+    await new Promise(resolve => setTimeout(resolve, 50))
+    type(a, '<p>Saved, offline, as it came back</p>')
+
+    await until(() => api.live.html === stored('<p>Saved, offline, as it came back</p>'), 4000).catch(() => {})
+    expect([a.refused, errors.mock.calls.map(call => String(call[0])).filter(line => line.includes('beforeSync') || line.includes('Forbidden')), api.live.html]).toEqual([false, [], stored('<p>Saved, offline, as it came back</p>')])
+  })
+
+  test('a window whose save the API failed, after writing its claim, gets back in once the text unloaded, and its typing is saved', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { a, b, api, hocuspocus, close } = await both()
+    await close(b)
+    const claims = () => [...a.document.getMap<string>('cwa:stored').keys()].filter(key => key.startsWith('>'))
+    const before = claims().length
+    api.refuse['session=a'] = { writes: 503 }
+    type(a, '<p>Typed</p>')
+    await until(() => claims().length > before, 4000)
+    clock()
+    a.configuration.websocketProvider.disconnect()
+    await left(hocuspocus)
+    await vi.advanceTimersByTimeAsync(11 * MINUTES)
+    await until(() => !hocuspocus.documents.size, 2000)
+    delete api.refuse['session=a']
+    a.configuration.websocketProvider.connect()
+
+    await until(() => api.live.html === stored('<p>Typed</p>'), 4000).catch(() => {})
+    expect([a.refused, errors.mock.calls.map(call => String(call[0])).filter(line => line.includes('beforeSync')), api.live.html]).toEqual([false, [], stored('<p>Typed</p>')])
+  })
+})
+
+test('a refresh asked for by somebody signed out sends them away without a rejection nobody handles', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const unhandled: unknown[] = []
+  const heard = (reason: unknown) => unhandled.push(reason)
+  process.on('unhandledRejection', heard)
+  const { a, api } = await both()
+  api.refuse['session=a'] = { all: 401 }
+  a.sendStateless('refresh')
+  await until(() => a.refused, 3000).catch(() => {})
+  await new Promise(resolve => setTimeout(resolve, 300))
+  process.off('unhandledRejection', heard)
+
+  expect([a.refused, unhandled.map(reason => String(reason))]).toEqual([true, []])
+})
