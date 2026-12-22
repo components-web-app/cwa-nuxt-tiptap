@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import { Document } from '@hocuspocus/server'
 import { createCatchUp, REQUESTS } from './peer-catch-up'
 import type { Bus } from './peer-catch-up'
-import { hub } from '../../../test/utils/catch-up-bus'
+import { hub } from '../../../../test/utils/catch-up-bus'
 
 function text(words: string, windows: number[] = []) {
   const doc = new Document('text')

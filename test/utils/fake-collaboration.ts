@@ -3,7 +3,7 @@ import * as Y from 'yjs'
 import { Awareness } from 'y-protocols/awareness'
 import { createDocument, getSchema } from '@tiptap/core'
 import { parseOptions, textExtensions } from '../../src/runtime/tiptap/extensions'
-import { FIELD, seedUpdate } from '../../src/runtime/server/y-document'
+import { FIELD, seedUpdate } from '../../src/runtime/server/text/y-document'
 
 type Listener = (payload: any) => void
 

@@ -8,7 +8,7 @@ import { refuseVueFiles, SERVER_CONFIG } from './build/server-config'
 import { serverHooksTypes } from './build/server-hooks'
 import { COLLABORATION_ROUTE } from './runtime/co-editing/shared-text'
 import type {} from '@cwa/nuxt'
-import type { CwaCollaborationRequest } from './runtime/server/site-host'
+import type { CwaCollaborationRequest } from './runtime/server/access/site-host'
 
 export type { CwaCollaborationRequest }
 
@@ -39,7 +39,7 @@ export default defineNuxtModule({
     addTipTapConfig(nuxt, resolve('./runtime/tiptap/config'))
     addServerHandler({ route: COLLABORATION_ROUTE, handler: resolve('./runtime/server/route') })
     addServerPlugin(resolve('./runtime/server/shutdown'))
-    addTypeTemplate({ filename: 'types/cwa-tiptap-server-hooks.d.ts', getContents: () => serverHooksTypes(resolve('./runtime/server/site-host')) }, { nitro: true, nuxt: true })
+    addTypeTemplate({ filename: 'types/cwa-tiptap-server-hooks.d.ts', getContents: () => serverHooksTypes(resolve('./runtime/server/access/site-host')) }, { nitro: true, nuxt: true })
     addServerImports([{ name: 'defineCwaTipTapConfig', from: resolve('./runtime/tiptap/config') }])
     nuxt.options.runtimeConfig.cwa = Object.assign({ redisUrl: '', redisPassword: '', collaborationLog: false }, nuxt.options.runtimeConfig.cwa)
     nuxt.options.nitro.experimental = { ...nuxt.options.nitro.experimental, websocket: true }

@@ -18,7 +18,7 @@ import { axe } from '../../../test/utils/axe'
 import { fakeCollaboration as server } from '../../../test/utils/fake-collaboration'
 import * as Y from 'yjs'
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from 'y-protocols/awareness'
-import { FIELD } from '../server/y-document'
+import { FIELD } from '../server/text/y-document'
 
 const siteConfigs = vi.hoisted(() => [] as CwaTipTapConfig[])
 vi.mock('#build/cwa-tiptap-config', () => ({ default: siteConfigs }))

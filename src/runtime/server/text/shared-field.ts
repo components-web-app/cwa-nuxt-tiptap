@@ -2,8 +2,8 @@
 import * as Y from 'yjs'
 import type { Texts } from './text'
 import { decodeUpdate, encodeUpdate } from './encoded-update'
-import { OUTSIDE } from '../co-editing/replaced'
-import type { Replaced } from '../co-editing/replaced'
+import { OUTSIDE } from '../../co-editing/replaced'
+import type { Replaced } from '../../co-editing/replaced'
 
 type Html = string | null | undefined
 interface Item { '@id': string, '_metadata'?: { version?: number, lastWrite?: { userId?: string } }, [field: string]: any }

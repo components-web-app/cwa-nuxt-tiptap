@@ -3,7 +3,7 @@ import { defineWebSocketHandler } from '#imports'
 import type { Peer } from 'crossws'
 import type { Collaboration } from './collaboration'
 import { collaborationServer } from './collaboration-server'
-import { siteHost } from './site-host'
+import { siteHost } from './access/site-host'
 
 let collaboration: Collaboration | undefined
 const connections = new WeakMap<Peer, ReturnType<Collaboration['hocuspocus']['handleConnection']>>()
