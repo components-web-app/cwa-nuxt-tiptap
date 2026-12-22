@@ -125,7 +125,8 @@ import { holdKeys } from './held-keys'
 import { focusEnd } from './focus-end'
 import { besideClicked, caretIn, focusTaken } from './focus-keep'
 import { useTouchPanel } from './touch-panel'
-import { FORBIDDEN, sharedTextName } from '../co-editing/shared-text'
+import { FORBIDDEN } from '../co-editing/shared-text'
+import { useSharedTarget } from '../co-editing/shared-target'
 import { closeTabSocket, holdSharedText } from '../co-editing/socket'
 import { askAboutReplaced } from '../co-editing/replaced'
 import { writerFor } from '../co-editing/writer'
@@ -175,21 +176,14 @@ let bound = false
 let flushed: ((resource: CwaResource | false) => void) | undefined
 
 const disabled = computed(() => props.disabled || readOnly.value || signedOut.value || refused.value)
-const hasDraft = computed(() => ($cwa.resources.findDraftComponentIri(props.iri).value ?? props.iri) !== props.iri)
-const choseLive = ref(false)
-watch(() => [$cwa.admin?.resourceStackManager.forcePublishedVersion?.value === true, hasDraft.value] as const, ([forced, draft], before) => {
-  choseLive.value = forced && draft && !before?.[0]
-}, { immediate: true })
-const publishedOf = new Map<string, string>()
-function publishedIri(iri: string) {
-  const published = $cwa.resources.findPublishedComponentIri(iri).value
-  published && publishedOf.set(iri, published)
-  return published ?? publishedOf.get(iri) ?? iri
-}
-const alone = computed(() => $cwa.resources.isNewResource(props.iri) || choseLive.value)
+const { publishedIri, alone, name } = useSharedTarget({
+  iri: () => props.iri,
+  field: () => props.field,
+  forcedLive: () => $cwa.admin?.resourceStackManager.forcePublishedVersion?.value === true,
+  resources: $cwa.resources,
+})
 const me = computed(() => ({ userId: $cwa.auth?.user?.['@id'] as string | undefined, color: '#a8a29e' }))
 const carets = caretFor({ ownUserId: () => me.value.userId, peer: userId => peers.value.find(peer => peer.user.id === userId) })
-const name = computed(() => sharedTextName(publishedIri(props.iri), props.field))
 const writer = writerFor({
   metadataOf: iri => ($cwa.resources.getResource(iri).value?.data as CwaResource | undefined)?._metadata,
   iri: () => props.iri,
