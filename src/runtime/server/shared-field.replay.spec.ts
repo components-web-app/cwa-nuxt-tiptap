@@ -45,7 +45,7 @@ test('the replays start from two servers that keep every word through sixteen pu
 })
 
 describe('the sequences of CK\'s scaled run on hocus.5, replayed', () => {
-  test('the sign-out round: a save refused twice, merged and retried, after the other server saved, keeps every word', async () => {
+  test('the sign-out round: a save refused, merged with the state and the HTML the other server saved, and retried, keeps every word', async () => {
     const world = await twoServersOnADraftAtVersion(5)
     world.type(0)
     world.type(1)
@@ -56,8 +56,6 @@ describe('the sequences of CK\'s scaled run on hocus.5, replayed', () => {
 
     world.save(1)
     expect([await world.handle(1, 'write state'), await world.handle(1, 'get state')].map(outcome => (outcome?.error as Error | undefined)?.message)).toEqual(['412', undefined])
-    await world.handle(1, 'write state')
-    expect(((await world.handle(1, 'write d'))?.error as Error).message).toBe('412')
     await world.drain(1)
     await world.quiesce()
 
@@ -88,7 +86,7 @@ describe('the sequences of CK\'s scaled run on hocus.5, replayed', () => {
     expect(world.problems()).toEqual([])
   })
 
-  test('the second-tab round: a server that last knew a published draft and an old state saves, is refused 412 then 404, and keeps every word', async () => {
+  test('the second-tab round: a server that last knew a published draft and an old state saves, is refused 412, finds the publish as it reads again, and keeps every word', async () => {
     const world = await twoServersOnADraftAtVersion(4)
     world.publish()
     for (let saves = 0; saves < 5; saves++) {
@@ -102,8 +100,8 @@ describe('the sequences of CK\'s scaled run on hocus.5, replayed', () => {
     world.save(1)
     expect(((await world.handle(1, 'write state'))?.error as Error).message).toBe('412')
     await world.handle(1, 'get state')
-    await world.handle(1, 'write state')
-    expect(((await world.handle(1, 'write d'))?.error as Error).message).toBe('404')
+    await world.handle(1, 'get')
+    await world.handle(1, 'get state')
     await world.drain(1)
     await world.quiesce()
 
@@ -124,6 +122,8 @@ describe('a server that saves while another writes the state, then a third that 
     world.type(1)
     world.save(1)
     expect(((await world.handle(1, 'write state'))?.error as Error).message).toBe('412')
+    await world.handle(1, 'get state')
+    await world.handle(1, 'get')
     await world.handle(1, 'get state')
     await world.handle(1, 'write state')
     await world.drain(0)

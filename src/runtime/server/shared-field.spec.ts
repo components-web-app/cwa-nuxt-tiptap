@@ -225,6 +225,29 @@ describe('a field\'s shared text on the site\'s server', () => {
     expect([words(texts.toHtml(one.doc)), words(texts.toHtml(two.doc)), words(api.live.html)]).toEqual([[1, 1], [1, 1], [1, 1]])
   })
 
+  test('a server whose document showed a version only because it had not yet received an older change taken in takes that version in before it saves', async () => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    const oneApi = { ...fields }
+    const one = server(oneApi)
+    const two = server(fields)
+    await one.field.load('cookie')
+    await two.field.load('cookie')
+    api.live = { html: '<p>Start o1</p>', version: api.live.version + 1 }
+    oneApi.resource = async (...args) => {
+      const item = await fields.resource(...args)
+      oneApi.resource = fields.resource
+      api.live = { html: '<p>Start</p>', version: api.live.version + 1 }
+      await two.field.refresh('cookie')
+      return item
+    }
+    await one.field.refresh('cookie')
+    type(two.doc, ' typed')
+
+    await two.field.save('cookie')
+
+    expect([api.live.html, texts.toHtml(two.doc)]).toEqual(['<p>Start typed</p>', '<p>Start typed</p>'])
+  })
+
   test('its own save coming back is not taken as a change from outside', async () => {
     const { api, fields } = fakeApi('<p>Start</p>')
     const { doc, field } = server(fields)

@@ -198,8 +198,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
       }
       refused(statusOf(error)!)
       state = undefined
-      const item = await api.state(cookie, published, field)
-      item && takeState(item)
+      await refresh(cookie)
       return false
     }
   }
