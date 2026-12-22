@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-`@cwa/nuxt-tiptap`: the TipTap rich-text editor for CWA sites, with live co-editing over `@cwa/nuxt`. `PROPOSAL.md` is the plan; keep it current until it is built, then fold its rules into this file and delete it.
+`@cwa/nuxt-tiptap`: the TipTap rich-text editor for CWA sites, with live co-editing over `@cwa/nuxt`. `@cwa/nuxt` never requires it: the `rich-text` theme brings it in.
 
 ## How we work
 
@@ -18,3 +18,29 @@
 - Two copies of `yjs` or ProseMirror in one app break the editor.
 - Visitors must never load or prefetch the editor.
 - The root `nuxt.config.ts` is for `nuxt-module-build prepare` only: it gives the types of `@cwa/nuxt`. Specs run in `playground/`.
+
+## Layers
+
+Each folder in `src/runtime/` has one job. `html-field/` and `co-editing/` never import TipTap or ProseMirror, so another editor could take TipTap's place; only one file in `html-field/` names the TipTap editor.
+
+| Folder | Holds |
+|---|---|
+| `html-field/` | `<CwaHtmlField>`, `useCwaHtmlField`, and the props and `ready` event any editor must have |
+| `co-editing/` | The browser side of a shared text: its name, the tab's one WebSocket, its server's saves, and the outside-change prompt |
+| `tiptap/` | `<CwaTipTapEditor>`, the extensions, the menus, the popovers and the touch panel |
+| `server/` | The site's own Hocuspocus. `access/` decides who may connect, `saving/` saves to the API as someone, `linking/` links servers through Redis, `text/` turns HTML into a shared document and back |
+
+A site's own extensions and `toStoredHtml` go in `app/tiptap.config.ts`. Only the editor and the server import it. The server uses the editor's extensions, so both read and write HTML alike.
+
+## Co-editing rules
+
+- **Only the site's server saves** a shared text: to the API, with `If-Match`, with the cookie of someone still editing. It reports saving, saved and failed to `useCwaFieldSaver`; Publish waits for that save, or 10 seconds.
+- **One text per version**, named by the published IRI and the field. A component not added yet, and the live version shown beside a draft, are edited alone through the model.
+- **A publish, or a save of the text's own, is never a change from outside.**
+- **A change from outside** (a restore, an API write) is applied for everyone. Before that, the server asks the linked servers for typing still crossing Redis, and which windows they hold, for up to 2 seconds. It keeps the text from just before in the Y map `cwa:outside`. Only windows that typed since the last save are asked, never the admin who made the change. Each person decides: Use theirs changes nothing, and Keep mine puts their text back as an edit. Nobody answering changes nothing. A text is read-only while its window is asked.
+- The README's "Known limits" lists what this design accepts. Add to it, never silently.
+
+## Touch screens
+
+The formatting buttons go in a panel in `@cwa/nuxt`'s manager bar, never in the floating menus. `buttons.ts` is the one list of buttons for the menus and the panel.
+
