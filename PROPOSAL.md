@@ -119,49 +119,126 @@ Each site's own Nuxt server holds the texts being edited, with Hocuspocus at `/_
 - **Who may join.** The server refuses a connection with no cookie, a bad name or a cookie the API refuses. Signing out closes the tab's connection.
 - Visitors open no socket and load none of this.
 
-### Taking in a change made outside (two designs, for Daniel to choose)
+### A change made outside: apply it, and let whoever typed keep theirs
 
-**The problem.** A save writes the Yjs state, then the HTML, each with `If-Match`. When something else writes the HTML (the API, a restore, a publish, a server that missed a message), the server must take that HTML in without losing typing it has not saved. It used to edit its document straight from what it held to the new HTML, and to tell its own saves from outside ones by IRI and version. CK's scaled run and a model test (thousands of random interleavings of typing, saves, Redis deliveries, outside writes, publishes and restores across two or three servers) found three ways that loses or repeats words:
+**Decision (Daniel).** A change stored from outside is not merged into the shared text. It is applied to it for everyone at once. The people who typed since the last save are asked whether to keep theirs or load the new version. This replaces the two merge designs, A on `three-way` and B on `pm-merge`. Their model runs showed that merging loses or repeats words in cases Yjs cannot help with: typing in a removed block, a block retyped, an erase made while typing. Keeping removed blocks emptied until the next save, tried on `removed-block-prototype`, left 150 of the 164 known nested failures. Removing them at the second save left 114. Never removing them left 28, and left empty blocks in the stored HTML.
 
-1. Editing from what the server held to the new HTML deletes typing that is in the state but not yet in the HTML: a save whose state was written but whose HTML got `412` loses its words. Two servers taking the same change from different bases repeat words.
-2. A save to the live IRI makes a new draft IRI, which the IRI rule did not count as the server's own save, so another server took that save in as an outside change.
-3. The record sorted entries by version across IRIs. The live IRI's versions run far ahead of a new draft's, so the draft's newest entries were trimmed first.
+1. **A publish is not a change from outside.** The live version then holds HTML this text saved, so the text carries on. The next save goes to the live IRI, and the API makes a new draft from it.
+2. **A version that is really different** (a restore, an edit through the API, another admin's model save) is applied to the shared text for every window at once, the restorer's included.
+3. Just before applying it, the server keeps a **snapshot** of the shared text, unsaved typing included.
+4. **Only people who typed since the last save are asked.** They choose "keep mine" or "load new".
+5. **Keep mine.** The server writes the snapshot back as an ordinary edit. Every window sees it change back, the restorer's included, and it becomes the next save. The version from outside stays in History.
+6. **Load new.** The snapshot is dropped.
+7. Typing made between the change from outside and a keep-mine is replaced. Daniel accepts this.
 
-**What both designs share.** A change made outside is applied three ways: from the HTML it replaced (the base) to the HTML it stored, onto the document as it is now. The shared document keeps the stored HTML it knows in the map `cwa:stored`, inside the Yjs state. A change is taken in only through a state write with `If-Match`; on `404` or `412` the server reads again and starts over. Restoring an old version writes a new version, so it is still a change from outside. Daniel chooses between two ways to do this.
+#### Detection: what stays from pm-merge, and what goes
 
-**Design A, three-way (`three-way` branch, hocus.8).**
+**Stays.** A save claims, in the state it writes before its HTML, the place it replaces and its HTML's hash (`>l 20 <hash>`). After its HTML write succeeds, the server adds the version (`@l 21`) and writes the state again, retrying on `412`. A version is the text's own when its `@` entry matches, or when a claim with its hash sits on the place it follows. The same goes for a version the document already shows. A refused state write reads the stored HTML again (846754e). A change from outside is taken in only through a state write with `If-Match`.
 
-- The map holds the HTML of each place, live or draft and version (`l20`). A server adds it when its HTML write succeeds and then writes the state again. It knows its own saves from a record in `htmlHash`, of each save's hash and the place it replaced (`hash@l20`).
-- On a copy of the document, step one goes to the base and step two to the stored HTML. Only step two's inserts and deletes are sent, through the Yjs delete set written by hand and inserts placed with `Y.Item`, word by word.
-- A paragraph removed with unsaved typing in it is kept as a new paragraph, but only for top-level paragraphs.
+**Added for publish.** A version whose HTML hash equals the last `@` entry of any kind is the text's own HTML moved by a publish. It is recorded under its new place and not applied.
 
-**Design B, ProseMirror merge (`pm-merge` branch, hocus.9).**
+**Goes.**
+- `merge.ts`, all 218 lines.
+- `writeMerged` and `textHunks` in `y-document.ts`.
+- `texts.outside`'s three-way step: it becomes "replace the text with this HTML", one `updateYFragment` from what is shown to the stored HTML.
+- Bases: `replacedBy` and the base sort.
+- `cwa:stored` now keeps only the newest `@` entry and the claims on it, not every place a base might come from.
+- The `three-way` branch stays as history and is not merged.
 
-- Each save first claims, in the state it writes before the HTML: the place it replaces, the hash of its HTML, and the HTML (`>l 20 <hash>`). A version whose hash matches a claim on the place it follows is the server's own. When the HTML write succeeds, the server adds the version (`@l 21`) and writes the state again, retrying on `412`. When it fails, the server drops its claim. Bases are only versions in the map, never claims, so a save that was refused is never taken for stored. A version taken in with no change, or one the document already shows, is added too, so a base is always there. `htmlHash` is the hash of the HTML stored; the record is gone.
-- The merge uses ProseMirror only. Blocks are matched by content at every depth. A paragraph turned into a heading keeps its place, so the change outside still goes into it. Words are matched one by one, with the space before each. Marks are changed apart from text, so bolding a word cannot bring it back. Typing inside a removed block, at any depth, is kept as a paragraph where the block was, each run apart, with its marks. The result is written back to Yjs: with inserts before deletes inside each paragraph, so a word deleted since can stay deleted, and `updateYFragment` for the rest. It uses no Yjs internals.
+#### The snapshot
 
-**What the model found.** Model of two or three servers with typing, saves, refusals, Redis delays and changes from outside. Flat paragraphs, and nested quotes, lists and headings with erasing, retyping and marks:
+It lives **in the Y document**, in a map `cwa:outside`: `{ id, html, version, asked }`.
+- Being in the state written with `If-Match`, it reaches linked servers through Redis and survives a restart or a reload of the text.
+- It is written in the same state write that applies the change from outside, so a refused write leaves neither.
+- `html` is the text serialised just before the change, through the same `toHtml` a save uses, so keep-mine gives back exactly what would have been saved.
+- `version` is the outside version it answers.
 
-| | Design A | Design B |
-|---|---|---|
-| Flat, seeds 1 to 300 (the same model for both) | 15 fail | 1 fails |
-| Nested, seeds 1 to 300 (the same model for both) | 24 fail | 10 fail, all the case below |
-| Flat, seeds 1 to 6,000 | not run | 4 fail: a word removed from outside comes back |
-| Nested, seeds 1 to 6,000 | not run | 164 the case below; 27 others (21 lost, 6 come back) |
-| Unsaved typing in an inner paragraph that the change removes (tests) | lost | kept |
-| A block retyped, then changed outside (tests) | change dropped | taken in |
-| Unsaved runs in a removed paragraph (tests) | glued, marks dropped | apart, marks kept |
-| A refused save's state, read by a server that loads meanwhile | repeats that save's words | keeps them |
-| Code against main (server files) | +257 lines, and Yjs internals | +290 lines, public APIs |
+**How long it is kept.** Until someone answers, or the next change from outside replaces it. There is no timeout: an unanswered prompt keeps the outside version, which is already stored.
 
-**The case neither design keeps.** When a change from outside removes a block, a word typed into that block on another server before that server receives the change is lost. Yjs drops an insert whose parent is deleted. Keeping it would mean emptying removed blocks first, and removing them at the next save once nothing was typed in them. Until then a reader would see empty blocks there. The model keeps these seeds as a test of their own, which fails if anything else is lost.
+**Several changes from outside in a row.**
+- If nobody typed since the snapshot, it is kept as it is: keep mine still means the text before the first change. Its `version` moves to the newest change.
+- If someone typed since, a new snapshot replaces it, with a new `id` and the new typists. Windows showing the old prompt close it.
+- A change from outside with nobody to ask (no typing since the last save) writes no snapshot and drops any old one.
 
-**What Design B allows.** A word erased on one server can come back when, at the same moment, a server takes in a change from outside that rewrote that word's block, and the erase had not reached it yet. The model allows this only for a word erased while a change from outside that rewrote a block was on its way to that server, and still stored.
+#### Who is asked
 
-**Trade-offs of Design B.**
+The `changers` in `access.ts` are kept per server and hold cookies. They cannot be shared across servers, so the Y document says who typed instead.
+- After each successful save, the server writes the state vector it saved into `cwa:outside.saved`.
+- When it applies a change from outside, `asked` is every Yjs client whose clock is past that vector.
+- The server's own clients are left out: the seed's `seedClientId`, and a fixed server client ID used for applying and putting back.
+- `asked` holds Yjs client IDs, never cookies or user IDs.
+- Each editor watches `cwa:outside` and shows the prompt when its own `doc.clientID` is in `asked`. No message is needed to show it, and it reaches windows on every server.
+- **Limit:** a window reloaded after the change has a new client ID and is not asked. Its typing is in the snapshot, so anyone else who was asked can still keep it. Asking by person would need a user ID the server can share, which we do not have without the cookie.
 
-- If a server stops between its HTML write and the state write after it, and the text is changed outside again before anyone saves, a later reader takes the change from the older base. That one save's words can then come twice. Design A has the same window.
-- Saves of the same HTML from the same version by two servers share one claim. One server's refusal can drop the claim the other relies on. The state write after a successful save covers this.
+#### Decisions
+
+- **The first answer wins.** The server handles answers under the document's save mutex. The first answer for the current `id` clears `cwa:outside`, and every window's prompt closes. A later answer naming an old or cleared `id` is ignored.
+- This avoids two people undoing each other: a keep-mine, then a load-new that would have to restore the outside version again. The outside version is in History either way.
+- **If nobody answers,** the outside version stays and the prompt stays open, until someone answers or the next change from outside replaces it. Daniel may prefer the prompt to close at the next save; that is a one-line rule either way.
+- Keep-mine is applied as an edit, then a normal save follows, so the restorer's window sees the text change back. If the restorer typed in between, that typing is replaced (point 7). The snapshot is saved as a new version; it does not write over the outside version.
+
+#### Messages
+
+These are stateless messages between the editor and the server, JSON strings alongside today's `refresh` and `flush`:
+- **editor → server:** `{"outside":"keep","id":"…"}` or `{"outside":"load","id":"…"}`.
+- **server → editor:** none are needed. The prompt opens and closes from `cwa:outside` in the Y document.
+- The log gains `outside-asked` (how many were asked), `outside-kept` and `outside-loaded`, so CK can see them.
+
+#### What we need from `@cwa/nuxt`
+
+The module already shows a keep-theirs or keep-mine prompt (`RemoteChangeConflict`, `ConflictNotice`) for fields it saves. For a field the site's server saves, the editor needs a way to:
+1. open that prompt for its field;
+2. get the answer back, as `'mine' | 'theirs'`;
+3. close it without an answer when someone else answered first or a newer change replaced it.
+
+For example, `useCwaFieldSaver` could gain `conflict(): { answer: Promise<'mine' | 'theirs'>, close(): void }`. The coordinator is asking the module whether this is feasible. Until then, nothing here is built.
+
+#### Tests
+
+**Vitest, `shared-field.spec.ts`:**
+- a restore replaces the text in every window, and the restorer's sees it;
+- no prompt is opened when nobody typed since the last save;
+- the prompt is opened only for clients that typed since the last save, on two servers;
+- keep mine puts back the typing and saves it as a new version, with the restore still in History;
+- load new drops the snapshot and leaves the restore;
+- the first answer wins and a second is ignored;
+- an answer with an old id is ignored;
+- a second change from outside keeps the snapshot when nobody typed since, and replaces it when someone did;
+- a publish with typing since is not a change from outside, and the next save makes a draft;
+- a save of this text's own is never taken for a change from outside: kept from today, through claims;
+- a refused state write applies neither the change nor the snapshot;
+- the snapshot survives a server restart.
+
+**Vitest, editor:** the prompt opens when the editor's client is in `asked` and closes when `cwa:outside` clears. The answer is sent as a stateless message.
+
+**Model:** the world is kept, but outside changes become "apply" and the world gains a random answer per prompt: keep, load or none.
+- **Invariant:** no word is lost, and none comes twice, except a word removed by a change from outside that was loaded or left unanswered, or a word typed between a change from outside and a keep-mine of it. With nobody answering, the text equals the newest outside version plus the typing since.
+- **Also:** own saves are never applied as outside changes.
+- The allowances for merging go: words that may come back, rewrites, cuts, typing during a cut, and the known removed-block seeds.
+- Flat and nested modes run on seeds 1 to 6,000, as now.
+
+**Playwright:**
+- two admins type, a third restores an older version from History;
+- both typists are asked;
+- one keeps theirs, and all three windows show it with no other prompt;
+- the restore is in History.
+
+#### Line counts
+
+**Removed, about 900 lines:**
+- `merge.ts` (218);
+- `outside-change.spec.ts` (256): a handful of its cases move to `shared-field.spec.ts`;
+- `writeMerged` and `textHunks` (about 25);
+- the three-way parts of `text.ts` (about 15);
+- bases and pruning in `shared-field.ts` (about 50);
+- the merge allowances in `shared-field-world.ts` (about 150);
+- the known removed-block test and its seeds in the model (about 20);
+- the merge replays (about 60).
+
+**Added, about 120 lines of code and 250 of tests:**
+- the snapshot, `asked` and the answer in `shared-field.ts` and `collaboration.ts` (about 80);
+- the prompt in the editor (about 40);
+- the tests above.
 
 ## Order of work
 
