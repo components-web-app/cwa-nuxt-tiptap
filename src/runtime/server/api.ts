@@ -17,12 +17,13 @@ function fromApiRoot(context: FetchContext) {
 
 const OPTIONS: FetchOptions<'json'> = { retry: 0, timeout: 20_000, onRequest: fromApiRoot }
 
-export function createFieldApi(fetchFor: (cookie: string) => $Fetch): FieldApi {
+export function createFieldApi(fetchFor: (cookie: string) => $Fetch, siteHeaders: () => Promise<Record<string, string>> = async () => ({})): FieldApi {
   const owner = (iri: string) => iri.includes('/page_data/') ? 'pageData' : 'component'
+  const call = async (cookie: string, request: string, { headers, ...options }: FetchOptions<'json'> & { headers?: Record<string, string> }) => fetchFor(cookie)(request, { ...options, headers: { ...await siteHeaders(), ...headers }, ...OPTIONS })
   return {
-    resource: (cookie, iri) => fetchFor(cookie)(iri, OPTIONS),
-    write: (cookie, iri, version, body) => fetchFor(cookie)(iri, { method: 'PATCH', headers: { 'content-type': 'application/merge-patch+json', ...(version === undefined ? {} : { 'if-match': `"${version}"` }), 'x-cwa-client-id': SERVER_CLIENT_ID }, body, ...OPTIONS }),
-    state: async (cookie, iri, field) => (await fetchFor(cookie)(STATES, { query: { [owner(iri)]: iri, field }, ...OPTIONS })).member?.[0],
-    createState: (cookie, iri, field, body) => fetchFor(cookie)(STATES, { method: 'POST', headers: { 'content-type': 'application/ld+json', 'x-cwa-client-id': SERVER_CLIENT_ID }, body: { [owner(iri)]: iri, field, ...body }, ...OPTIONS }),
+    resource: (cookie, iri) => call(cookie, iri, {}),
+    write: (cookie, iri, version, body) => call(cookie, iri, { method: 'PATCH', headers: { 'content-type': 'application/merge-patch+json', ...(version === undefined ? {} : { 'if-match': `"${version}"` }), 'x-cwa-client-id': SERVER_CLIENT_ID }, body }),
+    state: async (cookie, iri, field) => (await call(cookie, STATES, { query: { [owner(iri)]: iri, field } })).member?.[0],
+    createState: (cookie, iri, field, body) => call(cookie, STATES, { method: 'POST', headers: { 'content-type': 'application/ld+json', 'x-cwa-client-id': SERVER_CLIENT_ID }, body: { [owner(iri)]: iri, field, ...body } }),
   }
 }

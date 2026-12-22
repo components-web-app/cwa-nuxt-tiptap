@@ -5,6 +5,15 @@ import { addTipTapConfig, siteConfigModule } from './build/tiptap-config'
 import { keepEditorFromVisitors } from './build/visitor-chunks'
 import { refuseVueFiles } from './build/server-config'
 import { COLLABORATION_ROUTE } from './runtime/co-editing/shared-text'
+import type { CwaCollaborationRequest } from './runtime/server/site-host'
+
+export type { CwaCollaborationRequest }
+
+declare module 'nitropack/types' {
+  interface NitroRuntimeHooks {
+    'cwa:collaboration:request': (request: CwaCollaborationRequest) => void | Promise<void>
+  }
+}
 
 export default defineNuxtModule({
   meta: {

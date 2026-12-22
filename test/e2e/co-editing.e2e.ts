@@ -2,6 +2,8 @@ import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import { expect, test } from '@playwright/test'
 import type { Browser, BrowserContext, Page } from '@playwright/test'
+import type * as Y from 'yjs'
+import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider'
 
 const APP = new URL('./app/', import.meta.url).pathname
 const PORT = 4961
@@ -210,7 +212,7 @@ test('the other person\'s caret shows in our look, above the first line and in a
   await expect(caret).toHaveCount(0)
 })
 
-test('one socket per tab, and none for a visitor, who loads no editor code', async ({ browser }) => {
+test('one socket per tab, and none for a visitor, who loads no editor code or styles', async ({ browser }) => {
   const context = await browser.newContext()
   open.push(context)
   const visitor = await context.newPage()
@@ -218,10 +220,11 @@ test('one socket per tab, and none for a visitor, who loads no editor code', asy
   let sockets = 0
   visitor.on('response', response => response.url().includes('/_nuxt/') && scripts.push(response.url()))
   visitor.on('websocket', () => sockets++)
-  await visitor.goto(`${URL_}/field`)
+  const page = await visitor.goto(`${URL_}/field`)
   await wait(2000)
   const bodies = await Promise.all(scripts.map(async script => (await fetch(script)).text()))
-  expect([sockets, bodies.filter(body => /hocuspocus|yjs|_cwa\/collaboration/i.test(body)).length]).toEqual([0, 0])
+  const styles = [await page!.text(), ...bodies.filter((_, index) => scripts[index]!.endsWith('.css'))]
+  expect([sockets, bodies.filter(body => /hocuspocus|yjs|_cwa\/collaboration/i.test(body)).length, styles.filter(style => /\.ProseMirror|cwa-tiptap-caret/.test(style)).length]).toEqual([0, 0, 0])
 
   const admin = await window(browser)
   let adminSockets = 0
@@ -229,4 +232,70 @@ test('one socket per tab, and none for a visitor, who loads no editor code', asy
   await admin.goto(`${URL_}/editor?two`)
   await expect(admin.locator('.ProseMirror[contenteditable="true"]')).toHaveCount(2, { timeout: 20_000 })
   expect(adminSockets).toBe(1)
+})
+
+function siteClient(site: string, named = site) {
+  const headers = { 'origin': `http://${site}`, 'x-forwarded-host': site, 'cookie': 'user=admin' }
+  const Socket = class extends WebSocket {
+    constructor(url: string) {
+      super(url, { headers } as never)
+    }
+  }
+  const websocketProvider = new HocuspocusProviderWebsocket({ url: `ws://127.0.0.1:${PORT}/_cwa/collaboration`, WebSocketPolyfill: Socket })
+  let refused = false
+  const provider = new HocuspocusProvider({ websocketProvider, name: `${named}/_api/component/html_contents/1#html`, onAuthenticationFailed: () => refused = true })
+  provider.attach()
+  const fragment = provider.document.getXmlFragment('default')
+  return {
+    synced: () => expect.poll(() => provider.isSynced, { timeout: 10_000 }).toBe(true),
+    refused: () => refused,
+    text: () => fragment.toString(),
+    type(words: string) {
+      provider.document.transact(() => {
+        const text = (fragment.get(0) as Y.XmlElement).get(0) as Y.XmlText
+        text.insert(text.length, words)
+      })
+    },
+    close() {
+      provider.destroy()
+      websocketProvider.destroy()
+    },
+  }
+}
+
+test('two sites served by one server never share a text, even with the same address for it, and each site\'s calls name it', async () => {
+  const [a, alsoA, b] = [siteClient('demo-a.test'), siteClient('demo-a.test'), siteClient('demo-b.test')]
+  try {
+    await Promise.all([a.synced(), alsoA.synced(), b.synced()])
+    a.type(' Apart')
+    await expect.poll(alsoA.text, { timeout: 5_000 }).toContain('Apart')
+    await wait(3000)
+    expect(b.text()).not.toContain('Apart')
+    const sites = (await control({})).sites as string[]
+    expect([sites.includes('GET state demo-a.test'), sites.includes('GET state demo-b.test'), sites.filter(line => !/ demo-[ab]\.test$/.test(line))]).toEqual([true, true, []])
+  }
+  finally {
+    [a, alsoA, b].forEach(client => client.close())
+  }
+})
+
+test('a connection may not open another site\'s text', async () => {
+  const intruder = siteClient('demo-a.test', 'demo-b.test')
+  try {
+    await expect.poll(intruder.refused, { timeout: 10_000 }).toBe(true)
+  }
+  finally {
+    intruder.close()
+  }
+})
+
+test('the site\'s calls for a text name its site when joining, saving and checking again later', async ({ browser }) => {
+  const page = await window(browser)
+  await expectEverywhere([page], await typeWords(page, 'a', 2, 'end'))
+  await wait(3000)
+  const before = (await control({})).sites as string[]
+  await wait(21_000)
+  const after = (await control({})).sites as string[]
+
+  expect([before.some(line => line.startsWith('PATCH html')), after.slice(before.length).filter(line => line.startsWith('GET state')).length > 0, after.filter(line => !line.endsWith(' 127.0.0.1:4961'))]).toEqual([true, true, []])
 })

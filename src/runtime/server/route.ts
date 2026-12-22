@@ -2,13 +2,14 @@
 import { defineWebSocketHandler } from 'h3'
 import type { Peer } from 'crossws'
 import { collaboration, linked } from './collaboration'
+import { siteHost } from './site-host'
 
 const connections = new WeakMap<Peer, ReturnType<typeof collaboration.handleConnection>>()
 
 function sameSite(headers: Headers) {
   const origin = headers.get('origin')
   try {
-    return !!origin && new URL(origin).host === (headers.get('x-forwarded-host') ?? headers.get('host'))
+    return !!origin && new URL(origin).host === siteHost(headers)
   }
   catch {
     return false

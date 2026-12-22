@@ -3,7 +3,7 @@ import http from 'node:http'
 
 const P = '/_api', LIVE = `${P}/component/html_contents/1`, DRAFT = `${P}/component/html_contents/1d`
 let S
-const reset = (o = {}) => { S = { live: { html: '<p>Start</p>', v: 1, ...o.live }, draft: undefined, state: undefined, users: { admin: true, other: true, visitor: false }, delay: 0, down: false, refuse: 0, reword: 'tidy', log: [], drafts: !!o.drafts, sv: 0 } }
+const reset = (o = {}) => { S = { live: { html: '<p>Start</p>', v: 1, ...o.live }, draft: undefined, state: undefined, users: { admin: true, other: true, visitor: false }, delay: 0, down: false, refuse: 0, reword: 'tidy', log: [], sites: [], drafts: !!o.drafts, sv: 0 } }
 reset()
 const listeners = new Set()
 const tidy = h => h === null || h === undefined ? h : S.reword === 'tidy' ? h.replaceAll('<br>', '<br />').replaceAll('"', '&#34;').replace(/=&#34;(.*?)&#34;/g, '="$1"').replaceAll('&nbsp;', '\u00a0') : S.reword === 'drop' ? h.replaceAll('Q', '') : h
@@ -13,10 +13,11 @@ const changed = who => listeners.forEach(res => res.write(`data: ${JSON.stringif
 http.createServer(async (req, res) => {
   let body = ''; for await (const c of req) body += c
   const url = new URL(req.url, 'http://x'); const send = (c, b) => { res.writeHead(c, { 'content-type': 'application/ld+json' }); res.end(JSON.stringify(b ?? {})) }
-  if (url.pathname === '/control') { const o = JSON.parse(body || '{}'); o.reset && reset(o.reset); Object.assign(S, o.set); if ('outside' in o) { const t = S.draft ?? S.live; t.html = o.outside; t.v++; changed('outside') } return send(200, { live: S.live, draft: S.draft, state: S.state && { v: S.state.v, htmlHash: S.state.htmlHash }, log: S.log }) }
+  if (url.pathname === '/control') { const o = JSON.parse(body || '{}'); o.reset && reset(o.reset); Object.assign(S, o.set); if ('outside' in o) { const t = S.draft ?? S.live; t.html = o.outside; t.v++; changed('outside') } return send(200, { live: S.live, draft: S.draft, state: S.state && { v: S.state.v, htmlHash: S.state.htmlHash }, log: S.log, sites: S.sites }) }
   if (url.pathname === '/events') { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.write(':\n\n'); listeners.add(res); req.on('close', () => listeners.delete(res)); return }
   if (S.down) return req.socket.destroy()
   const path = url.pathname.replace(P, ''); const user = /user=(\w+)/.exec(req.headers.cookie ?? '')?.[1]
+  if (path.startsWith('/_/collaboration_states') || (req.method !== 'GET' && path.startsWith('/component/'))) S.sites.push(`${req.method} ${path.startsWith('/_/') ? 'state' : 'html'} ${req.headers['x-site'] ?? '-'}`)
   const delay = typeof S.delay === 'number' ? S.delay : S.delay[0] + Math.random() * (S.delay[1] - S.delay[0])
   if (delay) await new Promise(r => setTimeout(r, delay))
   const write = req.method !== 'GET'; const no = (c) => { S.log.push(`${req.method} ${path} ${c} ${user}`); return send(c) }

@@ -20,6 +20,27 @@ describe('the server\'s calls to the API', () => {
     expect(calls).toEqual([{ cookie: 'user=admin', path: '/_api/component/html_contents/1', options: { method: 'PATCH', headers: { 'content-type': 'application/merge-patch+json', 'if-match': '"4"', 'x-cwa-client-id': SERVER_CLIENT_ID }, body: { html: '<p>Hi</p>' }, retry: 0, timeout: 20_000, onRequest: expect.any(Function) } }])
   })
 
+  test('carry the headers the site adds for the text\'s site on every call, beside the server\'s own', async () => {
+    const calls: Record<string, any>[] = []
+    const fetchFor = () => (async (_: string, options: Record<string, any> = {}) => {
+      calls.push(options.headers)
+      return { member: [] }
+    }) as unknown as $Fetch
+    let asked = 0
+    const api = createFieldApi(fetchFor, async () => ({ 'x-site': `demo-${++asked}` }))
+    await api.resource('user=admin', '/_api/component/html_contents/1')
+    await api.write('user=admin', '/_api/component/html_contents/1', 4, { html: '' })
+    await api.state('user=admin', '/_api/component/html_contents/1', 'html')
+    await api.createState('user=admin', '/_api/component/html_contents/1', 'html', {})
+
+    expect(calls).toEqual([
+      { 'x-site': 'demo-1' },
+      { 'x-site': 'demo-2', 'content-type': 'application/merge-patch+json', 'if-match': '"4"', 'x-cwa-client-id': SERVER_CLIENT_ID },
+      { 'x-site': 'demo-3' },
+      { 'x-site': 'demo-4', 'content-type': 'application/ld+json', 'x-cwa-client-id': SERVER_CLIENT_ID },
+    ])
+  })
+
   test('ask for a page data\'s state as page data, and a component\'s as a component', async () => {
     const { calls, api } = recording()
     await api.state('user=admin', '/_api/page_data/1', 'title')

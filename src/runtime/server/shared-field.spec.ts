@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
+import { Document } from '@hocuspocus/server'
 import { createSharedField } from './shared-field'
 import type { FieldApi } from './shared-field'
 import { createTexts } from './text'
@@ -81,6 +82,20 @@ describe('a field\'s shared text on the site\'s server', () => {
     type(doc, ' typed')
 
     expect(await field.save('cookie')).toEqual({ '@id': LIVE, 'html': '<p>Start typed</p>', '_metadata': { version: 2, lastWrite: { clientId: 'server', at: 'now' } } })
+  })
+
+  test('text typed and then deleted is not in the state it saves from the server\'s own document', async () => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    const doc = new Document('site.test/_api/component/html_contents/1#html')
+    const field = createSharedField(doc, LIVE, 'html', fields, texts, 'server')
+    await field.load('user=admin')
+    type(doc, ' Removedword')
+    const text = (doc.getXmlFragment(FIELD).get(0) as Y.XmlElement).get(0) as Y.XmlText
+    text.delete(5, ' Removedword'.length)
+    await field.save('user=admin')
+
+    const state = Buffer.from(api.state!.state, 'base64').toString('latin1')
+    expect([state.includes('Removedword'), state.includes('Start'), api.live.html]).toEqual([false, true, '<p>Start</p>'])
   })
 
   test('a save with nothing new answers with the resource as last read', async () => {

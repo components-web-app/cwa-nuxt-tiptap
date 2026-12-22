@@ -1,6 +1,6 @@
 // The one WebSocket a tab opens to the site's server, and the one shared document each text has in the tab.
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider'
-import { COLLABORATION_ROUTE } from './shared-text'
+import { COLLABORATION_ROUTE, siteTextName } from './shared-text'
 
 let socket: HocuspocusProviderWebsocket | undefined
 const texts = new Map<string, { provider: HocuspocusProvider, holders: number }>()
@@ -18,7 +18,7 @@ function tabSocket() {
 export function holdSharedText(name: string) {
   let held = texts.get(name)
   if (!held) {
-    const provider = new HocuspocusProvider({ websocketProvider: tabSocket(), name })
+    const provider = new HocuspocusProvider({ websocketProvider: tabSocket(), name: siteTextName(location.host, name) })
     provider.attach()
     held = { provider, holders: 0 }
     texts.set(name, held)

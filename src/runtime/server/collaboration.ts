@@ -3,13 +3,12 @@ import { Hocuspocus } from '@hocuspocus/server'
 import { Throttle } from '@hocuspocus/extension-throttle'
 import { Logger } from '@hocuspocus/extension-logger'
 import type { Document } from '@hocuspocus/server'
-import { useRuntimeConfig } from 'nitropack/runtime'
+import { useNitroApp, useRuntimeConfig } from 'nitropack/runtime'
 import type { $Fetch } from 'ofetch'
 import { createFieldApi } from './api'
 import { createSharedField, statusOf } from './shared-field'
 import { createTexts } from './text'
 import configs from '#tiptap-server-config'
-import { readSharedTextName } from '../co-editing/shared-text'
 // @ts-expect-error The app's type-check, reaching this through the site's route types, reads the server's #imports as the app's.
 import { createCwaServerFetch } from '#imports'
 import { createAccess, RECHECK_MS } from './access'
@@ -18,59 +17,69 @@ import { visitorAddress } from './visitor-address'
 import { hostname } from 'node:os'
 import { createCollaborationLog } from './collaboration-log'
 import { linkServers } from './linked-servers'
+import { textFor } from './site-host'
+import type { CwaCollaborationRequest } from './site-host'
+import { readSharedTextName } from '../co-editing/shared-text'
 
 const REFUSED = [401, 403]
 const texts = createTexts(configs)
 const ORIGIN = { source: 'local' as const }
 const fields = new WeakMap<Document, ReturnType<typeof createSharedField>>()
 const retries = new WeakMap<Document, number>()
-let api: ReturnType<typeof createFieldApi> | undefined
+
+interface Person { key: string, cookie: string, host: string, iri: string, field: string }
 
 const settings = useRuntimeConfig().cwa as { redisUrl?: string, redisPassword?: string, collaborationLog?: boolean | string } | undefined
 const log = createCollaborationLog({ enabled: [true, 'true', '1'].includes(settings?.collaborationLog as never), host: hostname() })
 let redis = false
 
-function fieldApi() {
-  return api ??= createFieldApi(cookie => createCwaServerFetch({ cookie }) as $Fetch)
+async function siteHeaders(host: string) {
+  const request: CwaCollaborationRequest = { host, headers: {} }
+  await useNitroApp().hooks.callHook('cwa:collaboration:request', request)
+  return request.headers
 }
 
-function sendAway(cookie: string) {
+function apiFor(host: string) {
+  return createFieldApi(cookie => createCwaServerFetch({ cookie }) as $Fetch, () => siteHeaders(host))
+}
+
+function connected() {
+  return [...collaboration.documents.values()].flatMap(document => document.getConnections().map(connection => connection.context as Person))
+}
+
+function sendAway(key: string) {
   for (const document of collaboration.documents.values()) {
-    document.getConnections().filter(connection => connection.context.cookie === cookie).forEach(connection => connection.close({ code: 4403, reason: 'Forbidden' }))
+    document.getConnections().filter(connection => connection.context.key === key).forEach(connection => connection.close({ code: 4403, reason: 'Forbidden' }))
   }
 }
 
-// The text each person was let in to, asked about again with their own cookie, so the API answers for them as it
+// Each person is asked about again with their own cookie, for a text they joined, so the API answers for them as it
 // did when they joined: refused once they are signed out, no longer an admin or their session has ended.
-const joined = new Map<string, { iri: string, field: string }>()
-const access = createAccess({
-  check: (cookie) => {
-    const { iri, field } = joined.get(cookie)!
-    return fieldApi().state(cookie, iri, field)
-  },
+const access = createAccess<Person>({
+  check: ({ cookie, host, iri, field }) => apiFor(host).state(cookie, iri, field),
   refuse: sendAway,
 })
 
-function cookies(document: Document, first?: string) {
-  return [...new Set([first, ...document.getConnections().map(connection => connection.context.cookie as string)])].filter(cookie => cookie !== undefined)
+function people(document: Document, first?: Person) {
+  return [...new Map([first, ...document.getConnections().map(connection => connection.context as Person)].filter(person => person !== undefined).map(person => [person.key, person])).values()]
 }
 
 // As the last to type, or anybody else there if the API refuses them, who is then sent away.
-async function asSomebody<T>(document: Document, first: string | undefined, act: (cookie: string) => Promise<T>) {
+async function asSomebody<T>(document: Document, first: Person | undefined, act: (cookie: string) => Promise<T>) {
   let refusal: unknown = new Error('Nobody is there to save as')
-  for (const cookie of cookies(document, first)) {
-    if (!await access.confirm(cookie)) {
+  for (const person of people(document, first)) {
+    if (!await access.confirm(person)) {
       continue
     }
     try {
-      return await act(cookie)
+      return await act(person.cookie)
     }
     catch (error) {
       if (!REFUSED.includes(statusOf(error)!)) {
         throw error
       }
       refusal = error
-      sendAway(cookie)
+      sendAway(person.key)
     }
   }
   throw refusal
@@ -91,40 +100,46 @@ export const collaboration = new Hocuspocus({
   debounce: 500,
   maxDebounce: 2000,
   async onAuthenticate({ requestHeaders, documentName }) {
-    const named = readSharedTextName(documentName)
+    const text = textFor(documentName, requestHeaders)
     const cookie = requestHeaders.get('cookie')
-    if (!named || !cookie) {
+    if (!text || !cookie) {
       throw new Error('Refused')
     }
-    await fieldApi().state(cookie, named.iri, named.field)
-    joined.set(cookie, named)
-    access.letIn(cookie)
-    return { cookie }
+    await apiFor(text.host).state(cookie, text.iri, text.field)
+    const person: Person = { key: `${text.host} ${cookie}`, cookie, ...text }
+    access.letIn(person)
+    return person
   },
   async connected({ documentName }) {
     log('opened', { document: documentName, redis })
   },
-  async onDisconnect({ documentName }) {
+  async onDisconnect({ documentName, context }) {
+    const { key } = context as Person
+    connected().some(person => person.key === key) || access.forget(key)
     log('closed', { document: documentName, redis })
   },
+  async afterUnloadDocument({ documentName }) {
+    access.forgetText(documentName)
+    log('unloaded', { document: documentName, held: access.size() })
+  },
   async onChange({ documentName, context }) {
-    context?.cookie && access.changedBy(documentName, context.cookie)
+    context?.key && access.changedBy(documentName, context as Person)
   },
   async onLoadDocument({ document, documentName, context }) {
-    const { iri, field } = readSharedTextName(documentName)!
-    const shared = createSharedField(document, iri, field, fieldApi(), texts, ORIGIN, {
+    const { host, iri, field } = readSharedTextName(documentName)!
+    const shared = createSharedField(document, iri, field, apiFor(host), texts, ORIGIN, {
       refused: status => log('refused', { document: documentName, status, then: 'merged and retried' }),
       outside: () => log('outside-change', { document: documentName }),
     })
-    await shared.load(context.cookie)
+    await shared.load((context as Person).cookie)
     fields.set(document, shared)
   },
   async onStoreDocument(payload) {
     const { document, lastContext } = payload
     log('saving', { document: document.name })
-    await access.confirmChanges(document.name)
     try {
-      const saved = await reportedSave(message => document.broadcastStateless(message), () => asSomebody(document, lastContext?.cookie, cookie => fields.get(document)!.save(cookie)))
+      await access.confirmChanges(document.name)
+      const saved = await reportedSave(message => document.broadcastStateless(message), () => asSomebody(document, lastContext as Person | undefined, cookie => fields.get(document)!.save(cookie)))
       log('saved', { document: document.name, version: saved._metadata?.version })
       retries.delete(document)
     }
@@ -140,7 +155,7 @@ export const collaboration = new Hocuspocus({
   },
   async onStateless({ payload, document, connection }) {
     if (payload === 'refresh') {
-      await document.saveMutex.runExclusive(() => asSomebody(document, connection.context.cookie, cookie => fields.get(document)!.refresh(cookie)))
+      await document.saveMutex.runExclusive(() => asSomebody(document, connection.context as Person, cookie => fields.get(document)!.refresh(cookie)))
     }
     else if (payload === 'flush') {
       collaboration.storeDocumentHooks(document, { instance: collaboration, clientsCount: document.getConnectionsCount(), document, lastContext: connection.context, lastTransactionOrigin: ORIGIN, documentName: document.name }, true)
@@ -165,5 +180,5 @@ export const linked = linkServers(collaboration, settings ?? {}, {
 })
 
 setInterval(() => {
-  access.recheck([...collaboration.documents.values()].flatMap(document => document.getConnections().map(connection => connection.context.cookie as string)))
-}, RECHECK_MS).unref()
+  access.recheck(connected())
+}, RECHECK_MS / 3).unref()

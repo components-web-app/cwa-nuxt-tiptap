@@ -118,7 +118,35 @@ Otherwise:
 
 ## Co-editing
 
-Admins share a text through your site's own Nuxt server. The module adds a WebSocket route at `/_cwa/collaboration`, so a proxy in front of the server must pass WebSocket upgrades on that path through. The server saves each text to the API as one of the admins editing it, with their cookies. A component not added yet, and the published version of a component with a draft, are edited alone and saved like any other field.
+Admins share a text through your site's own Nuxt server. The server saves each text to the API as one of the admins editing it, with their cookies. A component not added yet, and the published version of a component with a draft, are edited alone and saved like any other field.
+
+Each save goes to the API as one admin: the last to change the text since the save before. So History names that admin for everything saved then, including what others typed in the same couple of seconds.
+
+### Your proxy
+
+The module adds a WebSocket route at `/_cwa/collaboration`. A proxy in front of the Nuxt server must:
+
+- pass WebSocket upgrades on that path through, with long idle timeouts and no buffering;
+- set `X-Forwarded-For` to the visitor's address, and `X-Forwarded-Host` to the host they reached, overwriting whatever the visitor sent, never adding to it.
+
+The server checks a connection's `Origin` against `X-Forwarded-Host`, and limits connections by the last `X-Forwarded-For` address. Behind a proxy that passes the visitor's own headers through, neither check holds, so don't run co-editing behind one. The CWA template's Caddy does both.
+
+### One server for several sites
+
+Each text is shared by the host it was opened on, so two sites served by one Nuxt server never share a text, even when their API addresses match. Make a site reachable on one host, redirecting the others (such as `www.`), so everyone editing it shares one text.
+
+The server's calls to the API for a text happen outside any page request. To add headers to them for a site, such as one that tells your API which site it is, hook into them from a Nitro plugin:
+
+```ts
+// server/plugins/site-headers.ts
+export default defineNitroPlugin((nitro) => {
+  nitro.hooks.hook('cwa:collaboration:request', ({ host, headers }) => {
+    headers['x-site'] = host
+  })
+})
+```
+
+`host` is the host the text was opened on, and every call for that text (joining, the regular access checks, loading, saving and refreshing) carries the headers you add.
 
 If your service worker leaves out chunks marked `adminOnly`, keep that: the editor is still marked. Stored text and co-editing state need no change.
 
