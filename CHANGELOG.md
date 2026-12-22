@@ -26,6 +26,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 - Editing a text while its draft appears or is published keeps the same editor, its focus and its typing; the published version is edited on its own whenever an admin chose to edit it, also in a window that saved the draft.
 - A text the site's server no longer lets someone edit, as once they have signed out elsewhere, goes read-only and says so until they sign in again.
 - The site's server makes its Hocuspocus, and connects to Redis, only when the first editor connects, so a server no editor uses, or a build, pays nothing for it.
+- A server that stops before it can save a text, as while the API is down or too slow, still exits within Nitro's shutdown time and warns naming each text whose typing it did not save.
 
 ## [0.1.0-alpha.5] - 2026-12-21
 

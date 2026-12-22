@@ -14,6 +14,7 @@ import { createAccess, RECHECK_MS } from './access'
 import { reportedSave } from './reported-save'
 import { NobodyToSaveAs, saveAs } from './save-as'
 import { createWaitingSaves } from './waiting-saves'
+import { createStopping } from './stopping'
 import { visitorAddress } from './visitor-address'
 import { hostname } from 'node:os'
 import { createCollaborationLog } from './collaboration-log'
@@ -33,6 +34,7 @@ export function createCollaboration() {
   const retries = new WeakMap<Document, number>()
   const reasons = new WeakMap<Document, string>()
 
+  const stopping = createStopping<Document>({ name: document => document.name, unsaved: document => !!fields.get(document)?.unsaved() })
   const settings = useRuntimeConfig().cwa as { redisUrl?: string, redisPassword?: string, collaborationLog?: boolean | string } | undefined
   const log = createCollaborationLog({ enabled: [true, 'true', '1'].includes(settings?.collaborationLog as never), host: hostname() })
   let redis = false
@@ -123,6 +125,7 @@ export function createCollaboration() {
     async beforeUnloadDocument({ documentName }) {
       const document = collaboration.documents.get(documentName)
       document && waiting.forget(document)
+      document && collaboration.isShuttingDown && stopping.unloading(document)
     },
     async afterUnloadDocument({ documentName }) {
       access.forgetText(documentName)
@@ -212,7 +215,10 @@ export function createCollaboration() {
     linked,
     async stop() {
       clearInterval(rechecks)
-      await collaboration.destroy()
+      const nitroWaits = Number.parseInt(process.env.NITRO_SHUTDOWN_TIMEOUT || '', 10) || 30_000
+      await stopping.stop(() => collaboration.destroy(), () => [...collaboration.documents.values()], nitroWaits * 2 / 3, (names) => {
+        console.warn(`[@cwa/nuxt-tiptap] The server stopped before saving what was typed in ${names.join(', ')}${redis ? '; a linked server where someone still edits a text saves it' : ''}.`)
+      })
     },
   }
 }

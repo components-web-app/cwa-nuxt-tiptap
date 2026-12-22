@@ -102,6 +102,18 @@ describe('a field\'s shared text on the site\'s server', () => {
     expect([api.live.html, texts.toHtml(doc), api.writes]).toEqual(['<p>Start typed</p>', '<p>Start typed</p>', ['<p>Start typed</p>']])
   })
 
+  test('holds unsaved text only from what is typed until it is saved', async () => {
+    const { fields } = fakeApi('<p>Start</p>')
+    const { doc, field } = server(fields)
+    await field.load('cookie')
+    const loaded = field.unsaved()
+    type(doc, ' typed')
+    const typed = field.unsaved()
+    await field.save('cookie')
+
+    expect([loaded, typed, field.unsaved()]).toEqual([false, true, false])
+  })
+
   test('a save answers with the API\'s resource, naming no person who saved it', async () => {
     const { fields } = fakeApi('<p>Start</p>')
     fields.write = async (cookie, iri, version, body) => ({ '@id': iri, 'html': body.html, '_metadata': { version: (version ?? 0) + 1, lastWrite: { clientId: 'server', userId: '/_api/users/someone', at: 'now' } } })

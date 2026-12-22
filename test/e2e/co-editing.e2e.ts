@@ -20,9 +20,10 @@ async function stored() {
   return String((state.draft ?? state.live).html)
 }
 
-async function up(file: string, port: number, ready: string) {
-  const child = spawn('node', [file], { cwd: APP, env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', NUXT_CWA_COLLABORATION_LOG: 'true' }, stdio: ['ignore', 'pipe', 'ignore'] })
+async function up(file: string, port: number, ready: string, env: Record<string, string> = {}) {
+  const child = spawn('node', [file], { cwd: APP, env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', NUXT_CWA_COLLABORATION_LOG: 'true', ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
   child.stdout!.on('data', (chunk: Buffer) => serverLog.push(...String(chunk).split('\n').filter(Boolean)))
+  child.stderr!.on('data', (chunk: Buffer) => serverLog.push(...String(chunk).split('\n').filter(Boolean)))
   for (let tries = 0; tries < 100; tries++) {
     try {
       await fetch(ready, file.includes('fake') ? { method: 'POST', body: '{}' } : {})
@@ -35,9 +36,9 @@ async function up(file: string, port: number, ready: string) {
   throw new Error(`${file} did not start`)
 }
 
-const startServer = async () => {
+const startServer = async (env: Record<string, string> = {}) => {
   serverLog.push(`--- server starting ${new Date().toISOString()}`)
-  server = await up('.output/server/index.mjs', PORT, `${URL_}/field`)
+  server = await up('.output/server/index.mjs', PORT, `${URL_}/field`, env)
   serverLog.push(`--- server started ${new Date().toISOString()}`)
 }
 async function stopServer(signal: NodeJS.Signals = 'SIGTERM') {
@@ -177,6 +178,33 @@ test('the server restarting while both type loses nothing, once each window has 
   const after = await typeWords(b, 'd', 5, 'start')
   await expectEverywhere([a, b], [...before, ...during, ...after], 45_000)
 })
+
+test('a server stopped with typing not yet saved saves it before it exits, and names no text as unsaved', async ({ browser }) => {
+  await stopServer('SIGKILL')
+  await startServer({ NITRO_SHUTDOWN_TIMEOUT: '6000' })
+  const a = await window(browser)
+  const typed = await typeWords(a, 'a', 2, 'end')
+  await stopServer('SIGTERM')
+  const kept = await stored()
+
+  expect([typed.map(word => count(kept, word)), serverLog.filter(line => line.includes('stopped before saving'))]).toEqual([[1, 1], []])
+})
+
+for (const [api, set] of [['is down', { down: true }], ['answers too slowly', { delay: 20_000 }]] as const) {
+  test(`a server stopped with typing it cannot save as the API ${api} exits in time, naming the text`, async ({ browser }) => {
+    await stopServer('SIGKILL')
+    await startServer({ NITRO_SHUTDOWN_TIMEOUT: '6000' })
+    const a = await window(browser)
+    await control({ set })
+    await typeWords(a, 'a', 2, 'end')
+    const asked = Date.now()
+    await stopServer('SIGTERM')
+    const took = Date.now() - asked
+    await control({ set: { down: false, delay: 0 } })
+
+    expect([took < 12_000, serverLog.filter(line => line.includes('stopped before saving')).map(line => line.replace(/^.*\] /, ''))]).toEqual([true, [`The server stopped before saving what was typed in 127.0.0.1:${PORT}/_api/component/html_contents/1#html.`]])
+  })
+}
 
 test('a restored version reaches both windows, and typing after it is kept', async ({ browser }) => {
   const [a, b] = [await window(browser), await window(browser)]
