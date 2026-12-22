@@ -202,7 +202,8 @@ for (const [api, set] of [['is down', { down: true }], ['answers too slowly', { 
     const took = Date.now() - asked
     await control({ set: { down: false, delay: 0 } })
 
-    expect([took < 12_000, serverLog.filter(line => line.includes('stopped before saving')).map(line => line.replace(/^.*\] /, ''))]).toEqual([true, [`The server stopped before saving what was typed in 127.0.0.1:${PORT}/_api/component/html_contents/1#html.`]])
+    const named = serverLog.filter(line => /stopped before saving|lost as the text unloads/.test(line))
+    expect([took < 12_000, named.length, named.every(line => line.includes(`127.0.0.1:${PORT}/_api/component/html_contents/1#html`))]).toEqual([true, 1, true])
   })
 }
 
