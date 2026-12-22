@@ -7,9 +7,18 @@ import { hostingWarning } from './build/hosting'
 import { refuseVueFiles, SERVER_CONFIG } from './build/server-config'
 import { serverHooksTypes } from './build/server-hooks'
 import { COLLABORATION_ROUTE } from './runtime/co-editing/shared-text'
+import type {} from '@cwa/nuxt'
 import type { CwaCollaborationRequest } from './runtime/server/site-host'
 
 export type { CwaCollaborationRequest }
+
+declare module '@cwa/nuxt' {
+  interface CwaRuntimeConfig {
+    redisUrl: string
+    redisPassword: string
+    collaborationLog: boolean | number | string
+  }
+}
 
 export default defineNuxtModule({
   meta: {

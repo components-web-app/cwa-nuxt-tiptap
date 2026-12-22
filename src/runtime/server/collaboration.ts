@@ -35,7 +35,7 @@ export function createCollaboration() {
   const reasons = new WeakMap<Document, string>()
 
   const stopping = createStopping<Document>({ name: document => document.name, unsaved: document => !!fields.get(document)?.unsaved() })
-  const settings = useRuntimeConfig().cwa as { redisUrl?: string, redisPassword?: string, collaborationLog?: boolean | string } | undefined
+  const settings = useRuntimeConfig().cwa
   const log = createCollaborationLog({ enabled: collaborationLogOn(settings?.collaborationLog), host: hostname() })
   let redis = false
   let catchUp: ((name: string, doc: Document) => Promise<void>) | undefined
