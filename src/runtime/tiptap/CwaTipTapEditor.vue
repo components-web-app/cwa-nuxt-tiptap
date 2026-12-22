@@ -105,33 +105,31 @@
 </template>
 
 <script lang="ts" setup>
+// A field's rich-text editor: builds the TipTap editor, alone or on the shared text it co-edits, with its menus and popovers.
 import { Placeholder } from '@tiptap/extensions'
 import { Collaboration } from '@tiptap/extension-collaboration'
 import { CollaborationCaret } from '@tiptap/extension-collaboration-caret'
-import type { HocuspocusProvider } from '@hocuspocus/provider'
 import {
   Editor,
   EditorContent,
 } from '@tiptap/vue-3'
 import { BubbleMenu, FloatingMenu } from '@tiptap/vue-3/menus'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import type * as Y from 'yjs'
 import { BLOCKS, SELECTION_MENU, STYLES, press, shown, shows } from './buttons'
 import type { EditorButtons } from './buttons'
 import { applyRemoteContent } from './remote-content'
 import { mergeConfigs } from './config'
 import { parseOptions, textExtensions } from './extensions'
-import { holdKeys } from './held-keys'
 import { focusEnd } from './focus-end'
 import { useMarkPopover } from './mark-popover'
 import { besideClicked, caretIn, focusTaken } from './focus-keep'
 import { useTouchPanel } from './touch-panel'
-import { FORBIDDEN } from '../co-editing/shared-text'
 import { useSharedTarget } from '../co-editing/shared-target'
-import { closeTabSocket, holdSharedText } from '../co-editing/socket'
-import { askAboutReplaced } from '../co-editing/replaced'
+import { closeTabSocket } from '../co-editing/socket'
 import { writerFor } from '../co-editing/writer'
 import { serverSavesFor } from '../co-editing/server-saves'
+import { useConnection } from '../co-editing/connection'
+import type { HeldKeys, Shared } from '../co-editing/connection'
 import { caretFor, relabel } from './caret'
 import siteConfigs from '#build/cwa-tiptap-config'
 import { useCwa, useCwaFieldSaver, useCwaInlineEditor, useCwaRealtime, useNuxtApp, useRuntimeConfig } from '#imports'
@@ -162,15 +160,10 @@ const $cwa = useCwa()
 const baseURL = useRuntimeConfig().app.baseURL
 const { peers } = useCwaRealtime(() => props.iri)
 
-type Shared = { doc: Y.Doc, provider: HocuspocusProvider }
-
 const editor = shallowRef<Editor>()
 // The menus register their plugin on mount only, so their wrapper remounts on each new editor (#222).
 const editorKey = ref(0)
-const shared = shallowRef<Shared & { release: () => void }>()
 const signedOut = ref(false)
-const refused = ref(false)
-let keys: ReturnType<typeof holdKeys> | undefined
 let bound = false
 
 const disabled = computed(() => props.disabled || readOnly.value || signedOut.value || refused.value)
@@ -194,6 +187,16 @@ const saves = serverSavesFor({
   saver: () => saver,
   provider: () => shared.value?.provider,
   stored: () => $cwa.resources.getResource(props.iri).value?.data as CwaResource | undefined,
+})
+const { shared, refused, connect, disconnect } = useConnection({
+  name: () => name.value,
+  baseURL,
+  saver: () => saver,
+  saves,
+  writer,
+  focusTaken: () => focusTaken(editorElement()),
+  bound: () => bound,
+  build,
 })
 const savesTo = computed(() => (disabled.value && !refused.value) || alone.value ? undefined : saves.savedTo.value ?? props.iri)
 const saver = useCwaFieldSaver(savesTo, props.field, { flush: saves.flush, label: props.label ?? 'Content' })
@@ -221,7 +224,7 @@ function editorExtensions(with_?: Shared) {
   ]
 }
 
-function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof holdKeys>) {
+function build(with_?: Shared, wantsFocus = false, pressed?: HeldKeys) {
   const previous = editor.value
   const focus = wantsFocus && !focusTaken(editorElement()) && !besideClicked(editorElement())
   const caret = focus ? caretIn(previous) : undefined
@@ -257,59 +260,6 @@ function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof h
   })
   editorKey.value++
   previous && nextTick(() => previous.destroy())
-}
-
-function disconnect() {
-  keys?.stop()
-  keys = undefined
-  saves.stopWaiting()
-  shared.value?.release()
-  shared.value = undefined
-}
-
-function connect(focus: boolean) {
-  disconnect()
-  keys = focus ? holdKeys(() => !focusTaken(editorElement())) : undefined
-  const { provider, release } = holdSharedText(name.value, baseURL)
-  const doc = provider.document
-  const onStateless = ({ payload }: { payload: string }) => saves.heard(payload)
-  const onFailed = () => {
-    refused.value = true
-    saver.failed('You can no longer edit this text. Sign in again to go on.')
-  }
-  const onClose = ({ event }: { event?: { code?: number } }) => event?.code === FORBIDDEN && onFailed()
-  const asked = askAboutReplaced(doc, saver, id => provider.sendStateless(JSON.stringify({ keep: id })), writer.writerOf)
-  const stopWriter = watch(writer.lastWrite, () => asked.check())
-  const onUpdate = (_update: Uint8Array, origin: unknown) => {
-    origin !== provider && saves.typed()
-  }
-  const current: Shared & { release: () => void } = {
-    doc,
-    provider,
-    release() {
-      provider.off('stateless', onStateless)
-      provider.off('authenticationFailed', onFailed)
-      provider.off('close', onClose)
-      provider.off('synced', onSynced)
-      doc.off('update', onUpdate)
-      asked.stop()
-      stopWriter()
-      release()
-    },
-  }
-  function onSynced() {
-    if (shared.value === current && !bound) {
-      build(current, focus, keys)
-      keys = undefined
-    }
-  }
-  shared.value = current
-  provider.on('stateless', onStateless)
-  provider.on('authenticationFailed', onFailed)
-  provider.on('close', onClose)
-  provider.on('synced', onSynced)
-  doc.on('update', onUpdate)
-  provider.synced && onSynced()
 }
 
 function editorElement() {
