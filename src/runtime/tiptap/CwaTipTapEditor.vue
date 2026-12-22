@@ -131,6 +131,7 @@ import { useSharedTarget } from '../co-editing/shared-target'
 import { closeTabSocket, holdSharedText } from '../co-editing/socket'
 import { askAboutReplaced } from '../co-editing/replaced'
 import { writerFor } from '../co-editing/writer'
+import { serverSavesFor } from '../co-editing/server-saves'
 import { caretFor, relabel } from './caret'
 import siteConfigs from '#build/cwa-tiptap-config'
 import { useCwa, useCwaFieldSaver, useCwaInlineEditor, useCwaRealtime, useNuxtApp, useRuntimeConfig } from '#imports'
@@ -155,7 +156,6 @@ const emit = defineEmits<{ ready: [] }>()
 const appendToBody = () => document.body
 
 const site = mergeConfigs(siteConfigs)
-const FLUSH_MS = 10_000
 
 const { model: html, remoteChange, focusListeners, readOnly } = props.model
 const $cwa = useCwa()
@@ -170,11 +170,8 @@ const editorKey = ref(0)
 const shared = shallowRef<Shared & { release: () => void }>()
 const signedOut = ref(false)
 const refused = ref(false)
-const savedTo = ref<string>()
-let unsaved = false
 let keys: ReturnType<typeof holdKeys> | undefined
 let bound = false
-let flushed: ((resource: CwaResource | false) => void) | undefined
 
 const disabled = computed(() => props.disabled || readOnly.value || signedOut.value || refused.value)
 const { publishedIri, alone, name } = useSharedTarget({
@@ -192,10 +189,16 @@ const writer = writerFor({
   peers: () => peers.value,
   ownUserId: () => me.value.userId,
 })
-const savesTo = computed(() => (disabled.value && !refused.value) || alone.value ? undefined : savedTo.value ?? props.iri)
-const saver = useCwaFieldSaver(savesTo, props.field, { flush, label: props.label ?? 'Content' })
+const saves = serverSavesFor({
+  iri: () => props.iri,
+  saver: () => saver,
+  provider: () => shared.value?.provider,
+  stored: () => $cwa.resources.getResource(props.iri).value?.data as CwaResource | undefined,
+})
+const savesTo = computed(() => (disabled.value && !refused.value) || alone.value ? undefined : saves.savedTo.value ?? props.iri)
+const saver = useCwaFieldSaver(savesTo, props.field, { flush: saves.flush, label: props.label ?? 'Content' })
 const shownChange = computed(() => saver.remoteChange.value ?? remoteChange.value)
-watch(name, () => savedTo.value = undefined)
+watch(name, () => saves.savedTo.value = undefined)
 watch(() => !!saver.remoteChange.value, deciding => bound && !disabled.value && editor.value?.setEditable(!deciding))
 
 function storedHtml(): string | null | undefined {
@@ -256,47 +259,10 @@ function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof h
   previous && nextTick(() => previous.destroy())
 }
 
-function askToSave() {
-  shared.value?.provider.sendStateless('flush')
-}
-
-function heard(payload: string) {
-  const message = JSON.parse(payload) as { saving?: boolean, saved?: CwaResource, failed?: number }
-  if (message.saving) {
-    saver.saving()
-  }
-  else if (message.saved) {
-    unsaved = false
-    savedTo.value = message.saved['@id'] === props.iri ? undefined : message.saved['@id']
-    saver.saved(message.saved)
-    flushed?.(message.saved)
-  }
-  else if (message.failed !== undefined) {
-    saver.failed(`The site's server could not save this text (${message.failed})`, askToSave)
-    flushed?.(false)
-  }
-}
-
-function flush(): Promise<CwaResource | false> {
-  if (!shared.value) {
-    return Promise.resolve(($cwa.resources.getResource(props.iri).value?.data as CwaResource | undefined) ?? false)
-  }
-  return new Promise<CwaResource | false>((resolve) => {
-    const timer = setTimeout(() => settle(false), FLUSH_MS)
-    function settle(resource: CwaResource | false) {
-      clearTimeout(timer)
-      flushed = undefined
-      resolve(resource)
-    }
-    flushed = settle
-    askToSave()
-  })
-}
-
 function disconnect() {
   keys?.stop()
   keys = undefined
-  flushed?.(false)
+  saves.stopWaiting()
   shared.value?.release()
   shared.value = undefined
 }
@@ -306,7 +272,7 @@ function connect(focus: boolean) {
   keys = focus ? holdKeys(() => !focusTaken(editorElement())) : undefined
   const { provider, release } = holdSharedText(name.value, baseURL)
   const doc = provider.document
-  const onStateless = ({ payload }: { payload: string }) => heard(payload)
+  const onStateless = ({ payload }: { payload: string }) => saves.heard(payload)
   const onFailed = () => {
     refused.value = true
     saver.failed('You can no longer edit this text. Sign in again to go on.')
@@ -315,10 +281,7 @@ function connect(focus: boolean) {
   const asked = askAboutReplaced(doc, saver, id => provider.sendStateless(JSON.stringify({ keep: id })), writer.writerOf)
   const stopWriter = watch(writer.lastWrite, () => asked.check())
   const onUpdate = (_update: Uint8Array, origin: unknown) => {
-    if (origin !== provider && !unsaved) {
-      unsaved = true
-      saver.pending()
-    }
+    origin !== provider && saves.typed()
   }
   const current: Shared & { release: () => void } = {
     doc,
