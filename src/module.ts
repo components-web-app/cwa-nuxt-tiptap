@@ -1,8 +1,9 @@
 // Nuxt module for the CWA rich-text editor: registers its components and composable, and keeps its code from visitors.
 import { relative } from 'node:path'
-import { addComponent, addImports, addServerHandler, addServerImports, addServerPlugin, addServerTemplate, createResolver, defineNuxtModule } from '@nuxt/kit'
+import { addComponent, addImports, addServerHandler, addServerImports, addServerPlugin, addServerTemplate, createResolver, defineNuxtModule, useLogger } from '@nuxt/kit'
 import { addTipTapConfig, siteConfigModule } from './build/tiptap-config'
 import { keepEditorFromVisitors } from './build/visitor-chunks'
+import { hostingWarning } from './build/hosting'
 import { refuseVueFiles, SERVER_CONFIG } from './build/server-config'
 import { COLLABORATION_ROUTE } from './runtime/co-editing/shared-text'
 import type { CwaCollaborationRequest } from './runtime/server/site-host'
@@ -40,6 +41,12 @@ export default defineNuxtModule({
     addServerTemplate({ filename: SERVER_CONFIG, getContents: () => siteConfigModule(nuxt) })
     nuxt.hook('nitro:config', (config) => {
       config.rollupConfig = { ...config.rollupConfig, plugins: [...[config.rollupConfig?.plugins ?? []].flat(), refuseVueFiles()] }
+    })
+    nuxt.hook('nitro:init', (nitro) => {
+      const warning = hostingWarning(nitro.options.preset)
+      if (warning) {
+        useLogger('@cwa/nuxt-tiptap').warn(warning)
+      }
     })
     nuxt.hooks.beforeEach(({ name, args }) => {
       if (name === 'build:manifest') {

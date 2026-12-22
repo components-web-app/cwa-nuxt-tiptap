@@ -26,6 +26,8 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 - Editing a text while its draft appears or is published keeps the same editor, its focus and its typing; the published version is edited on its own whenever an admin chose to edit it, also in a window that saved the draft.
 - A text the site's server no longer lets someone edit, as once they have signed out elsewhere, goes read-only and says so until they sign in again.
 
+- The build warns when its Nitro preset runs no long-running server, as co-editing needs one; the README lists the co-editing environment variables.
+
 ### Fixed
 
 - Other modules can compile `.vue` files in the server build: only a `.vue` file imported from `tiptap.config` stops it.
