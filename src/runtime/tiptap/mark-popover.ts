@@ -1,6 +1,7 @@
 // Opens a popover under a menu button to set or remove one mark on the selected text, and gives the editor focus back when it closes.
 import type { ChainedCommands, Editor } from '@tiptap/core'
 import { ref, watch } from 'vue'
+import type { Ref } from 'vue'
 
 export interface MarkCommands<Shown, Applied> {
   read: (attributes: Record<string, any>) => Shown
@@ -8,10 +9,19 @@ export interface MarkCommands<Shown, Applied> {
   unset: (chain: ChainedCommands) => ChainedCommands
 }
 
-export function useMarkPopover<Shown, Applied>(editor: () => Editor | undefined, mark: string, { read, set, unset }: MarkCommands<Shown, Applied>) {
+export interface MarkPopover<Shown, Applied> {
+  at: Ref<{ x: number, y: number } | undefined>
+  open: Ref<boolean>
+  attributes: Ref<Shown>
+  show: (event: MouseEvent) => void
+  apply: (value: Applied) => void
+  remove: () => void
+}
+
+export function useMarkPopover<Shown, Applied>(editor: () => Editor | undefined, mark: string, { read, set, unset }: MarkCommands<Shown, Applied>): MarkPopover<Shown, Applied> {
   const at = ref<{ x: number, y: number }>()
   const open = ref(false)
-  const attributes = ref(read({}))
+  const attributes = ref(read({})) as Ref<Shown>
 
   function show(event: MouseEvent) {
     const current = editor()
