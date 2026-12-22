@@ -152,7 +152,7 @@ The module adds a WebSocket route at `/_cwa/collaboration`. A proxy in front of 
 - pass WebSocket upgrades on that path through, with long idle timeouts and no buffering;
 - set `X-Forwarded-For` to the visitor's address, and `X-Forwarded-Host` to the host they reached, overwriting whatever the visitor sent, never adding to it.
 
-The server checks a connection's `Origin` against `X-Forwarded-Host`, and limits connections by the last `X-Forwarded-For` address. Behind a proxy that passes the visitor's own headers through, neither check holds, so don't run co-editing behind one. The CWA template's Caddy does both.
+The server checks a connection's `Origin` against `X-Forwarded-Host`. It counts failed joins by the last `X-Forwarded-For` address, or by the connection's own address when there is no such header, and once an address has failed 300 times in a minute, refuses its new joins without asking the API until the minute has room again; a signed-in admin already connected to this server still gets in. Behind a proxy that passes the visitor's own headers through, neither check holds, so don't run co-editing behind one. The CWA template's Caddy does both.
 
 ### One server for several sites
 

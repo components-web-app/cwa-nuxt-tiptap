@@ -1,6 +1,5 @@
 // Makes the site's own Hocuspocus: holds each open text, and saves it as somebody who may still edit it.
 import { Hocuspocus } from '@hocuspocus/server'
-import { Throttle } from '@hocuspocus/extension-throttle'
 import { Logger } from '@hocuspocus/extension-logger'
 import type { Document } from '@hocuspocus/server'
 import { useNitroApp, useRuntimeConfig } from '#imports'
@@ -15,7 +14,7 @@ import { reportedSave } from './saving/reported-save'
 import { NobodyToSaveAs, saveAs } from './saving/save-as'
 import { createWaitingSaves } from './saving/waiting-saves'
 import { createStopping } from './saving/stopping'
-import { visitorAddress } from './access/visitor-address'
+import { createJoinThrottle } from './access/join-throttle'
 import { hostname } from 'node:os'
 import { collaborationLogOn, createCollaborationLog } from './collaboration-log'
 import { linkServers } from './linking/linked-servers'
@@ -51,7 +50,7 @@ export function createCollaboration() {
     return createFieldApi(cookie => createCwaServerFetch({ cookie }) as $Fetch, () => siteHeaders(host))
   }
 
-  function connected() {
+  function connected(): Person[] {
     return [...collaboration.documents.values()].flatMap(document => document.getConnections().map(connection => connection.context as Person))
   }
 
@@ -89,30 +88,35 @@ export function createCollaboration() {
     },
   })
 
-  // Each field on a page connects once over the tab's socket, so an office behind one address opening busy pages
-  // needs room: 300 a minute is about ten admins reloading a thirty-field page each minute. A ban lasts a minute.
-  const throttle = new Throttle({
-    throttle: 300,
-    consideredSeconds: 60,
-    banTime: 1,
-    getIp: visitorAddress,
-  })
+  // Each field on a page joins once over the tab's socket, so an office behind one address whose admins were signed
+  // out needs room: 300 failed joins a minute is about ten of them reloading a thirty-field page each minute.
+  const joins = createJoinThrottle({ limit: 300, windowMs: 60_000 })
 
   const collaboration = new Hocuspocus({
     quiet: true,
-    extensions: [throttle, access.extension, ...(import.meta.dev ? [new Logger()] : [])],
+    extensions: [access.extension, ...(import.meta.dev ? [new Logger()] : [])],
     debounce: 500,
     maxDebounce: 2000,
-    async onAuthenticate({ requestHeaders, documentName }) {
+    async onAuthenticate({ requestHeaders, documentName, context }) {
       const text = textFor(documentName, requestHeaders)
       const cookie = requestHeaders.get('cookie')
-      if (!text || !cookie) {
-        throw new Error('Refused')
+      const key = `${text?.host} ${cookie}`
+      try {
+        return await joins.join((context as { address: string }).address, async () => {
+          if (!text || !cookie) {
+            throw new Error('Refused')
+          }
+          await apiFor(text.host).state(cookie, text.iri, text.field)
+          const person: Person = { key, cookie, ...text }
+          access.letIn(person)
+          return person
+        }, connected().some(person => person.key === key))
       }
-      await apiFor(text.host).state(cookie, text.iri, text.field)
-      const person: Person = { key: `${text.host} ${cookie}`, cookie, ...text }
-      access.letIn(person)
-      return person
+      catch (error) {
+        const cause = (error as Error).cause
+        log('refused', { document: documentName, status: statusOf(cause), then: cause ? 'not let in' : 'not let in after too many failed joins from its address' })
+        throw error
+      }
     },
     async connected({ documentName, context }) {
       log('opened', { document: documentName, redis })
