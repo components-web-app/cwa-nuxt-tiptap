@@ -128,6 +128,7 @@ import { useTouchPanel } from './touch-panel'
 import { FORBIDDEN, sharedTextName } from '../co-editing/shared-text'
 import { closeTabSocket, holdSharedText } from '../co-editing/socket'
 import { askAboutReplaced } from '../co-editing/replaced'
+import { writerFor } from '../co-editing/writer'
 import { caretFor, relabel } from './caret'
 import siteConfigs from '#build/cwa-tiptap-config'
 import { useCwa, useCwaFieldSaver, useCwaInlineEditor, useCwaRealtime, useNuxtApp, useRuntimeConfig } from '#imports'
@@ -189,6 +190,13 @@ const alone = computed(() => $cwa.resources.isNewResource(props.iri) || choseLiv
 const me = computed(() => ({ userId: $cwa.auth?.user?.['@id'] as string | undefined, color: '#a8a29e' }))
 const carets = caretFor({ ownUserId: () => me.value.userId, peer: userId => peers.value.find(peer => peer.user.id === userId) })
 const name = computed(() => sharedTextName(publishedIri(props.iri), props.field))
+const writer = writerFor({
+  metadataOf: iri => ($cwa.resources.getResource(iri).value?.data as CwaResource | undefined)?._metadata,
+  iri: () => props.iri,
+  liveIri: () => publishedIri(props.iri),
+  peers: () => peers.value,
+  ownUserId: () => me.value.userId,
+})
 const savesTo = computed(() => (disabled.value && !refused.value) || alone.value ? undefined : savedTo.value ?? props.iri)
 const saver = useCwaFieldSaver(savesTo, props.field, { flush, label: props.label ?? 'Content' })
 const shownChange = computed(() => saver.remoteChange.value ?? remoteChange.value)
@@ -253,21 +261,6 @@ function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof h
   previous && nextTick(() => previous.destroy())
 }
 
-function lastWriteOf(iri: string) {
-  const metadata = ($cwa.resources.getResource(iri).value?.data as CwaResource | undefined)?._metadata as { version?: number, lastWrite?: { userId?: string } } | undefined
-  return metadata?.lastWrite?.userId ? { version: metadata.version, userId: metadata.lastWrite.userId } : undefined
-}
-
-function writerOf(id: string) {
-  const [kind, version] = id.split(' ')
-  const written = lastWriteOf(kind === 'l' ? publishedIri(props.iri) : kind!)
-  if (!written || String(written.version) !== version) {
-    return undefined
-  }
-  const peer = peers.value.find(found => found.user.id === written.userId)
-  return { self: written.userId === me.value.userId, ...(peer && { user: { id: written.userId, name: peer.name, isSelf: peer.isSelf } }) }
-}
-
 function askToSave() {
   shared.value?.provider.sendStateless('flush')
 }
@@ -324,8 +317,8 @@ function connect(focus: boolean) {
     saver.failed('You can no longer edit this text. Sign in again to go on.')
   }
   const onClose = ({ event }: { event?: { code?: number } }) => event?.code === FORBIDDEN && onFailed()
-  const asked = askAboutReplaced(doc, saver, id => provider.sendStateless(JSON.stringify({ keep: id })), writerOf)
-  const stopWriter = watch(() => lastWriteOf(publishedIri(props.iri)) ?? lastWriteOf(props.iri), () => asked.check())
+  const asked = askAboutReplaced(doc, saver, id => provider.sendStateless(JSON.stringify({ keep: id })), writer.writerOf)
+  const stopWriter = watch(writer.lastWrite, () => asked.check())
   const onUpdate = (_update: Uint8Array, origin: unknown) => {
     if (origin !== provider && !unsaved) {
       unsaved = true
