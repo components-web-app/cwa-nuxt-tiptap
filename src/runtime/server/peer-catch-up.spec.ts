@@ -1,39 +1,17 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import * as Y from 'yjs'
+import { Document } from '@hocuspocus/server'
 import { createCatchUp, REQUESTS } from './peer-catch-up'
 import type { Bus } from './peer-catch-up'
+import { hub } from '../../../test/utils/catch-up-bus'
 
-function hub() {
-  const subscribed = new Map<string, Set<(channel: string, message: string) => void>>()
-  const sent: string[] = []
-  const busFor = (delay = 0, down = false): Bus => ({
-    async publish(channel, message) {
-      if (down) {
-        throw new Error('Connection is closed.')
-      }
-      sent.push(channel)
-      subscribed.get(channel)?.forEach(handler => setTimeout(() => handler(channel, message), delay))
-    },
-    async listen(handler, channels) {
-      channels.forEach(channel => subscribed.set(channel, (subscribed.get(channel) ?? new Set()).add(handler)))
-    },
-    async subscribers(channel) {
-      if (down) {
-        throw new Error('Connection is closed.')
-      }
-      return subscribed.get(channel)?.size ?? 0
-    },
-  })
-  return { busFor, sent }
-}
-
-function text(words: string) {
-  const doc = new Y.Doc()
+function text(words: string, windows: number[] = []) {
+  const doc = new Document('text')
   doc.getText('t').insert(0, words)
+  windows.forEach(window => doc.awareness.states.set(window, {}))
   return doc
 }
 
-function server(bus: Bus, id: string, doc: Y.Doc) {
+function server(bus: Bus, id: string, doc: Document) {
   return createCatchUp(bus, id, name => name === 'text' ? doc : undefined, 'redis')
 }
 
@@ -50,6 +28,16 @@ describe('a server asking the others what they hold of a text before it applies 
     await catchUp('text', a)
 
     expect(a.getText('t').toString().split('').sort()).toEqual(['a', 'b', 'c'])
+  })
+
+  test('hears which windows every other server holds the text for, so it can ask those that typed', async () => {
+    const { busFor } = hub()
+    const [a, b, c] = [text('a', [1]), text('b', [2, 3]), text('c', [4])]
+    const catchUp = server(busFor(), 'a', a)
+    server(busFor(), 'b', b)
+    server(busFor(), 'c', c)
+
+    expect((await catchUp('text', a)).sort()).toEqual([2, 3, 4])
   })
 
   test('waits no longer than 2 s for a server slow to answer, and keeps what the others sent', async () => {
@@ -94,17 +82,17 @@ describe('a server asking the others what they hold of a text before it applies 
     expect([done, sent.filter(channel => channel !== REQUESTS)]).toEqual([true, []])
   })
 
-  test('tells a server that does not hold the text that it has nothing, so nobody waits for it', async () => {
+  test('tells a server that does not hold the text that it has nothing and no windows, so nobody waits for it', async () => {
     vi.useFakeTimers()
     const { busFor } = hub()
     const a = text('a')
     const catchUp = server(busFor(), 'a', a)
     createCatchUp(busFor(), 'b', () => undefined, 'redis')
-    let done = false
+    let windows: number[] | undefined
 
-    catchUp('text', a).then(() => done = true)
+    catchUp('text', a).then(heard => windows = heard)
     await vi.advanceTimersByTimeAsync(10)
 
-    expect(done).toBe(true)
+    expect(windows).toEqual([])
   })
 })

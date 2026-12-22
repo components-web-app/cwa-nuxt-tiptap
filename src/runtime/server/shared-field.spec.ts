@@ -8,6 +8,8 @@ import type { Replaced } from '../co-editing/replaced'
 import { createTexts } from './text'
 import { FIELD } from './y-document'
 import { invalidState } from '../../../test/utils/collaboration-state'
+import { hub } from '../../../test/utils/catch-up-bus'
+import { createCatchUp } from './peer-catch-up'
 
 const LIVE = '/_api/component/html_contents/1'
 const texts = createTexts([])
@@ -68,6 +70,18 @@ function server(fields: FieldApi, windows: number[] = []) {
 }
 
 const REDIS = { source: 'redis' }
+
+function serverOnRedis(fields: FieldApi, bus: ReturnType<typeof hub>, id: string, windows: number[] = []) {
+  const doc = new Document('text')
+  windows.forEach(window => doc.awareness.states.set(window, {}))
+  const catchUp = createCatchUp(bus.busFor(), id, () => doc, REDIS)
+  return { doc, field: createSharedField(doc, LIVE, 'html', fields, texts, 'server', { windows: () => [...doc.awareness.getStates().keys()], catchUp: () => catchUp('text', doc) }) }
+}
+
+function link(one: Y.Doc, two: Y.Doc) {
+  one.on('update', (update: Uint8Array, origin: unknown) => origin !== REDIS && Y.applyUpdate(two, update, REDIS))
+  two.on('update', (update: Uint8Array, origin: unknown) => origin !== REDIS && Y.applyUpdate(one, update, REDIS))
+}
 
 function linkedServers(fields: FieldApi) {
   const [one, two] = [server(fields), server(fields)]
@@ -782,6 +796,32 @@ describe('what a change from outside replaced', () => {
     await field.refresh('cookie')
 
     expect([texts.toHtml(doc), replacedIn(doc)]).toEqual(['<p>Second</p>', { id: 'l 2', html: '<p>Start one</p>', theirs: 'First', asked: [1] }])
+  })
+
+  test('is kept for a linked server\'s window that typed since the last save when a server loads the text fresh to apply the change, and keeping theirs puts those words back everywhere', async () => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    const bus = hub()
+    const two = serverOnRedis(fields, bus, 'two', [2, 3])
+    await two.field.load('cookie')
+    typeAs(two.doc, 3, ' saved')
+    await two.field.save('cookie')
+    typeAs(two.doc, 2, ' b1 b2')
+    api.live = { html: '<p>Restored</p>', version: api.live.version + 1 }
+    const one = serverOnRedis(fields, bus, 'one')
+    link(one.doc, two.doc)
+
+    await one.field.load('cookie')
+    const replaced = replacedIn(two.doc)
+    const kept = await two.field.keepMine('cookie', 'l 3')
+    await two.field.save('cookie')
+
+    expect([replaced, kept, texts.toHtml(one.doc), texts.toHtml(two.doc), api.live.html]).toEqual([
+      { id: 'l 3', html: '<p>Start saved b1 b2</p>', theirs: 'Restored', asked: [2] },
+      true,
+      '<p>Start saved b1 b2</p>',
+      '<p>Start saved b1 b2</p>',
+      '<p>Start saved b1 b2</p>',
+    ])
   })
 
   test('crosses to a linked server and survives a restart, where keeping theirs puts it back too', async () => {

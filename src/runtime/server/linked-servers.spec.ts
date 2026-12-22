@@ -1,4 +1,4 @@
-import * as Y from 'yjs'
+import { Document } from '@hocuspocus/server'
 import { EventEmitter } from 'node:events'
 import { describe, expect, test, vi } from 'vitest'
 import { busOf, keepEditingWithoutRedis, redisConnection } from './linked-servers'
@@ -114,7 +114,7 @@ describe('editing carries on while Redis is away', () => {
 test('a server asking the others for a text while Redis is down waits for nothing', async () => {
   const refused = () => Promise.reject(new Error('Connection is closed.'))
   const client = { duplicate: () => client, publish: refused, subscribe: refused, pubsub: refused, on: () => client }
-  const doc = new Y.Doc()
+  const doc = new Document('text')
   const started = Date.now()
 
   await createCatchUp(busOf(client as never), 'a', () => doc, 'redis')('text', doc)

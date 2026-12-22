@@ -177,6 +177,7 @@ export function createWorld(start: Start = {}) {
     const catchUp = async () => {
       servers.filter(other => other !== server).forEach(other => Y.applyUpdate(doc, Y.encodeStateAsUpdate(other.doc, Y.encodeStateVector(doc)), 'redis'))
       trace.push(`server ${index} takes in what the others hold`)
+      return servers.filter(other => other !== server).map(other => other.doc.clientID)
     }
     server.field = createSharedField(doc, LIVE, 'html', apiFor(index), texts, 'server', { outside: outsideTaken, windows, catchUp })
     servers[index] = server
