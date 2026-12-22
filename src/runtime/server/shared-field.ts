@@ -17,6 +17,7 @@ export interface FieldApi {
 
 const TRIES = 8
 const STORED = 'cwa:stored'
+const DRAFT_VERSIONS = 3
 
 export function statusOf(error: unknown) {
   return (error as { status?: number, response?: { status?: number } })?.response?.status ?? (error as { status?: number })?.status
@@ -68,7 +69,8 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   }
 
   function remember(target: Y.Doc, key: string, html: Html, from: string) {
-    const replaces = (entry: ReturnType<typeof entries>[number]) => key[0] === '>' ? entry.claim && kindOf(entry.at) === kindOf(from) && numberOf(entry.at) < numberOf(from) : after(from, entry.at)
+    const draftKept = (entry: ReturnType<typeof entries>[number]) => !entry.claim && kindOf(from) !== 'l' && kindOf(entry.at) === kindOf(from) && numberOf(from) - numberOf(entry.at) < DRAFT_VERSIONS
+    const replaces = (entry: ReturnType<typeof entries>[number]) => key[0] === '>' ? entry.claim && kindOf(entry.at) === kindOf(from) && numberOf(entry.at) < numberOf(from) : after(from, entry.at) && !draftKept(entry)
     target.transact(() => {
       entries(target).filter(replaces).forEach(entry => known(target).delete(entry.key))
       known(target).set(key, html ?? '')

@@ -323,6 +323,19 @@ test('a publish while both type loses no word typed around it', async ({ browser
   expect((await control({})).published).toBe(1)
 })
 
+test('a publish elsewhere of the draft as it was a save before, while one person types, loses none of their words in either window or the stored text', async ({ browser }) => {
+  await control({ reset: { drafts: true, live: { html: '<p>First</p><p>Last</p>' } }, set: { reword: 'none' } })
+  const [a, b] = [await window(browser), await window(browser)]
+  const typing = typeWords(a, 'a', 30, 'end', 150)
+  await expect.poll(async () => (await control({})).draft?.v ?? 0, { timeout: 15_000 }).toBeGreaterThanOrEqual(2)
+  await control({ publish: 'before' })
+
+  const words = await typing
+
+  await expectEverywhere([a, b], words)
+  expect([(await control({})).published, serverLog.filter(line => / outside-change /.test(line))]).toEqual([1, []])
+})
+
 test('a state the API refuses as invalid is reported once and tried again only with backoff, never in a loop', async ({ browser }) => {
   const a = await window(browser)
   await expectEverywhere([a], await typeWords(a, 'a', 2, 'end'))
