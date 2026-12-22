@@ -9,6 +9,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 - The site's server refuses a window's message over 1 MB
 - A save the API refuses as too large is reported failed once, not tried again
 - A linked server ignores a catch-up message it cannot read
+- A text whose last typist left with typing unsaved stays loaded, holding no cookie, for 10 minutes so they can come back and save it, and a refused refresh or keep no longer leaves an unhandled rejection
 
 ### Changed
 
