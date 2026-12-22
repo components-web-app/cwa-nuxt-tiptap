@@ -3,7 +3,7 @@ import { relative } from 'node:path'
 import { addComponent, addImports, addServerHandler, addServerImports, addServerPlugin, addServerTemplate, createResolver, defineNuxtModule } from '@nuxt/kit'
 import { addTipTapConfig, siteConfigModule } from './build/tiptap-config'
 import { keepEditorFromVisitors } from './build/visitor-chunks'
-import { refuseVueFiles } from './build/server-config'
+import { refuseVueFiles, SERVER_CONFIG } from './build/server-config'
 import { COLLABORATION_ROUTE } from './runtime/co-editing/shared-text'
 import type { CwaCollaborationRequest } from './runtime/server/site-host'
 
@@ -37,7 +37,7 @@ export default defineNuxtModule({
     addServerImports([{ name: 'defineCwaTipTapConfig', from: resolve('./runtime/tiptap/config') }])
     nuxt.options.runtimeConfig.cwa = Object.assign({ redisUrl: '', redisPassword: '', collaborationLog: false }, nuxt.options.runtimeConfig.cwa)
     nuxt.options.nitro.experimental = { ...nuxt.options.nitro.experimental, websocket: true }
-    addServerTemplate({ filename: '#tiptap-server-config', getContents: () => siteConfigModule(nuxt) })
+    addServerTemplate({ filename: SERVER_CONFIG, getContents: () => siteConfigModule(nuxt) })
     nuxt.hook('nitro:config', (config) => {
       config.rollupConfig = { ...config.rollupConfig, plugins: [...[config.rollupConfig?.plugins ?? []].flat(), refuseVueFiles()] }
     })
