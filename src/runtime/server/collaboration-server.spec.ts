@@ -2,8 +2,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest'
 
 const made = vi.hoisted(() => ({ loaded: 0, created: [] as { hocuspocus: { handleConnection: ReturnType<typeof vi.fn> }, linked: Promise<void>, stop: ReturnType<typeof vi.fn> }[] }))
 
-vi.mock('h3', () => ({ defineWebSocketHandler: (hooks: unknown) => hooks }))
-vi.mock('nitropack/runtime', () => ({ defineNitroPlugin: (plugin: unknown) => plugin }))
+vi.mock('#imports', () => ({ defineWebSocketHandler: (hooks: unknown) => hooks, defineNitroPlugin: (plugin: unknown) => plugin }))
 vi.mock('./collaboration', () => {
   made.loaded++
   return {

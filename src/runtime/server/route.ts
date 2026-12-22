@@ -1,5 +1,5 @@
 // The WebSocket an editor opens to share a text with the site's server.
-import { defineWebSocketHandler } from 'h3'
+import { defineWebSocketHandler } from '#imports'
 import type { Peer } from 'crossws'
 import type { Collaboration } from './collaboration'
 import { collaborationServer } from './collaboration-server'
