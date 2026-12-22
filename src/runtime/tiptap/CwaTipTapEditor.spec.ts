@@ -48,7 +48,7 @@ mockNuxtImport('useCwaFieldSaver', () => {
       },
       conflict: () => saver.calls.push(['conflict']),
       resolved: () => saver.calls.push(['resolved']),
-      remoteChange: computed(() => undefined),
+      remoteChange: computed(() => deciding.value),
     }
   }
 })
@@ -62,6 +62,7 @@ mockNuxtImport('useCwa', () => () => current.cwa)
 mockNuxtImport('useCwaRealtime', () => () => ({ peers: computed(() => presence.value), send: () => true, on: () => () => {} }))
 
 const drafted = ref<Record<string, string>>({})
+const deciding = ref<unknown>()
 const presence = ref<{ user: { id: string }, name: string, colour: string, isSelf: boolean }[]>([])
 const mounted: VueWrapper[] = []
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
@@ -133,6 +134,7 @@ function end(editor: Editor) {
 }
 
 afterEach(() => {
+  deciding.value = undefined
   vi.useRealTimers()
   drafted.value = {}
   saver.calls = []
@@ -799,6 +801,16 @@ describe('CwaTipTapEditor: the field\'s saved state while the site\'s server sav
     server.providers(sharedTextName(LIVE, 'html')).forEach(refuse)
 
     await vi.waitFor(() => expect([isShared(editor()), editor().isEditable, saver.calls.at(-1), saver.iri!()]).toEqual([false, false, ['failed', 'You can no longer edit this text. Sign in again to go on.'], LIVE]))
+  })
+
+  test('while the save bar asks whether to keep a text a change from outside replaced, nobody can type into it, and it stays shared', async () => {
+    const { editor } = await connected()
+
+    deciding.value = { user: { name: 'Ann' }, value: 'Restored' }
+    await vi.waitFor(() => expect([isShared(editor()), editor().isEditable, saver.iri!()]).toEqual([true, false, LIVE]))
+
+    deciding.value = undefined
+    await vi.waitFor(() => expect([isShared(editor()), editor().isEditable]).toEqual([true, true]))
   })
 
   test('a connection closed for any other reason leaves the text editable', async () => {

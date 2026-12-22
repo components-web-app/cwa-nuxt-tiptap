@@ -193,6 +193,7 @@ const savesTo = computed(() => (disabled.value && !refused.value) || alone.value
 const saver = useCwaFieldSaver(savesTo, props.field, { flush, label: props.label ?? 'Content' })
 const shownChange = computed(() => saver.remoteChange.value ?? remoteChange.value)
 watch(name, () => savedTo.value = undefined)
+watch(() => !!saver.remoteChange.value, deciding => bound && !disabled.value && editor.value?.setEditable(!deciding))
 
 function storedHtml(): string | null | undefined {
   return $cwa.resources.getResource(props.iri).value?.data?.[props.field]
@@ -243,7 +244,7 @@ function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof h
   const focus = wantsFocus && !focusTaken() && !besideClicked()
   const caret = focus ? caretIn(previous) : undefined
   let rendered = !with_
-  const editable = !disabled.value && (!!with_ || alone.value)
+  const editable = !disabled.value && (!!with_ || alone.value) && !(with_ && saver.remoteChange.value)
   bound = !!with_
   editor.value = new Editor({
     ...(with_ ? {} : { content: html.value }),

@@ -6,6 +6,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Changed
 
+- While the save bar asks whether to keep a text that a change from outside replaced, the text is read-only, so no word is typed into a version that may be dropped.
 - Needs `@cwa/nuxt` 2.0.0-alpha.86 or later, for `useCwaFieldSaver` with its conflict prompt and Retry for a failed Keep mine, `CwaRuntimeConfig`, and `createCwaServerFetch` from `@cwa/nuxt/server`, which reaches an API under a path itself.
 - Admins edit a text together through the site's own server with Hocuspocus, which holds and saves each shared text; the browser-to-browser sync is gone.
 - Publish waits for the site's server to save each open text.
