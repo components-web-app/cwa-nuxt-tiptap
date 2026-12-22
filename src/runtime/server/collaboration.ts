@@ -14,6 +14,7 @@ import { reportedSave } from './saving/reported-save'
 import { actAs, NobodyToSaveAs, saveAs, whoTyped } from './saving/save-as'
 import { createTyping } from './saving/typing'
 import { createStopping } from './saving/stopping'
+import { createHolding } from './saving/holding'
 import { createJoinThrottle } from './access/join-throttle'
 import { hostname } from 'node:os'
 import { collaborationLogOn, createCollaborationLog } from './collaboration-log'
@@ -110,9 +111,15 @@ export function createCollaboration() {
       return
     }
     log('unsaved', { document: document.name })
-    warned.has(document) || console.warn(`[@cwa/nuxt-tiptap] Nobody who typed in ${document.name} is still connected to save it as: the typing stays in the text for the next save of somebody who types there${document.getConnectionsCount() ? '' : ', and is lost as the text unloads'}.`)
+    warned.has(document) || !document.getConnectionsCount() || console.warn(`[@cwa/nuxt-tiptap] Nobody who typed in ${document.name} is still connected to save it as: the typing stays in the text for the next save of somebody who types there.`)
     warned.add(document)
   }
+
+  function letGo(document: Document) {
+    fields.get(document)?.unsaved() && console.warn(`[@cwa/nuxt-tiptap] Nobody who typed in ${document.name} came back to save it as: the typing is lost as the text unloads.`)
+  }
+
+  const holding = createHolding<Document>({ idle: document => !document.getConnectionsCount(), unload: document => collaboration.unloadDocument(document) })
 
   // Each field on a page joins once over the tab's socket, so an office behind one address whose admins were signed
   // out needs room: 300 failed joins a minute is about ten of them reloading a thirty-field page each minute.
@@ -158,11 +165,15 @@ export function createCollaboration() {
     },
     async beforeUnloadDocument({ documentName }) {
       const document = collaboration.documents.get(documentName)
-      if (document && retries.has(document) && !collaboration.isShuttingDown) {
+      if (!document) {
+        return
+      }
+      if (!collaboration.isShuttingDown && (retries.has(document) || (typing.typed(document).length && holding.holds(document)))) {
         throw new Error()
       }
-      document && typing.forget(document)
-      document && collaboration.isShuttingDown && stopping.unloading(document)
+      holding.forget(document)
+      collaboration.isShuttingDown ? stopping.unloading(document) : letGo(document)
+      typing.forget(document)
     },
     async afterUnloadDocument({ documentName }) {
       log('unloaded', { document: documentName, held: access.size() })
@@ -207,16 +218,21 @@ export function createCollaboration() {
       }
     },
     async onStateless({ payload, document, connection }) {
-      if (payload === 'refresh') {
-        await document.saveMutex.runExclusive(() => asThem(connection.context as Person, cookie => fields.get(document)!.refresh(cookie)))
+      try {
+        if (payload === 'refresh') {
+          await document.saveMutex.runExclusive(() => asThem(connection.context as Person, cookie => fields.get(document)!.refresh(cookie)))
+        }
+        else if (payload === 'flush') {
+          storeAs(document, connection.context)
+        }
+        else {
+          const { keep } = JSON.parse(payload) as { keep?: string }
+          const kept = keep && await document.saveMutex.runExclusive(() => asThem(connection.context as Person, cookie => fields.get(document)!.keepMine(cookie, keep, { source: 'local', context: connection.context })))
+          kept && log('outside-kept', { document: document.name })
+        }
       }
-      else if (payload === 'flush') {
-        storeAs(document, connection.context)
-      }
-      else {
-        const { keep } = JSON.parse(payload) as { keep?: string }
-        const kept = keep && await document.saveMutex.runExclusive(() => asThem(connection.context as Person, cookie => fields.get(document)!.keepMine(cookie, keep, { source: 'local', context: connection.context })))
-        kept && log('outside-kept', { document: document.name })
+      catch (error) {
+        console.warn(`[@cwa/nuxt-tiptap] What a window asked of ${document.name} could not be done (${statusOf(error) ?? (error as Error).message}).`)
       }
     },
   })
@@ -249,7 +265,11 @@ export function createCollaboration() {
     async stop() {
       clearInterval(rechecks)
       const nitroWaits = Number.parseInt(process.env.NITRO_SHUTDOWN_TIMEOUT || '', 10) || 30_000
-      await stopping.stop(() => collaboration.destroy(), () => [...collaboration.documents.values()], nitroWaits * 2 / 3, (names) => {
+      await stopping.stop(() => {
+        const destroyed = collaboration.destroy()
+        collaboration.documents.forEach(document => collaboration.unloadDocument(document))
+        return destroyed
+      }, () => [...collaboration.documents.values()], nitroWaits * 2 / 3, (names) => {
         console.warn(`[@cwa/nuxt-tiptap] The server stopped before saving what was typed in ${names.join(', ')}${redis ? '; a linked server where someone still edits a text saves it' : ''}.`)
       })
     },
