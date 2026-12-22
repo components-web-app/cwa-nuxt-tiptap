@@ -3,6 +3,10 @@ type Field = string | number | boolean | undefined
 
 export type CollaborationLog = (event: string, fields?: Record<string, Field>) => void
 
+export function collaborationLogOn(setting: unknown) {
+  return ([true, 1, 'true', '1'] as unknown[]).includes(setting)
+}
+
 export function createCollaborationLog({ enabled, host }: { enabled: boolean, host: string }): CollaborationLog {
   if (!enabled) {
     return () => {}

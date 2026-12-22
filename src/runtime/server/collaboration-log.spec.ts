@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { createCollaborationLog } from './collaboration-log'
+import { collaborationLogOn, createCollaborationLog } from './collaboration-log'
 
 describe('the collaboration log', () => {
   afterEach(() => vi.restoreAllMocks())
@@ -17,5 +17,13 @@ describe('the collaboration log', () => {
     const log = createCollaborationLog({ enabled: true, host: 'pod-a' })
     log('refused', { document: '/_api/component/html_contents/1#html', status: 412, then: 'merged and retried' })
     expect(info.mock.calls).toEqual([['[@cwa/nuxt-tiptap] pod-a refused document=/_api/component/html_contents/1#html status=412 then=merged and retried']])
+  })
+
+  test.each([true, 1, 'true', '1'])('is on for %j, as Nitro reads NUXT_CWA_COLLABORATION_LOG=true or =1 into true or the number 1', (setting) => {
+    expect(collaborationLogOn(setting)).toBe(true)
+  })
+
+  test.each([false, 0, '', 'false', undefined])('is off for %j', (setting) => {
+    expect(collaborationLogOn(setting)).toBe(false)
   })
 })

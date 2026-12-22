@@ -28,6 +28,14 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 - The site's server makes its Hocuspocus, and connects to Redis, only when the first editor connects, so a server no editor uses, or a build, pays nothing for it.
 - A server that stops before it can save a text, as while the API is down or too slow, still exits within Nitro's shutdown time and warns naming each text whose typing it did not save.
 
+- The build warns when its Nitro preset runs no long-running server, as co-editing needs one; the README lists the co-editing environment variables.
+
+### Fixed
+
+- Other modules can compile `.vue` files in the server build: only a `.vue` file imported from `tiptap.config` stops it.
+- `NUXT_CWA_COLLABORATION_LOG=1` turns the collaboration log on, as `true` does.
+- The `cwa:collaboration:request` hook is typed in a site's own server plugins.
+
 ## [0.1.0-alpha.5] - 2026-12-21
 
 ### Changed

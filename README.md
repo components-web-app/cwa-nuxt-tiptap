@@ -124,6 +124,16 @@ An admin's access is checked again every 15 seconds while they stay connected. S
 
 Each save goes to the API as one admin: the last to change the text since the save before. So History names that admin for everything saved then, including what others typed in the same couple of seconds.
 
+### Hosting
+
+The Nuxt server holds each shared text and each admin's WebSocket, so co-editing needs a long-running Node server: build with `node-server`, Nuxt's default, or another preset that keeps a server up. Serverless and edge presets, such as `vercel`, `netlify`, `aws-lambda` or `cloudflare-pages`, can't hold those connections, and the build warns when you use one.
+
+| Environment variable | What it does |
+|---|---|
+| `NUXT_CWA_REDIS_URL` | Only for a site run on several Nuxt servers (the template's scaled mode): links them through Redis, so typing crosses between them at once. Use `rediss://` for TLS. The database is the path, such as `redis://redis:6379/1`. Leave it unset for one server |
+| `NUXT_CWA_REDIS_PASSWORD` | The Redis password, when it isn't in the URL |
+| `NUXT_CWA_COLLABORATION_LOG` | `true` or `1` logs one line per connection, save and Redis change on each server, with no cookies or text |
+
 ### Your proxy
 
 The module adds a WebSocket route at `/_cwa/collaboration`. A proxy in front of the Nuxt server must:
