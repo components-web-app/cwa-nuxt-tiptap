@@ -134,7 +134,8 @@ A restore from History, or a write to the API by anything else, replaces the sha
 - On a site run on several servers, a server that crashes in the instant after sending typing to the others, just as a restore lands, can lose that typing. A normal stop or deploy saves first.
 - A server that stops while the API is down can't save what was typed since the last save. It warns, naming each text; on a site run on several servers, another server where someone is still editing saves it.
 - A single change over 1 MB, such as a very large paste, is refused.
-- Typing is saved as the admin who typed it as they leave. If that save fails, as while the API is down, the typing stays in the text for the next save of someone who types there, and is lost if nobody does before the text closes. The server warns, naming the text.
+- Typing is saved as the admin who typed it as they leave. If that save fails, as while the API is down, the server keeps the text for 10 minutes, holding no cookie, so it saves when that admin comes back or someone else types there; after that the typing is lost, and the server warns, naming the text.
+- Someone signed out or refused has what they typed since the last save taken back out of the text, so a word typed in the second before signing out can go.
 - With WebSocket support on, Nitro's Node server accepts a WebSocket upgrade on any path. Only `/_cwa/collaboration` does anything with it.
 
 ### Hosting

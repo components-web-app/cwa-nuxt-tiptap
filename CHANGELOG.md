@@ -2,7 +2,9 @@
 
 Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version's section as its GitHub release notes.
 
-## Unreleased
+## [0.1.0-alpha.8] - 2026-12-22
+
+The beta release candidate: the same code is to become 0.1.0-beta.1, needing `@cwa/nuxt` 2.0.0-beta.1.
 
 ### Fixed
 
@@ -17,6 +19,14 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 - Joins are limited by failed joins per address, counted by the connection's own address when no proxy sets one, with no ban and no console line unless the collaboration log is on [#12](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/12)
 - Needs `@cwa/nuxt` 2.0.0-alpha.88 or later, whose server fetches send the cookie only to the API [#11](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/11)
 - A save goes out only with the cookie of someone connected who typed it, and the server holds a cookie only while its connection is open [#12](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/12)
+
+### Known issues
+
+- Two people editing the same spot in the same instant can garble a word: one erasing a word while the other types right beside it, or one turning a paragraph into a heading while the other types in it.
+- On a site run on several servers, a server that crashes in the instant after sending typing to the others, just as a restore lands, can lose that typing.
+- Someone signed out or refused has what they typed since the last save taken back out, so a word typed in the second before signing out can go.
+- Typing left unsaved by an admin who leaves while the API is down is kept for 10 minutes for them to come back; after that it is lost, with a warning naming the text.
+- A single change over 1 MB, such as a very large paste, is refused.
 
 ## [0.1.0-alpha.7] - 2026-12-22
 
