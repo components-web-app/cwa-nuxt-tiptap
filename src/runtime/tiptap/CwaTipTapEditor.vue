@@ -124,7 +124,7 @@ import { parseOptions, textExtensions } from './extensions'
 import { holdKeys } from './held-keys'
 import { focusEnd } from './focus-end'
 import { useTouchPanel } from './touch-panel'
-import { sharedTextName } from '../co-editing/shared-text'
+import { FORBIDDEN, sharedTextName } from '../co-editing/shared-text'
 import { closeTabSocket, holdSharedText } from '../co-editing/socket'
 import { caretFor, relabel } from './caret'
 import siteConfigs from '#build/cwa-tiptap-config'
@@ -164,13 +164,14 @@ const editor = shallowRef<Editor>()
 const editorKey = ref(0)
 const shared = shallowRef<Shared & { release: () => void }>()
 const signedOut = ref(false)
+const refused = ref(false)
 const savedTo = ref<string>()
 let unsaved = false
 let keys: ReturnType<typeof holdKeys> | undefined
 let bound = false
 let flushed: ((resource: CwaResource | false) => void) | undefined
 
-const disabled = computed(() => props.disabled || readOnly.value || signedOut.value)
+const disabled = computed(() => props.disabled || readOnly.value || signedOut.value || refused.value)
 const besideDraft = computed(() => {
   const draft = $cwa.resources.findDraftComponentIri(props.iri).value ?? props.iri
   return $cwa.admin?.resourceStackManager.forcePublishedVersion.value === true && draft !== props.iri
@@ -185,7 +186,7 @@ const alone = computed(() => $cwa.resources.isNewResource(props.iri) || besideDr
 const me = computed(() => ({ userId: $cwa.auth?.user?.['@id'] as string | undefined, color: '#a8a29e' }))
 const carets = caretFor({ ownUserId: () => me.value.userId, peer: userId => peers.value.find(peer => peer.user.id === userId) })
 const name = computed(() => sharedTextName(publishedIri(props.iri), props.field))
-const savesTo = computed(() => disabled.value || alone.value ? undefined : savedTo.value ?? props.iri)
+const savesTo = computed(() => (disabled.value && !refused.value) || alone.value ? undefined : savedTo.value ?? props.iri)
 const saver = useCwaFieldSaver(savesTo, props.field, { flush, label: props.label ?? 'Content' })
 watch(name, () => savedTo.value = undefined)
 
@@ -322,7 +323,11 @@ function connect(focus: boolean) {
   const { provider, release } = holdSharedText(name.value)
   const doc = provider.document
   const onStateless = ({ payload }: { payload: string }) => heard(payload)
-  const onFailed = () => saver.failed('The site\'s server refused this text')
+  const onFailed = () => {
+    refused.value = true
+    saver.failed('You can no longer edit this text. Sign in again to go on.')
+  }
+  const onClose = ({ event }: { event?: { code?: number } }) => event?.code === FORBIDDEN && onFailed()
   const onUpdate = (_update: Uint8Array, origin: unknown) => {
     if (origin !== provider && !unsaved) {
       unsaved = true
@@ -335,6 +340,7 @@ function connect(focus: boolean) {
     release() {
       provider.off('stateless', onStateless)
       provider.off('authenticationFailed', onFailed)
+      provider.off('close', onClose)
       provider.off('synced', onSynced)
       doc.off('update', onUpdate)
       release()
@@ -349,6 +355,7 @@ function connect(focus: boolean) {
   shared.value = current
   provider.on('stateless', onStateless)
   provider.on('authenticationFailed', onFailed)
+  provider.on('close', onClose)
   provider.on('synced', onSynced)
   doc.on('update', onUpdate)
   provider.synced && onSynced()
@@ -392,6 +399,7 @@ const stopHooks = [
   }),
   useNuxtApp().hook('cwa:auth:signed-in', () => {
     signedOut.value = false
+    refused.value = false
   }),
 ]
 

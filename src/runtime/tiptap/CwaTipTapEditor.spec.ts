@@ -765,6 +765,36 @@ describe('CwaTipTapEditor: the field\'s saved state while the site\'s server sav
     expect(saver.iri!()).toBeUndefined()
   })
 
+  test.each([
+    ['closes the connection as forbidden', (provider: { emit: (event: string, payload?: unknown) => void }) => provider.emit('close', { event: { code: 4403, reason: 'Forbidden' } })],
+    ['refuses the connection', (provider: { emit: (event: string, payload?: unknown) => void }) => provider.emit('authenticationFailed', { reason: 'Refused' })],
+  ])('when the site\'s server %s, the text goes read-only, says it may no longer be edited, and the saver keeps its place', async (_how, refuse) => {
+    const { editor } = await connected()
+
+    server.providers(sharedTextName(LIVE, 'html')).forEach(refuse)
+
+    await vi.waitFor(() => expect([isShared(editor()), editor().isEditable, saver.calls.at(-1), saver.iri!()]).toEqual([false, false, ['failed', 'You can no longer edit this text. Sign in again to go on.'], LIVE]))
+  })
+
+  test('a connection closed for any other reason leaves the text editable', async () => {
+    const { editor } = await connected()
+
+    server.providers(sharedTextName(LIVE, 'html')).forEach(provider => provider.emit('close', { event: { code: 1006, reason: '' } }))
+    await new Promise(resolve => setTimeout(resolve, 50))
+
+    expect([isShared(editor()), editor().isEditable]).toEqual([true, true])
+  })
+
+  test('signing in again after the server refused the text joins it again', async () => {
+    const { editor } = await connected()
+    server.providers(sharedTextName(LIVE, 'html')).forEach(provider => provider.emit('authenticationFailed', { reason: 'Refused' }))
+    await vi.waitFor(() => expect(editor().isEditable).toBe(false))
+
+    await useNuxtApp().callHook('cwa:auth:signed-in', { user: {}, method: 'password' } as never)
+
+    await vi.waitFor(() => expect([isShared(editor()), editor().isEditable]).toEqual([true, true]))
+  })
+
   test('signing in again joins the shared text again', async () => {
     const { editor } = await connected()
     await useNuxtApp().callHook('cwa:auth:signed-out')

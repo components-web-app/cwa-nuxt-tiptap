@@ -21,7 +21,7 @@ import { createCollaborationLog } from './collaboration-log'
 import { linkServers } from './linked-servers'
 import { textFor } from './site-host'
 import type { CwaCollaborationRequest } from './site-host'
-import { readSharedTextName } from '../co-editing/shared-text'
+import { FORBIDDEN, readSharedTextName } from '../co-editing/shared-text'
 
 const texts = createTexts(configs)
 const ORIGIN = { source: 'local' as const }
@@ -51,7 +51,7 @@ function connected() {
 
 function sendAway(key: string) {
   for (const document of collaboration.documents.values()) {
-    document.getConnections().filter(connection => connection.context.key === key).forEach(connection => connection.close({ code: 4403, reason: 'Forbidden' }))
+    document.getConnections().filter(connection => connection.context.key === key).forEach(connection => connection.close({ code: FORBIDDEN, reason: 'Forbidden' }))
   }
 }
 
