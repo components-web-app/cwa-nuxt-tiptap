@@ -251,6 +251,15 @@ test('a change made elsewhere is saved as somebody connected, never with no cook
   expect((await control({})).log.filter((line: string) => / 40[13] undefined$/.test(line))).toEqual([])
 })
 
+test('a text with nothing new to save unloads as soon as its last window closes, waiting for nobody', async ({ browser }) => {
+  const a = await window(browser)
+  const typed = await typeWords(a, 'a', 2, 'end')
+  await expectEverywhere([a], typed)
+  await a.context().close()
+
+  await expect.poll(() => serverLog.filter(line => / (unloaded|waiting) /.test(line)).map(line => line.split(' ')[2]), { timeout: 3_000 }).toEqual(['unloaded'])
+})
+
 test('a person who loses access elsewhere while another types on is sent away by the next save, and nothing they type after reaches anyone', async ({ browser }) => {
   const [a, b] = [await window(browser), await window(browser, 'other')]
   await expectEverywhere([a, b], await typeWords(b, 'b', 3, 'start'))

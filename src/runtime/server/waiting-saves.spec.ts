@@ -1,13 +1,14 @@
 import { describe, expect, test, vi } from 'vitest'
 import { createWaitingSaves, HOLD_MS } from './waiting-saves'
 
-function setUp() {
+function setUp(stored = ['text-saved']) {
   vi.useFakeTimers()
   const saved: [string, string][] = []
   const dropped: string[] = []
   const waiting = createWaitingSaves<string, string>({
     save: (text, who) => saved.push([text, who]),
     drop: text => dropped.push(text),
+    unsaved: text => !stored.includes(text),
   })
   return { waiting, saved, dropped }
 }
@@ -57,6 +58,26 @@ describe('a save waiting for somebody to save as', () => {
     vi.advanceTimersByTime(HOLD_MS / 2)
 
     expect(dropped).toEqual(['text-1'])
+  })
+
+  test('is not held for a text with nothing unsaved, which joining then never saves', () => {
+    const { waiting, saved } = setUp()
+    const held = [waiting.wait('text-saved'), waiting.wait('text-1')]
+    waiting.joined('text-saved', 'a')
+
+    expect([held, saved, waiting.size()]).toEqual([[false, true], [], 1])
+  })
+
+  test('is let go once nothing in the text is unsaved, as after a linked server saved it', () => {
+    const stored: string[] = []
+    const { waiting, saved, dropped } = setUp(stored)
+    waiting.wait('text-1')
+    stored.push('text-1')
+    const held = waiting.wait('text-1')
+    waiting.joined('text-1', 'a')
+    vi.advanceTimersByTime(HOLD_MS)
+
+    expect([held, saved, dropped, waiting.size()]).toEqual([false, [], [], 0])
   })
 
   test('a text unloaded is forgotten and never let go later', () => {

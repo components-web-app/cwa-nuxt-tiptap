@@ -79,8 +79,9 @@ export function createCollaboration() {
     collaboration.storeDocumentHooks(document, { instance: collaboration, clientsCount: document.getConnectionsCount(), document, documentName: document.name, lastContext, lastTransactionOrigin: ORIGIN }, true)
   }
 
-  // A save with nobody to go out as waits for the next person to join, and is let go if nobody joins.
+  // A save with nobody to go out as and something unsaved waits for the next person to join, and is let go if nobody joins.
   const waiting = createWaitingSaves<Document, Person>({
+    unsaved: document => !!fields.get(document)?.unsaved(),
     save: storeAs,
     drop: (document) => {
       collaboration.documents.get(document.name) === document && !document.getConnectionsCount() && collaboration.unloadDocument(document)
@@ -157,9 +158,12 @@ export function createCollaboration() {
       }
       catch (error) {
         if (error instanceof NobodyToSaveAs) {
-          log('waiting', { document: document.name })
           retries.delete(document)
-          waiting.wait(document)
+          if (!waiting.wait(document)) {
+            log('unchanged', { document: document.name })
+            return
+          }
+          log('waiting', { document: document.name })
           throw error
         }
         const tries = (retries.get(document) ?? 0) + 1

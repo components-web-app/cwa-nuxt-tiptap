@@ -114,6 +114,21 @@ describe('a field\'s shared text on the site\'s server', () => {
     expect([loaded, typed, field.unsaved()]).toEqual([false, true, false])
   })
 
+  test('holds nothing unsaved once a server linked by Redis has saved what it shows, and holds what is typed after', async () => {
+    const { fields } = fakeApi('<p>Start</p>')
+    const [one, two] = [server(fields), server(fields)]
+    one.doc.on('update', (update: Uint8Array, origin: unknown) => origin !== 'redis' && Y.applyUpdate(two.doc, update, 'redis'))
+    two.doc.on('update', (update: Uint8Array, origin: unknown) => origin !== 'redis' && Y.applyUpdate(one.doc, update, 'redis'))
+    await one.field.load('cookie')
+    await two.field.load('cookie')
+    type(one.doc, ' typed')
+    await two.field.save('cookie')
+    const saved = one.field.unsaved()
+    type(two.doc, ' more')
+
+    expect([saved, one.field.unsaved()]).toEqual([false, true])
+  })
+
   test('a save answers with the API\'s resource, naming no person who saved it', async () => {
     const { fields } = fakeApi('<p>Start</p>')
     fields.write = async (cookie, iri, version, body) => ({ '@id': iri, 'html': body.html, '_metadata': { version: (version ?? 0) + 1, lastWrite: { clientId: 'server', userId: '/_api/users/someone', at: 'now' } } })

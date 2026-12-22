@@ -36,6 +36,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 - Other modules can compile `.vue` files in the server build: only a `.vue` file imported from `tiptap.config` stops it.
 - `NUXT_CWA_COLLABORATION_LOG=1` turns the collaboration log on, as `true` does.
 - The `cwa:collaboration:request` hook is typed in a site's own server plugins.
+- A text with nothing unsaved unloads once everyone has left, also after another linked server saved it, instead of staying in memory until someone opens it again, and a server stopping no longer names it as unsaved.
 
 ## [0.1.0-alpha.5] - 2026-12-21
 
