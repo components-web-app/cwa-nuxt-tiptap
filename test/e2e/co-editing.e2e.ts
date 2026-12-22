@@ -35,10 +35,15 @@ async function up(file: string, port: number, ready: string) {
   throw new Error(`${file} did not start`)
 }
 
-const startServer = async () => server = await up('.output/server/index.mjs', PORT, `${URL_}/field`)
+const startServer = async () => {
+  serverLog.push(`--- server starting ${new Date().toISOString()}`)
+  server = await up('.output/server/index.mjs', PORT, `${URL_}/field`)
+  serverLog.push(`--- server started ${new Date().toISOString()}`)
+}
 async function stopServer(signal: NodeJS.Signals = 'SIGTERM') {
   const stopping = server
   server = undefined
+  serverLog.push(`--- server stopping ${signal} ${new Date().toISOString()}`)
   if (stopping?.exitCode === null) {
     const exited = new Promise(resolve => stopping.once('exit', resolve))
     stopping.kill(signal)
@@ -55,12 +60,27 @@ test.afterAll(async () => {
   api.kill('SIGKILL')
 })
 
-test.afterEach(async () => {
+// eslint-disable-next-line no-empty-pattern
+test.afterEach(async ({}, testInfo) => {
+  if (testInfo.status !== testInfo.expectedStatus) {
+    const windows = await Promise.all(open.flatMap(context => context.pages()).map(page => page.evaluate(() => ({
+      text: document.querySelector('.ProseMirror')?.textContent,
+      editable: document.querySelector('.ProseMirror')?.getAttribute('contenteditable'),
+      focused: !!document.activeElement?.closest('.ProseMirror'),
+      bar: document.querySelector('.cwa-tiptap-status, [data-cwa-tiptap-status]')?.textContent,
+    })).catch(error => String(error))))
+    const state = await control({}).catch(error => ({ error: String(error) }))
+    console.log('FAILED', testInfo.title, JSON.stringify(testInfo.error?.message?.slice(0, 2000)))
+    console.log('WINDOWS', JSON.stringify(windows))
+    console.log('STORE', JSON.stringify({ live: state.live, draft: state.draft, log: state.log?.slice(-40) }))
+    console.log('SERVER', JSON.stringify(serverLog.slice(-80)))
+  }
   await Promise.all(open.splice(0).map(context => context.close().catch(() => {})))
 })
 
 test.beforeEach(async () => {
   await stopServer('SIGKILL')
+  serverLog.length = 0
   await control({ reset: { live: { html: '<p>First</p><p>Last</p>' } }, set: { reword: 'none' } })
   await startServer()
 })
@@ -100,12 +120,12 @@ function count(haystack: string, word: string) {
   return haystack.split(new RegExp(`${word}(?!\\d)`)).length - 1
 }
 
-async function expectEverywhere(pages: Page[], words: string[]) {
+async function expectEverywhere(pages: Page[], words: string[], timeout = 20_000) {
   const wrong = async () => {
     const texts = [...await Promise.all(pages.map(text)), await stored()]
     return texts.map(found => words.filter(word => count(found, word) !== 1).map(word => `${word}×${count(found, word)}`))
   }
-  await expect.poll(wrong, { timeout: 20_000 }).toEqual([...pages.map(() => []), []]).catch(async (error) => {
+  await expect.poll(wrong, { timeout }).toEqual([...pages.map(() => []), []]).catch(async (error) => {
     console.log('TEXTS', JSON.stringify([...await Promise.all(pages.map(text)), await stored()]))
     throw error
   })
@@ -147,14 +167,15 @@ test('a window offline for five seconds while both type keeps everything when it
   await expectEverywhere([a, b], [...await typing, ...await offline])
 })
 
-test('the server restarting while both type loses nothing', async ({ browser }) => {
+test('the server restarting while both type loses nothing, once each window has tried again after its longest wait', async ({ browser }) => {
+  test.setTimeout(180_000)
   const [a, b] = [await window(browser), await window(browser)]
   const before = (await Promise.all([typeWords(a, 'a', 8, 'end'), typeWords(b, 'b', 8, 'start')])).flat()
   await stopServer('SIGTERM')
   const during = await typeWords(a, 'c', 5, 'end')
   await startServer()
   const after = await typeWords(b, 'd', 5, 'start')
-  await expectEverywhere([a, b], [...before, ...during, ...after])
+  await expectEverywhere([a, b], [...before, ...during, ...after], 45_000)
 })
 
 test('a restored version reaches both windows, and typing after it is kept', async ({ browser }) => {
