@@ -271,7 +271,14 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     throw new Error('Others kept saving first')
   }
 
-  const unsaved = () => !!stored && !texts.shows(doc, stored.html)
+  function unsaved() {
+    if (!stored) {
+      return false
+    }
+    const place = placeOf(stored.iri, stored.version)
+    const savedSince = entries(doc).filter(entry => !entry.claim && after(entry.at, place)).map(entry => known(doc).get(entry.key))
+    return ![stored.html, ...savedSince].some(html => texts.shows(doc, html))
+  }
 
   return { load, save, refresh, keepMine, unsaved }
 }

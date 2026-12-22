@@ -21,7 +21,8 @@ import { collaborationLogOn, createCollaborationLog } from './collaboration-log'
 import { linkServers } from './linked-servers'
 import { textFor } from './site-host'
 import type { CwaCollaborationRequest } from './site-host'
-import { FORBIDDEN, readSharedTextName } from '../co-editing/shared-text'
+import { readSharedTextName } from '../co-editing/shared-text'
+import { refuse } from './refuse'
 
 interface Person { key: string, cookie: string, host: string, iri: string, field: string }
 
@@ -56,7 +57,7 @@ export function createCollaboration() {
 
   function sendAway(key: string) {
     for (const document of collaboration.documents.values()) {
-      document.getConnections().filter(connection => connection.context.key === key).forEach(connection => connection.close({ code: FORBIDDEN, reason: 'Forbidden' }))
+      document.getConnections().filter(connection => connection.context.key === key).forEach(refuse)
     }
   }
 
@@ -79,8 +80,9 @@ export function createCollaboration() {
     collaboration.storeDocumentHooks(document, { instance: collaboration, clientsCount: document.getConnectionsCount(), document, documentName: document.name, lastContext, lastTransactionOrigin: ORIGIN }, true)
   }
 
-  // A save with nobody to go out as waits for the next person to join, and is let go if nobody joins.
+  // A save with nobody to go out as and something unsaved waits for the next person to join, and is let go if nobody joins.
   const waiting = createWaitingSaves<Document, Person>({
+    unsaved: document => !!fields.get(document)?.unsaved(),
     save: storeAs,
     drop: (document) => {
       collaboration.documents.get(document.name) === document && !document.getConnectionsCount() && collaboration.unloadDocument(document)
@@ -157,9 +159,12 @@ export function createCollaboration() {
       }
       catch (error) {
         if (error instanceof NobodyToSaveAs) {
-          log('waiting', { document: document.name })
           retries.delete(document)
-          waiting.wait(document)
+          if (!waiting.wait(document)) {
+            log('unchanged', { document: document.name })
+            return
+          }
+          log('waiting', { document: document.name })
           throw error
         }
         const tries = (retries.get(document) ?? 0) + 1

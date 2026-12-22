@@ -251,6 +251,15 @@ test('a change made elsewhere is saved as somebody connected, never with no cook
   expect((await control({})).log.filter((line: string) => / 40[13] undefined$/.test(line))).toEqual([])
 })
 
+test('a text with nothing new to save unloads as soon as its last window closes, waiting for nobody', async ({ browser }) => {
+  const a = await window(browser)
+  const typed = await typeWords(a, 'a', 2, 'end')
+  await expectEverywhere([a], typed)
+  await a.context().close()
+
+  await expect.poll(() => serverLog.filter(line => / (unloaded|waiting) /.test(line)).map(line => line.split(' ')[2]), { timeout: 3_000 }).toEqual(['unloaded'])
+})
+
 test('a person who loses access elsewhere while another types on is sent away by the next save, and nothing they type after reaches anyone', async ({ browser }) => {
   const [a, b] = [await window(browser), await window(browser, 'other')]
   await expectEverywhere([a, b], await typeWords(b, 'b', 3, 'start'))
@@ -267,6 +276,19 @@ test('a person who loses access elsewhere while another types on is sent away by
   await wait(3000)
   const [seen, kept] = [await text(a), await stored()]
   expect([late.map(word => count(seen, word) + count(kept, word)), (await control({})).log.slice(saved).filter((line: string) => line.includes(' 200 other'))]).toEqual([[0, 0, 0], []])
+})
+
+test('a person the server refuses sees their text go read-only at once, not after the socket gives up on it', async ({ browser }) => {
+  const [a, b] = [await window(browser), await window(browser, 'other')]
+  await expectEverywhere([a, b], await typeWords(b, 'b', 1, 'start'))
+  await control({ set: { users: { admin: true, other: false, visitor: false } } })
+  const closed = () => serverLog.filter(line => line.includes(' closed ')).length
+  const before = closed()
+  await typeWords(b, 'c', 1, 'start')
+  await expect.poll(closed, { timeout: 10_000 }).toBe(before + 1)
+
+  await expect(b.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false', { timeout: 2_000 })
+  await expect(a.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true')
 })
 
 test('typing kept in a draft is there again once the text has unloaded and is opened again', async ({ browser }) => {
