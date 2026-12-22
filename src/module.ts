@@ -1,6 +1,6 @@
 // Nuxt module for the CWA rich-text editor: registers its components and composable, and keeps its code from visitors.
 import { relative } from 'node:path'
-import { addComponent, addImports, addServerHandler, addServerImports, addServerPlugin, createResolver, defineNuxtModule } from '@nuxt/kit'
+import { addComponent, addImports, addServerHandler, addServerImports, addServerPlugin, addServerTemplate, createResolver, defineNuxtModule } from '@nuxt/kit'
 import { addTipTapConfig, siteConfigModule } from './build/tiptap-config'
 import { keepEditorFromVisitors } from './build/visitor-chunks'
 import { refuseVueFiles } from './build/server-config'
@@ -37,7 +37,7 @@ export default defineNuxtModule({
     addServerImports([{ name: 'defineCwaTipTapConfig', from: resolve('./runtime/tiptap/config') }])
     nuxt.options.runtimeConfig.cwa = Object.assign({ redisUrl: '', redisPassword: '', collaborationLog: false }, nuxt.options.runtimeConfig.cwa)
     nuxt.options.nitro.experimental = { ...nuxt.options.nitro.experimental, websocket: true }
-    nuxt.options.nitro.virtual = { ...nuxt.options.nitro.virtual, '#tiptap-server-config': () => siteConfigModule(nuxt) }
+    addServerTemplate({ filename: '#tiptap-server-config', getContents: () => siteConfigModule(nuxt) })
     nuxt.hook('nitro:config', (config) => {
       config.rollupConfig = { ...config.rollupConfig, plugins: [...[config.rollupConfig?.plugins ?? []].flat(), refuseVueFiles()] }
     })
