@@ -171,6 +171,8 @@ export default defineNitroPlugin((nitro) => {
 
 `host` is the host the text was opened on, and every call for that text (joining, the regular access checks, loading, saving and refreshing) carries the headers you add.
 
+`host` comes from `X-Forwarded-Host`, so it is the site the visitor reached only behind a proxy that overwrites that header, as above. Add nothing your API trusts beyond the person's own sign-in: a header that grants access by itself, such as an API key, would let anyone with a working sign-in on one site name another.
+
 If your service worker leaves out chunks marked `adminOnly`, keep that: the editor is still marked. Stored text and co-editing state need no change.
 
 ## Develop
