@@ -38,6 +38,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 - `NUXT_CWA_COLLABORATION_LOG=1` turns the collaboration log on, as `true` does. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
 - The `cwa:collaboration:request` hook is typed in a site's own server plugins. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
 - A text with nothing unsaved unloads once everyone has left, also after another linked server saved it, instead of staying in memory until someone opens it again, and a server stopping no longer names it as unsaved. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
+- With servers linked by Redis, a server counts as unsaved only what its own windows typed: a text whose last window closed there unloads as soon as a linked server's save holds that typing, and a server stopping no longer names a text another server's windows are typing in. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
 - An admin the site's server refuses, such as after signing out in another tab, sees the text go read-only at once instead of about 30 seconds later. [#9](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/9)
 
 ## [0.1.0-alpha.6] - 2026-12-21

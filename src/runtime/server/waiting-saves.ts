@@ -1,4 +1,4 @@
-// Holds a text's save that had nobody to go out as and something unsaved, and sends it as the next person to join, or lets it go after ten minutes.
+// Holds a text's save that had nobody to go out as and something unsaved, and sends it as the next person to join, or lets it go once nothing is unsaved or after ten minutes.
 export const HOLD_MS = 600_000
 
 export function createWaitingSaves<Text, Who>({ save, drop, unsaved }: { save: (text: Text, who: Who) => void, drop: (text: Text) => void, unsaved: (text: Text) => boolean }) {
@@ -30,6 +30,12 @@ export function createWaitingSaves<Text, Who>({ save, drop, unsaved }: { save: (
       if (waiting.has(text)) {
         forget(text)
         save(text, who)
+      }
+    },
+    changed(text: Text) {
+      if (waiting.has(text) && !unsaved(text)) {
+        forget(text)
+        drop(text)
       }
     },
     forget,
