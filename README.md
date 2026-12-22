@@ -132,7 +132,7 @@ The Nuxt server holds each shared text and each admin's WebSocket, so co-editing
 |---|---|
 | `NUXT_CWA_REDIS_URL` | Only for a site run on several Nuxt servers (the template's scaled mode): links them through Redis, so typing crosses between them at once. Use `rediss://` for TLS. The database is the path, such as `redis://redis:6379/1`. Leave it unset for one server |
 | `NUXT_CWA_REDIS_PASSWORD` | The Redis password, when it isn't in the URL |
-| `NUXT_CWA_COLLABORATION_LOG` | `true` logs one line per connection, save and Redis change on each server, with no cookies or text |
+| `NUXT_CWA_COLLABORATION_LOG` | `true` or `1` logs one line per connection, save and Redis change on each server, with no cookies or text |
 
 ### Your proxy
 

@@ -16,7 +16,7 @@ import { NobodyToSaveAs, saveAs } from './save-as'
 import { createWaitingSaves } from './waiting-saves'
 import { visitorAddress } from './visitor-address'
 import { hostname } from 'node:os'
-import { createCollaborationLog } from './collaboration-log'
+import { collaborationLogOn, createCollaborationLog } from './collaboration-log'
 import { linkServers } from './linked-servers'
 import { textFor } from './site-host'
 import type { CwaCollaborationRequest } from './site-host'
@@ -31,7 +31,7 @@ const reasons = new WeakMap<Document, string>()
 interface Person { key: string, cookie: string, host: string, iri: string, field: string }
 
 const settings = useRuntimeConfig().cwa as { redisUrl?: string, redisPassword?: string, collaborationLog?: boolean | string } | undefined
-const log = createCollaborationLog({ enabled: [true, 'true', '1'].includes(settings?.collaborationLog as never), host: hostname() })
+const log = createCollaborationLog({ enabled: collaborationLogOn(settings?.collaborationLog), host: hostname() })
 let redis = false
 let catchUp: ((name: string, doc: Document) => Promise<void>) | undefined
 

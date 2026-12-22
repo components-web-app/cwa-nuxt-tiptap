@@ -31,6 +31,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 ### Fixed
 
 - Other modules can compile `.vue` files in the server build: only a `.vue` file imported from `tiptap.config` stops it.
+- `NUXT_CWA_COLLABORATION_LOG=1` turns the collaboration log on, as `true` does.
 
 ## [0.1.0-alpha.5] - 2026-12-21
 
