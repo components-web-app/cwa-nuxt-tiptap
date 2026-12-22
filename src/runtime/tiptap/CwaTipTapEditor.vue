@@ -123,6 +123,7 @@ import { mergeConfigs } from './config'
 import { parseOptions, textExtensions } from './extensions'
 import { holdKeys } from './held-keys'
 import { focusEnd } from './focus-end'
+import { besideClicked, caretIn, focusTaken } from './focus-keep'
 import { useTouchPanel } from './touch-panel'
 import { FORBIDDEN, sharedTextName } from '../co-editing/shared-text'
 import { closeTabSocket, holdSharedText } from '../co-editing/socket'
@@ -159,7 +160,6 @@ const baseURL = useRuntimeConfig().app.baseURL
 const { peers } = useCwaRealtime(() => props.iri)
 
 type Shared = { doc: Y.Doc, provider: HocuspocusProvider }
-type Caret = { from: number, to: number } | undefined
 
 const editor = shallowRef<Editor>()
 // The menus register their plugin on mount only, so their wrapper remounts on each new editor (#222).
@@ -215,33 +215,9 @@ function editorExtensions(with_?: Shared) {
   ]
 }
 
-function caretIn(previous: Editor | undefined): Caret {
-  const selection = document.getSelection()
-  if (!previous || !selection?.anchorNode || !selection.focusNode || !previous.view.dom.contains(selection.anchorNode)) {
-    return
-  }
-  try {
-    return { from: previous.view.posAtDOM(selection.anchorNode, selection.anchorOffset), to: previous.view.posAtDOM(selection.focusNode, selection.focusOffset) }
-  }
-  catch {
-    return
-  }
-}
-
-function focusTaken() {
-  const active = document.activeElement
-  const dom = editorElement()
-  return !!active && active !== document.body && !(dom && active.contains(dom))
-}
-
-function besideClicked() {
-  const clicked = document.getSelection()?.anchorNode?.parentElement?.closest('.ProseMirror')
-  return !!clicked && clicked !== editorElement() && document.activeElement !== document.body && !!document.activeElement?.contains(clicked)
-}
-
 function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof holdKeys>) {
   const previous = editor.value
-  const focus = wantsFocus && !focusTaken() && !besideClicked()
+  const focus = wantsFocus && !focusTaken(editorElement()) && !besideClicked(editorElement())
   const caret = focus ? caretIn(previous) : undefined
   let rendered = !with_
   const editable = !disabled.value && (!!with_ || alone.value) && !(with_ && saver.remoteChange.value)
@@ -258,7 +234,7 @@ function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof h
     extensions: editorExtensions(with_),
     onCreate: ({ editor: created }) => {
       rendered = true
-      if (focus && !focusTaken()) {
+      if (focus && !focusTaken(editorElement())) {
         created.commands.setTextSelection(caret ?? created.state.selection)
         created.view.focus()
       }
@@ -339,7 +315,7 @@ function disconnect() {
 
 function connect(focus: boolean) {
   disconnect()
-  keys = focus ? holdKeys(() => !focusTaken()) : undefined
+  keys = focus ? holdKeys(() => !focusTaken(editorElement())) : undefined
   const { provider, release } = holdSharedText(name.value, baseURL)
   const doc = provider.document
   const onStateless = ({ payload }: { payload: string }) => heard(payload)
