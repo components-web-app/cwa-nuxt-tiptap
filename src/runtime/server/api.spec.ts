@@ -1,7 +1,11 @@
-import { describe, expect, test } from 'vitest'
-import { ofetch } from 'ofetch'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 import type { $Fetch } from 'ofetch'
+import { createCwaServerFetch } from '@cwa/nuxt/server'
 import { createFieldApi, SERVER_CLIENT_ID } from './api'
+
+const config = vi.hoisted(() => ({ cwa: { apiUrl: '' }, public: {} }))
+vi.mock('nitropack/runtime', () => ({ useRuntimeConfig: () => config }))
+afterEach(() => vi.unstubAllGlobals())
 
 function recording() {
   const calls: { cookie: string, path: string, options: Record<string, any> }[] = []
@@ -17,7 +21,7 @@ describe('the server\'s calls to the API', () => {
     const { calls, api } = recording()
     await api.write('user=admin', '/_api/component/html_contents/1', 4, { html: '<p>Hi</p>' })
 
-    expect(calls).toEqual([{ cookie: 'user=admin', path: '/_api/component/html_contents/1', options: { method: 'PATCH', headers: { 'content-type': 'application/merge-patch+json', 'if-match': '"4"', 'x-cwa-client-id': SERVER_CLIENT_ID }, body: { html: '<p>Hi</p>' }, retry: 0, timeout: 20_000, onRequest: expect.any(Function) } }])
+    expect(calls).toEqual([{ cookie: 'user=admin', path: '/_api/component/html_contents/1', options: { method: 'PATCH', headers: { 'content-type': 'application/merge-patch+json', 'if-match': '"4"', 'x-cwa-client-id': SERVER_CLIENT_ID }, body: { html: '<p>Hi</p>' }, retry: 0, timeout: 20_000 } }])
   })
 
   test('carry the headers the site adds for the text\'s site on every call, beside the server\'s own', async () => {
@@ -64,11 +68,12 @@ describe('the server\'s calls to the API', () => {
     ['an API at the root of its address', 'https://api.example.test', '/component/html_contents/1'],
   ])('reach the IRI itself on %s', async (_, base, iri) => {
     const seen: string[] = []
-    const fetch = async (request: Request | string) => {
+    config.cwa.apiUrl = base
+    vi.stubGlobal('fetch', async (request: Request | string) => {
       seen.push(String(request instanceof Request ? request.url : request))
       return new Response('{"member":[]}', { headers: { 'content-type': 'application/json' } })
-    }
-    const api = createFieldApi(cookie => ofetch.create({ baseURL: base, headers: { cookie } }, { fetch: fetch as never }))
+    })
+    const api = createFieldApi(cookie => createCwaServerFetch({ cookie }) as $Fetch)
 
     await api.resource('user=admin', iri)
     await api.state('user=admin', iri, 'html')
