@@ -4,7 +4,7 @@ import * as Y from 'yjs'
 import { createDocument, getHTMLFromFragment, getSchema } from '@tiptap/core'
 import { StarterKit } from '@tiptap/starter-kit'
 import { prosemirrorToYXmlFragment, yXmlFragmentToProseMirrorRootNode } from '@tiptap/y-tiptap'
-import { encodeUpdate } from '../co-editing/shared-text'
+import { encodeUpdate } from './encoded-update'
 import { FIELD, seedClientId, seedUpdate } from './y-document'
 
 const extensions = [StarterKit]

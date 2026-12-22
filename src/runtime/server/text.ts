@@ -5,19 +5,12 @@ import { Node } from '@tiptap/pm/model'
 import type * as Y from 'yjs'
 import { updateYFragment, yXmlFragmentToProseMirrorRootNode } from '@tiptap/y-tiptap'
 import { FIELD, seedUpdate } from './y-document'
+import { hashText } from './hash'
 import { parseOptions, textExtensions } from '../tiptap/extensions'
 import { mergeConfigs } from '../tiptap/config'
 import type { CwaTipTapConfig } from '../tiptap/config'
 
 type Html = string | null | undefined
-
-export function numberFrom(text: string) {
-  let hash = 0x811C9DC5
-  for (const char of text) {
-    hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193) >>> 0
-  }
-  return hash || 1
-}
 
 export function createTexts(configs: CwaTipTapConfig[]) {
   const site = mergeConfigs(configs)
@@ -45,7 +38,7 @@ export function createTexts(configs: CwaTipTapConfig[]) {
       const node = parse(html)
       return node.textBetween(0, node.content.size, '\n\n')
     },
-    hash: (html: Html) => numberFrom(generateHTML(parse(html).toJSON(), extensions)).toString(36),
+    hash: (html: Html) => hashText(generateHTML(parse(html).toJSON(), extensions)).toString(36),
   }
 }
 

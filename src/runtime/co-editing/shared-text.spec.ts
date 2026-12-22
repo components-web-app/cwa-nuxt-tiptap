@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { decodeUpdate, encodeUpdate, readSharedTextName, sharedTextName, siteTextName } from './shared-text'
+import { readSharedTextName, sharedTextName, siteTextName } from './shared-text'
 
 describe('a shared text\'s name', () => {
   test('names one field of one resource on one site, and nothing else is read as one', () => {
@@ -15,10 +15,5 @@ describe('a shared text\'s name', () => {
   test('the same field on two sites is two texts', () => {
     const text = sharedTextName('/_api/component/html_contents/1', 'html')
     expect(siteTextName('demo-a.site.test', text)).not.toBe(siteTextName('demo-b.site.test', text))
-  })
-
-  test('an update survives being written as text', () => {
-    const update = Uint8Array.from([0, 1, 127, 128, 255])
-    expect(decodeUpdate(encodeUpdate(update))).toEqual(update)
   })
 })

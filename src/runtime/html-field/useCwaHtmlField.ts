@@ -25,7 +25,6 @@ export const useCwaHtmlField = (iriRef: Ref<string>, field = 'html'): CwaHtmlFie
   }
 
   const model = useCwaResourceModel<string>(iriRef, field)
-  const resourceModel = model
   const disableEditor = computed(() => {
     const current = stack.currentIri.value
     const sameComponent = componentOf(current) === componentOf(iriRef.value)
@@ -33,7 +32,7 @@ export const useCwaHtmlField = (iriRef: Ref<string>, field = 'html'): CwaHtmlFie
   })
 
   // instantly update focus when the UI sze changes
-  watch([disableEditor, resourceModel.model], async () => {
+  watch([disableEditor, model.model], async () => {
     await nextTick()
     $cwa.admin.resourceStackManager.redrawFocus()
   }, {
@@ -47,7 +46,7 @@ export const useCwaHtmlField = (iriRef: Ref<string>, field = 'html'): CwaHtmlFie
   })
 
   return {
-    resourceModel,
+    resourceModel: model,
     disableEditor,
     editorReady,
   }

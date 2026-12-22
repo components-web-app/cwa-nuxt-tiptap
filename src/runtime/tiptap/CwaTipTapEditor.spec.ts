@@ -5,7 +5,7 @@ import type { VueWrapper } from '@vue/test-utils'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import type { Editor } from '@tiptap/core'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
-import { useNuxtApp } from '#imports'
+import { useNuxtApp, useRuntimeConfig } from '#imports'
 import { BubbleMenu, FloatingMenu } from '@tiptap/vue-3/menus'
 import type { FocusedPeer } from '#cwa/composables/cwa-resource-model'
 import { NEW_RESOURCE_IRI } from '#cwa/storage/stores/resources/state'
@@ -22,9 +22,16 @@ import { FIELD } from '../server/y-document'
 
 const siteConfigs = vi.hoisted(() => [] as CwaTipTapConfig[])
 vi.mock('#build/cwa-tiptap-config', () => ({ default: siteConfigs }))
+const baseURLs = vi.hoisted(() => [] as string[])
 vi.mock('../co-editing/socket', async () => {
   const { fakeCollaboration } = await import('../../../test/utils/fake-collaboration')
-  return { holdSharedText: (name: string) => fakeCollaboration.holdSharedText(name), closeTabSocket: () => fakeCollaboration.closeTab() }
+  return {
+    holdSharedText: (name: string, baseURL: string) => {
+      baseURLs.push(baseURL)
+      return fakeCollaboration.holdSharedText(name)
+    },
+    closeTabSocket: () => fakeCollaboration.closeTab(),
+  }
 })
 const saver = vi.hoisted(() => ({ calls: [] as unknown[][], iri: undefined as undefined | (() => string | undefined), flush: undefined as undefined | (() => Promise<unknown>), retry: undefined as undefined | (() => void) }))
 mockNuxtImport('useCwaFieldSaver', () => {
@@ -130,6 +137,7 @@ afterEach(() => {
   drafted.value = {}
   saver.calls = []
   saver.retry = undefined
+  baseURLs.length = 0
   siteConfigs.length = 0
   mounted.splice(0).forEach(wrapper => wrapper.unmount())
   server.reset()
@@ -222,6 +230,20 @@ describe('CwaTipTapEditor: stored HTML as it comes and goes', () => {
     await wait(20)
 
     expect([editor().getHTML(), writes]).toEqual([shown, []])
+  })
+
+  test('joins its shared text under the site\'s base URL', async () => {
+    const app = useRuntimeConfig().app
+    const base = app.baseURL
+    app.baseURL = '/sub/'
+    try {
+      const { editor } = await mountEditor('<p>Hello</p>')
+      await vi.waitFor(() => expect(isShared(editor())).toBe(true))
+      expect(baseURLs).toEqual(['/sub/'])
+    }
+    finally {
+      app.baseURL = base
+    }
   })
 
   test('typing in a shared text never writes the field\'s model, so the module never holds it as unsent', async () => {

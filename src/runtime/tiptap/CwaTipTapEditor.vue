@@ -129,7 +129,7 @@ import { closeTabSocket, holdSharedText } from '../co-editing/socket'
 import { askAboutReplaced } from '../co-editing/replaced'
 import { caretFor, relabel } from './caret'
 import siteConfigs from '#build/cwa-tiptap-config'
-import { useCwa, useCwaFieldSaver, useCwaInlineEditor, useCwaRealtime, useNuxtApp } from '#imports'
+import { useCwa, useCwaFieldSaver, useCwaInlineEditor, useCwaRealtime, useNuxtApp, useRuntimeConfig } from '#imports'
 import { CwaUiFieldPresence, CwaUiLanguagePopover, CwaUiLinkPopover, CwaUiRemoteChangeConflict } from '#components'
 import type { HtmlEditorProps } from '../html-field/html-editor'
 
@@ -155,6 +155,7 @@ const FLUSH_MS = 10_000
 
 const { model: html, remoteChange, focusListeners, readOnly } = props.model
 const $cwa = useCwa()
+const baseURL = useRuntimeConfig().app.baseURL
 const { peers } = useCwaRealtime(() => props.iri)
 
 type Shared = { doc: Y.Doc, provider: HocuspocusProvider }
@@ -338,7 +339,7 @@ function disconnect() {
 function connect(focus: boolean) {
   disconnect()
   keys = focus ? holdKeys(() => !focusTaken()) : undefined
-  const { provider, release } = holdSharedText(name.value)
+  const { provider, release } = holdSharedText(name.value, baseURL)
   const doc = provider.document
   const onStateless = ({ payload }: { payload: string }) => heard(payload)
   const onFailed = () => {
