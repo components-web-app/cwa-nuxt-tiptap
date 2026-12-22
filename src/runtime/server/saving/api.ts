@@ -1,6 +1,6 @@
 // Talks to the API as the person whose cookies the server was given.
 import type { $Fetch, FetchOptions } from 'ofetch'
-import type { FieldApi } from './shared-field'
+import type { FieldApi } from '../text/shared-field'
 
 const STATES = '/_/collaboration_states'
 // Named on every save the server makes, so each window hears of it as somebody else's.

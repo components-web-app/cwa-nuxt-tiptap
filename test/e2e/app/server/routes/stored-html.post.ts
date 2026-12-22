@@ -1,6 +1,6 @@
 import * as Y from 'yjs'
 import configs from '#tiptap-server-config'
-import { createTexts } from '../../../../../src/runtime/server/text'
+import { createTexts } from '../../../../../src/runtime/server/text/text'
 
 const texts = createTexts(configs)
 

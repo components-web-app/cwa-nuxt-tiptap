@@ -1,5 +1,5 @@
 // Picks whose cookie a save goes out with: somebody still connected first, the one who typed and has gone only when nobody is.
-import { statusOf } from './shared-field'
+import { statusOf } from '../text/shared-field'
 
 const REFUSED = [401, 403]
 

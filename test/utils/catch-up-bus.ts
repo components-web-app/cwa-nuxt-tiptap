@@ -1,5 +1,5 @@
 // Stands in for Redis between the servers of a test asking each other for what they hold of a text.
-import type { Bus } from '../../src/runtime/server/peer-catch-up'
+import type { Bus } from '../../src/runtime/server/linking/peer-catch-up'
 
 export function hub() {
   const subscribed = new Map<string, Set<(channel: string, message: string) => void>>()

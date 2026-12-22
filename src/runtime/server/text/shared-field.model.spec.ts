@@ -1,8 +1,8 @@
 import { appendFileSync, readFileSync } from 'node:fs'
-import { seedRandom } from '../../../test/utils/seeded-random'
+import { seedRandom } from '../../../../test/utils/seeded-random'
 import { describe, expect, test } from 'vitest'
-import { createWorld, NESTED, tick } from '../../../test/utils/shared-field-world'
-import type { Kind, Op } from '../../../test/utils/shared-field-world'
+import { createWorld, NESTED, tick } from '../../../../test/utils/shared-field-world'
+import type { Kind, Op } from '../../../../test/utils/shared-field-world'
 
 type Mode = 'flat' | 'nested'
 const WEIGHTS: Record<Mode, [Kind, number][]> = {

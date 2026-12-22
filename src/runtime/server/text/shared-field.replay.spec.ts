@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
-import { createWorld, texts, words } from '../../../test/utils/shared-field-world'
-import { OUTSIDE } from '../co-editing/replaced'
-import type { Replaced } from '../co-editing/replaced'
+import { createWorld, texts, words } from '../../../../test/utils/shared-field-world'
+import { OUTSIDE } from '../../co-editing/replaced'
+import type { Replaced } from '../../co-editing/replaced'
 
 type World = ReturnType<typeof createWorld>
 

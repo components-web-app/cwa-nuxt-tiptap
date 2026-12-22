@@ -6,9 +6,9 @@ import type * as Y from 'yjs'
 import { updateYFragment, yXmlFragmentToProseMirrorRootNode } from '@tiptap/y-tiptap'
 import { FIELD, seedUpdate } from './y-document'
 import { hashText } from './hash'
-import { parseOptions, textExtensions } from '../tiptap/extensions'
-import { mergeConfigs } from '../tiptap/config'
-import type { CwaTipTapConfig } from '../tiptap/config'
+import { parseOptions, textExtensions } from '../../tiptap/extensions'
+import { mergeConfigs } from '../../tiptap/config'
+import type { CwaTipTapConfig } from '../../tiptap/config'
 
 type Html = string | null | undefined
 

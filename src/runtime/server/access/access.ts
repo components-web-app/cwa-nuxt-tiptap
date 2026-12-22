@@ -1,7 +1,7 @@
 // Checks a connected person's access to the shared texts again while they stay connected, so a person signed out,
 // no longer an admin or whose session ended stops reading and changing them within a check or two.
 import type { Extension } from '@hocuspocus/server'
-import { statusOf } from './shared-field'
+import { statusOf } from '../text/shared-field'
 
 export const RECHECK_MS = 15_000
 const REFUSED = [401, 403]
