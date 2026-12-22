@@ -80,6 +80,21 @@ describe('a save waiting for somebody to save as', () => {
     expect([held, saved, dropped, waiting.size()]).toEqual([false, [], [], 0])
   })
 
+  test('is let go as soon as a change leaves nothing in the text unsaved, as when a linked server\'s save arrives', () => {
+    const stored: string[] = []
+    const { waiting, saved, dropped } = setUp(stored)
+    waiting.wait('text-1')
+    waiting.wait('text-2')
+    waiting.changed('text-1')
+    const before = [...dropped]
+    stored.push('text-1', 'text-3')
+    waiting.changed('text-1')
+    waiting.changed('text-3')
+    waiting.joined('text-1', 'a')
+
+    expect([before, dropped, saved, waiting.size()]).toEqual([[], ['text-1'], [], 1])
+  })
+
   test('a text unloaded is forgotten and never let go later', () => {
     const { waiting, dropped } = setUp()
     waiting.wait('text-1')

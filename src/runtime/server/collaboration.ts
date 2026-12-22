@@ -80,7 +80,7 @@ export function createCollaboration() {
     collaboration.storeDocumentHooks(document, { instance: collaboration, clientsCount: document.getConnectionsCount(), document, documentName: document.name, lastContext, lastTransactionOrigin: ORIGIN }, true)
   }
 
-  // A save with nobody to go out as and something unsaved waits for the next person to join, and is let go if nobody joins.
+  // A save with nobody to go out as and something unsaved waits for the next person to join, and is let go once a change, such as a linked server's save, leaves nothing unsaved, or if nobody joins.
   const waiting = createWaitingSaves<Document, Person>({
     unsaved: document => !!fields.get(document)?.unsaved(),
     save: storeAs,
@@ -133,8 +133,9 @@ export function createCollaboration() {
       access.forgetText(documentName)
       log('unloaded', { document: documentName, held: access.size() })
     },
-    async onChange({ documentName, context }) {
+    async onChange({ document, documentName, context }) {
       context?.key && access.changedBy(documentName, context as Person)
+      waiting.changed(document)
     },
     async onLoadDocument({ document, documentName, context }) {
       const { host, iri, field } = readSharedTextName(documentName)!

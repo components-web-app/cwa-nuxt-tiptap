@@ -85,6 +85,21 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   }
 
   const outsideOf = (target: Y.Doc) => target.getMap<unknown>(OUTSIDE)
+  const savedOf = (target: Y.Doc) => {
+    const saved = outsideOf(target).get('saved')
+    return saved instanceof Uint8Array ? Y.decodeSnapshot(saved) : Y.emptySnapshot
+  }
+
+  let typedHere: Uint8Array | undefined
+  doc.on('update', (update: Uint8Array, by: unknown) => {
+    if (by !== origin && (by as { source?: string } | null)?.source !== 'redis') {
+      typedHere = typedHere ? Y.mergeUpdates([typedHere, update]) : update
+    }
+  })
+
+  function forgetSavedTyping() {
+    typedHere && Y.snapshotContainsUpdate(savedOf(doc), typedHere) && (typedHere = undefined)
+  }
 
   function typedSince(target: Y.Doc, vector: unknown) {
     const before = vector instanceof Uint8Array ? Y.decodeStateVector(vector) : new Map<number, number>()
@@ -98,7 +113,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
 
   function keepReplaced(target: Y.Doc, place: string, html: Html) {
     const map = outsideOf(target)
-    const asked = typedSince(target, map.get('saved'))
+    const asked = typedSince(target, Y.encodeStateVector(savedOf(target).sv))
     const before = map.get('replaced') as Replaced | undefined
     if (!asked.length) {
       return
@@ -235,7 +250,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     }
   }
 
-  async function saveHtml(cookie: string, html: Html, vector: Uint8Array) {
+  async function saveHtml(cookie: string, html: Html, saving: Uint8Array) {
     if (stored!.html === html) {
       return true
     }
@@ -244,7 +259,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
       stored = { iri: item['@id'], version: versionOf(item), html: item[field], item }
       remember(doc, `@${placeOf(item['@id'], versionOf(item))}`, item[field], placeOf(item['@id'], versionOf(item)))
       doc.transact(() => {
-        outsideOf(doc).set('saved', vector)
+        outsideOf(doc).set('saved', saving)
         ;(outsideOf(doc).get('replaced') as Replaced | undefined)?.kept && outsideOf(doc).delete('replaced')
       }, origin)
       return true
@@ -262,9 +277,10 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   async function save(cookie: string) {
     for (let tries = 0; tries < TRIES; tries++) {
       const html = texts.shows(doc, stored!.html) ? stored!.html : texts.toHtml(doc)
-      const vector = Y.encodeStateVector(doc)
-      if (await saveState(cookie, html) && await saveHtml(cookie, html, vector)) {
+      const saving = Y.encodeSnapshot(Y.snapshot(doc))
+      if (await saveState(cookie, html) && await saveHtml(cookie, html, saving)) {
         for (let again = 0; again < TRIES && !await saveState(cookie, stored!.html); again++);
+        forgetSavedTyping()
         return withoutWriter(stored!.item)
       }
     }
@@ -272,7 +288,8 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   }
 
   function unsaved() {
-    if (!stored) {
+    forgetSavedTyping()
+    if (!stored || !typedHere) {
       return false
     }
     const place = placeOf(stored.iri, stored.version)

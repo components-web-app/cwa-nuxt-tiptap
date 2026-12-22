@@ -67,6 +67,15 @@ function server(fields: FieldApi, windows: number[] = []) {
   return { doc, field: createSharedField(doc, LIVE, 'html', fields, texts, 'server', { windows: () => windows }) }
 }
 
+const REDIS = { source: 'redis' }
+
+function linkedServers(fields: FieldApi) {
+  const [one, two] = [server(fields), server(fields)]
+  one.doc.on('update', (update: Uint8Array, origin: unknown) => origin !== REDIS && Y.applyUpdate(two.doc, update, REDIS))
+  two.doc.on('update', (update: Uint8Array, origin: unknown) => origin !== REDIS && Y.applyUpdate(one.doc, update, REDIS))
+  return [one, two]
+}
+
 function typeAs(doc: Y.Doc, client: number, words: string) {
   const window = new Y.Doc()
   window.clientID = client
@@ -116,17 +125,43 @@ describe('a field\'s shared text on the site\'s server', () => {
 
   test('holds nothing unsaved once a server linked by Redis has saved what it shows, and holds what is typed after', async () => {
     const { fields } = fakeApi('<p>Start</p>')
-    const [one, two] = [server(fields), server(fields)]
-    one.doc.on('update', (update: Uint8Array, origin: unknown) => origin !== 'redis' && Y.applyUpdate(two.doc, update, 'redis'))
-    two.doc.on('update', (update: Uint8Array, origin: unknown) => origin !== 'redis' && Y.applyUpdate(one.doc, update, 'redis'))
+    const [one, two] = linkedServers(fields)
     await one.field.load('cookie')
     await two.field.load('cookie')
     type(one.doc, ' typed')
     await two.field.save('cookie')
     const saved = one.field.unsaved()
-    type(two.doc, ' more')
+    type(one.doc, ' more')
 
     expect([saved, one.field.unsaved()]).toEqual([false, true])
+  })
+
+  test('holds nothing unsaved for what a linked server\'s windows typed, which that server holds and saves', async () => {
+    const { fields } = fakeApi('<p>Start</p>')
+    const [one, two] = linkedServers(fields)
+    await one.field.load('cookie')
+    await two.field.load('cookie')
+    type(one.doc, ' mine')
+    await one.field.save('cookie')
+    type(two.doc, ' theirs')
+    const [theirs, held] = [one.field.unsaved(), two.field.unsaved()]
+    type(one.doc, ' again')
+    const again = one.field.unsaved()
+    await two.field.save('cookie')
+
+    expect([theirs, held, again, one.field.unsaved()]).toEqual([false, true, true, false])
+  })
+
+  test('holds unsaved what is only deleted on this server', async () => {
+    const { fields } = fakeApi('<p>Start</p>')
+    const [one, two] = linkedServers(fields)
+    await one.field.load('cookie')
+    await two.field.load('cookie')
+    type(one.doc, ' typed')
+    await one.field.save('cookie')
+    ;((one.doc.getXmlFragment(FIELD).get(0) as Y.XmlElement).get(0) as Y.XmlText).delete(0, 1)
+
+    expect([one.field.unsaved(), two.field.unsaved()]).toEqual([true, false])
   })
 
   test('a save answers with the API\'s resource, naming no person who saved it', async () => {
