@@ -591,7 +591,7 @@ describe('CwaTipTapEditor: a draft and its published version', () => {
     } })
     server.seeds[sharedTextName(LIVE, 'html')] ??= '<p>Draft</p>'
     server.inTab(tab)
-    current.cwa = cwaFor(at => stored[at], { published: () => LIVE, draft: () => DRAFT })
+    current.cwa = { ...cwaFor(at => stored[at], { published: () => LIVE, draft: () => DRAFT }), admin: { resourceStackManager: { forcePublishedVersion: ref(true) } } }
     const wrapper = mount(CwaTipTapEditor, { props: { model: model.field as any, iri: selected, field: 'html' }, attachTo: document.body })
     mounted.push(wrapper)
     const editor = () => editorOf(wrapper)!
@@ -599,7 +599,7 @@ describe('CwaTipTapEditor: a draft and its published version', () => {
     return { stored, writes, wrapper, editor }
   }
 
-  test('the published version of a drafted component is edited on its own, through the model, holding no shared text', async () => {
+  test('the published version of a drafted component, when the admin chose to edit it, is edited on its own, through the model, holding no shared text', async () => {
     const live = await versionsOf(LIVE)
     await wait(50)
 

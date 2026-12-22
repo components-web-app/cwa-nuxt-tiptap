@@ -21,6 +21,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 - The first window to edit a published text keeps showing its saves (saving, then saved) after its first save makes the draft, rather than staying on "Saving…".
 - On a site with several servers, a publish or a change made outside the editor no longer removes words typed since, when one server last knew an older or deleted version of the text.
 - A save the API refuses as invalid is logged once with the reason and tried again only with the usual backoff.
+- Editing a text while its draft appears or is published keeps the same editor, its focus and its typing; the published version is edited on its own only when an admin chose to edit it.
 
 ## [0.1.0-alpha.5] - 2026-12-21
 

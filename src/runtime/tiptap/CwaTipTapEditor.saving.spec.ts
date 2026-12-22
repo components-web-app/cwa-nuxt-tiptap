@@ -1,0 +1,149 @@
+// @vitest-environment nuxt
+import { afterEach, describe, expect, test, vi } from 'vitest'
+import { mount } from '@vue/test-utils'
+import type { VueWrapper } from '@vue/test-utils'
+import { computed, nextTick, ref } from 'vue'
+import type { Editor } from '@tiptap/core'
+import { mockNuxtImport } from '@nuxt/test-utils/runtime'
+import { useCwa } from '#imports'
+import CwaTipTapEditor from './CwaTipTapEditor.vue'
+import { sharedTextName } from '../co-editing/shared-text'
+import { fakeCollaboration as server } from '../../../test/utils/fake-collaboration'
+
+vi.mock('#build/cwa-tiptap-config', () => ({ default: [] }))
+vi.mock('../co-editing/socket', async () => {
+  const { fakeCollaboration } = await import('../../../test/utils/fake-collaboration')
+  return { holdSharedText: (name: string) => fakeCollaboration.holdSharedText(name), closeTabSocket: () => fakeCollaboration.closeTab() }
+})
+mockNuxtImport('useCwaRealtime', () => () => ({ peers: computed(() => []), send: () => true, on: () => () => {} }))
+
+const LIVE = '/component/html_contents/saving-live'
+const DRAFT = '/component/html_contents/saving-draft'
+const mounted: VueWrapper[] = []
+
+const live = (html = '<p>Hello</p>') => ({ '@id': LIVE, '@type': 'HtmlContent', html, '_metadata': { persisted: true, version: 1, publishable: { published: true } } })
+const draft = (version: number, html: string) => ({ '@id': DRAFT, '@type': 'HtmlContent', html, 'publishedResource': LIVE, '_metadata': { persisted: true, version, publishable: { published: false } } })
+
+function model(iri: () => string) {
+  const $cwa = useCwa()
+  return {
+    model: computed<string | null | undefined>({ get: () => $cwa.resources.getResource(iri()).value?.data?.html, set: () => {} }),
+    remoteChange: computed(() => undefined),
+    focusedBy: computed(() => []),
+    focusListeners: { onFocusin: vi.fn(), onFocusout: vi.fn(), onPointerdown: vi.fn() },
+    state: computed(() => ({ status: 'idle', waiting: false, slow: false })),
+    editorKey: { iri, field: 'html' },
+    readOnly: computed(() => false),
+  }
+}
+
+function editorOf(on: VueWrapper): Editor | undefined {
+  return (on.vm as unknown as { editor?: Editor }).editor
+}
+
+function savingAnywhere() {
+  const $cwa = useCwa()
+  return [LIVE, DRAFT].map(iri => $cwa.resources.getResource(iri).value?.fieldStates?.html?.status)
+}
+
+afterEach(() => {
+  mounted.splice(0).forEach(wrapper => wrapper.unmount())
+  server.reset()
+  document.body.innerHTML = ''
+})
+
+describe('CwaTipTapEditor with @cwa/nuxt\'s own saver, field states and resources', () => {
+  test('the first window on a published text shows each save as saved, also after its first save made the draft and the page moved to it', async () => {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live() as never })
+    const iri = ref(LIVE)
+    server.seeds[sharedTextName(LIVE, 'html')] = '<p>Hello</p>'
+    server.inTab('me')
+    const wrapper = mount(CwaTipTapEditor, { props: { model: model(() => iri.value) as never, iri: iri.value, field: 'html' }, attachTo: document.body })
+    mounted.push(wrapper)
+    await vi.waitFor(() => expect(editorOf(wrapper)?.extensionManager.extensions.some(extension => extension.name === 'collaboration')).toBe(true), { timeout: 4000 })
+    const told = (message: object) => server.providers(sharedTextName(LIVE, 'html')).forEach(provider => provider.emit('stateless', { payload: JSON.stringify(message) }))
+    const editor = () => editorOf(wrapper)!
+
+    editor().commands.insertContentAt(6, ' a')
+    told({ saving: true })
+    told({ saved: draft(1, '<p>Hello a</p>') })
+    await nextTick()
+    iri.value = DRAFT
+    await wrapper.setProps({ iri: DRAFT })
+    await nextTick()
+    const afterFirst = savingAnywhere()
+    for (let save = 2; save < 5; save++) {
+      editor().commands.insertContentAt(end(editor()), ` s${save}`)
+      await nextTick()
+      told({ saving: true })
+      told({ saved: draft(save, `<p>Hello a s${save}</p>`) })
+      await nextTick()
+    }
+    await new Promise(resolve => setTimeout(resolve, 50))
+
+    expect([afterFirst.includes('saving'), savingAnywhere().includes('saving'), savingAnywhere()[1]]).toEqual([false, false, 'saved'])
+  })
+})
+
+describe('CwaTipTapEditor as its resource moves between a draft and the published version', () => {
+  async function mountOn(at: string) {
+    const iri = ref(at)
+    server.seeds[sharedTextName(LIVE, 'html')] = '<p>Hello</p>'
+    server.inTab('me')
+    const wrapper = mount(CwaTipTapEditor, { props: { model: model(() => iri.value) as never, iri: at, field: 'html' }, attachTo: document.body })
+    mounted.push(wrapper)
+    await vi.waitFor(() => expect(editorOf(wrapper)?.extensionManager.extensions.some(extension => extension.name === 'collaboration')).toBe(true), { timeout: 4000 })
+    const told = (message: object) => server.providers(sharedTextName(LIVE, 'html')).forEach(provider => provider.emit('stateless', { payload: JSON.stringify(message) }))
+    const moveTo = async (next: string) => {
+      iri.value = next
+      await wrapper.setProps({ iri: next })
+      await nextTick()
+    }
+    return { wrapper, told, moveTo, editor: () => editorOf(wrapper)! }
+  }
+
+  test('the first window shows its saves as saved when the draft its first save made arrives over Mercure before the server says it saved', async () => {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live() as never })
+    const { told, moveTo, editor } = await mountOn(LIVE)
+    const first = editor()
+
+    editor().commands.insertContentAt(6, ' a')
+    told({ saving: true })
+    $cwa.resourcesManager.storeResource({ resource: draft(1, '<p>Hello a</p>') as never })
+    await nextTick()
+    told({ saved: draft(1, '<p>Hello a</p>') })
+    await moveTo(DRAFT)
+    for (let save = 2; save < 4; save++) {
+      editor().commands.insertContentAt(end(editor()), ` s${save}`)
+      await nextTick()
+      told({ saving: true })
+      told({ saved: draft(save, `<p>Hello a s${save}</p>`) })
+      await nextTick()
+    }
+
+    expect([savingAnywhere(), editor() === first]).toEqual([[undefined, 'saved'], true])
+  })
+
+  test('a window on the draft keeps its editor, focus and typing when Publish elsewhere deletes the draft and the page moves to the published version', async () => {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live() as never })
+    $cwa.resourcesManager.storeResource({ resource: draft(3, '<p>Hello</p>') as never })
+    const { moveTo, editor } = await mountOn(DRAFT)
+    const first = editor()
+    editor().commands.focus('end')
+    await vi.waitFor(() => expect(editor().isFocused).toBe(true))
+
+    $cwa.resourcesManager.removeResource({ resource: DRAFT } as never)
+    await nextTick()
+    await moveTo(LIVE)
+    editor().commands.insertContent(' typed')
+
+    expect([editor() === first, editor().isFocused, editor().getText()]).toEqual([true, true, 'Hello typed'])
+  })
+})
+
+function end(editor: Editor) {
+  return editor.state.doc.content.size - 1
+}

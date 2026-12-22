@@ -173,12 +173,18 @@ let flushed: ((resource: CwaResource | false) => void) | undefined
 const disabled = computed(() => props.disabled || readOnly.value || signedOut.value)
 const besideDraft = computed(() => {
   const draft = $cwa.resources.findDraftComponentIri(props.iri).value ?? props.iri
-  return draft !== props.iri && draft !== savedTo.value
+  return $cwa.admin?.resourceStackManager.forcePublishedVersion.value === true && draft !== props.iri && draft !== savedTo.value
 })
+const publishedOf = new Map<string, string>()
+function publishedIri(iri: string) {
+  const published = $cwa.resources.findPublishedComponentIri(iri).value
+  published && publishedOf.set(iri, published)
+  return published ?? publishedOf.get(iri) ?? iri
+}
 const alone = computed(() => $cwa.resources.isNewResource(props.iri) || besideDraft.value)
 const me = computed(() => ({ userId: $cwa.auth?.user?.['@id'] as string | undefined, color: '#a8a29e' }))
 const carets = caretFor({ ownUserId: () => me.value.userId, peer: userId => peers.value.find(peer => peer.user.id === userId) })
-const name = computed(() => sharedTextName($cwa.resources.findPublishedComponentIri(props.iri).value ?? props.iri, props.field))
+const name = computed(() => sharedTextName(publishedIri(props.iri), props.field))
 const savesTo = computed(() => disabled.value || alone.value ? undefined : savedTo.value ?? props.iri)
 const saver = useCwaFieldSaver(savesTo, props.field, { flush, label: props.label ?? 'Content' })
 watch(name, () => savedTo.value = undefined)
