@@ -26,7 +26,7 @@ export default defineNuxtModule({
     compatibility: { nuxt: '>=4.6.4' },
   },
   moduleDependencies: {
-    '@cwa/nuxt': { version: '>=2.0.0-alpha.81' },
+    '@cwa/nuxt': { version: '>=2.0.0-alpha.85' },
   },
   setup(_options, nuxt) {
     const { resolve } = createResolver(import.meta.url)
