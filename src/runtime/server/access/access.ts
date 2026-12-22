@@ -1,16 +1,20 @@
 // Checks a connected person's access to the shared texts again while they stay connected, so a person signed out,
 // no longer an admin or whose session ended stops reading and changing them within a check or two.
+import { createHash } from 'node:crypto'
 import type { Extension } from '@hocuspocus/server'
 import { statusOf } from '../text/shared-field'
 
 export const RECHECK_MS = 15_000
 const REFUSED = [401, 403]
 
+export function personKey(host: string, cookie: string) {
+  return createHash('sha256').update(`${host} ${cookie}`).digest('base64url')
+}
+
 export function createAccess<Who extends { key: string }>({ check, refuse, now = Date.now }: { check: (who: Who) => Promise<unknown>, refuse: (key: string) => void, now?: () => number }) {
   const seen = new Map<string, { good: number, asked: number }>()
   const refused = new Set<string>()
   const asking = new Map<string, Promise<boolean | undefined>>()
-  const changers = new Map<string, Map<string, Who>>()
 
   function sendAway(key: string) {
     seen.delete(key)
@@ -72,19 +76,9 @@ export function createAccess<Who extends { key: string }>({ check, refuse, now =
       seen.set(who.key, { good: now(), asked: now() })
     },
     confirm,
-    ask: (who: Who) => refused.has(who.key) ? Promise.resolve(false) : answer(who, true),
-    changedBy(text: string, who: Who) {
-      changers.set(text, (changers.get(text) ?? new Map()).set(who.key, who))
-    },
-    async confirmChanges(text: string) {
-      const since = changers.get(text) ?? new Map<string, Who>()
-      changers.delete(text)
-      const answers = await Promise.all([...since.values()].map(async who => [who, refused.has(who.key) ? false : await answer(who, true)] as const))
-      const waiting = answers.filter(([, answered]) => answered === undefined)
-      if (waiting.length) {
-        const again = changers.get(text) ?? new Map<string, Who>()
-        waiting.forEach(([who]) => again.set(who.key, who))
-        changers.set(text, again)
+    async confirmAll(people: Who[]) {
+      const answers = await Promise.all([...new Map(people.map(who => [who.key, who])).values()].map(who => refused.has(who.key) ? false : answer(who, true)))
+      if (answers.includes(undefined)) {
         throw new Error('Access could not be checked')
       }
     },
@@ -94,10 +88,7 @@ export function createAccess<Who extends { key: string }>({ check, refuse, now =
       refused.delete(key)
       asking.delete(key)
     },
-    forgetText(text: string) {
-      changers.delete(text)
-    },
-    size: () => seen.size + refused.size + asking.size + changers.size,
+    size: () => seen.size + refused.size + asking.size,
     extension,
   }
 }

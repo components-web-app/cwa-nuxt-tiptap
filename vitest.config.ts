@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url'
 import { defineVitestConfig } from '@nuxt/test-utils/config'
 
 export default defineVitestConfig({
+  resolve: { alias: { '#tiptap-server-config': fileURLToPath(new URL('./test/utils/no-site-configs.ts', import.meta.url)) } },
   test: {
     environment: 'happy-dom',
     environmentOptions: {

@@ -8,6 +8,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 - The editor is split into small parts, with no change to what it does [#10](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/10)
 - Needs `@cwa/nuxt` 2.0.0-alpha.88 or later, whose server fetches send the cookie only to the API [#11](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/11)
+- A save goes out only with the cookie of someone connected who typed it, and the server holds a cookie only while its connection is open
 
 ## [0.1.0-alpha.7] - 2026-12-22
 

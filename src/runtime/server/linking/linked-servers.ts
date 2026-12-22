@@ -48,6 +48,7 @@ export function busOf(client: RedisClient): Bus {
 
 const HOOKS = ['onLoadDocument', 'afterLoadDocument', 'afterStoreDocument', 'onChange', 'onAwarenessUpdate', 'beforeUnloadDocument', 'afterUnloadDocument', 'beforeBroadcastStateless'] as const
 const RETRY_MS = 5000
+const LOCK_WAITS = 3
 
 export function redisConnection({ redisUrl, redisPassword }: RedisSetting): Connection | undefined {
   if (!redisUrl) {
@@ -75,10 +76,11 @@ function isSkip(error: unknown) {
   return (error as Error | undefined)?.name === 'SkipFurtherHooksError'
 }
 
-export function keepEditingWithoutRedis(redis: RedisLike & Partial<Record<typeof HOOKS[number] | 'onStoreDocument', Hook>>, { warn, retryStore, isLoaded }: {
+export function keepEditingWithoutRedis(redis: RedisLike & Partial<Record<typeof HOOKS[number] | 'onStoreDocument', Hook>>, { warn, retryStore, isLoaded, alone }: {
   warn: (message: string) => void
   retryStore: (payload: Payload) => void
   isLoaded: (documentName: string, document: object) => boolean
+  alone: (document: object) => boolean
 }) {
   let away = false
   const unlinked = new Map<string, Payload>()
@@ -101,9 +103,20 @@ export function keepEditingWithoutRedis(redis: RedisLike & Partial<Record<typeof
   }
 
   const store = redis.onStoreDocument?.bind(redis)
+  const lockRunsOut = () => new Promise(resolve => setTimeout(resolve, redis.configuration.lockTimeout + 100))
   redis.onStoreDocument = (async (payload: Payload) => {
     try {
-      return await store!(payload as never)
+      for (let waits = 0; ; waits++) {
+        try {
+          return await store!(payload as never)
+        }
+        catch (error) {
+          if (!isSkip(error) || waits === LOCK_WAITS || !alone(payload.document)) {
+            throw error
+          }
+          await lockRunsOut()
+        }
+      }
     }
     catch (error) {
       if (isSkip(error)) {
@@ -139,6 +152,7 @@ export async function linkServers(collaboration: Hocuspocus, setting: RedisSetti
     warn,
     retryStore,
     isLoaded: (documentName, document) => collaboration.documents.get(documentName) === document,
+    alone: document => !(document as { getConnectionsCount: () => number }).getConnectionsCount(),
   })
   const extensions: Extension[] = collaboration.configuration.extensions
   extensions.unshift(redis as unknown as Extension)

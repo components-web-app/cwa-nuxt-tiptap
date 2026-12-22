@@ -1,4 +1,4 @@
-import { Document } from '@hocuspocus/server'
+import { Document, Hocuspocus } from '@hocuspocus/server'
 import { EventEmitter } from 'node:events'
 import { describe, expect, test, vi } from 'vitest'
 import { busOf, keepEditingWithoutRedis, redisConnection } from './linked-servers'
@@ -59,7 +59,7 @@ describe('editing carries on while Redis is away', () => {
     const warn = vi.fn()
     const retryStore = vi.fn()
     const loaded = new Map<string, object>()
-    keepEditingWithoutRedis(redis as never, { warn, retryStore, isLoaded: (name, document) => loaded.get(name) === document })
+    keepEditingWithoutRedis(redis as never, { warn, retryStore, isLoaded: (name, document) => loaded.get(name) === document, alone: () => false })
     return { redis, original, warn, retryStore, loaded }
   }
 
@@ -109,6 +109,29 @@ describe('editing carries on while Redis is away', () => {
 
     expect(retryStore).toHaveBeenCalledWith(payload)
   })
+})
+
+test('a save skipped while another server holds the lock, with nobody left on the text, waits for the lock and is made before the text unloads', async () => {
+  const redis = fakeRedis()
+  redis.configuration.lockTimeout = 50
+  redis.onStoreDocument.mockRejectedValueOnce(skipped())
+  const saved: string[] = []
+  const hocuspocus = new Hocuspocus({ quiet: true, extensions: [redis as never], async onStoreDocument({ document }) {
+    saved.push(document.getText('t').toString())
+  } })
+  keepEditingWithoutRedis(redis as never, {
+    warn: () => {},
+    retryStore: ({ documentName, document }) => hocuspocus.documents.get(documentName) === document && hocuspocus.storeDocumentHooks(document as Document, { document } as never, true),
+    isLoaded: (documentName, document) => hocuspocus.documents.get(documentName) === document,
+    alone: document => !(document as Document).getConnectionsCount(),
+  })
+  const connection = await hocuspocus.openDirectConnection('text')
+  await connection.transact(doc => doc.getText('t').insert(0, 'typed'))
+  await connection.disconnect()
+  await vi.waitFor(() => expect(hocuspocus.documents.size).toBe(0))
+  await new Promise(resolve => setTimeout(resolve, 200))
+
+  expect(saved).toEqual(['typed'])
 })
 
 test('a server asking the others for a text while Redis is down waits for nothing', async () => {

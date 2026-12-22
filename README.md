@@ -118,7 +118,7 @@ Otherwise:
 
 ## Co-editing
 
-Admins share a text through your site's own Nuxt server. The server saves each text to the API as one of the admins editing it, with their cookies. A component not added yet, and the published version of a component with a draft, are edited alone and saved like any other field.
+Admins share a text through your site's own Nuxt server. The server saves each text to the API as one of the admins who typed in it since its last save, with their cookies, and holds an admin's cookies only while their WebSocket is open. A component not added yet, and the published version of a component with a draft, are edited alone and saved like any other field.
 
 An admin's access is checked again every 15 seconds while they stay connected. Someone signed out in another browser, or whose access is removed, can keep receiving the text until the next check refuses them, so for up to about 15 seconds. When the API answers with an error instead, the check must fail for about 30 seconds before it closes the connection. One refusal (401 or 403) closes it. Signing out with the admin's own button closes the connection at once.
 
@@ -133,6 +133,7 @@ A restore from History, or a write to the API by anything else, replaces the sha
 - Two people editing the same spot in the same instant can garble a word: one erasing a word while the other types right beside it, or one turning a paragraph into a heading while the other types in it. This is a limit of TipTap's co-editing.
 - On a site run on several servers, a server that crashes in the instant after sending typing to the others, just as a restore lands, can lose that typing. A normal stop or deploy saves first.
 - A server that stops while the API is down can't save what was typed since the last save. It warns, naming each text; on a site run on several servers, another server where someone is still editing saves it.
+- Typing is saved as the admin who typed it as they leave. If that save fails, as while the API is down, the typing stays in the text for the next save of someone who types there, and is lost if nobody does before the text closes. The server warns, naming the text.
 - With WebSocket support on, Nitro's Node server accepts a WebSocket upgrade on any path. Only `/_cwa/collaboration` does anything with it.
 
 ### Hosting

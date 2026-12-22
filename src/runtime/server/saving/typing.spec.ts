@@ -1,0 +1,100 @@
+import { describe, expect, test } from 'vitest'
+import * as Y from 'yjs'
+import { createTyping } from './typing'
+
+const by = (key: string) => ({ source: 'connection', connection: { context: { key } } })
+const kept = (key: string) => ({ source: 'local', context: { key } })
+
+function setUp() {
+  const typing = createTyping<Y.Doc>()
+  const text = () => {
+    const doc = new Y.Doc()
+    typing.watch(doc)
+    return doc
+  }
+  const type = (doc: Y.Doc, origin: unknown, words: string, at = doc.getText('t').length) => doc.transact(() => doc.getText('t').insert(at, words), origin)
+  return { typing, text, type }
+}
+
+describe('who typed in a text since it was last saved', () => {
+  test('is everyone whose window or kept text changed it, the last to type first, and nobody for a change the server or another server made', () => {
+    const { typing, text, type } = setUp()
+    const doc = text()
+    type(doc, by('a'), 'one ')
+    type(doc, by('b'), 'two ')
+    type(doc, kept('c'), 'three ')
+    type(doc, { source: 'local' }, 'server ')
+    type(doc, { source: 'redis' }, 'linked ')
+    type(doc, by('a'), 'four ')
+
+    expect(typing.typed(doc)).toEqual(['a', 'c', 'b'])
+  })
+
+  test('is nobody for a window that only sends what the text already holds, as when it joins', () => {
+    const { typing, text, type } = setUp()
+    const doc = text()
+    type(doc, by('a'), 'one ')
+    typing.saving(doc)()
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(doc), by('b'))
+    doc.transact(() => {}, by('c'))
+
+    expect(typing.typed(doc)).toEqual([])
+  })
+
+  test('a save forgets the typing it carried, but not typing that came in while it was out', () => {
+    const { typing, text, type } = setUp()
+    const doc = text()
+    type(doc, by('a'), 'one ')
+    type(doc, by('b'), 'two ')
+    const saved = typing.saving(doc)
+    type(doc, by('b'), 'three ')
+    saved()
+
+    expect(typing.typed(doc)).toEqual(['b'])
+  })
+
+  test('somebody who left is no longer named, in that text only, and their typing stays in it', () => {
+    const { typing, text, type } = setUp()
+    const [doc, other] = [text(), text()]
+    type(doc, by('a'), 'one ')
+    type(other, by('a'), 'one ')
+    typing.left(doc, 'a')
+
+    expect([typing.typed(doc), typing.typed(other), doc.getText('t').toString()]).toEqual([[], ['a'], 'one '])
+  })
+})
+
+describe('the typing of somebody sent away', () => {
+  test('is taken back out of every text, leaving what others typed and what was saved', () => {
+    const { typing, text, type } = setUp()
+    const [doc, other] = [text(), text()]
+    type(doc, by('a'), 'saved ')
+    typing.saving(doc)()
+    type(doc, by('b'), 'theirs ')
+    type(doc, by('a'), 'mine ', 0)
+    type(other, by('a'), 'mine')
+    typing.drop('a')
+
+    expect([doc.getText('t').toString(), other.getText('t').toString(), typing.typed(doc), typing.typed(other)]).toEqual(['saved theirs ', '', ['b'], []])
+  })
+
+  test('brings back what they erased since the last save', () => {
+    const { typing, text, type } = setUp()
+    const doc = text()
+    type(doc, by('b'), 'keep this')
+    typing.saving(doc)()
+    doc.transact(() => doc.getText('t').delete(0, 5), by('a'))
+    typing.drop('a')
+
+    expect(doc.getText('t').toString()).toBe('keep this')
+  })
+})
+
+test('a text unloaded is forgotten, with all its typing', () => {
+  const { typing, text, type } = setUp()
+  const doc = text()
+  type(doc, by('a'), 'one ')
+  typing.forget(doc)
+
+  expect([typing.typed(doc), typing.size()]).toEqual([[], 0])
+})
