@@ -1,6 +1,8 @@
+import * as Y from 'yjs'
 import { EventEmitter } from 'node:events'
 import { describe, expect, test, vi } from 'vitest'
-import { keepEditingWithoutRedis, redisConnection } from './linked-servers'
+import { busOf, keepEditingWithoutRedis, redisConnection } from './linked-servers'
+import { createCatchUp } from './peer-catch-up'
 
 const skipped = () => Object.assign(new (class extends Error {})('Another instance is already storing this document'), { name: 'SkipFurtherHooksError' })
 
@@ -107,4 +109,15 @@ describe('editing carries on while Redis is away', () => {
 
     expect(retryStore).toHaveBeenCalledWith(payload)
   })
+})
+
+test('a server asking the others for a text while Redis is down waits for nothing', async () => {
+  const refused = () => Promise.reject(new Error('Connection is closed.'))
+  const client = { duplicate: () => client, publish: refused, subscribe: refused, pubsub: refused, on: () => client }
+  const doc = new Y.Doc()
+  const started = Date.now()
+
+  await createCatchUp(busOf(client as never), 'a', () => doc, 'redis')('text', doc)
+
+  expect(Date.now() - started).toBeLessThan(500)
 })

@@ -1,5 +1,9 @@
 // Links the site's servers through Redis when NUXT_CWA_REDIS_URL is set, so typing crosses between them at once; without it, or while Redis is away, each server carries on and saves still merge through the API.
+import { randomUUID } from 'node:crypto'
 import type { Extension, Hocuspocus } from '@hocuspocus/server'
+import type * as Y from 'yjs'
+import { createCatchUp } from './peer-catch-up'
+import type { Bus } from './peer-catch-up'
 
 export interface RedisSetting {
   redisUrl?: string
@@ -18,6 +22,29 @@ type Hook = (payload: never) => Promise<unknown>
 interface RedisLike {
   configuration: { lockTimeout: number }
   pub: { on: (event: 'error' | 'ready', listener: () => void) => unknown }
+}
+
+interface RedisClient {
+  duplicate: () => RedisClient
+  publish: (channel: string, message: string) => Promise<unknown>
+  subscribe: (...channels: string[]) => Promise<unknown>
+  pubsub: (command: 'NUMSUB', channel: string) => Promise<unknown>
+  on: (event: 'message' | 'ready' | 'error', listener: (...args: never[]) => void) => unknown
+}
+
+export function busOf(client: RedisClient): Bus {
+  const [out, sub] = [client.duplicate(), client.duplicate()]
+  out.on('error', () => {})
+  sub.on('error', () => {})
+  return {
+    publish: (channel, message) => out.publish(channel, message),
+    async listen(handler, channels) {
+      sub.on('message', handler as never)
+      sub.on('ready', () => sub.subscribe(...channels).catch(() => {}))
+      await sub.subscribe(...channels).catch(() => {})
+    },
+    subscribers: async channel => Number(((await out.pubsub('NUMSUB', channel)) as [string, number])[1]),
+  }
 }
 
 const HOOKS = ['onLoadDocument', 'afterLoadDocument', 'afterStoreDocument', 'onChange', 'onAwarenessUpdate', 'beforeUnloadDocument', 'afterUnloadDocument', 'beforeBroadcastStateless'] as const
@@ -105,7 +132,7 @@ export function keepEditingWithoutRedis(redis: RedisLike & Partial<Record<typeof
 export async function linkServers(collaboration: Hocuspocus, setting: RedisSetting, { warn, retryStore }: { warn: (message: string) => void, retryStore: (payload: Payload) => void }) {
   const connection = redisConnection(setting)
   if (!connection) {
-    return false
+    return undefined
   }
   const { Redis } = await import('@hocuspocus/extension-redis')
   const redis = new Redis({ ...connection, prefix: 'hocuspocus' } as never)
@@ -117,5 +144,5 @@ export async function linkServers(collaboration: Hocuspocus, setting: RedisSetti
   const extensions: Extension[] = collaboration.configuration.extensions
   extensions.unshift(redis as unknown as Extension)
   await redis.onConfigure({ instance: collaboration } as never)
-  return true
+  return createCatchUp(busOf((redis as unknown as { pub: RedisClient }).pub), randomUUID(), name => collaboration.documents.get(name) as Y.Doc | undefined, { source: 'redis' })
 }

@@ -197,7 +197,7 @@ test('a restore while two people type asks only them, never the admin who restor
   await control({ set: { refuse: 1000 } })
   const unsaved = [...await typeWords(a, 'x', 2, 'end'), ...await typeWords(b, 'y', 2, 'start'), ...await typeWords(restorer, 'z', 2, 'end')]
   await control({ outside: '<p>An old version</p>', by: '/_api/users/third' })
-  await expect.poll(async () => [await text(a), await text(b), await text(restorer)], { timeout: 20_000 }).toEqual(['An old version', 'An old version', 'An old version'])
+  await expect.poll(async () => [await text(a), await text(b), await text(restorer)], { timeout: 3_000 }).toEqual(['An old version', 'An old version', 'An old version'])
   await expect(a.getByTestId('remote-change-keep')).toBeVisible()
   await expect(b.getByTestId('remote-change-accept')).toBeVisible()
   await wait(1000)

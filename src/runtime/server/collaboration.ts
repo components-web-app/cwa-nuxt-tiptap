@@ -33,6 +33,7 @@ interface Person { key: string, cookie: string, host: string, iri: string, field
 const settings = useRuntimeConfig().cwa as { redisUrl?: string, redisPassword?: string, collaborationLog?: boolean | string } | undefined
 const log = createCollaborationLog({ enabled: [true, 'true', '1'].includes(settings?.collaborationLog as never), host: hostname() })
 let redis = false
+let catchUp: ((name: string, doc: Document) => Promise<void>) | undefined
 
 async function siteHeaders(host: string) {
   const request: CwaCollaborationRequest = { host, headers: {} }
@@ -133,6 +134,7 @@ export const collaboration = new Hocuspocus({
       refused: status => log('refused', { document: documentName, status, then: 'read again and retried' }),
       outside: () => log('outside-change', { document: documentName }),
       windows: () => [...document.awareness.getStates().keys()],
+      catchUp: async () => catchUp?.(documentName, document),
     })
     await shared.load((context as Person).cookie)
     fields.set(document, shared)
@@ -190,7 +192,8 @@ export const linked = linkServers(collaboration, settings ?? {}, {
     loaded === document && storeAs(loaded, loaded.getConnections()[0]?.context)
   },
 }).then((on) => {
-  redis = on
+  redis = !!on
+  catchUp = on
   on && log('redis-on')
 }, (error) => {
   console.warn('[@cwa/nuxt-tiptap] Redis could not be set up; each server carries on alone.', (error as Error).message)
