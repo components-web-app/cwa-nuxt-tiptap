@@ -24,10 +24,12 @@ const mounted: VueWrapper[] = []
 const live = (html = '<p>Hello</p>') => ({ '@id': LIVE, '@type': 'HtmlContent', html, '_metadata': { persisted: true, version: 1, publishable: { published: true } } })
 const draft = (version: number, html: string) => ({ '@id': DRAFT, '@type': 'HtmlContent', html, 'publishedResource': LIVE, '_metadata': { persisted: true, version, publishable: { published: false } } })
 
+const writes: [string, string | null | undefined][] = []
+
 function model(iri: () => string) {
   const $cwa = useCwa()
   return {
-    model: computed<string | null | undefined>({ get: () => $cwa.resources.getResource(iri()).value?.data?.html, set: () => {} }),
+    model: computed<string | null | undefined>({ get: () => $cwa.resources.getResource(iri()).value?.data?.html, set: value => writes.push([iri(), value]) }),
     remoteChange: computed(() => undefined),
     focusedBy: computed(() => []),
     focusListeners: { onFocusin: vi.fn(), onFocusout: vi.fn(), onPointerdown: vi.fn() },
@@ -47,6 +49,8 @@ function savingAnywhere() {
 }
 
 afterEach(() => {
+  writes.length = 0
+  useCwa().admin.resourceStackManager.forcePublishedVersion.value = undefined
   mounted.splice(0).forEach(wrapper => wrapper.unmount())
   server.reset()
   document.body.innerHTML = ''
@@ -87,10 +91,10 @@ describe('CwaTipTapEditor with @cwa/nuxt\'s own saver, field states and resource
 })
 
 describe('CwaTipTapEditor as its resource moves between a draft and the published version', () => {
-  async function mountOn(at: string) {
+  async function mountOn(at: string, tab = 'me') {
     const iri = ref(at)
-    server.seeds[sharedTextName(LIVE, 'html')] = '<p>Hello</p>'
-    server.inTab('me')
+    server.seeds[sharedTextName(LIVE, 'html')] ??= '<p>Hello</p>'
+    server.inTab(tab)
     const wrapper = mount(CwaTipTapEditor, { props: { model: model(() => iri.value) as never, iri: at, field: 'html' }, attachTo: document.body })
     mounted.push(wrapper)
     await vi.waitFor(() => expect(editorOf(wrapper)?.extensionManager.extensions.some(extension => extension.name === 'collaboration')).toBe(true), { timeout: 4000 })
@@ -143,6 +147,47 @@ describe('CwaTipTapEditor as its resource moves between a draft and the publishe
     expect([editor() === first, editor().isFocused, editor().getText()]).toEqual([true, true, 'Hello typed'])
   })
 })
+
+describe('CwaTipTapEditor when an admin chose to edit the published version beside a draft', () => {
+  test('shows and edits the published version on its own, while the draft keeps its shared text, also after this window saved into the draft', async () => {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live('<p>Published</p>') as never })
+    server.seeds[sharedTextName(LIVE, 'html')] = '<p>Published</p>'
+    const a = await mountShared(LIVE, 'a')
+    $cwa.resourcesManager.storeResource({ resource: draft(1, '<p>Draft</p>') as never })
+    a.told({ saved: draft(1, '<p>Draft</p>') })
+    const b = await mountShared(DRAFT, 'b')
+
+    $cwa.admin.resourceStackManager.forcePublishedVersion.value = true
+    await nextTick()
+    await vi.waitFor(() => expect(isShared(a.editor())).toBe(false))
+    a.editor().commands.insertContentAt(10, ' typed')
+    await new Promise(resolve => setTimeout(resolve, 50))
+
+    expect([a.editor().getHTML(), writes.at(-1), isShared(b.editor()), b.editor().getText().includes('typed')]).toEqual(['<p>Published typed</p>', [LIVE, '<p>Published typed</p>'], true, false])
+  })
+})
+
+async function mountShared(at: string, tab: string) {
+  const iri = ref(at)
+  server.inTab(tab)
+  const wrapper = mount(CwaTipTapEditor, { props: { model: model(() => iri.value) as never, iri: at, field: 'html' }, attachTo: document.body })
+  mounted.push(wrapper)
+  await vi.waitFor(() => expect(editorOf(wrapper) && isShared(editorOf(wrapper)!)).toBe(true), { timeout: 4000 })
+  return {
+    editor: () => editorOf(wrapper)!,
+    told: (message: object) => server.providers(sharedTextName(LIVE, 'html')).forEach(provider => provider.emit('stateless', { payload: JSON.stringify(message) })),
+    moveTo: async (next: string) => {
+      iri.value = next
+      await wrapper.setProps({ iri: next })
+      await nextTick()
+    },
+  }
+}
+
+function isShared(editor: Editor) {
+  return editor.extensionManager.extensions.some(extension => extension.name === 'collaboration')
+}
 
 function end(editor: Editor) {
   return editor.state.doc.content.size - 1

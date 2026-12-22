@@ -173,7 +173,7 @@ let flushed: ((resource: CwaResource | false) => void) | undefined
 const disabled = computed(() => props.disabled || readOnly.value || signedOut.value)
 const besideDraft = computed(() => {
   const draft = $cwa.resources.findDraftComponentIri(props.iri).value ?? props.iri
-  return $cwa.admin?.resourceStackManager.forcePublishedVersion.value === true && draft !== props.iri && draft !== savedTo.value
+  return $cwa.admin?.resourceStackManager.forcePublishedVersion.value === true && draft !== props.iri
 })
 const publishedOf = new Map<string, string>()
 function publishedIri(iri: string) {
