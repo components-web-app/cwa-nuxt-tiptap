@@ -479,7 +479,7 @@ describe('the record of saves a shared text keeps with its state', () => {
     expect([requests, (failed as { reason?: string }).reason]).toEqual([['state'], 'htmlHash: This value is too long. It should have 255 characters or less.'])
   })
 
-  test('the stored version a text took in from outside is kept once, however many it takes in', async () => {
+  test('the stored HTML a text keeps in its document is the last one only, however many it takes in', async () => {
     const { api, fields } = fakeApi('<p>Start</p>')
     const { doc, field } = server(fields)
     await field.load('cookie')
@@ -490,6 +490,6 @@ describe('the record of saves a shared text keeps with its state', () => {
       await field.refresh('cookie')
     }
 
-    expect([...doc.getMap('cwa:taken').keys()].length).toBe(1)
+    expect([doc.getMap('cwa:stored').toJSON(), [...doc.share.keys()].sort()]).toEqual([{ [`l${api.live.version}`]: '<p>Changed 29</p>' }, ['cwa:stored', 'default']])
   })
 })
