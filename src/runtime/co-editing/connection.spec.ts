@@ -93,6 +93,21 @@ describe('the connection to a field\'s shared text', () => {
     expect([whileAsked, afterKeeping, afterLoading, waiting.value, provider().sent]).toEqual([false, true, true, false, [JSON.stringify({ keep: 'l 2' }), JSON.stringify({ theirs: 'l 3', client })]])
   })
 
+  test('tells its saves when the text names a newer stored version, and not for a claim or a removed one, and nothing once disconnected', () => {
+    const { connect, disconnect, provider, saves } = connection()
+    const moved = vi.spyOn(saves, 'storedMoved')
+    connect(false)
+    const stored = provider().document.getMap(STORED)
+    stored.set('>l 1 abc', '<p>A</p>')
+    stored.set('@l 2', '<p>A</p>')
+    stored.delete('@l 2')
+    const connected = moved.mock.calls.length
+    disconnect()
+    stored.set('@l 3', '<p>B</p>')
+
+    expect([connected, moved.mock.calls.length]).toEqual([1, 1])
+  })
+
   test('is refused when the server turns the sign-in away or closes the socket as forbidden, and not on another close', () => {
     const failed = connection()
     failed.connect(false)

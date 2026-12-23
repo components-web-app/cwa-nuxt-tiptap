@@ -4,6 +4,13 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
+### Fixed
+
+- The first save into a published text no longer asks the server to read the text again as the page moves to the new draft
+- With linked servers, a flush waits for a save another server is making and answers with the version it stored, so Publish never sends an old version
+- A save a window hears as saving always ends: by its answer, by the text naming a newer stored version, or failed after 15 seconds
+- A read of a published text that answers the live version while the server holds a draft never reverts typing: the server keeps the draft unless it is gone
+
 ## [0.1.0-alpha.9] - 2026-12-23
 
 The last alpha before the beta.

@@ -253,10 +253,25 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     throw new Error('Others kept saving first')
   }
 
+  async function heldDraftOr(cookie: string, item: Item) {
+    if (!stored || stored.iri === published || item['@id'] !== published) {
+      return item
+    }
+    try {
+      return await api.resource(cookie, stored.iri)
+    }
+    catch (error) {
+      if (statusOf(error) !== 404) {
+        throw error
+      }
+      return item
+    }
+  }
+
   async function read(cookie: string) {
     for (let tries = 0; ; tries++) {
       const before = await api.state(cookie, published, field)
-      const item = await api.resource(cookie, published)
+      const item = await heldDraftOr(cookie, await api.resource(cookie, published))
       const after = await api.state(cookie, published, field)
       if ((before && versionOf(before)) === (after && versionOf(after)) || tries === TRIES) {
         return { item, stateItem: after }
@@ -370,5 +385,9 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     return ![stored.html, ...savedSince].some(html => texts.shows(doc, html))
   }
 
-  return { load, save, refresh, keepMine, useTheirs, left, waiting: () => waitsIn(outsideOf(doc)), unsaved, stored: () => stored && withoutWriter(stored.item) }
+  function newer() {
+    return !!stored && entries(doc).some(entry => !entry.claim && after(entry.at, placeOf(stored!.iri, stored!.version)))
+  }
+
+  return { load, save, refresh, newer, keepMine, useTheirs, left, waiting: () => waitsIn(outsideOf(doc)), unsaved, stored: () => stored && withoutWriter(stored.item) }
 }

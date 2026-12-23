@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { FLUSH_MS, serverSavesFor } from './server-saves'
+import { FLUSH_MS, MOVED_MS, SAVING_MS, serverSavesFor } from './server-saves'
 
 const LIVE = '/component/html_contents/1'
 const DRAFT = '/component/html_contents/1-draft'
@@ -124,5 +124,61 @@ describe('the site\'s server saving a shared text', () => {
     const none = saves({ shared: false })
 
     expect([await stored.flush(), await none.flush(), stored.sent]).toEqual([{ '@id': LIVE }, false, []])
+  })
+})
+
+describe('a save another window\'s server reports', () => {
+  test('a saving heard is ended as saved 2 seconds after the text names a newer stored version, as when another server saved it and its answer never came', () => {
+    vi.useFakeTimers()
+    const server = saves()
+    server.tell({ saving: true })
+    server.storedMoved()
+    vi.advanceTimersByTime(MOVED_MS - 1)
+    const before = [...server.calls]
+    vi.advanceTimersByTime(1)
+    vi.advanceTimersByTime(SAVING_MS)
+
+    expect([before, server.calls, server.saving()]).toEqual([[['saving']], [['saving'], ['saved', undefined]], false])
+  })
+
+  test('a saving whose own answer follows the text naming a newer stored version is ended once, by that answer', () => {
+    vi.useFakeTimers()
+    const server = saves()
+    server.tell({ saving: true })
+    server.storedMoved()
+    server.tell({ saved: { '@id': LIVE } })
+    vi.advanceTimersByTime(SAVING_MS)
+
+    expect(server.calls).toEqual([['saving'], ['saved', { '@id': LIVE }]])
+  })
+
+  test('the text naming a newer stored version with no saving heard changes nothing', () => {
+    const server = saves()
+
+    server.storedMoved()
+
+    expect(server.calls).toEqual([])
+  })
+
+  test('a saving heard and never ended is failed after 15 seconds, with a Retry that asks to save', () => {
+    vi.useFakeTimers()
+    const server = saves()
+    server.tell({ saving: true })
+    vi.advanceTimersByTime(SAVING_MS - 1)
+    const before = [...server.calls]
+    vi.advanceTimersByTime(1)
+    server.retry()
+
+    expect([before, server.calls, server.saving(), server.sent.length]).toEqual([[['saving']], [['saving'], ['failed', 'This text\'s save could not be confirmed.']], false, 1])
+  })
+
+  test('a saving ended by its saved is never failed later', () => {
+    vi.useFakeTimers()
+    const server = saves()
+    server.tell({ saving: true })
+    server.tell({ saved: { '@id': LIVE } })
+    vi.advanceTimersByTime(SAVING_MS)
+
+    expect(server.calls).toEqual([['saving'], ['saved', { '@id': LIVE }]])
   })
 })

@@ -1,10 +1,12 @@
-// Hears the site's server report each save of a shared text, stores each saved resource in the page unless the page holds a newer version or a draft of it, fails a save the server never answered, and asks it to save, waiting for the answer to that ask and opening the text again when this tab no longer holds it.
+// Hears the site's server report each save of a shared text, stores each saved resource in the page unless the page holds a newer version or a draft of it, ends a save another server never answered (as saved once the text names a newer stored version, as failed after 15 s), and asks it to save, waiting for the answer to that ask and opening the text again when this tab no longer holds it.
 import { ref } from 'vue'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
 
 type CwaResource = NonNullable<Parameters<CwaFieldSaver['saved']>[0]>
 
 export const FLUSH_MS = 10_000
+export const SAVING_MS = 15_000
+export const MOVED_MS = 2_000
 const UNCONFIRMED = 'This text\'s save could not be confirmed.'
 
 export interface ServerSavesDeps {
@@ -27,6 +29,12 @@ export function serverSavesFor({ iri, saver, provider, stored, store, draftOf, r
   const failing = ref(false)
   const flushes = new Map<string, (resource: CwaResource | false) => void>()
   let flushCount = 0
+  let savingTimer: ReturnType<typeof setTimeout> | undefined
+
+  function landed() {
+    clearTimeout(savingTimer)
+    flying.value = false
+  }
 
   function askToSave() {
     const held = provider()
@@ -44,7 +52,8 @@ export function serverSavesFor({ iri, saver, provider, stored, store, draftOf, r
   }
 
   function took(saved: CwaResource) {
-    flying.value = unsaved = othersUnsaved = failing.value = false
+    landed()
+    unsaved = othersUnsaved = failing.value = false
     const held = pageCopyOver(saved)
     const resource = held ?? saved
     held || store(resource)
@@ -61,15 +70,17 @@ export function serverSavesFor({ iri, saver, provider, stored, store, draftOf, r
       return !!settle
     }
     if (message.saving) {
+      clearTimeout(savingTimer)
       flying.value = true
       saver().saving()
+      savingTimer = setTimeout(unanswered, SAVING_MS)
     }
     else if (message.saved) {
       took(message.saved)
       return true
     }
     else if (message.failed !== undefined) {
-      flying.value = false
+      landed()
       failing.value = true
       saver().failed(`The site's server could not save this text (${message.failed})`, askToSave)
       return true
@@ -81,9 +92,20 @@ export function serverSavesFor({ iri, saver, provider, stored, store, draftOf, r
     return unsaved || flying.value || !!flushes.size
   }
 
+  function savedElsewhere() {
+    landed()
+    saver().saved()
+  }
+
+  function storedMoved() {
+    if (flying.value) {
+      savingTimer = setTimeout(savedElsewhere, MOVED_MS)
+    }
+  }
+
   function unanswered() {
     if (busy()) {
-      flying.value = false
+      landed()
       failing.value = true
       saver().failed(UNCONFIRMED, askToSave)
     }
@@ -128,6 +150,7 @@ export function serverSavesFor({ iri, saver, provider, stored, store, draftOf, r
     typedElsewhere,
     flush,
     unanswered,
+    storedMoved,
     busy,
     saving: () => flying.value,
     waiting: () => !!flushes.size,

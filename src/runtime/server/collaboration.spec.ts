@@ -6,7 +6,9 @@ import { httpError } from '../../../test/utils/http-error'
 import { RECHECK_MS } from './access/access'
 import { heldFor, holdsOf } from '../co-editing/held'
 import { removeAwarenessStates } from 'y-protocols/awareness'
-import { storedDraft } from '../co-editing/stored'
+import { STORED, storedDraft } from '../co-editing/stored'
+import { SAVING } from '../co-editing/server-maps'
+import { OUTSIDE } from '../co-editing/replaced'
 
 const site = vi.hoisted(() => ({ fake: undefined as unknown as ReturnType<typeof import('../../../test/utils/site-collaboration').fakeApi>, settings: {} as Record<string, unknown> }))
 
@@ -431,6 +433,37 @@ describe('a live text whose draft is permanently deleted', { timeout: 15_000 }, 
     return { ...world, a }
   }
 
+  test('the first save into a published text reads nothing from the API after its HTML is written', async () => {
+    const { open, synced, api } = await start({ drafts: true })
+    const a = open('session=a')
+    await synced(a)
+    type(a, '<p>Start!</p>')
+    await until(() => api.draft?.html === stored('<p>Start!</p>'))
+    await new Promise(resolve => setTimeout(resolve, 1500))
+    const written = api.requests.findIndex(({ method, request }) => method === 'PATCH' && request === LIVE)
+
+    expect(api.requests.slice(written).filter(({ method }) => method === 'GET')).toEqual([])
+  })
+
+  test('a refresh whose read of the published address answers the live version while the draft is still there keeps the draft and the typing', async () => {
+    const { open, synced, api } = await start({ drafts: true })
+    const a = open('session=a')
+    await synced(a)
+    type(a, '<p>Start typed</p>')
+    await until(() => api.draft?.html === stored('<p>Start typed</p>') && !!storedDraft(a.document))
+    await new Promise(resolve => setTimeout(resolve, 600))
+    api.servesLive = true
+    const outside: string[] = []
+    a.document.getMap(OUTSIDE).observe(event => outside.push(...[...event.keysChanged].filter(key => key !== 'saved')))
+    a.sendStateless('refresh')
+    await new Promise(resolve => setTimeout(resolve, 600))
+    type(a, '<p>Start typed more</p>')
+    await until(() => api.draft?.html === stored('<p>Start typed more</p>'), 3000).catch(() => {})
+    await new Promise(resolve => setTimeout(resolve, 600))
+
+    expect([outside, texts.toHtml(a.document), api.draft?.html, api.live.html, api.state?.htmlHash]).toEqual([[], stored('<p>Start typed more</p>'), stored('<p>Start typed more</p>'), '<p>Start</p>', texts.hash(stored('<p>Start typed more</p>'))])
+  })
+
   test('a refresh while the draft the text names is still there changes nothing in the text', async () => {
     const { open, synced, api } = await start({ drafts: true })
     const a = open('session=a')
@@ -748,6 +781,43 @@ describe('a window asking for its text to be saved now', { timeout: 15_000 }, ()
 
     const flushed = await answerTo(a, 'f1')
     expect([flushed.saved?.html, api.live.html, b.heard.some(message => message.includes('flushed'))]).toEqual([stored('<p>One, two</p>'), stored('<p>One, two</p>'), false])
+  })
+
+  test('while another server saves the text, waits for that save and answers with the version it stored', async () => {
+    const { open, synced, api, hocuspocus } = await start({ drafts: true })
+    const a = open('session=a')
+    await synced(a)
+    type(a, '<p>Start A</p>')
+    await until(() => api.draft?.html === stored('<p>Start A</p>'))
+    await new Promise(resolve => setTimeout(resolve, 600))
+    const doc = [...hocuspocus.documents.values()][0]!
+    const linked = { source: 'redis' }
+    doc.transact(() => doc.getMap(SAVING).set('other server', Date.now() + 10_000), linked)
+    const asked = Date.now()
+    const answered = answerTo(a, 'f-elsewhere')
+    await new Promise(resolve => setTimeout(resolve, 400))
+    api.draft = { html: stored('<p>Start A, B</p>'), version: 2 }
+    doc.transact(() => {
+      texts.replace(doc, '<p>Start A, B</p>')
+      doc.getMap(STORED).set(`@${DRAFT} 2`, stored('<p>Start A, B</p>'))
+      doc.getMap(SAVING).delete('other server')
+    }, linked)
+    const flushed = await answered
+
+    expect([flushed.saved?._metadata?.version, flushed.saved?.html, Date.now() - asked >= 400]).toEqual([2, stored('<p>Start A, B</p>'), true])
+  })
+
+  test('with no save in flight on any server, is answered at once', async () => {
+    const { open, synced, api } = await start({ drafts: true })
+    const a = open('session=a')
+    await synced(a)
+    type(a, '<p>Start A</p>')
+    await until(() => api.draft?.html === stored('<p>Start A</p>'))
+    await new Promise(resolve => setTimeout(resolve, 600))
+    const asked = Date.now()
+    const flushed = await answerTo(a, 'f-alone')
+
+    expect([flushed.saved?._metadata?.version, Date.now() - asked < 300]).toEqual([1, true])
   })
 
   test('with nothing new to save, is answered with the stored item', async () => {

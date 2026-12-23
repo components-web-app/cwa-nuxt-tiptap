@@ -20,6 +20,8 @@ import { HOLD_REASONS } from '../co-editing/held'
 import type { HoldReason } from '../co-editing/held'
 import { createJoinThrottle } from './access/join-throttle'
 import { hostname } from 'node:os'
+import { randomUUID } from 'node:crypto'
+import { SAVING } from '../co-editing/server-maps'
 import { collaborationLogOn, createCollaborationLog } from './collaboration-log'
 import { linkServers } from './linking/linked-servers'
 import { textFor } from './access/site-host'
@@ -28,6 +30,9 @@ import { readSharedTextName } from '../co-editing/shared-text'
 import { refuse } from './access/refuse'
 import { limitMessages } from './text/message-limit'
 
+const SAVING_MARK_MS = 30_000
+const ELSEWHERE_MS = 8_000
+
 interface Person { key: string, cookie: string, host: string, iri: string, field: string }
 
 export type Collaboration = ReturnType<typeof createCollaboration>
@@ -35,6 +40,7 @@ export type Collaboration = ReturnType<typeof createCollaboration>
 export function createCollaboration() {
   const texts = createTexts(configs)
   const ORIGIN = { source: 'local' as const }
+  const SERVER = randomUUID()
   const FLUSH = { source: 'local' as const }
   const LEAVING = { source: 'local' as const }
   const fields = new WeakMap<Document, ReturnType<typeof createSharedField>>()
@@ -104,9 +110,16 @@ export function createCollaboration() {
     }, save)
     return saveAs(typing.typed(document), here(document), last, { confirm: person => access.confirm(person), sendAway, report }, async (cookie) => {
       const saved = typing.saving(document)
-      const item = await fields.get(document)!.save(cookie)
-      saved()
-      return item
+      const marks = document.getMap<number>(SAVING)
+      document.transact(() => marks.set(SERVER, Date.now() + SAVING_MARK_MS), ORIGIN)
+      try {
+        const item = await fields.get(document)!.save(cookie)
+        saved()
+        return item
+      }
+      finally {
+        document.transact(() => marks.delete(SERVER), ORIGIN)
+      }
     })
   }
 
@@ -114,10 +127,35 @@ export function createCollaboration() {
     return collaboration.storeDocumentHooks(document, { instance: collaboration, clientsCount: document.getConnectionsCount(), document, documentName: document.name, lastContext, lastTransactionOrigin: origin }, true)
   }
 
+  function savingElsewhere(document: Document) {
+    return [...document.getMap<number>(SAVING).values()].some(until => until > Date.now())
+  }
+
+  function savedElsewhere(document: Document) {
+    const saving = document.getMap<number>(SAVING)
+    return new Promise<void>((resolve) => {
+      const done = () => {
+        if (!savingElsewhere(document)) {
+          clearTimeout(timer)
+          saving.unobserve(done)
+          resolve()
+        }
+      }
+      const timer = setTimeout(() => {
+        saving.unobserve(done)
+        resolve()
+      }, ELSEWHERE_MS)
+      saving.observe(done)
+      done()
+    })
+  }
+
   async function flushFor(document: Document, connection: Connection, id: string) {
     outcomes.delete(document)
     await storeAs(document, connection.context, FLUSH)
+    await savedElsewhere(document)
     const field = fields.get(document)
+    field?.newer() && await document.saveMutex.runExclusive(() => asThem(connection.context as Person, cookie => field.refresh(cookie)))
     const outcome = outcomes.get(document) ?? (field?.unsaved() ? { failed: 0 } : { saved: field?.stored() })
     connection.sendStateless(JSON.stringify({ flushed: id, ...outcome }))
   }

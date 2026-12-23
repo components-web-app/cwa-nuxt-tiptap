@@ -4,4 +4,5 @@ import { OUTSIDE } from './replaced'
 import { STORED } from './stored'
 
 export const TAKEN = 'cwa:taken'
-export const SERVER_MAPS = [STORED, OUTSIDE, HOLD, TAKEN]
+export const SAVING = 'cwa:saving'
+export const SERVER_MAPS = [STORED, OUTSIDE, HOLD, TAKEN, SAVING]

@@ -831,6 +831,34 @@ describe('CwaTipTapEditor on a shared text still holding a draft the page delete
     expect([gap, refreshes(), editor() === first, editor().isEditable]).toEqual([[undefined, 0, true, true], 0, true, true])
   })
 
+  test('the first save into a published text, stored in the page and selected as the draft at once, asks the server to read nothing again', async () => {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live() as never })
+    server.seeds[NAME] = '<p>Hello</p>'
+    const { editor, told, moveTo } = await mountShared(LIVE, 'me')
+
+    editor().commands.insertContentAt(6, '!')
+    told({ saving: true })
+    server.serverDoc(NAME).getMap(STORED).set(`@${DRAFT} 1`, '<p>Hello!</p>')
+    told({ saved: draft(1, '<p>Hello!</p>') })
+    await moveTo(DRAFT)
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    expect([refreshes(), editor().isEditable]).toEqual([0, true])
+  })
+
+  test('the page storing new HTML for the resource it shows asks the server to read the text again', async () => {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live() as never })
+    server.seeds[NAME] = '<p>Hello</p>'
+    await mountShared(LIVE, 'me')
+
+    $cwa.resourcesManager.storeResource({ resource: { ...live('<p>Restored</p>'), _metadata: { ...live()._metadata, version: 2 } } as never })
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    expect(refreshes()).toBe(1)
+  })
+
   test('a window already open on the draft, with its save in flight, shows the published version read-only once the draft is deleted, and edits it once the text is corrected', async () => {
     const $cwa = useCwa()
     $cwa.resourcesManager.storeResource({ resource: live() as never })
