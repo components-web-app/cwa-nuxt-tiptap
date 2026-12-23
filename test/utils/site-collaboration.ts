@@ -1,11 +1,11 @@
-// The site's own Hocuspocus over real sockets, with windows that sign in by cookie and a fake API that records whose cookie each request carried.
+// The site's own Hocuspocus over real sockets, with windows that sign in by cookie, over the one fake API.
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { WebSocket, WebSocketServer } from 'ws'
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider'
 import type { Collaboration } from '../../src/runtime/server/collaboration'
 import { createTexts } from '../../src/runtime/server/text/text'
-import { httpError } from './http-error'
+import { createFakeCwaApi } from './fake-cwa-api'
 
 const realTimeout = globalThis.setTimeout
 
@@ -13,83 +13,10 @@ export const HOST = 'site.test'
 export const LIVE = '/_api/component/html_contents/1'
 export const TEXT = `${HOST}${LIVE}#html`
 export const DRAFT = '/_api/component/html_contents/1-draft'
-const STATE = '/_api/_/collaboration_states/1'
 export const texts = createTexts([])
 
-export interface Request { cookie: string, method: string, request: string }
-
 export function fakeApi(html = '<p>Start</p>', { drafts = false } = {}) {
-  const api = {
-    live: { html, version: 1 },
-    draft: undefined as undefined | { html: string, version: number },
-    state: undefined as undefined | { state: string, htmlHash: string, version: number },
-    requests: [] as Request[],
-    refuse: {} as Record<string, { writes?: number, all?: number }>,
-    down: false,
-    servesLive: false,
-    draftIri: DRAFT,
-    publish() {
-      api.live = { html: api.draft!.html, version: api.live.version + 1 }
-      api.draft = undefined
-      api.draftIri = `${DRAFT}-${api.live.version}`
-    },
-  }
-  const liveItem = () => ({ '@id': LIVE, 'html': api.live.html, '_metadata': { version: api.live.version } })
-  const item = () => api.draft ? { '@id': api.draftIri, 'html': api.draft.html, 'publishedResource': LIVE, '_metadata': { version: api.draft.version } } : { '@id': LIVE, 'html': api.live.html, '_metadata': { version: api.live.version } }
-  const stateItem = () => api.state && { '@id': STATE, 'state': api.state.state, 'htmlHash': api.state.htmlHash, '_metadata': { version: api.state.version } }
-  const fetchFor = (cookie: string) => async (asked: string, { method = 'GET', body, headers = {} }: { method?: string, body?: Record<string, unknown>, headers?: Record<string, string> } = {}) => {
-    const request = drafts && asked === LIVE && api.draft && method !== 'GET' ? api.draftIri : asked
-    api.requests.push({ cookie, method, request: asked })
-    const refused = api.refuse[cookie]
-    if (api.down) {
-      throw httpError(503, undefined, { request, method })
-    }
-    if (refused?.all || (refused?.writes && method !== 'GET')) {
-      throw httpError(refused.all ?? refused.writes, undefined, { request, method })
-    }
-    if (request === LIVE && method === 'GET' && api.servesLive) {
-      return liveItem()
-    }
-    if ((request === LIVE || (request === api.draftIri && api.draft)) && method === 'GET') {
-      return item()
-    }
-    if (request.startsWith(DRAFT)) {
-      if (!api.draft || request !== api.draftIri) {
-        throw httpError(404, undefined, { request, method })
-      }
-      if (headers['if-match'] !== `"${api.draft.version}"`) {
-        throw httpError(412, undefined, { request, method })
-      }
-      api.draft = { html: body!.html as string, version: api.draft.version + 1 }
-      return item()
-    }
-    if (request === LIVE && drafts && !api.draft) {
-      if (headers['if-match'] !== `"${api.live.version}"`) {
-        throw httpError(412, undefined, { request, method })
-      }
-      api.draft = { html: body!.html as string, version: 1 }
-      return item()
-    }
-    if (request === LIVE) {
-      if (headers['if-match'] !== `"${api.live.version}"`) {
-        throw httpError(412, undefined, { request, method })
-      }
-      api.live = { html: body!.html as string, version: api.live.version + 1 }
-      return item()
-    }
-    if (method === 'GET') {
-      return { member: api.state ? [stateItem()] : [] }
-    }
-    if (method === 'POST' && api.state) {
-      throw httpError(422, { violations: [{ propertyPath: 'component', message: 'exists' }] }, { request, method })
-    }
-    if (method === 'PATCH' && headers['if-match'] !== `"${api.state?.version}"`) {
-      throw httpError(412, undefined, { request, method })
-    }
-    api.state = { state: body!.state as string, htmlHash: body!.htmlHash as string, version: (api.state?.version ?? 0) + 1 }
-    return stateItem()
-  }
-  return { api, fetchFor, writesBy: () => api.requests.filter(({ method }) => method !== 'GET').map(({ cookie }) => cookie) }
+  return createFakeCwaApi({ iri: LIVE, live: { html, version: 1 }, publishable: drafts, draftIri: (_, made) => made === 1 ? DRAFT : `${DRAFT}-${made}` })
 }
 
 export async function serve(collaboration: Collaboration) {
