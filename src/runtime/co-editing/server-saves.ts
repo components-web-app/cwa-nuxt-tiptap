@@ -123,6 +123,11 @@ export function serverSavesFor({ iri, saver, provider, stored, store, draftOf, r
     }
   }
 
+  function tookTheirs() {
+    unsaved = false
+    othersUnsaved || flying.value || flushes.size || saver().saved()
+  }
+
   function typedElsewhere() {
     if (!unsaved && !othersUnsaved) {
       othersUnsaved = true
@@ -152,6 +157,7 @@ export function serverSavesFor({ iri, saver, provider, stored, store, draftOf, r
     failing,
     heard,
     typed,
+    tookTheirs,
     typedElsewhere,
     flush,
     unanswered,

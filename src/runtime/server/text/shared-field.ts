@@ -85,7 +85,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   }
 
   function readState(item: Item) {
-    const { update, ledger: read } = decodeState(item.state, published)
+    const { update, ledger: read } = decodeState(item.state)
     return { update, ledger: { ...read, basedOn: versionOf(item) } }
   }
 

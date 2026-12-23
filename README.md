@@ -130,7 +130,7 @@ A restore from History, or a write to the API by anything else, replaces the sha
 
 ### Known limits
 
-- Two people editing the same spot in the same instant can garble a word: one erasing a word while the other types right beside it, or one turning a paragraph into a heading while the other types in it. This is a limit of TipTap's co-editing.
+- Two people editing the same spot in the same instant can garble a word: one erasing a word while the other types right beside it, or one turning a paragraph into a heading while the other types in it. Two people typing at the same spot at once can also have one's word split by the other's, as when the one who published types at once where the keys kept during the Publish go in; nothing is lost or doubled. This is a limit of TipTap's co-editing.
 - On a site run on several servers, a server that crashes in the instant after sending typing to the others, just as a restore lands, can lose that typing. A normal stop or deploy saves first.
 - On a site run on several servers, a change from outside makes the text read-only on the others before its text reaches them, but the two travel through Redis apart: typing in the instant between a server letting the text go and the changed text reaching it can be lost.
 - With `@cwa/nuxt` 2.0.0-beta.1 and earlier, after "Permanently delete draft" the component is no longer selected, so its text is read-only until it is clicked again. A later `@cwa/nuxt` keeps it selected on its published version.
