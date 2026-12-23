@@ -1,10 +1,11 @@
-// Hears the site's server report each save of a shared text, stores each saved resource in the page unless the page holds a newer version or a draft of it, and asks it to save, waiting for the answer to that ask and opening the text again when this tab no longer holds it.
+// Hears the site's server report each save of a shared text, stores each saved resource in the page unless the page holds a newer version or a draft of it, fails a save the server never answered, and asks it to save, waiting for the answer to that ask and opening the text again when this tab no longer holds it.
 import { ref } from 'vue'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
 
 type CwaResource = NonNullable<Parameters<CwaFieldSaver['saved']>[0]>
 
 export const FLUSH_MS = 10_000
+const UNCONFIRMED = 'This text\'s save could not be confirmed.'
 
 export interface ServerSavesDeps {
   iri: () => string
@@ -76,6 +77,18 @@ export function serverSavesFor({ iri, saver, provider, stored, store, draftOf, r
     return false
   }
 
+  function busy() {
+    return unsaved || flying.value || !!flushes.size
+  }
+
+  function unanswered() {
+    if (busy()) {
+      flying.value = false
+      failing.value = true
+      saver().failed(UNCONFIRMED, askToSave)
+    }
+  }
+
   function typed() {
     if (!unsaved) {
       unsaved = true
@@ -114,7 +127,8 @@ export function serverSavesFor({ iri, saver, provider, stored, store, draftOf, r
     typed,
     typedElsewhere,
     flush,
-    busy: () => unsaved || flying.value || !!flushes.size,
+    unanswered,
+    busy,
     saving: () => flying.value,
     waiting: () => !!flushes.size,
     stopWaiting: () => [...flushes.values()].forEach(settle => settle(false)),

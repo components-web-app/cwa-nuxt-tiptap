@@ -1,4 +1,4 @@
-// Holds a field's shared text open while it is co-edited, until a save still in flight is answered, and for a retry asked after: hears its provider, notes typing here and in other windows, reads whether the text is held or waits, and builds the editor once the text arrives.
+// Holds a field's shared text open while it is co-edited, until a save still in flight is answered or fails unanswered, and for a retry asked after: hears its provider, notes typing here and in other windows, reads whether the text is held or waits, and builds the editor once the text arrives.
 import { ref, shallowRef, watch } from 'vue'
 import type { HocuspocusProvider } from '@hocuspocus/provider'
 import type * as Y from 'yjs'
@@ -18,7 +18,7 @@ export interface ConnectionDeps<Keys extends { stop: () => void }> {
   name: () => string
   baseURL: string
   saver: () => ConflictSaver & Pick<CwaFieldSaver, 'failed'>
-  saves: { heard: (payload: string) => boolean, typed: () => void, typedElsewhere: () => void, flush: (on: { sendStateless: (payload: string) => void }) => Promise<unknown>, busy: () => boolean, waiting: () => boolean, stopWaiting: () => void }
+  saves: { heard: (payload: string) => boolean, typed: () => void, typedElsewhere: () => void, flush: (on: { sendStateless: (payload: string) => void }) => Promise<unknown>, busy: () => boolean, waiting: () => boolean, stopWaiting: () => void, unanswered: () => void }
   writer: { writerOf: (id: string) => Writer | undefined, lastWrite: () => unknown }
   holdKeys: () => Keys
   bound: () => boolean
@@ -59,6 +59,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     letGo()
     answering.value = current
     const timer = setTimeout(() => {
+      saves.unanswered()
       saves.stopWaiting()
       letGo()
     }, FLUSH_MS)
