@@ -94,6 +94,7 @@ interface Server {
   chain: Promise<unknown>
   pending: number
   unsure: boolean
+  lastSaved?: string
   loaded: boolean
   stateAhead: boolean
   reachedAll: boolean
@@ -114,7 +115,7 @@ const isRedis = (origin: unknown) => (origin as { source?: string } | null)?.sou
 export function createWorld(start: Start = {}) {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'], now: EPOCH })
   const history: string[] = []
-  const savedHtmls = new Set<string>()
+  let running: Server | undefined
   const core = createFakeCwaApi({
     iri: LIVE,
     live: start.live ?? { html: '<p>Start</p>', version: 1 },
@@ -123,7 +124,7 @@ export function createWorld(start: Start = {}) {
     draftIri: (_, made) => `/_api/component/html_contents/d${made}`,
     saved: (html) => {
       history.push(html)
-      savedHtmls.add(texts.hash(html))
+      running && (running.lastSaved = texts.hash(html))
     },
   })
   const api = Object.assign(core.api, { history })
@@ -711,7 +712,10 @@ export function createWorld(start: Start = {}) {
         if (faulty && faulty.status !== 'lost') {
           throw httpError(faulty.status, undefined, { request: call.label })
         }
+        running = call.server
         call.outcome = { value: call.run() }
+        running = undefined
+        call.label === 'get' && (call.server.lastSaved = texts.hash(current().html))
         if (call.label === 'write state') {
           call.server.stateAhead = true
         }
@@ -724,6 +728,7 @@ export function createWorld(start: Start = {}) {
         }
       }
       catch (error) {
+        running = undefined
         call.outcome = { error }
         faulty && injected.add(error as object)
       }
@@ -849,10 +854,10 @@ export function createWorld(start: Start = {}) {
     },
     restore(pick: number) {
       const html = api.history[pick % api.history.length]!
-      if (savedHtmls.has(texts.hash(html))) {
+      if (live().some(server => server.lastSaved === texts.hash(html))) {
         words(html).filter(word => !excused.has(word)).forEach(word => excused.add(word))
         live().flatMap(server => server.words).forEach(word => halfSaved.add(word))
-        trace.push('the words of this restore may be lost: it puts back a text a server saved, which that server can take for its own draft being published')
+        trace.push('the words of this restore may be lost: it puts back the text a server last knew as stored, which that server can take for its own draft being published')
       }
       outside(html, 'restore')
     },
