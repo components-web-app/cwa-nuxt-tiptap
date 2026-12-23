@@ -5,6 +5,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 ## Unreleased
 
 ### Fixed
+- A window focused on a draft as it is deleted is read-only until its text shows the published version, and what it types meanwhile goes into the published version, never the deleted draft [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - After Use theirs, the text no longer shows typing waiting to save, and Publish no longer asks the site's server to save it first [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 
 - Keys typed in a window while another window publishes, deletes or adds are kept and typed in at the caret once it ends, and the window says so, instead of being refused [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
