@@ -693,6 +693,25 @@ describe('what a change from outside replaced', () => {
     ])
   })
 
+  test.fails('is kept for a window whose server Redis could not reach while another server applied the change, once that server reads it (fails: asking a window the applying server could not reach is a design change)', async () => {
+    const { api, fields } = fakeApi('<p>Start</p><p>Two</p>')
+    const [one, two] = [server(fields, [1]), server(fields, [2])]
+    await one.field.load('cookie')
+    await two.field.load('cookie')
+    const window = new Y.Doc()
+    window.clientID = 2
+    Y.applyUpdate(window, Y.encodeStateAsUpdate(two.doc))
+    const text = (window.getXmlFragment(FIELD).get(1) as Y.XmlElement).get(0) as Y.XmlText
+    text.insert(text.length, ' mine')
+    Y.applyUpdate(two.doc, Y.encodeStateAsUpdate(window, Y.encodeStateVector(two.doc)))
+    api.live = { html: '<p>Start</p>', version: api.live.version + 1 }
+    await one.field.refresh('cookie')
+
+    await two.field.save('cookie')
+
+    expect([texts.toHtml(two.doc), replacedIn(two.doc)]).toEqual(['<p>Start</p>', { id: 'l 2', html: '<p>Start</p><p>Two mine</p>', theirs: 'Start', asked: [2], until: expect.any(Number) }])
+  })
+
   test('is not kept when nobody typed since the last save', async () => {
     const { api, fields } = fakeApi('<p>Start</p>')
     const { doc, field } = server(fields, [1])
