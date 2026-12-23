@@ -6,7 +6,8 @@ import { httpError } from '../../../test/utils/http-error'
 import { RECHECK_MS } from './access/access'
 import { heldFor, holdsOf } from '../co-editing/held'
 import { removeAwarenessStates } from 'y-protocols/awareness'
-import { storedDraft } from '../co-editing/stored'
+import { STORED, storedDraft } from '../co-editing/stored'
+import { SAVING } from '../co-editing/server-maps'
 import { OUTSIDE } from '../co-editing/replaced'
 
 const site = vi.hoisted(() => ({ fake: undefined as unknown as ReturnType<typeof import('../../../test/utils/site-collaboration').fakeApi>, settings: {} as Record<string, unknown> }))
@@ -780,6 +781,43 @@ describe('a window asking for its text to be saved now', { timeout: 15_000 }, ()
 
     const flushed = await answerTo(a, 'f1')
     expect([flushed.saved?.html, api.live.html, b.heard.some(message => message.includes('flushed'))]).toEqual([stored('<p>One, two</p>'), stored('<p>One, two</p>'), false])
+  })
+
+  test('while another server saves the text, waits for that save and answers with the version it stored', async () => {
+    const { open, synced, api, hocuspocus } = await start({ drafts: true })
+    const a = open('session=a')
+    await synced(a)
+    type(a, '<p>Start A</p>')
+    await until(() => api.draft?.html === stored('<p>Start A</p>'))
+    await new Promise(resolve => setTimeout(resolve, 600))
+    const doc = [...hocuspocus.documents.values()][0]!
+    const linked = { source: 'redis' }
+    doc.transact(() => doc.getMap(SAVING).set('other server', Date.now() + 10_000), linked)
+    const asked = Date.now()
+    const answered = answerTo(a, 'f-elsewhere')
+    await new Promise(resolve => setTimeout(resolve, 400))
+    api.draft = { html: stored('<p>Start A, B</p>'), version: 2 }
+    doc.transact(() => {
+      texts.replace(doc, '<p>Start A, B</p>')
+      doc.getMap(STORED).set(`@${DRAFT} 2`, stored('<p>Start A, B</p>'))
+      doc.getMap(SAVING).delete('other server')
+    }, linked)
+    const flushed = await answered
+
+    expect([flushed.saved?._metadata?.version, flushed.saved?.html, Date.now() - asked >= 400]).toEqual([2, stored('<p>Start A, B</p>'), true])
+  })
+
+  test('with no save in flight on any server, is answered at once', async () => {
+    const { open, synced, api } = await start({ drafts: true })
+    const a = open('session=a')
+    await synced(a)
+    type(a, '<p>Start A</p>')
+    await until(() => api.draft?.html === stored('<p>Start A</p>'))
+    await new Promise(resolve => setTimeout(resolve, 600))
+    const asked = Date.now()
+    const flushed = await answerTo(a, 'f-alone')
+
+    expect([flushed.saved?._metadata?.version, Date.now() - asked < 300]).toEqual([1, true])
   })
 
   test('with nothing new to save, is answered with the stored item', async () => {

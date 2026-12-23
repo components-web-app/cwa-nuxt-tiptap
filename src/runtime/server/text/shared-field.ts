@@ -385,5 +385,9 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     return ![stored.html, ...savedSince].some(html => texts.shows(doc, html))
   }
 
-  return { load, save, refresh, keepMine, useTheirs, left, waiting: () => waitsIn(outsideOf(doc)), unsaved, stored: () => stored && withoutWriter(stored.item) }
+  function newer() {
+    return !!stored && entries(doc).some(entry => !entry.claim && after(entry.at, placeOf(stored!.iri, stored!.version)))
+  }
+
+  return { load, save, refresh, newer, keepMine, useTheirs, left, waiting: () => waitsIn(outsideOf(doc)), unsaved, stored: () => stored && withoutWriter(stored.item) }
 }
