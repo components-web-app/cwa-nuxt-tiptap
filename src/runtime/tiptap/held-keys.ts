@@ -3,6 +3,8 @@ import type { EditorView } from '@tiptap/pm/view'
 
 const LIMIT_MS = 5000
 const MODIFIERS = ['Shift', 'CapsLock', 'Alt', 'AltGraph', 'Control', 'Meta']
+const MOVES = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown']
+const DELETES = ['Backspace', 'Delete']
 
 function types({ key, ctrlKey, metaKey, altKey, isComposing }: KeyboardEvent) {
   if (metaKey || isComposing) {
@@ -11,7 +13,7 @@ function types({ key, ctrlKey, metaKey, altKey, isComposing }: KeyboardEvent) {
   if (altKey) {
     return key.length === 1 && !/[a-z\d ]/i.test(key)
   }
-  return !ctrlKey && (key.length === 1 || key === 'Enter' || key === 'Backspace')
+  return !ctrlKey && (key.length === 1 || key === 'Enter' || DELETES.includes(key))
 }
 
 function typeText(view: EditorView, text: string) {
@@ -27,11 +29,18 @@ function deleteBefore(view: EditorView) {
   last && view.dispatch(view.state.tr.delete($from.pos - last.segment.length, $from.pos))
 }
 
+function deleteAfter(view: EditorView) {
+  const { $from } = view.state.selection
+  const after = $from.parent.textBetween($from.parentOffset, $from.parent.content.size, undefined, '\ufffc')
+  const next = [...new Intl.Segmenter().segment(after)][0]
+  next && view.dispatch(view.state.tr.delete($from.pos, $from.pos + next.segment.length))
+}
+
 function press(view: EditorView, event: KeyboardEvent) {
   if (view.someProp('handleKeyDown', handle => handle(view, event))) {
     return
   }
-  event.key === 'Backspace' ? deleteBefore(view) : typeText(view, event.key)
+  event.key === 'Backspace' ? deleteBefore(view) : event.key === 'Delete' ? deleteAfter(view) : typeText(view, event.key)
 }
 
 export function holdKeys(wanted: () => boolean, { limitMs = LIMIT_MS as number | undefined, throughShortcuts = false } = {}) {
@@ -42,7 +51,7 @@ export function holdKeys(wanted: () => boolean, { limitMs = LIMIT_MS as number |
       return
     }
     if (!types(event)) {
-      throughShortcuts || stop()
+      held.length && MOVES.includes(event.key) && !event.ctrlKey && !event.metaKey ? event.preventDefault() : throughShortcuts || stop()
       return
     }
     event.preventDefault()

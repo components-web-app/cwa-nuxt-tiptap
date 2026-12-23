@@ -781,6 +781,29 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
 
   const press = (editor: Editor, key: string) => editor.view.dom.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
 
+  test('keys that move the caret are refused once keys are kept, so what was kept goes in where it was typed, and work while none are', async () => {
+    const { editor } = await heldElsewhere()
+    const moves = (key: string) => {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      editor().view.dom.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    const beforeKept = moves('Home')
+
+    press(editor(), 'a')
+
+    expect([beforeKept, ...['Home', 'End', 'ArrowLeft', 'ArrowUp', 'PageDown'].map(moves)]).toEqual([false, true, true, true, true, true])
+  })
+
+  test('a forward Delete typed while held is kept and goes in in order once the hold is released', async () => {
+    const { editor, release } = await heldElsewhere()
+
+    ;['a', 'Delete', 'b'].forEach(key => press(editor(), key))
+    release()
+
+    await vi.waitFor(() => expect(editor().getHTML()).toBe('<p>Helabo</p>'))
+  })
+
   test('keys typed while another window holds the text go in where the caret was, in order, once the hold is released', async () => {
     const { editor, release } = await heldElsewhere()
 
