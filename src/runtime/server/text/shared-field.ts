@@ -350,10 +350,13 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
       takeState(created)
     }
     catch (error) {
-      if (statusOf(error) !== 422 || asInvalid(error)) {
+      const status = statusOf(error)
+      if ((status !== 422 && status !== 500) || asInvalid(error)) {
         throw error
       }
-      await refresh(cookie)
+      if (!(await refresh(cookie)).stateItem && status === 500) {
+        throw error
+      }
     }
     finally {
       seeded.destroy()

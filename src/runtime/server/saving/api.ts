@@ -15,7 +15,12 @@ export function createFieldApi(fetchFor: (cookie: string) => $Fetch, siteHeaders
   const call = async (cookie: string, request: string, { headers, ...options }: FetchOptions<'json'> & { headers?: Record<string, string> }) => fetchFor(cookie)(request, { ...options, headers: { ...await siteHeaders(), ...headers }, ...OPTIONS })
   return {
     resource: (cookie, iri) => call(cookie, iri, { headers: BACKGROUND }),
-    write: (cookie, iri, version, body) => call(cookie, iri, { method: 'PATCH', headers: { 'content-type': 'application/merge-patch+json', ...(version === undefined ? {} : { 'if-match': `"${version}"` }), 'x-cwa-client-id': SERVER_CLIENT_ID }, body }),
+    async write(cookie, iri, version, body) {
+      if (version === undefined) {
+        throw new Error(`No version to write ${iri} with`)
+      }
+      return call(cookie, iri, { method: 'PATCH', headers: { 'content-type': 'application/merge-patch+json', 'if-match': `"${version}"`, 'x-cwa-client-id': SERVER_CLIENT_ID }, body })
+    },
     state: async (cookie, iri, field) => (await call(cookie, STATES, { query: { [owner(iri)]: iri, field }, headers: BACKGROUND })).member?.[0],
     createState: (cookie, iri, field, body) => call(cookie, STATES, { method: 'POST', headers: { 'content-type': 'application/ld+json', 'x-cwa-client-id': SERVER_CLIENT_ID }, body: { [owner(iri)]: iri, field, ...body } }),
   }
