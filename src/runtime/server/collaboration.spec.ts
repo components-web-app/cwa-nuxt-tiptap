@@ -20,7 +20,6 @@ const running: (() => Promise<void>)[] = []
 afterEach(async () => {
   await Promise.all(running.splice(0).map(stop => stop()))
   vi.useRealTimers()
-  vi.restoreAllMocks()
   site.settings = {}
 })
 

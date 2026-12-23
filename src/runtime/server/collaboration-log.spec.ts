@@ -1,9 +1,7 @@
-import { afterEach, describe, expect, test, vi } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { collaborationLogOn, createCollaborationLog } from './collaboration-log'
 
 describe('the collaboration log', () => {
-  afterEach(() => vi.restoreAllMocks())
-
   test('says nothing at all unless it is turned on', () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {})
     const log = createCollaborationLog({ enabled: false, host: 'pod-a' })

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, describe, expect, onTestFinished, test, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
@@ -146,7 +146,6 @@ afterEach(() => {
   mounted.splice(0).forEach(wrapper => wrapper.unmount())
   server.reset()
   document.body.innerHTML = ''
-  vi.restoreAllMocks()
 })
 
 describe('CwaTipTapEditor: the field on the page', () => {
@@ -240,14 +239,13 @@ describe('CwaTipTapEditor: stored HTML as it comes and goes', () => {
     const app = useRuntimeConfig().app
     const base = app.baseURL
     app.baseURL = '/sub/'
-    try {
-      const { editor } = await mountEditor('<p>Hello</p>')
-      await vi.waitFor(() => expect(isShared(editor())).toBe(true))
-      expect(baseURLs).toEqual(['/sub/'])
-    }
-    finally {
+    onTestFinished(() => {
       app.baseURL = base
-    }
+    })
+    const { editor } = await mountEditor('<p>Hello</p>')
+    await vi.waitFor(() => expect(isShared(editor())).toBe(true))
+
+    expect(baseURLs).toEqual(['/sub/'])
   })
 
   test('typing in a shared text never writes the field\'s model, so the module never holds it as unsent', async () => {

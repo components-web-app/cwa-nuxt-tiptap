@@ -1,6 +1,9 @@
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
+import type { TestUserConfig } from 'vitest/config'
 import { defineVitestProject } from '@nuxt/test-utils/config'
+
+const isolated = { restoreMocks: true, unstubGlobals: true, unstubEnvs: true } satisfies TestUserConfig
 
 const nuxtSpecs = [
   'src/runtime/html-field/**/*.spec.ts',
@@ -15,6 +18,7 @@ export default defineConfig({
       {
         resolve: { alias: { '#tiptap-server-config': fileURLToPath(new URL('./test/utils/no-site-configs.ts', import.meta.url)) } },
         test: {
+          ...isolated,
           name: 'node',
           environment: 'node',
           server: { deps: { inline: ['@cwa/nuxt'] } },
@@ -24,6 +28,7 @@ export default defineConfig({
       },
       {
         test: {
+          ...isolated,
           name: 'happy-dom',
           environment: 'happy-dom',
           include: ['src/runtime/tiptap/**/*.spec.ts'],
@@ -32,6 +37,7 @@ export default defineConfig({
       },
       await defineVitestProject({
         test: {
+          ...isolated,
           name: 'nuxt',
           include: nuxtSpecs,
           environmentOptions: {
