@@ -165,7 +165,7 @@ describe('a field\'s shared text on the site\'s server', () => {
     const { field } = server(fields)
     await field.load('cookie')
 
-    expect(await field.save('cookie')).toEqual({ '@id': LIVE, 'html': '<p>Start</p>', '_metadata': { version: 1 } })
+    expect(await field.save('cookie')).toEqual({ '@id': LIVE, '@type': 'HtmlContent', 'html': '<p>Start</p>', '_metadata': { version: 1 } })
   })
 
   test('a second server loading the same text takes the stored state and adds nothing', async () => {

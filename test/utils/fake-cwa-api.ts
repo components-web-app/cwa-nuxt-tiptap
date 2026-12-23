@@ -29,13 +29,15 @@ export interface FakeApiOptions {
   publishable?: boolean
   draftIri?: (published: string, made: number) => string
   saved?: (html: string) => void
+  stores?: (html: string) => string
+  type?: string
 }
 
 const ownerOf = (iri: string): Owner => iri.includes('/page_data/') ? 'pageData' : 'component'
 const collectionOf = (iri: string) => iri.replace(/\/[^/]+$/, '')
 const canonical = (path: string) => path.startsWith(`${API}/`) ? path : `${API}${path}`
 
-export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1`, live = { html: '<p>Start</p>', version: 1 }, draft, state, field: mainField = 'html', publishable = true, draftIri = (published, made) => `${published}-draft-${made}`, saved = () => {} }: FakeApiOptions = {}) {
+export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1`, live = { html: '<p>Start</p>', version: 1 }, draft, state, field: mainField = 'html', publishable = true, draftIri = (published, made) => `${published}-draft-${made}`, saved = () => {}, stores = html => html, type = 'HtmlContent' }: FakeApiOptions = {}) {
   const resources = new Map<string, Resource>()
   const drafted = new Map<string, string>()
   const states = new Map<string, StoredState>()
@@ -119,13 +121,14 @@ export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1
     const at = asDraft ? resource.draft! : resource.live
     return {
       '@id': asDraft ? resource.draft!.iri : published,
+      '@type': type,
       [mainField]: at.html,
       ...(asDraft && { publishedResource: published }),
       '_metadata': { version: at.version, ...(resource.publishable && { publishable: { published: !asDraft } }) },
     }
   }
 
-  const stateItem = (stored: StoredState) => ({ '@id': stored.iri, [stored.owner]: stored.of, 'field': stored.field, 'state': stored.state, 'htmlHash': stored.htmlHash, '_metadata': { version: stored.version } })
+  const stateItem = (stored: StoredState) => ({ '@id': stored.iri, '@type': 'CollaborationState', [stored.owner]: stored.of, 'field': stored.field, 'state': stored.state, 'htmlHash': stored.htmlHash, '_metadata': { version: stored.version } })
 
   function publishDraft(resource: Resource, published: string, html = resource.draft!.html) {
     api.gone.add(resource.draft!.iri)
@@ -173,7 +176,7 @@ export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1
     if (method !== 'PATCH') {
       throw new Error(`The fake API does not model ${method} ${iri}`)
     }
-    const html = (body && mainField in body ? body[mainField] : current.html) as string
+    const html = (body && mainField in body ? stores(body[mainField]) : current.html) as string
     if (toDraft && body?.publishedAt === 'now') {
       publishDraft(resource, published, html)
       saved(html)
