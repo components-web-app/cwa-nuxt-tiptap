@@ -4,6 +4,10 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
+### Fixed
+
+- A permanently deleted draft's text never comes back when the text is opened again after its server let it go
+
 ## [0.1.0-alpha.9] - 2026-12-23
 
 The last alpha before the beta.
