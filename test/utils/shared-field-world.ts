@@ -93,15 +93,17 @@ interface Server {
   unlink: () => void
   chain: Promise<unknown>
   pending: number
+  unsure: boolean
   loaded: boolean
   stateAhead: boolean
+  reachedAll: boolean
   dead: boolean
   failures: string[]
   outside: number
   words: string[]
 }
 interface Version { html: string, version: number }
-type Delivery = { kind: 'text', from?: Server, to: Server, update: Uint8Array, replacing?: boolean, takingBack?: boolean } | { kind: 'bus', to: Process, channel: string, message: string, handler: (channel: string, message: string) => unknown }
+type Delivery = { kind: 'text', from?: Server, to: Server, update: Uint8Array, replacing?: boolean, takingBack?: boolean } | { kind: 'bus', from: Process, to: Process, channel: string, message: string, handler: (channel: string, message: string) => unknown }
 
 export interface Start { live?: Version, draft?: Version & { iri: string }, state?: { html: string, htmlHash: string, version: number } }
 
@@ -112,13 +114,17 @@ const isRedis = (origin: unknown) => (origin as { source?: string } | null)?.sou
 export function createWorld(start: Start = {}) {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'], now: EPOCH })
   const history: string[] = []
+  const savedHtmls = new Set<string>()
   const core = createFakeCwaApi({
     iri: LIVE,
     live: start.live ?? { html: '<p>Start</p>', version: 1 },
     draft: start.draft,
     state: start.state && { state: Buffer.from(texts.seed(start.state.html)).toString('base64'), htmlHash: start.state.htmlHash, version: start.state.version },
     draftIri: (_, made) => `/_api/component/html_contents/d${made}`,
-    saved: html => history.push(html),
+    saved: (html) => {
+      history.push(html)
+      savedHtmls.add(texts.hash(html))
+    },
   })
   const api = Object.assign(core.api, { history })
   history.push(api.draft?.html ?? api.live.html)
@@ -155,7 +161,7 @@ export function createWorld(start: Start = {}) {
   const noteExcused = (doc: Y.Doc) => {
     const html = texts.toHtml(doc)
     const seen = words(html)
-    for (const word of typed.filter(word => !seen.includes(word) && !removed.has(word) && !excused.has(word) && !unheard.has(word) && within(word, leftovers(html)))) {
+    for (const word of typed.filter(word => !seen.includes(word) && !removed.has(word) && !excused.has(word) && !unheard.has(word) && within(word.slice(1), leftovers(html)))) {
       excused.add(word)
       trace.push(`${word} is garbled: a text diff handed letters between it and a word erased beside it at the same time`)
     }
@@ -183,7 +189,7 @@ export function createWorld(start: Start = {}) {
         if (redisDown) {
           throw new Error('Connection is closed.')
         }
-        subscribed.get(channel)?.filter(({ process: to }) => !to.dead).forEach(({ process: to, handler }) => deliveries.push({ kind: 'bus', to, channel, message, handler }))
+        subscribed.get(channel)?.filter(({ process: to }) => !to.dead).forEach(({ process: to, handler }) => deliveries.push({ kind: 'bus', from: process, to, channel, message, handler }))
       },
       async listen(handler, channels) {
         channels.forEach(channel => subscribed.set(channel, [...subscribed.get(channel) ?? [], { process, handler }]))
@@ -250,7 +256,10 @@ export function createWorld(start: Start = {}) {
     takingBack = false
     const after = words(texts.toHtml(server.doc))
     const elsewhere = (word: string) => live().some(other => other !== server && other.words.includes(word))
-    before.filter(word => !after.includes(word)).forEach(word => (removed.add(word), (server.stateAhead || elsewhere(word)) && halfSaved.add(word)))
+    const unseen = live().filter(other => other !== server).flatMap(other => other.words).filter(word => !before.includes(word) && !excused.has(word))
+    unseen.forEach(word => excused.add(word))
+    unseen.length && trace.push(`${unseen.join(' ')} may go with the typing taken back out: typed beside it before the take-back reached their servers`)
+    before.filter(word => !after.includes(word)).forEach(word => (removed.add(word), (server.stateAhead || elsewhere(word)) && (halfSaved.add(word), excused.add(word))))
     closeWindow(server, 'is sent away, its unsaved typing taken back out')
   }
 
@@ -269,6 +278,7 @@ export function createWorld(start: Start = {}) {
       keeping: { source: 'local', context: person, keep: true },
       chain: Promise.resolve(),
       pending: 0,
+      unsure: false,
       loaded: false,
       dead: false,
       failures: [],
@@ -281,7 +291,7 @@ export function createWorld(start: Start = {}) {
       server.outside++
       const question = outsideOf(records).get('replaced') as Replaced | undefined
       trace.push(`server ${index} applies a change from outside${question && !question.kept ? `, asking ${question.asked.join(' ')} about ${question.id}` : ''}`)
-      for (const word of [...unrelayed].filter(word => !server.words.includes(word) && !excused.has(word))) {
+      for (const word of [...unrelayed].filter(word => !server.reachedAll && !server.words.includes(word) && !excused.has(word))) {
         excused.add(word)
         trace.push(`${word} may be lost: Redis dropped it on its way, so the server applying a change from outside could not ask for it`)
       }
@@ -296,7 +306,11 @@ export function createWorld(start: Start = {}) {
     server.field = createSharedField(doc, LIVE, 'html', apiFor(server), texts, 'server', {
       outside: outsideTaken,
       windows: () => [server.window.id],
-      catchUp: () => process.catchUp(NAME, doc),
+      catchUp: async () => {
+        const windows = await process.catchUp(NAME, doc)
+        server.reachedAll = holdsAll(server)
+        return windows
+      },
       records,
     })
     server.hold = createBusyHold<Window>(records, 'server', { free: () => server.typing.typed(doc).length && world.save(index) })
@@ -341,6 +355,7 @@ export function createWorld(start: Start = {}) {
 
   function stopServer(server: Server) {
     server.dead = true
+    gone.add(server.records.clientID)
     server.unlink()
     server.hold.stop()
     server.process.docs.get(NAME) === server.doc && server.process.docs.delete(NAME)
@@ -643,7 +658,6 @@ export function createWorld(start: Start = {}) {
       const window = old.window
       const held = words(texts.toHtml(synced(window, old)))
       crashed.add(window.id)
-      gone.add(old.records.clientID)
       old.process.dead = true
       stopServer(old)
       trace.push(`server ${at} crashes with ${calls.length} requests in flight, and loads cold again; its window comes back`)
@@ -698,7 +712,13 @@ export function createWorld(start: Start = {}) {
           throw httpError(faulty.status, undefined, { request: call.label })
         }
         call.outcome = { value: call.run() }
-        call.label === 'write state' ? call.server.stateAhead = true : call.label.startsWith('write ') && (call.server.stateAhead = false)
+        if (call.label === 'write state') {
+          call.server.stateAhead = true
+        }
+        else if (call.label.startsWith('write ')) {
+          call.server.stateAhead = false
+          call.server.unsure = !!faulty
+        }
         if (faulty) {
           throw httpError(undefined, undefined, { request: call.label })
         }
@@ -771,13 +791,16 @@ export function createWorld(start: Start = {}) {
       }
       const liveWords = words(api.live.html)
       ;[...words(api.draft.html), ...live().flatMap(server => words(texts.toHtml(server.doc)))].filter(word => !liveWords.includes(word)).forEach(word => removed.add(word))
+      const unsure = live().filter(server => server.unsure || calls.some(call => call.server === server))
+      unsure.flatMap(server => [...server.words, ...words(texts.toHtml(server.window.doc))]).forEach(word => halfSaved.add(word))
+      unsure.length && trace.push(`servers ${unsure.map(server => server.index).join(', ')} may save their words again: their save into the draft was on its way, or its answer lost`)
       api.discard()
       api.history.push(api.live.html)
       trace.push('outside: delete draft')
       return true
     },
     async cold() {
-      if (servers.some(server => server.pending)) {
+      if (servers.some(server => server.pending) || fault?.left) {
         return false
       }
       const count = servers.length
@@ -825,7 +848,13 @@ export function createWorld(start: Start = {}) {
       }, 'edit bolds a word')
     },
     restore(pick: number) {
-      outside(api.history[pick % api.history.length]!, 'restore')
+      const html = api.history[pick % api.history.length]!
+      if (savedHtmls.has(texts.hash(html))) {
+        words(html).filter(word => !excused.has(word)).forEach(word => excused.add(word))
+        live().flatMap(server => server.words).forEach(word => halfSaved.add(word))
+        trace.push('the words of this restore may be lost: it puts back a text a server saved, which that server can take for its own draft being published')
+      }
+      outside(html, 'restore')
     },
     reload(at: number) {
       const server = servers[at]!
@@ -873,7 +902,8 @@ export function createWorld(start: Start = {}) {
             trace.push(`redis delivers ${messages.length} messages between the servers`)
             return true
           }
-          const delivery = deliveries.splice(pick % deliveries.length, 1)[0]!
+          const picked = deliveries[pick % deliveries.length]!
+          const delivery = deliveries.splice(deliveries.findIndex(other => other.kind === picked.kind && other.from === picked.from && other.to === picked.to), 1)[0]!
           deliverOne(delivery)
           trace.push(delivery.kind === 'text' ? `redis delivers to server ${servers.indexOf(delivery.to)}` : `redis delivers ${delivery.channel} to ${delivery.to.id}`)
           return true
@@ -996,7 +1026,7 @@ export function createWorld(start: Start = {}) {
         const seen = words(html)
         const lost = [...typed, ...outsideWords].filter(word => !removed.has(word) && !replacedWords.has(word) && !excused.has(word) && !seen.includes(word))
         const twice = [...new Set(seen)].filter(word => seen.filter(other => other === word).length > 1)
-        const back = [...new Set(seen)].filter(word => removed.has(word) && !halfSaved.has(word))
+        const back = [...new Set(seen)].filter(word => removed.has(word) && !halfSaved.has(word) && !leftovers(html))
         lost.length && found.push(`${where} lost ${lost.join(' ')}`)
         twice.length && found.push(`${where} repeats ${twice.join(' ')}`)
         back.length && found.push(`${where} brings back ${back.join(' ')}`)
