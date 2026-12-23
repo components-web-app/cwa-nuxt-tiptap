@@ -15,6 +15,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 - The menus' formatting buttons say whether they are on, with `aria-pressed` [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - A word removed through the API stays removed when the draft is then published [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - A lock or a question about a change from outside is never saved with the text, so neither can outlast a reload or a server restart [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+- Keep mine is taken only from a window that was asked, and an answer or a window closing counts only for that person's own windows [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 
 ### Changed
 
