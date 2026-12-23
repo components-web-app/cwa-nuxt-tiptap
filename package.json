@@ -31,7 +31,8 @@
     "test": "vitest --run",
     "test:watch": "vitest",
     "test:types": "vue-tsc --noEmit && vue-tsc --noEmit -p tsconfig.server.json",
-    "test:fresh-app": "scripts/check-fresh-app.sh"
+    "test:fresh-app": "scripts/check-fresh-app.sh",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@hocuspocus/extension-logger": "4.11.0",
