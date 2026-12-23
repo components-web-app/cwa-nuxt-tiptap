@@ -20,7 +20,8 @@ import { HOLD_REASONS } from '../co-editing/records'
 import type { HoldReason } from '../co-editing/records'
 import { createRecords, viewOf, waitsIn } from './text/records'
 import { createServerStates, leave, mineOf, setMine, statesOf, whileSaving } from './text/server-state'
-import type { ServerStates } from './text/server-state'
+import type { Erased, ServerStates } from './text/server-state'
+import { decodeUpdate, encodeUpdate } from './text/encoded-update'
 import { createJoinThrottle } from './access/join-throttle'
 import { hostname } from 'node:os'
 import * as Y from 'yjs'
@@ -198,6 +199,10 @@ export function createCollaboration() {
     document.flush().getConnections().filter(connection => windows.some(window => document.getClients(connection).has(window))).forEach(connection => connection.sendStateless(JSON.stringify({ takenOut: true })))
   }
 
+  function merged(entry: Erased | undefined, ds: Uint8Array) {
+    return entry ? Y.mergeUpdates([decodeUpdate(entry.ds), ds]) : ds
+  }
+
   function keepRecordsApart(document: Document, records: Y.Doc, states: ServerStates) {
     let viewing = false
     let sent = ''
@@ -217,11 +222,13 @@ export function createCollaboration() {
         return
       }
       const { from, to } = Y.parseUpdateMeta(update)
-      const erased: number[] = Y.decodeUpdate(update).ds.clients.size && !waitsIn(records, states) ? [...document.getClients((origin as { connection: Connection }).connection)] : []
+      const erasing = Y.decodeUpdate(update).ds.clients.size && !waitsIn(records, states) ? [...document.getClients((origin as { connection: Connection }).connection)] as number[] : []
       const typed = [...to].filter(([client, clock]) => clock > (from.get(client) ?? 0)).map(([client]) => client)
       const held = mineOf(states)
-      const next = { typed: [...new Set([...held.typed, ...typed, ...erased])], erased: [...new Set([...held.erased, ...erased])] }
-      ;(next.typed.length > held.typed.length || next.erased.length > held.erased.length) && setMine(states, next)
+      const next = [...new Set([...held.typed, ...typed, ...erasing])]
+      const ds = erasing.length ? Y.diffUpdate(update, Y.encodeStateVectorFromUpdate(update)) : undefined
+      const erased = ds ? [...held.erased.filter(({ window }) => !erasing.includes(window)), ...erasing.map(window => ({ window, ds: encodeUpdate(merged(held.erased.find(entry => entry.window === window), ds)) }))] : held.erased
+      ;(next.length > held.typed.length || ds) && setMine(states, { typed: next, erased })
     })
   }
 

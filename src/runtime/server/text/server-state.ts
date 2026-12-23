@@ -4,7 +4,8 @@ import type * as Y from 'yjs'
 import type { HoldReason } from '../../co-editing/records'
 
 export interface Hold { reason: HoldReason, until: number, flushed?: true }
-export interface ServerState { typed: number[], erased: number[], saving: boolean, applying: boolean, holds: Record<string, Hold> }
+export interface Erased { window: number, ds: string }
+export interface ServerState { typed: number[], erased: Erased[], saving: boolean, applying: boolean, holds: Record<string, Hold> }
 export type ServerStates = Awareness
 
 export const RENEW_MS = 5000

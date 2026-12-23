@@ -13,7 +13,8 @@ import { hub, lossyHub } from '../../../../test/utils/catch-up-bus'
 import { CATCH_UP_MS, createCatchUp } from '../linking/peer-catch-up'
 import { createRecordsLink } from '../linking/records-link'
 import { createTyping } from '../saving/typing'
-import { createServerStates, leave, whileSaving } from './server-state'
+import { createServerStates, leave, setMine, whileSaving } from './server-state'
+import { encodeUpdate } from './encoded-update'
 import type { ServerStates } from './server-state'
 import { linkStates, sendOwn } from '../../../../test/utils/linked-states'
 
@@ -1462,6 +1463,33 @@ describe('a text while its server applies a change from outside', () => {
 
     const replaced = replacedIn(two.doc)
     expect(!replaced || replaced.answered?.includes(7)).toBe(true)
+  })
+
+  test('a window whose erasing another server already saved is not asked, while one whose erasing is unsaved is', async () => {
+    const { api, fields } = fakeApi('<p>Start more words</p>')
+    const [one, two] = [server(fields, [], [7, 8]), server(fields)]
+    link(one.doc, two.doc)
+    await one.field.load('cookie')
+    await two.field.load('cookie')
+    const erase = (client: number, at: number, length: number) => {
+      const window = new Y.Doc()
+      window.clientID = client
+      Y.applyUpdate(window, Y.encodeStateAsUpdate(two.doc))
+      const before = Y.encodeStateVector(window)
+      ;((window.getXmlFragment(FIELD).get(0) as Y.XmlElement).get(0) as Y.XmlText).delete(at, length)
+      const update = Y.encodeStateAsUpdate(window, before)
+      Y.applyUpdate(two.doc, update)
+      return { window: client, ds: encodeUpdate(Y.diffUpdate(update, Y.encodeStateVectorFromUpdate(update))) }
+    }
+    const saved = erase(7, 10, 6)
+    await one.field.save('cookie')
+    const unsaved = erase(8, 5, 5)
+    setMine(statesOf.get(two.doc)!, { erased: [saved, unsaved] })
+    api.live = { html: '<p>Restored</p>', version: api.live.version + 1 }
+
+    await one.field.refresh('cookie')
+
+    expect(replacedIn(one.doc)?.asked).toEqual([8])
   })
 
   test('stops waiting when applying the change fails', async () => {

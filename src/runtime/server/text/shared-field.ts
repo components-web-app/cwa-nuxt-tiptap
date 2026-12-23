@@ -1,6 +1,7 @@
 // Loads one field's shared document from the API and saves it back, applying what others stored meanwhile and keeping what it replaced for whoever typed, for as long as they may answer, and answering for its own windows that left while another server applied it.
 import * as Y from 'yjs'
 import type { Texts } from './text'
+import { decodeUpdate } from './encoded-update'
 import { adopt, createRecords, decodeState, emptyLedger, encodeState, ledgerOf, outsideOf, setLedger, waitsIn } from './records'
 import type { Ledger, Place, Replaced } from './records'
 import { createServerStates, mineOf, setMine, statesOf } from './server-state'
@@ -126,6 +127,8 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     }
   })
 
+  const unsavedErasers = () => statesOf(states).flatMap(({ erased }) => erased).filter(({ ds }) => !Y.snapshotContainsUpdate(savedOf(), decodeUpdate(ds))).map(({ window }) => window)
+
   function forgetSavedTyping() {
     typedHere && Y.snapshotContainsUpdate(savedOf(), typedHere) && (typedHere = undefined)
   }
@@ -155,7 +158,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   }
 
   function keepReplaced(target: Y.Doc, place: Place, elsewhere: number[]) {
-    const asked = typedSince(target, Y.encodeStateVector(savedOf().sv), elsewhere, statesOf(states).flatMap(({ erased }) => erased))
+    const asked = typedSince(target, Y.encodeStateVector(savedOf().sv), elsewhere, unsavedErasers())
     const before = replacedOf()
     if (!asked.length) {
       return () => {}
