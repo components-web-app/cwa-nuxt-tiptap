@@ -5,6 +5,9 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 ## Unreleased
 
 ### Fixed
+- On a site run on several servers, two servers missing the same records no longer ask each other for them without end [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+- A Publish's save no longer brings back locks other windows had released [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+- A window that leaves while a change from outside is written is no longer asked about it, which kept every window read-only for 2 minutes [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - A window focused on a draft as it is deleted is read-only until its text shows the published version, and what it types meanwhile goes into the published version, never the deleted draft [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - After Use theirs, the text no longer shows typing waiting to save, and Publish no longer asks the site's server to save it first [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 
