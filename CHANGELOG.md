@@ -4,6 +4,10 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
+### Fixed
+
+- A save the server answered is never shown as "could not be confirmed" 15 seconds later while typing goes on
+
 ## [0.1.0-alpha.9] - 2026-12-23
 
 The last alpha before the beta.

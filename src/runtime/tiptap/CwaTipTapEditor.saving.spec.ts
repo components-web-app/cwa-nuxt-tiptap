@@ -1254,6 +1254,30 @@ describe('CwaTipTapEditor on a shared text still holding a draft the page delete
   })
 })
 
+describe('CwaTipTapEditor while the site\'s server saves typing that goes on', () => {
+  const NAME = sharedTextName(LIVE, 'html')
+
+  test('a save the server stored and answered is never shown as not confirmed 15 seconds later', async () => {
+    useCwa().resourcesManager.storeResource({ resource: live() as never })
+    server.seeds[NAME] = '<p>Hello</p>'
+    const { editor, told } = await mountShared(LIVE, 'me')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      editor().commands.insertContentAt(6, ' a')
+      told({ saving: true })
+      server.serverDoc(NAME).getMap(STORED).set('@l 2', '<p>Hello a</p>')
+      told({ saved: live('<p>Hello a</p>') })
+      editor().commands.insertContentAt(end(editor()), ' b')
+      await vi.advanceTimersByTimeAsync(16_000)
+
+      expect(savers.at(-1)!.failed.mock.calls).toEqual([])
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
 describe('CwaTipTapEditor while another window types in the shared text', () => {
   const NAME = sharedTextName(LIVE, 'html')
 
