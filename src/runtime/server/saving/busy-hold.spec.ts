@@ -54,8 +54,7 @@ describe('a text held on one of the linked servers', () => {
     expect([before, flushed, [hold!.saves(), other!.saves()], freed]).toEqual([[true, true], [false, false, [0, 0]], [true, true], [1, 1]])
   })
 
-  test('left behind by a server that stopped, is released on another once its 30 seconds pass', async () => {
-    vi.useFakeTimers()
+  test('left behind by a server that stopped, is released at once by the server that loads the text again', () => {
     const stopped = new Y.Doc()
     const window = {}
     const left = createBusyHold<object>(stopped, SERVER)
@@ -63,12 +62,25 @@ describe('a text held on one of the linked servers', () => {
     left.take(window, 'deleting')
     const loaded = new Y.Doc()
     Y.applyUpdate(loaded, Y.encodeStateAsUpdate(stopped))
+    const before = heldFor(loaded)
+
     createBusyHold<object>(loaded, SERVER)
 
-    await vi.advanceTimersByTimeAsync(29_999)
-    const before = heldFor(loaded)
-    await vi.advanceTimersByTimeAsync(1)
-
     expect([before, heldFor(loaded)]).toEqual(['deleting', undefined])
+  })
+
+  test('still taken on a linked server, is kept there and everywhere, though another server loads the text with it and releases what it loaded', async () => {
+    const { docs: [here, there], holds: [hold] } = linkedServers()
+    const window = {}
+    hold!.ask(window, 'publishing')
+    hold!.take(window, 'publishing')
+    const loaded = new Y.Doc()
+    Y.applyUpdate(loaded, Y.encodeStateAsUpdate(here))
+    loaded.on('update', (update: Uint8Array, origin: unknown) => origin !== 'linked' && Y.applyUpdate(here, update, { source: 'redis' }))
+    here.on('update', (update: Uint8Array, origin: unknown) => (origin as { source?: string })?.source !== 'redis' && Y.applyUpdate(loaded, update, 'linked'))
+
+    createBusyHold<object>(loaded, SERVER)
+
+    expect([heldFor(here), heldFor(there), heldFor(loaded)]).toEqual(['publishing', 'publishing', 'publishing'])
   })
 })

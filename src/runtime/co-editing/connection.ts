@@ -7,7 +7,7 @@ import { askAboutReplaced } from './replaced'
 import { FLUSH_MS } from './server-saves'
 import type { ConflictSaver, Writer } from './replaced'
 import { FORBIDDEN } from './shared-text'
-import { heldFor, holdsOf } from './held'
+import { heldFor, holdEnds, holdsOf } from './held'
 import { SERVER_MAPS, TAKEN } from './server-maps'
 import { STORED } from './stored'
 import type { HoldReason } from './held'
@@ -116,8 +116,15 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     const asked = askAboutReplaced(doc, saver(), answer, writer.writerOf, on => waiting.value = on)
     const stopWriter = watch(writer.lastWrite, () => asked.check())
     const holds = holdsOf(doc)
+    let holdTimer: ReturnType<typeof setTimeout> | undefined
     const onHold = () => {
-      shared.value === current && (held.value = heldFor(doc))
+      clearTimeout(holdTimer)
+      if (shared.value !== current) {
+        return
+      }
+      held.value = heldFor(doc)
+      const ends = holdEnds(doc)
+      Number.isFinite(ends) && (holdTimer = setTimeout(onHold, ends - Date.now()))
     }
     const taken = doc.getMap<unknown>(TAKEN)
     const onTaken = () => {
@@ -149,6 +156,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
         doc.off('update', onUpdate)
         doc.off('afterTransaction', onTransaction)
         holds.unobserve(onHold)
+        clearTimeout(holdTimer)
         stored.unobserve(onStored)
         taken.unobserve(onTaken)
         asked.stop()
@@ -167,7 +175,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
       }
     }
     shared.value = current
-    held.value = heldFor(doc)
+    onHold()
     holds.observe(onHold)
     stored.observe(onStored)
     taken.observe(onTaken)

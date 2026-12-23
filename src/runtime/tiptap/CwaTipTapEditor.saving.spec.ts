@@ -792,6 +792,32 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
     expect([locked(editor()), wrapper.find('.cwa-tiptap-held').exists(), held()]).toEqual([false, false, [JSON.stringify({ hold: 'deleting' }), JSON.stringify({ hold: false })]])
   })
 
+  test('an editor unmounted while its action runs releases the text, though another editor in the tab still holds it', async () => {
+    const { busy, wrapper, held } = await busyOnLive()
+    busy.value = 'deleting'
+    await nextTick()
+    await mountShared(LIVE, 'me')
+
+    wrapper.unmount()
+    busy.value = false
+    await nextTick()
+
+    expect(held()).toEqual([JSON.stringify({ hold: 'deleting' }), JSON.stringify({ hold: false })])
+  })
+
+  test('an action that ends while its editor is let go of the text, and the text is kept open in the tab, still releases it', async () => {
+    const { busy, wrapper, held } = await busyOnLive()
+    busy.value = 'deleting'
+    await nextTick()
+    await mountShared(LIVE, 'me')
+
+    await wrapper.setProps({ disabled: true })
+    busy.value = false
+    await nextTick()
+
+    expect(held()).toEqual([JSON.stringify({ hold: 'deleting' }), JSON.stringify({ hold: false })])
+  })
+
   test('a flush while it runs still asks the site\'s server to save, and resolves with its answer', async () => {
     const { busy, editor, provider } = await busyOnLive()
     editor().commands.insertContentAt(6, '!')
@@ -825,6 +851,24 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
     await nextTick()
 
     expect([whileHeld, locked(editor()), wrapper.find('.cwa-tiptap-held').exists()]).toEqual([[true, 'Publishing…'], false, false])
+  })
+
+  test('a hold left in the text past its end never makes it read-only, and one that ends while shown frees it then', async () => {
+    useCwa().resourcesManager.storeResource({ resource: live() as never })
+    server.seeds[NAME] = '<p>Hello</p>'
+    server.serverDoc(NAME).getMap(HOLD).set('left', { reason: 'deleting', until: Date.now() - 1 })
+    const { editor, wrapper } = await mountShared(LIVE, 'me')
+    const stale = [locked(editor()), wrapper.find('.cwa-tiptap-held').exists()]
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    server.serverDoc(NAME).getMap(HOLD).set('ending', { reason: 'publishing', until: Date.now() + 1000 })
+    await nextTick()
+    const shown = locked(editor())
+
+    await vi.advanceTimersByTimeAsync(1000)
+    await nextTick()
+    vi.useRealTimers()
+
+    expect([stale, shown, locked(editor()), wrapper.find('.cwa-tiptap-held').exists()]).toEqual([[false, false], true, false, false])
   })
 
   test('a text both held and waiting on someone\'s answer shows only why it is held, and is editable only once both end', async () => {

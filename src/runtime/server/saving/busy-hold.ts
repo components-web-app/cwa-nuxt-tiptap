@@ -1,14 +1,15 @@
-// Holds a shared text read-only for every window while one window's Publish, Delete or Add runs, until that window releases it or closes, or 30 seconds pass, and once flushed keeps it from being saved until then.
+// Holds a shared text read-only for every window while one window's Publish, Delete or Add runs, until that window releases it or closes, or 30 seconds pass, and once flushed keeps it from being saved until then; a text loaded again holds nothing but what a linked server still takes.
 import { randomUUID } from 'node:crypto'
 import type * as Y from 'yjs'
 import { holdsOf } from '../../co-editing/held'
-import type { HoldReason } from '../../co-editing/held'
+import type { Hold, HoldReason } from '../../co-editing/held'
 
 export const HOLD_MS = 30_000
 
 export function createBusyHold<Window extends object>(doc: Y.Doc, origin: unknown, { now = () => Date.now(), free = () => {} }: { now?: () => number, free?: () => void } = {}) {
   const holds = holdsOf(doc)
   const taken = new Map<Window, string>()
+  const mine = new Map<string, Hold>()
   const asked = new Map<Window, HoldReason | false>()
   const closed = new WeakSet<Window>()
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -40,14 +41,21 @@ export function createBusyHold<Window extends object>(doc: Y.Doc, origin: unknow
     !was && saving && free()
   }
 
+  function keepMine() {
+    const lost = [...mine].filter(([key, hold]) => holds.get(key)?.until !== hold.until && hold.until > now())
+    lost.length && doc.transact(() => lost.forEach(([key, hold]) => holds.set(key, hold)), origin)
+  }
+
+  const loaded = [...holds.keys()]
+  loaded.length && doc.transact(() => loaded.forEach(key => holds.delete(key)), origin)
+  holds.observe(keepMine)
   holds.observe(schedule)
   holds.observe(freeOnceSaving)
-  expire()
-  schedule()
 
   function release(window: Window) {
     const key = taken.get(window)
     taken.delete(window)
+    key && mine.delete(key)
     key && holds.has(key) && doc.transact(() => holds.delete(key), origin)
   }
 
@@ -62,7 +70,8 @@ export function createBusyHold<Window extends object>(doc: Y.Doc, origin: unknow
       }
       const key = taken.get(window) ?? randomUUID()
       taken.set(window, key)
-      doc.transact(() => holds.set(key, { reason, until: now() + HOLD_MS }), origin)
+      mine.set(key, { reason, until: now() + HOLD_MS })
+      doc.transact(() => holds.set(key, mine.get(key)!), origin)
     },
     close(window: Window) {
       closed.add(window)
@@ -70,12 +79,16 @@ export function createBusyHold<Window extends object>(doc: Y.Doc, origin: unknow
       release(window)
     },
     flushed() {
-      doc.transact(() => holds.forEach((hold, key) => holds.set(key, { ...hold, flushed: true })), origin)
+      doc.transact(() => holds.forEach((hold, key) => {
+        mine.has(key) && mine.set(key, { ...hold, flushed: true })
+        holds.set(key, { ...hold, flushed: true })
+      }), origin)
     },
     held: () => holds.size > 0,
     saves,
     stop() {
       clearTimeout(timer)
+      holds.unobserve(keepMine)
       holds.unobserve(schedule)
       holds.unobserve(freeOnceSaving)
     },
