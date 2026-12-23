@@ -5,7 +5,7 @@ import { httpError } from '../../../test/utils/http-error'
 import { RECHECK_MS } from './access/access'
 import { heldFor } from '../co-editing/records'
 import type { RecordsView } from '../co-editing/records'
-import { removeAwarenessStates } from 'y-protocols/awareness'
+import { applyAwarenessUpdate, Awareness, encodeAwarenessUpdate, removeAwarenessStates } from 'y-protocols/awareness'
 import { holdsOf, ledgerOf, outsideOf, savingOf, setLedger, viewOf } from './text/records'
 import * as Y from 'yjs'
 import { decodeUpdate, encodeUpdate } from './text/encoded-update'
@@ -338,6 +338,49 @@ describe('a change from outside that replaced typing', { timeout: 15_000 }, () =
 
     expect([changes, replaced()]).toEqual([[], expect.objectContaining({ asked: [b.document.clientID] })])
     expect(replaced()!.answered).toBeUndefined()
+  })
+
+  function alsoShows(window: { awareness: Awareness | null }, client: number) {
+    const doc = new Y.Doc()
+    doc.clientID = client
+    const named = new Awareness(doc)
+    while (named.meta.get(client)!.clock <= (window.awareness!.meta.get(client)?.clock ?? 0)) {
+      named.setLocalState({ user: { name: 'Not me' } })
+    }
+    applyAwarenessUpdate(window.awareness!, encodeAwarenessUpdate(named, [client]), 'named')
+  }
+
+  test('a window is answered for only by its own person, and the question stays open', async () => {
+    const { a, b, replaced, handled } = await restored()
+    alsoShows(a, b.document.clientID)
+    const answer = JSON.stringify({ theirs: replaced()!.id, client: b.document.clientID })
+
+    a.sendStateless(answer)
+    await handled(answer)
+
+    expect([replaced()?.asked, replaced()?.answered]).toEqual([[b.document.clientID], undefined])
+  })
+
+  test('another person closing their window leaves the question open for the window asked', async () => {
+    const { a, b, replaced, close } = await restored()
+    alsoShows(a, b.document.clientID)
+    await new Promise(resolve => setTimeout(resolve, 100))
+
+    await close(a)
+    await new Promise(resolve => setTimeout(resolve, 300))
+
+    expect([b.records?.question?.asked, b.records?.question?.answered]).toEqual([[b.document.clientID], undefined])
+  })
+
+  test('Keep mine from a window that was never asked changes nothing, and the question stays open for the window asked', async () => {
+    const { a, b, api, replaced, handled } = await restored()
+    const keep = JSON.stringify({ keep: replaced()!.id })
+
+    a.sendStateless(keep)
+    await handled(keep)
+    await new Promise(resolve => setTimeout(resolve, 300))
+
+    expect([api.live.html, texts.toHtml(b.document), replaced()?.asked]).toEqual([stored('<p>Restored</p>'), stored('<p>Restored</p>'), [b.document.clientID]])
   })
 
   test('the asked window\'s awareness going out of date, as in a background tab, keeps the question open', async () => {

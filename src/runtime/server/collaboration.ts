@@ -53,6 +53,7 @@ export function createCollaboration() {
   const warned = new WeakSet<Document>()
   const typing = createTyping<Document>()
   const windowsOf = new WeakMap<Person, Set<number>>()
+  const claimed = new WeakMap<Document, Map<number, string>>()
   const outcomes = new WeakMap<Document, { saved?: unknown, failed?: number }>()
   const busy = new WeakMap<Document, ReturnType<typeof createBusyHold<object>>>()
   const recordsOf = new WeakMap<Document, Y.Doc>()
@@ -341,12 +342,17 @@ export function createCollaboration() {
         throw error
       }
     },
-    async onAwarenessUpdate({ connection, added, updated }) {
+    async onAwarenessUpdate({ document, connection, added, updated }) {
       const context = connection?.context as Person | undefined
       if (context) {
         const windows = windowsOf.get(context) ?? new Set<number>()
         windowsOf.set(context, windows)
-        ;[...added, ...updated].forEach(client => windows.add(client))
+        const owners = claimed.get(document) ?? new Map<number, string>()
+        claimed.set(document, owners)
+        ;[...added, ...updated].forEach((client) => {
+          owners.has(client) || owners.set(client, context.key)
+          owners.get(client) === context.key && windows.add(client)
+        })
       }
     },
     async onStateless({ payload, document, connection }) {
@@ -357,7 +363,8 @@ export function createCollaboration() {
         }
         else {
           const { keep, theirs, client, hold, flush } = JSON.parse(payload) as { keep?: string, theirs?: string, client?: number, hold?: unknown, flush?: unknown }
-          theirs && typeof client === 'number' && document.getClients(connection).has(client) && fields.get(document)!.useTheirs(theirs, client)
+          const windows = [...windowsOf.get(connection.context as Person) ?? []]
+          theirs && typeof client === 'number' && windows.includes(client) && fields.get(document)!.useTheirs(theirs, client)
           if (typeof flush === 'string') {
             await flushFor(document, connection, flush)
           }
@@ -365,7 +372,7 @@ export function createCollaboration() {
             busy.get(document)?.ask(connection.context, hold as HoldReason | false)
             hold && await access.confirm(connection.context as Person, true) && busy.get(document)?.take(connection.context, hold as HoldReason)
           }
-          const kept = keep && await document.saveMutex.runExclusive(() => asThem(connection.context as Person, cookie => fields.get(document)!.keepMine(cookie, keep, { source: 'local', context: connection.context })))
+          const kept = keep && await document.saveMutex.runExclusive(() => asThem(connection.context as Person, cookie => fields.get(document)!.keepMine(cookie, keep, windows, { source: 'local', context: connection.context })))
           kept && log('outside-kept', { document: document.name })
         }
       }

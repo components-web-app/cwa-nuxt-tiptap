@@ -271,10 +271,10 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     }
   }
 
-  async function keepMine(cookie: string, id: string, by: unknown = origin) {
+  async function keepMine(cookie: string, id: string, windows: number[], by: unknown = origin) {
     for (let tries = 0; tries < TRIES; tries++) {
       const replaced = replacedOf()
-      if (!replaced || replaced.kept || replaced.id !== id) {
+      if (!replaced || replaced.kept || replaced.id !== id || !replaced.asked.some(window => windows.includes(window))) {
         return false
       }
       if (await writeTaken(cookie, stored!.html, (taken, held) => {

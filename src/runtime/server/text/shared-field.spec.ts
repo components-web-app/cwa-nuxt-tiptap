@@ -716,7 +716,7 @@ describe('what a change from outside replaced', () => {
     const edits: unknown[] = []
     doc.on('update', (_: Uint8Array, origin: unknown) => edits.push(origin))
 
-    const kept = await field.keepMine('cookie', 'l 2', 'keeper')
+    const kept = await field.keepMine('cookie', 'l 2', [1], 'keeper')
     await field.save('cookie')
 
     expect([kept, edits[0], texts.toHtml(doc), api.live, replacedIn(doc)]).toEqual([true, 'keeper', '<p>Start typed</p>', { html: '<p>Start typed</p>', version: 3 }, undefined])
@@ -733,10 +733,10 @@ describe('what a change from outside replaced', () => {
     api.live = { html: '<p>Second</p>', version: api.live.version + 1 }
     await field.refresh('cookie')
 
-    const old = await field.keepMine('cookie', 'l 2')
-    const kept = await field.keepMine('cookie', 'l 3')
+    const old = await field.keepMine('cookie', 'l 2', [1])
+    const kept = await field.keepMine('cookie', 'l 3', [1])
     typeAs(doc, 1, ' after')
-    const again = await field.keepMine('cookie', 'l 3')
+    const again = await field.keepMine('cookie', 'l 3', [1])
 
     expect([old, kept, again, texts.toHtml(doc)]).toEqual([false, true, false, '<p>First two after</p>'])
   })
@@ -792,7 +792,7 @@ describe('what a change from outside replaced', () => {
 
     await one.field.load('cookie')
     const replaced = replacedIn(two.doc)
-    const kept = await two.field.keepMine('cookie', 'l 3')
+    const kept = await two.field.keepMine('cookie', 'l 3', [2])
     await two.field.save('cookie')
 
     expect([replaced, kept, texts.toHtml(one.doc), texts.toHtml(two.doc), api.live.html]).toEqual([
@@ -834,7 +834,7 @@ describe('what a change from outside replaced', () => {
     Y.applyUpdate(recordsOf.get(restarted.doc)!, Y.encodeStateAsUpdate(recordsOf.get(linked.doc)!), 'redis')
 
     await restarted.field.load('cookie')
-    const kept = await restarted.field.keepMine('cookie', 'l 2')
+    const kept = await restarted.field.keepMine('cookie', 'l 2', [1])
 
     expect([replacedIn(linked.doc)?.html, texts.toHtml(linked.doc), kept, texts.toHtml(restarted.doc)]).toEqual(['<p>Start typed</p>', '<p>Restored</p>', true, '<p>Start typed</p>'])
   })
@@ -859,7 +859,7 @@ describe('the question a change from outside asks', () => {
     const { doc, field } = await asked()
     const before = field.waiting()
 
-    await field.keepMine('cookie', 'l 2')
+    await field.keepMine('cookie', 'l 2', [1])
 
     expect([before, field.waiting(), texts.toHtml(doc)]).toEqual([true, false, '<p>Start w1</p>'])
   })
@@ -872,7 +872,7 @@ describe('the question a change from outside asks', () => {
 
     vi.advanceTimersByTime(1)
 
-    expect([before, field.waiting(), replacedIn(doc), texts.toHtml(doc), await field.keepMine('cookie', 'l 2')]).toEqual([true, false, undefined, '<p>Restored</p>', false])
+    expect([before, field.waiting(), replacedIn(doc), texts.toHtml(doc), await field.keepMine('cookie', 'l 2', [1])]).toEqual([true, false, undefined, '<p>Restored</p>', false])
   })
 
   test('a server that loads it after its 2 minutes closes it at once, and one that loads it sooner while the window asked is open on another closes it on time', async () => {

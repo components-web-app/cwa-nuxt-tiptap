@@ -248,7 +248,7 @@ export function createWorld(start: Start = {}) {
       if (!replaced || replaced.kept) {
         return false
       }
-      queue(servers[at]!, 'keep', async () => (await servers[at]!.field.keepMine('cookie', replaced.id)) && words(replaced.html).forEach(word => (replacedWords.delete(word), removed.delete(word))))
+      queue(servers[at]!, 'keep', async () => (await servers[at]!.field.keepMine('cookie', replaced.id, replaced.asked)) && words(replaced.html).forEach(word => (replacedWords.delete(word), removed.delete(word))))
       trace.push(`server ${at} is told to keep what ${replaced.id} replaced`)
       return true
     },
