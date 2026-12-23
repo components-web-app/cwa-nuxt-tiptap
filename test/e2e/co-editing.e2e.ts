@@ -207,6 +207,32 @@ for (const [api, set] of [['is down', { down: true }], ['answers too slowly', { 
   })
 }
 
+test('typing deselected at once while the API is down for 15 seconds shows its save failed on the field, and is stored as its typist once the API is back and the field is selected again', async ({ browser }) => {
+  test.setTimeout(90_000)
+  const context = await browser.newContext()
+  open.push(context)
+  await context.addCookies([{ name: 'user', value: 'admin', url: URL_ }])
+  const page = await context.newPage()
+  await page.goto(`${URL_}/editor?states`)
+  await expect(page.locator('.ProseMirror[contenteditable="true"]')).toBeVisible({ timeout: 20_000 })
+  await expect(page.locator('#stored')).toContainText('Last')
+  await control({ set: { down: true } })
+  const downAt = Date.now()
+  await page.locator('.ProseMirror p').last().click()
+  await page.keyboard.press('End')
+  await page.keyboard.type(' FAIL12345', { delay: 25 })
+  await page.locator('#deselect').click()
+
+  await expect(page.locator('#field-state')).toContainText('error', { timeout: 15_000 })
+  await wait(Math.max(0, 15_000 - (Date.now() - downAt)))
+  await control({ set: { down: false } })
+  await page.locator('#deselect').click()
+
+  await expect.poll(stored, { timeout: 20_000 }).toContain('FAIL12345')
+  await expect(page.locator('#field-state')).not.toContainText('error')
+  expect((await control({})).log.filter((line: string) => line.startsWith('PATCH html 200')).map((line: string) => line.split(' ')[3])).toEqual(['admin'])
+})
+
 test('a restored version reaches both windows, and typing after it is kept', async ({ browser }) => {
   const [a, b] = [await window(browser), await window(browser)]
   const typed = await typeWords(a, 'a', 5, 'end')

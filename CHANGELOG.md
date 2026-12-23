@@ -4,6 +4,10 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
+### Fixed
+
+- A save that fails before it reaches the API, as when access cannot be checked while the API is down, or that the server never answers within 10 seconds of deselecting, shows as failed with a Retry that saves it once the API is back
+
 ## [0.1.0-alpha.9] - 2026-12-23
 
 The last alpha before the beta.
