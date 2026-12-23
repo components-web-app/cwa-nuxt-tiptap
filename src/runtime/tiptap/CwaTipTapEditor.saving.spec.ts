@@ -718,6 +718,15 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
     return { busy, editor, wrapper, provider, held: () => provider.stateless.filter(payload => payload.includes('hold')) }
   }
 
+  test('a reason the module gives that this editor does not know still locks the text, with a plain notice, and is never sent as a hold', async () => {
+    const { busy, editor, wrapper, held } = await busyOnLive()
+
+    busy.value = 'beingDeleted'
+    await nextTick()
+
+    expect([locked(editor()), wrapper.find('.cwa-tiptap-held').text(), held()]).toEqual([true, 'Locked while a change elsewhere runs…', []])
+  })
+
   test('a Publish of another component neither locks this text nor holds it for anyone', async () => {
     alpha89.on = '/component/html_contents/2'
     const { busy, editor, held } = await busyOnLive()

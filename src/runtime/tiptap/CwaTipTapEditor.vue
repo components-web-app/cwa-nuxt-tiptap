@@ -108,7 +108,7 @@
       class="cwa-tiptap-held"
       role="status"
     >
-      {{ holdReason === 'deleting' ? HELD[holdReason] : `${HELD[holdReason]} ${KEPT}` }}
+      {{ heldNotice }}
     </p>
     <p
       v-else-if="(waiting && shared) || takenOut"
@@ -150,6 +150,7 @@ import { serverSavesFor } from '../co-editing/server-saves'
 import { useConnection } from '../co-editing/connection'
 import { useBehind } from '../co-editing/behind'
 import type { Shared } from '../co-editing/connection'
+import { HOLD_REASONS } from '../co-editing/records'
 import type { HoldReason } from '../co-editing/records'
 import { caretFor, relabel } from './caret'
 import siteConfigs from '#build/cwa-tiptap-config'
@@ -258,9 +259,14 @@ watch(behind, (on) => {
   pressedBehind = false
 })
 const shownChange = computed(() => saver.remoteChange.value ?? remoteChange.value)
-type MaybeBusy = { busy?: Readonly<Ref<false | HoldReason>> }
+type MaybeBusy = { busy?: Readonly<Ref<false | string>> }
 const busy = computed(() => (saver as MaybeBusy).busy?.value || (props.model as MaybeBusy).busy?.value || false)
+const known = (reason: string | false | undefined): reason is HoldReason => HOLD_REASONS.includes(reason as HoldReason)
 const holdReason = computed(() => busy.value || held.value)
+const heldNotice = computed(() => {
+  const reason = holdReason.value
+  return !known(reason) ? 'Locked while a change elsewhere runs…' : reason === 'deleting' ? HELD[reason] : `${HELD[reason]} ${KEPT}`
+})
 watch(name, () => saves.savedTo.value = undefined)
 watch(() => !!saver.remoteChange.value, () => (bound || alone.value) && !disabled.value && editor.value?.setEditable(editable(bound)))
 watch(() => [waiting.value, holdReason.value], () => editor.value && showLock(editor.value))
@@ -279,7 +285,7 @@ watch(() => !!holdReason.value, (holding) => {
 let holdingOn: Shared['provider'] | undefined
 watch(busy, (reason) => {
   const provider = (shared.value ?? answering.value)?.provider
-  if (reason) {
+  if (known(reason)) {
     holdingOn = provider
     provider?.sendStateless(JSON.stringify({ hold: reason }))
     return
