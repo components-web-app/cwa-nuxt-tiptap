@@ -3,7 +3,7 @@ import * as Y from 'yjs'
 import { createBusyHold } from './busy-hold'
 import { createTyping } from './typing'
 import { heldFor } from '../../co-editing/records'
-import { createRecords, viewOf } from '../text/records'
+import { createRecords, holdsOf, viewOf } from '../text/records'
 
 const SERVER = { source: 'local' }
 const by = (key: string) => ({ source: 'connection', connection: { context: { key } } })
@@ -61,6 +61,24 @@ describe('a text held on one of the linked servers', () => {
     hold!.ask(window, false)
 
     expect([before, flushed, [hold!.saves(), other!.saves()], freed]).toEqual([[true, true], [false, false, [0, 0]], [true, true], [1, 1]])
+  })
+
+  test('a flush on one server marks only its own window\'s hold, so it never brings back a hold another window released that it had not heard of yet', () => {
+    const records = [createRecords(), createRecords()] as const
+    const [here, there] = records.map(ofText => createBusyHold<object>(ofText, SERVER))
+    const sync = () => records.forEach((ofText, at) => Y.applyUpdate(records[1 - at]!, Y.encodeStateAsUpdate(ofText), { source: 'redis' }))
+    const [adding, publishing] = [{}, {}]
+    here!.ask(adding, 'adding')
+    here!.take(adding, 'adding')
+    there!.ask(publishing, 'publishing')
+    there!.take(publishing, 'publishing')
+    sync()
+
+    here!.ask(adding, false)
+    there!.flushed()
+    sync()
+
+    expect(records.map(ofText => [...holdsOf(ofText).values()].map(({ reason, flushed }) => [reason, flushed]))).toEqual([[['publishing', true]], [['publishing', true]]])
   })
 
   test('still taken on a linked server, is kept there and everywhere, also by a server that loads the text with it', async () => {
