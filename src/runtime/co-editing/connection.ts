@@ -9,6 +9,7 @@ import type { ConflictSaver, Writer } from './replaced'
 import { FORBIDDEN } from './shared-text'
 import { heldFor, holdsOf } from './held'
 import { SERVER_MAPS, TAKEN } from './server-maps'
+import { STORED } from './stored'
 import type { HoldReason } from './held'
 import { holdSharedText } from './socket'
 
@@ -18,7 +19,7 @@ export interface ConnectionDeps<Keys extends { stop: () => void }> {
   name: () => string
   baseURL: string
   saver: () => ConflictSaver & Pick<CwaFieldSaver, 'failed'>
-  saves: { heard: (payload: string) => boolean, typed: () => void, typedElsewhere: () => void, flush: (on: { sendStateless: (payload: string) => void }) => Promise<unknown>, busy: () => boolean, waiting: () => boolean, stopWaiting: () => void, unanswered: () => void }
+  saves: { heard: (payload: string) => boolean, typed: () => void, typedElsewhere: () => void, flush: (on: { sendStateless: (payload: string) => void }) => Promise<unknown>, busy: () => boolean, waiting: () => boolean, stopWaiting: () => void, unanswered: () => void, storedMoved: () => void }
   writer: { writerOf: (id: string) => Writer | undefined, lastWrite: () => unknown }
   holdKeys: () => Keys
   bound: () => boolean
@@ -122,6 +123,8 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
       origin !== provider && saves.typed()
     }
     const serverMaps: unknown[] = SERVER_MAPS.map(map => doc.getMap(map))
+    const stored = doc.getMap(STORED)
+    const onStored = (event: Y.YMapEvent<unknown>) => [...event.changes.keys.entries()].some(([key, { action }]) => key[0] === '@' && action !== 'delete') && saves.storedMoved()
     const onTransaction = (transaction: Y.Transaction) => {
       const changed = [...transaction.changed.keys()]
       transaction.origin === provider && provider.synced && changed.length && !changed.some(type => serverMaps.includes(type)) && saves.typedElsewhere()
@@ -141,6 +144,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
         doc.off('update', onUpdate)
         doc.off('afterTransaction', onTransaction)
         holds.unobserve(onHold)
+        stored.unobserve(onStored)
         taken.unobserve(onTaken)
         asked.stop()
         stopWriter()
@@ -160,6 +164,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     shared.value = current
     held.value = heldFor(doc)
     holds.observe(onHold)
+    stored.observe(onStored)
     taken.observe(onTaken)
     provider.on('stateless', onStateless)
     provider.on('authenticationFailed', onFailed)
