@@ -34,7 +34,7 @@ function press(view: EditorView, event: KeyboardEvent) {
   event.key === 'Backspace' ? deleteBefore(view) : typeText(view, event.key)
 }
 
-export function holdKeys(wanted: () => boolean) {
+export function holdKeys(wanted: () => boolean, limitMs: number | undefined = LIMIT_MS) {
   const held: KeyboardEvent[] = []
 
   function hold(event: KeyboardEvent) {
@@ -54,7 +54,7 @@ export function holdKeys(wanted: () => boolean) {
     window.removeEventListener('keydown', hold, true)
   }
 
-  const limit = setTimeout(stop, LIMIT_MS)
+  const limit = limitMs === undefined ? undefined : setTimeout(stop, limitMs)
   window.addEventListener('keydown', hold, true)
 
   return {

@@ -774,6 +774,38 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
     await nextTick()
 
     expect(editor().getHTML()).toBe('<p>Hello</p>')
+  const press = (editor: Editor, key: string) => editor.view.dom.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+
+  test('keys typed while another window holds the text go in where the caret was, in order, once the hold is released', async () => {
+    const { editor, release } = await heldElsewhere()
+
+    ;['a', 'b', 'Backspace', 'c'].forEach(key => press(editor(), key))
+    await nextTick()
+    const whileHeld = editor().getHTML()
+    release()
+    await vi.waitFor(() => expect(editor().getHTML()).toBe('<p>Helaclo</p>'))
+
+    expect(whileHeld).toBe('<p>Hello</p>')
+  })
+
+  test('keys typed while held are never typed once the editor is gone, and the page\'s keys are its own again', async () => {
+    const { editor, wrapper, release } = await heldElsewhere()
+    const view = editor().view
+
+    press(editor(), 'a')
+    wrapper.unmount()
+    release()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    const pageKey = new KeyboardEvent('keydown', { key: 'b', bubbles: true, cancelable: true })
+    document.body.dispatchEvent(pageKey)
+
+    expect([view.state.doc.textContent, pageKey.defaultPrevented]).toEqual(['Hello', false])
+  })
+
+  test('while held, the notice says what typed is kept for', async () => {
+    const { wrapper } = await heldElsewhere()
+
+    expect(wrapper.find('.cwa-tiptap-held').text()).toBe('Publishing… What you type goes in once it is done.')
   })
 
   test('a held text still reads as read-only once the page takes off the read-only mark it gave the editor while it could not be edited', async () => {
@@ -809,7 +841,7 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
     busy.value = 'publishing'
     await nextTick()
 
-    expect([locked(editor()), wrapper.find('.cwa-tiptap-held').text(), held()]).toEqual([true, 'Publishing…', [JSON.stringify({ hold: 'publishing' })]])
+    expect([locked(editor()), wrapper.find('.cwa-tiptap-held').text(), held()]).toEqual([true, 'Publishing… What you type goes in once it is done.', [JSON.stringify({ hold: 'publishing' })]])
   })
 
   test('once it ends, the text is editable again and released for every window', async () => {
@@ -881,7 +913,7 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
     holds.delete('elsewhere')
     await nextTick()
 
-    expect([whileHeld, locked(editor()), wrapper.find('.cwa-tiptap-held').exists()]).toEqual([[true, 'Publishing…'], false, false])
+    expect([whileHeld, locked(editor()), wrapper.find('.cwa-tiptap-held').exists()]).toEqual([[true, 'Publishing… What you type goes in once it is done.'], false, false])
   })
 
   test('a hold left in the text past its end never makes it read-only, and one that ends while shown frees it then', async () => {
@@ -920,7 +952,7 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
     doc.getMap(OUTSIDE).delete('applying')
     await nextTick()
 
-    expect([both, waiting, locked(editor())]).toEqual([[true, ['Deleting…']], [true, ['Waiting for someone to choose which text to keep…']], false])
+    expect([both, waiting, locked(editor())]).toEqual([[true, ['Deleting… What you type goes in once it is done.']], [true, ['Waiting for someone to choose which text to keep…']], false])
   })
 
   test('a text edited alone, built while an Add runs, writes typing to its model once the Add ends', async () => {
@@ -1436,6 +1468,6 @@ describe('CwaTipTapEditor editing alone while an Add runs', () => {
     busy.value = false
     await nextTick()
 
-    expect([adding, locked(editorOf(wrapper)!), wrapper.find('.cwa-tiptap-held').exists()]).toEqual([[true, 'Adding…'], false, false])
+    expect([adding, locked(editorOf(wrapper)!), wrapper.find('.cwa-tiptap-held').exists()]).toEqual([[true, 'Adding… What you type goes in once it is done.'], false, false])
   })
 })
