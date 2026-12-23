@@ -269,6 +269,7 @@ async function mountShared(at: string, tab: string) {
 
 const locked = (editor: Editor) => editor.view.dom.getAttribute('aria-readonly') === 'true'
 const type = (editor: Editor, text: string) => editor.view.dispatch(editor.state.tr.insertText(text))
+const press = (editor: Editor, key: string) => editor.view.dom.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
 
 function isShared(editor: Editor) {
   return editor.extensionManager.extensions.some(extension => extension.name === 'collaboration')
@@ -788,8 +789,6 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
     expect(editor().getHTML()).toBe('<p>Hello</p>')
   })
 
-  const press = (editor: Editor, key: string) => editor.view.dom.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
-
   test('keys that move the caret are refused once keys are kept, so what was kept goes in where it was typed, and work while none are', async () => {
     const { editor } = await heldElsewhere()
     const moves = (key: string) => {
@@ -1097,6 +1096,26 @@ describe('CwaTipTapEditor on a shared text still holding a draft the page delete
     expect(refreshes() - deleted).toBe(1)
   })
 
+  test('focused on the draft as it is deleted and the page moves to the published version, it is read-only on the deleted text until it is corrected, and keys typed meanwhile go into the published text', async () => {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live() as never })
+    $cwa.resourcesManager.storeResource({ resource: draft(2, '<p>Deleted draft</p>') as never })
+    deletedDraftOnServer()
+    server.answer.stateless = () => {}
+    const { editor, moveTo } = await mountShared(DRAFT, 'me')
+    editor().commands.focus('end')
+    editor().view.focus()
+    $cwa.resourcesManager.removeResource({ resource: DRAFT } as never)
+    await moveTo(LIVE)
+    await new Promise(resolve => setTimeout(resolve, 20))
+    const behind = [editor().view.hasFocus(), editor().isEditable && !locked(editor())]
+    press(editor(), 'x')
+
+    corrected()
+
+    await vi.waitFor(() => expect([behind, editor().getHTML(), editor().isEditable && !locked(editor())]).toEqual([[true, false], '<p>Hellox</p>', true]))
+  })
+
   test('once the text is corrected, it edits the published version, saving nothing', async () => {
     useCwa().resourcesManager.storeResource({ resource: live() as never })
     deletedDraftOnServer()
@@ -1133,6 +1152,16 @@ describe('CwaTipTapEditor on a shared text still holding a draft the page delete
       await nextTick()
 
       expect([editorOf(wrapper) === behind, behind.isEditable, editorOf(wrapper)!.isEditable, editorOf(wrapper)!.view.hasFocus()]).toEqual([false, false, true, true])
+    })
+
+    test('and keys typed into it go into the text once it catches up, where the caret was', async () => {
+      const { wrapper, behind } = await behindThenPressed()
+      document.getSelection()!.collapse(behind.view.dom.querySelector('p')!.firstChild!, 5)
+      press(behind, 'x')
+
+      corrected()
+
+      await vi.waitFor(() => expect([isShared(editorOf(wrapper)!), editorOf(wrapper)!.getHTML()]).toEqual([true, '<p>Hellox</p>']))
     })
 
     test('followed by a press elsewhere is not: the new editor leaves the focus where it went', async () => {
@@ -1382,7 +1411,7 @@ describe('CwaTipTapEditor on a shared text still holding a draft the page delete
     expect([editor() === first, editor().isEditable]).toEqual([true, true])
   })
 
-  test('a window typing in the text keeps its editor, focus and typing while the page moves off a draft the text still names', async () => {
+  test('a window typing in the text keeps its editor and focus while the page moves off a draft the text still names, but types nothing into the deleted text', async () => {
     const $cwa = useCwa()
     $cwa.resourcesManager.storeResource({ resource: live() as never })
     $cwa.resourcesManager.storeResource({ resource: draft(2, '<p>Deleted draft</p>') as never })
@@ -1395,9 +1424,10 @@ describe('CwaTipTapEditor on a shared text still holding a draft the page delete
     $cwa.resourcesManager.removeResource({ resource: DRAFT } as never)
     await moveTo(LIVE)
     await nextTick()
-    editor().commands.insertContent(' typed')
+    press(editor(), 'x')
+    await nextTick()
 
-    expect([editor() === first, editor().isFocused, editor().getText()]).toEqual([true, true, 'Deleted draft typed'])
+    expect([editor() === first, editor().isFocused, editor().getText(), locked(editor())]).toEqual([true, true, 'Deleted draft', true])
   })
 
   test('a text naming the page\'s own draft at an older version than the page holds stays editable', async () => {

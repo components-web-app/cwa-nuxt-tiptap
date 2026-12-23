@@ -217,7 +217,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
   }, { scope: 'worker' }],
 
   linked: async ({ redis, linkedBrowsers }, use, testInfo) => {
-    const env = { NUXT_CWA_REDIS_URL: redis, NUXT_PUBLIC_CWA_API_URL_BROWSER: `http://${LINKED_HOST}/fake/_api` }
+    const env = { NUXT_CWA_REDIS_URL: redis, NUXT_PUBLIC_CWA_API_URL_BROWSER: `http://${LINKED_HOST}/_api` }
     const servers = SITE_PORTS.map((port, index) => new SiteServer(port, `http://${LINKED_HOST}`, () => linkedBrowsers[index]!, env)) as [SiteServer, SiteServer]
     await Promise.all(servers.map(server => server.start()))
     await use(servers)

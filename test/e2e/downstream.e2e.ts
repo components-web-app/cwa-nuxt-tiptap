@@ -44,7 +44,7 @@ for (const away of ['comes back at once', 'comes back once the text has unloaded
   })
 }
 
-test.fail('themes tcold STAY, fails as typing at once after a delete lands in the deleted draft\'s text, which the server then replaces with the published one, wiping it unsaved: typing at once after deleting a draft lands at the first try and is stored, and after a reload the deleted word is in neither the editor nor any stored row', async ({ site, open }) => {
+test('themes tcold STAY: typing at once after deleting a draft waits for the published text, then goes into it and is stored, and after a reload the deleted word is in neither the editor nor any stored row', async ({ site, open }) => {
   const a = await open(site, { path: STATES })
   const errors = problems(a, DELETED_DRAFT)
   await publishedWith(a, 'pub654321')
@@ -63,7 +63,7 @@ test.fail('themes tcold STAY, fails as typing at once after a delete lands in th
 })
 
 for (const reselect of ['clicked again', 'not clicked']) {
-  test.fail(`themes tdraft, fails as the text is editable again, still showing the deleted draft, before the server replaces it with the published one: deleting a draft while its text is ${reselect} is never editable with the deleted word after it locks, ends editable without it and with no failed save, and types again after Done and Edit`, async ({ site, open }) => {
+  test(`themes tdraft: deleting a draft while its text is ${reselect} is never editable with the deleted word after it locks, ends editable without it and with no failed save, and types again after Done and Edit`, async ({ site, open }) => {
     const a = await open(site, { path: STATES })
     const errors = problems(a, DELETED_DRAFT)
     await draftWith(a, 'DD1234')

@@ -245,6 +245,7 @@ const behind = useBehind({
   recovered: () => saver.saved(),
 })
 let pressedBehind = false
+let behindFromEnd: number | undefined
 function notePress(event: PointerEvent) {
   pressedBehind = behind.value && !!editorElement()?.contains(event.target as Node)
 }
@@ -253,8 +254,13 @@ watch(behind, (on) => {
   if (on && bound && !editor.value?.isFocused) {
     build()
   }
+  else if (on && bound && editor.value) {
+    behindFromEnd = editor.value.state.doc.content.size - editor.value.state.selection.head
+  }
   else if (!on && current && !bound && current.provider.synced) {
-    build(current, pressedBehind || !!editor.value?.view.hasFocus())
+    const pressed = releasedKeys
+    releasedKeys = undefined
+    build(current, pressedBehind || !!editor.value?.view.hasFocus(), pressed)
   }
   pressedBehind = false
 })
@@ -269,15 +275,24 @@ const heldNotice = computed(() => {
 })
 watch(name, () => saves.savedTo.value = undefined)
 watch(() => !!saver.remoteChange.value, () => (bound || alone.value) && !disabled.value && editor.value?.setEditable(editable(bound)))
-watch(() => [waiting.value, holdReason.value], () => editor.value && showLock(editor.value))
+watch(() => [waiting.value, holdReason.value, behind.value], () => editor.value && showLock(editor.value))
 
 let keptKeys: ReturnType<typeof holdKeys> | undefined
-watch(() => !!holdReason.value, (holding) => {
+let releasedKeys: ReturnType<typeof holdKeys> | undefined
+watch(() => !!holdReason.value || behind.value, (holding) => {
   const kept = keptKeys
   const mounted = () => editor.value?.isDestroyed === false ? editor.value : undefined
-  keptKeys = holding ? holdKeys(() => !!mounted()?.view.hasFocus(), { limitMs: undefined, throughShortcuts: true }) : undefined
+  keptKeys = holding ? holdKeys(() => !!mounted()?.view.hasFocus() || (behind.value && pressedBehind && !focusTaken(editorElement())), { limitMs: undefined, throughShortcuts: true }) : undefined
+  releasedKeys = holding ? undefined : kept
   holding || nextTick(() => {
+    if (releasedKeys !== kept) {
+      return
+    }
+    releasedKeys = undefined
     const current = mounted()
+    const fromEnd = behindFromEnd
+    behindFromEnd = undefined
+    current && fromEnd !== undefined && current.commands.setTextSelection(Math.max(1, current.state.doc.content.size - fromEnd))
     current && !locked() ? kept?.typeInto(current.view) : kept?.stop()
   })
 }, { flush: 'sync' })
@@ -303,7 +318,7 @@ function editable(with_: boolean) {
 }
 
 function locked() {
-  return !!holdReason.value || (bound && waiting.value)
+  return !!holdReason.value || (bound && (waiting.value || behind.value))
 }
 
 function storedHtml(): string | null | undefined {

@@ -2,7 +2,7 @@
   <ClientOnly>
     <LazyCwaTipTapEditor
       :model="model"
-      :iri="iri"
+      :iri="current"
       field="html"
       :disabled="deselected"
     />
@@ -35,7 +35,7 @@
     <LazyCwaTipTapEditor
       v-if="$route.query.two !== undefined"
       :model="resourceModel"
-      :iri="iri"
+      :iri="current"
       field="html"
       :disabled="false"
     />
@@ -52,26 +52,31 @@ import { sharedTextName } from '../../../../../src/runtime/co-editing/shared-tex
 type Item = Record<string, any>
 const route = useRoute()
 const text = String(route.query.text ?? '1')
-const iri = ref(`/_api/component/html_contents/${text}`)
-const resource = ref<Item>()
+const iri = `/_api/component/html_contents/${text}`
+const $cwa = useCwa()
+const current = computed(() => $cwa.resources.findDraftComponentIri(iri).value ?? iri)
+const resource = computed(() => $cwa.resources.getResource(current.value).value?.data as Item | undefined)
 const stored = computed(() => resource.value?.html)
-const version = computed(() => resource.value && (resource.value['@id'] === iri.value ? 'Live' : 'Draft'))
+const version = computed(() => resource.value && (current.value === iri ? 'Live' : 'Draft'))
 const deselected = ref(false)
 const busy = ref<false | 'publishing' | 'deleting'>(false)
-const $cwa = useCwa()
 const states = route.query.states !== undefined
-const pageResource = $cwa.resources.getResource.bind($cwa.resources)
-const fieldStates = () => states ? (pageResource(iri.value).value as { fieldStates?: Record<string, { status?: string, error?: { message?: string } }> } | undefined)?.fieldStates : undefined
-const fieldState = computed(() => [fieldStates()?.html?.status, fieldStates()?.html?.error?.message].filter(Boolean).join(': '))
-$cwa.resources.getResource = () => computed(() => resource.value && { data: resource.value, fieldStates: fieldStates() }) as any
-const { resourceModel } = useCwaHtmlField(iri, 'html')
+const fieldState = computed(() => {
+  const state = ($cwa.resources.getResource(current.value).value as { fieldStates?: Record<string, { status?: string, error?: { message?: string } }> } | undefined)?.fieldStates?.html
+  return [state?.status, state?.error?.message].filter(Boolean).join(': ')
+})
+const { resourceModel } = useCwaHtmlField(current, 'html')
 const model = { ...resourceModel, busy }
 const baseURL = useRuntimeConfig().app.baseURL
 const LD = { 'accept': 'application/ld+json', 'content-type': 'application/merge-patch+json' }
+const store = (item: Item) => $cwa.resourcesManager.storeResource({ resource: item as any })
 
 async function read() {
-  resource.value = await $fetch<Item>(`/fake${iri.value}`, { headers: LD })
-  states && $cwa.resourcesManager.storeResource({ resource: resource.value as any })
+  const [seen, live] = await Promise.all([$fetch<Item>(`/fake${iri}`, { headers: LD }), $fetch<Item>(`/fake${iri}?published=true`, { headers: LD })])
+  const gone = current.value !== seen['@id'] && current.value
+  store(live)
+  gone && gone !== iri && $cwa.resourcesManager.removeResource({ resource: gone })
+  seen['@id'] === iri || store(seen)
 }
 
 function flushed(provider: ReturnType<typeof holdSharedText>['provider']) {
@@ -91,11 +96,12 @@ function flushed(provider: ReturnType<typeof holdSharedText>['provider']) {
 
 async function settled(reason: 'publishing' | 'deleting', change: (draft: Item) => Promise<unknown>) {
   busy.value = reason
-  const { provider, release } = holdSharedText(sharedTextName(iri.value, 'html'), baseURL)
+  const { provider, release } = holdSharedText(sharedTextName(iri, 'html'), baseURL)
   try {
     await flushed(provider)
-    const draft = await $fetch<Item>(`/fake${iri.value}`, { headers: LD })
-    draft['@id'] !== iri.value && await change(draft)
+    const draft = await $fetch<Item>(`/fake${iri}`, { headers: LD })
+    draft['@id'] !== iri && await change(draft)
+    await read()
   }
   finally {
     release()
@@ -112,7 +118,7 @@ onMounted(() => {
   const events = new EventSource('/fake/events')
   events.onmessage = (event) => {
     const { resource: changed, text: of } = JSON.parse(event.data)
-    of === text && (changed ? resource.value = changed : read())
+    of === text && (changed ? store(changed) : read())
   }
   onBeforeUnmount(() => events.close())
 })
