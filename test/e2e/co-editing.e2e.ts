@@ -508,7 +508,7 @@ test('the site\'s calls for a text name its site when joining, saving and checki
   expect([before.some(line => line.startsWith('PATCH html')), after.slice(before.length).filter(line => line.startsWith('GET state')).length > 0, after.filter(line => !line.endsWith(' 127.0.0.1:4961'))]).toEqual([true, true, []])
 })
 
-test('a text held by one window\'s Publish is read-only in every other window, showing why, keeps every word typed up to the hold and the typist\'s caret, and is editable again once released', async ({ browser }) => {
+test('a text held by one window\'s Publish is read-only in every other window, showing why, keeps every word typed before and during the hold, in order, at the typist\'s caret, and is editable again once released', async ({ browser }) => {
   const pages = [await window(browser), await window(browser)]
   const publishing = siteClient('127.0.0.1:4961')
   try {
@@ -516,12 +516,12 @@ test('a text held by one window\'s Publish is read-only in every other window, s
     const typing = typeWords(pages[1]!, 'b', 16, 'end')
     await wait(500)
     publishing.hold('publishing')
-    await typing
+    const words = await typing
     for (const page of pages) {
       await expect(page.locator('.ProseMirror')).toHaveAttribute('aria-readonly', 'true', { timeout: 10_000 })
       await expect(page.locator('.cwa-tiptap-held')).toHaveText('Publishing… What you type goes in once it is done.')
     }
-    const shown = await text(pages[1]!)
+    const duringHold = await text(pages[1]!)
     const focused = await pages[1]!.evaluate(() => !!document.activeElement?.closest('.ProseMirror'))
     publishing.hold(false)
 
@@ -529,10 +529,14 @@ test('a text held by one window\'s Publish is read-only in every other window, s
       await expect(page.locator('.ProseMirror')).not.toHaveAttribute('aria-readonly', 'true', { timeout: 10_000 })
       await expect(page.locator('.cwa-tiptap-held')).toHaveCount(0)
     }
+    const shown = `${duringHold.slice(0, duringHold.indexOf(' b00'))} ${words.join(' ')}`
+    for (const page of pages) {
+      await expect.poll(() => text(page), { timeout: 10_000 }).toBe(shown)
+    }
     await expect.poll(async () => (await stored()).replace(/<[^>]+>/g, ''), { timeout: 20_000 }).toBe(shown)
     await pages[1]!.keyboard.type(' after', { delay: 25 })
     await expect.poll(() => text(pages[0]!), { timeout: 10_000 }).toBe(`${shown} after`)
-    expect([focused, shown.includes('b00'), await text(pages[0]!)]).toEqual([true, true, `${shown} after`])
+    expect([focused, duringHold.includes('b00'), await text(pages[0]!)]).toEqual([true, true, `${shown} after`])
     await expect.poll(async () => (await stored()).replace(/<[^>]+>/g, ''), { timeout: 20_000 }).toBe(`${shown} after`)
     await control({ set: { refuse: 1000 } })
     await pages[1]!.keyboard.type(' unsaved', { delay: 25 })
