@@ -5,6 +5,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 ## Unreleased
 
 ### Fixed
+- After Use theirs, the text no longer shows typing waiting to save, and Publish no longer asks the site's server to save it first [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 
 - Keys typed in a window while another window publishes, deletes or adds are kept and typed in at the caret once it ends, and the window says so, instead of being refused [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - Undo and redo can no longer change a text while it is locked [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)

@@ -33,7 +33,7 @@ export interface ConnectionDeps<Keys extends { stop: () => void }> {
   name: () => string
   baseURL: string
   saver: () => ConflictSaver & Pick<CwaFieldSaver, 'failed'>
-  saves: { heard: (payload: string) => boolean, typed: () => void, typedElsewhere: () => void, flush: (on: { sendStateless: (payload: string) => void }) => Promise<unknown>, busy: () => boolean, waiting: () => boolean, stopWaiting: () => void, unanswered: () => void, storedMoved: () => void }
+  saves: { heard: (payload: string) => boolean, typed: () => void, tookTheirs: () => void, typedElsewhere: () => void, flush: (on: { sendStateless: (payload: string) => void }) => Promise<unknown>, busy: () => boolean, waiting: () => boolean, stopWaiting: () => void, unanswered: () => void, storedMoved: () => void }
   writer: { writerOf: (id: string) => Writer | undefined, lastWrite: () => unknown }
   holdKeys: () => Keys
   bound: () => boolean
@@ -139,7 +139,10 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
       saver().failed('You can no longer edit this text. Sign in again to go on.')
     }
     const onClose = ({ event }: { event?: { code?: number } }) => event?.code === FORBIDDEN && onFailed()
-    const answer = (id: string, keeps: boolean) => provider.sendStateless(JSON.stringify(keeps ? { keep: id } : { theirs: id, client: doc.clientID }))
+    const answer = (id: string, keeps: boolean) => {
+      provider.sendStateless(JSON.stringify(keeps ? { keep: id } : { theirs: id, client: doc.clientID }))
+      keeps || saves.tookTheirs()
+    }
     const asked = askAboutReplaced(() => viewed ? records.value : undefined, doc.clientID, saver(), answer, writer.writerOf, on => waiting.value = on)
     const stopWriter = watch(writer.lastWrite, () => asked.check())
     let holdTimer: ReturnType<typeof setTimeout> | undefined

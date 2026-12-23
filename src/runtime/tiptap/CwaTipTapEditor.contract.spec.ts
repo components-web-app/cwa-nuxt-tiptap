@@ -428,6 +428,17 @@ describe('the server-save contract of @cwa/nuxt, against CwaTipTapEditor, whose 
       expect([page.calls.some(call => call.startsWith('server save')), page.calls.at(-1)]).toEqual([false, 'publish /component/html_contents/contract-draft If-Match "3"'])
     })
 
+    test('Use theirs leaves nothing of this window\'s waiting to save, so Publish asks the server for no flush', async () => {
+      const page = await inConflict()
+
+      await page.wrapper.find('[data-testid="remote-change-accept"]').trigger('click')
+      await vi.waitFor(() => expect(page.editor().isEditable).toBe(true))
+      const status = page.stateAt(DRAFT)?.status
+      await page.publish()
+
+      expect([status, page.calls]).toEqual([undefined, ['publish /component/html_contents/contract-draft If-Match "3"']])
+    })
+
     test('Keep mine sends this window\'s text through the server, then frees Publish', async () => {
       const page = await inConflict()
 
