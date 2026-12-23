@@ -21,6 +21,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 ### Changed
 
 - CI runs the browser tests on every pull request and before a release, and checks the packed module in a new app on Nuxt 4.6.4 as well as the latest [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+- The notice that a text is locked, or waits for someone's choice, is a bar under the field, no longer a faded line [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - The site's server keeps its records of a text apart from the text, identifies each version by its IRI and version rather than its HTML, and saves them with the text's state in a new format that older states are read into. Linked servers share them on a second Redis channel, with no setting to change [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - A publish of the draft as it was a save or more before is taken as a change from outside; the API publishes only the latest save [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - The README's Known limits says that with `@cwa/nuxt` 2.0.0-beta.1 and earlier a text is read-only after "Permanently delete draft" until it is clicked again [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
