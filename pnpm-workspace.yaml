@@ -12,3 +12,4 @@ overrides:
   vite: ^8.3.7
 minimumReleaseAgeExclude:
   - '@cwa/nuxt'
+  - '@cwa/nuxt-edge'
