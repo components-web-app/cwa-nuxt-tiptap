@@ -1,4 +1,4 @@
-// Hears the site's server report each save of a shared text, stores each saved resource in the page unless the page holds a newer version or a draft of it, ends a save another server never answered (as saved once the text names a newer stored version, as failed after 15 s), and asks it to save, waiting for the answer to that ask and opening the text again when this tab no longer holds it.
+// Hears the site's server report each save of a shared text, stores each saved resource in the page unless the page holds a newer version or a draft of it, ends a save another server never answered (as saved once the text names a newer stored version, as failed after 15 s), and asks it to save, answering a Retry with the save or false and joining one still asking, and opening the text again when this tab no longer holds it.
 import { ref } from 'vue'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
 
@@ -16,7 +16,7 @@ export interface ServerSavesDeps {
   stored: (iri: string) => CwaResource | undefined
   store: (resource: CwaResource) => void
   draftOf: (iri: string) => string | undefined
-  reopen: () => void
+  reopen: () => Promise<CwaResource | false>
 }
 
 const versionOf = (resource: CwaResource | undefined) => (resource?._metadata as { version?: number } | undefined)?.version ?? -1
@@ -30,6 +30,7 @@ export function serverSavesFor({ iri, saver, provider, stored, store, draftOf, r
   const flushes = new Map<string, (resource: CwaResource | false) => void>()
   let flushCount = 0
   let savingTimer: ReturnType<typeof setTimeout> | undefined
+  let asking: Promise<CwaResource | false> | undefined
 
   function landed() {
     clearTimeout(savingTimer)
@@ -37,8 +38,11 @@ export function serverSavesFor({ iri, saver, provider, stored, store, draftOf, r
   }
 
   function askToSave() {
-    const held = provider()
-    held ? void flush() : reopen()
+    asking ??= (provider() ? flush() : reopen()).then((answer) => {
+      asking = undefined
+      return answer
+    })
+    return asking
   }
 
   function pageCopyOver(answer: CwaResource) {
