@@ -5,15 +5,14 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 ## Unreleased
 
 ### Fixed
-- On a site run on several servers, what a server is doing with a text (unsaved typing, a save, a change from outside, a lock) now ends on the others within about a minute when that server stops, and at once when it shuts down, instead of lasting until the text closes everywhere [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+- On a site run on several servers, a server that stops no longer leaves its typing, saves and locks on the others until the text closes [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - On a site run on several servers, a question about a change from outside stays open for its 2 minutes when the server that asked it stops or loses Redis [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - On a site run on several servers, two servers missing the same records no longer ask each other for them without end [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - A Publish's save no longer brings back locks other windows had released [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - A window that leaves while a change from outside is written is no longer asked about it, which kept every window read-only for 2 minutes [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
-- A window focused on a draft as it is deleted is read-only until its text shows the published version, and what it types meanwhile goes into the published version, never the deleted draft [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+- Typing into a draft as it is deleted goes into the published version, never the deleted draft [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - After Use theirs, the text no longer shows typing waiting to save, and Publish no longer asks the site's server to save it first [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
-
-- Keys typed in a window while another window publishes, deletes or adds are kept and typed in at the caret once it ends, and the window says so, instead of being refused [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+- Keys typed while another window publishes, deletes or adds are kept and typed in once it ends [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - Undo and redo can no longer change a text while it is locked [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - A save is never sent without the version last read, so it can never write over someone else's save [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - Two servers opening a never-edited text at the same moment both load it, though the API answers the second with a 500 [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
@@ -23,8 +22,8 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 - A word removed through the API stays removed when the draft is then published [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - A lock or a question about a change from outside is never saved with the text, so neither can outlast a reload or a server restart [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - Keep mine is taken only from a window that was asked, and an answer or a window closing counts only for that person's own windows [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
-- A window is free to type again after a change from outside only once the changed text has reached it, never just before; and a window hears its typing was taken out only after it has been [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
-- Keys that move the caret are refused while typed keys are kept during a Publish, Delete or Add, so the kept text goes in where it was typed; a forward Delete is kept too [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+- After a change from outside, a window can type again only once the changed text has reached it [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+- Kept keys go in where they were typed: the arrow keys wait during a Publish, Delete or Add, and a forward Delete is kept too [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - An editor closed during its own Publish, Delete or Add stops listening for keys [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - During a Delete the notice no longer promises that typing goes in afterwards, since the component may be gone [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - A window asking for its text to be read again is never left waiting when another window that asked at the same time has just closed [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
@@ -32,11 +31,9 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 - A save refused for having no version is reported once, not tried again every 15 seconds [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 
 ### Changed
-- `@cwa/nuxt`'s edge releases are accepted as well as `2.0.0-alpha.88` and later [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
-
-- CI runs the browser tests on every pull request and before a release, and checks the packed module in a new app on Nuxt 4.6.4 as well as the latest [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+- `@cwa/nuxt`'s edge releases are accepted, as a peer too, as well as `2.0.0-alpha.88` and later [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - The notice that a text is locked, or waits for someone's choice, is a bar under the field, no longer a faded line [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
-- The site's server keeps its records of a text apart from the text, identifies each version by its IRI and version rather than its HTML, and saves them with the text's state in a new format. Linked servers share them on a second Redis channel, with no setting to change [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+- The site's server keeps its records of a text apart from the text, by version rather than by HTML, in a new state format; linked servers share them on a second Redis channel [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - A publish of the draft as it was a save or more before is taken as a change from outside; the API publishes only the latest save [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - The README's Known limits says that with `@cwa/nuxt` 2.0.0-beta.1 and earlier a text is read-only after "Permanently delete draft" until it is clicked again [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - The README's Known limits says that a word typed in the instant before signing out can be saved with someone else's save made in that instant [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
