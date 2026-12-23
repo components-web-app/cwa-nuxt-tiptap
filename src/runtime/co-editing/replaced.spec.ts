@@ -110,15 +110,17 @@ describe('a window asked about a change from outside that replaced its typing', 
 })
 
 describe('a window on a text that waits on someone\'s answer', () => {
-  test('is told to wait while another window is asked, also when it was never asked, and not once that is kept or gone', () => {
+  test('is told to wait while another window is asked, and while the server applies a change from outside, also when it was never asked; and not once that is kept or gone', () => {
     const { doc, replace, waits } = window()
     const others = { asked: [doc.clientID + 1] }
+    doc.getMap(OUTSIDE).set('applying', true)
+    doc.getMap(OUTSIDE).delete('applying')
     replace(others)
     replace({ ...others, kept: true })
     replace(others)
     replace(undefined)
 
-    expect(waits).toEqual([true, false, true, false])
+    expect(waits).toEqual([true, false, true, false, true, false])
   })
 
   test('that is asked is not told to wait while its question is open, and after keeping theirs waits until the server shows it kept', () => {

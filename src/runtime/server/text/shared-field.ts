@@ -176,14 +176,21 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     if (!stateItem || isKnown(place, html) || moved(place, html) || texts.shows(doc, html)) {
       return true
     }
-    const elsewhere = await catchUp()
-    const written = await writeTaken(cookie, html, (taken) => {
-      keepReplaced(taken, place, html, elsewhere)
-      texts.replace(taken, html)
-      remember(taken, `@${place}`, html, place)
-    })
-    written ? outside(html) : stored = was
-    return written
+    doc.transact(() => outsideOf(doc).set('applying', true), origin)
+    try {
+      const elsewhere = await catchUp()
+      const written = await writeTaken(cookie, html, (taken) => {
+        outsideOf(taken).delete('applying')
+        keepReplaced(taken, place, html, elsewhere)
+        texts.replace(taken, html)
+        remember(taken, `@${place}`, html, place)
+      })
+      written ? outside(html) : stored = was
+      return written
+    }
+    finally {
+      outsideOf(doc).has('applying') && doc.transact(() => outsideOf(doc).delete('applying'), origin)
+    }
   }
 
   async function writeTaken(cookie: string, html: Html, change: (taken: Y.Doc) => void, as = origin) {

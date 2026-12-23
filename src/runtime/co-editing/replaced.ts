@@ -8,7 +8,7 @@ export interface Replaced { id: string, html: string | null | undefined, theirs:
 
 export function waitsIn(map: Y.Map<unknown>) {
   const replaced = map.get('replaced') as Replaced | undefined
-  return !!replaced && !replaced.kept
+  return !!map.get('applying') || (!!replaced && !replaced.kept)
 }
 
 export type ConflictSaver = Pick<CwaFieldSaver, 'conflict' | 'resolved'>

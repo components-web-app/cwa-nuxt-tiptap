@@ -10,6 +10,7 @@ import { FIELD } from './y-document'
 import { invalidState } from '../../../../test/utils/collaboration-state'
 import { hub } from '../../../../test/utils/catch-up-bus'
 import { createCatchUp } from '../linking/peer-catch-up'
+import { createTyping } from '../saving/typing'
 
 const LIVE = '/_api/component/html_contents/1'
 const texts = createTexts([])
@@ -927,3 +928,47 @@ describe('the question a change from outside asks', () => {
     expect([first, once, stranger, stale, last, field.waiting(), replacedIn(doc), texts.toHtml(doc)]).toEqual([true, [true, [1]], false, false, true, false, undefined, '<p>Restored</p>'])
   })
 })
+
+describe('a text while its server applies a change from outside', () => {
+  test('waits from before it asks the linked servers until the change is applied, and typing sent meanwhile is taken out, neither merged nor saved', async () => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    const doc = new Y.Doc()
+    let caughtUp = () => {}
+    const asking = { on: false }
+    const field = createSharedField(doc, LIVE, 'html', fields, texts, 'server', { windows: () => [], catchUp: () => {
+      asking.on = true
+      return new Promise<number[]>(resolve => caughtUp = () => resolve([]))
+    } })
+    const typing = createTyping<Y.Doc>()
+    await field.load('cookie')
+    typing.watch(doc, field.waiting)
+    api.live = { html: '<p>Restored</p>', version: api.live.version + 1 }
+
+    const refreshed = field.refresh('cookie')
+    await vi.waitFor(() => expect(asking.on).toBe(true))
+    const during = field.waiting()
+    doc.transact(() => type(doc, ' typed'), { source: 'connection', connection: { context: { key: 'b' } } })
+    const typed = texts.toHtml(doc)
+    caughtUp()
+    await refreshed
+    const written = storedDoc(api.state!.state).getMap(OUTSIDE).has('applying')
+    await field.save('cookie')
+
+    expect([during, typed, written, field.waiting(), texts.toHtml(doc), typing.typed(doc), api.live.html]).toEqual([true, '<p>Start</p>', false, false, '<p>Restored</p>', [], '<p>Restored</p>'])
+  })
+
+  test('stops waiting when applying the change fails', async () => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    const doc = new Y.Doc()
+    const field = createSharedField(doc, LIVE, 'html', fields, texts, 'server', { catchUp: async () => {
+      throw new Error('Redis gone')
+    } })
+    await field.load('cookie')
+    api.live = { html: '<p>Restored</p>', version: api.live.version + 1 }
+
+    await expect(field.refresh('cookie')).rejects.toThrow('Redis gone')
+
+    expect(field.waiting()).toBe(false)
+  })
+})
+
