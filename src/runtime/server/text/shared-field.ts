@@ -24,7 +24,7 @@ export function statusOf(error: unknown) {
 }
 
 export function retried(error: unknown) {
-  return statusOf(error) !== 422
+  return ![422, 428].includes(statusOf(error)!)
 }
 
 function versionOf(item: Item) {

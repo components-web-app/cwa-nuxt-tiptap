@@ -781,6 +781,29 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
 
   const press = (editor: Editor, key: string) => editor.view.dom.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
 
+  test('keys that move the caret are refused once keys are kept, so what was kept goes in where it was typed, and work while none are', async () => {
+    const { editor } = await heldElsewhere()
+    const moves = (key: string) => {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      editor().view.dom.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    const beforeKept = moves('Home')
+
+    press(editor(), 'a')
+
+    expect([beforeKept, ...['Home', 'End', 'ArrowLeft', 'ArrowUp', 'PageDown'].map(moves)]).toEqual([false, true, true, true, true, true])
+  })
+
+  test('a forward Delete typed while held is kept and goes in in order once the hold is released', async () => {
+    const { editor, release } = await heldElsewhere()
+
+    ;['a', 'Delete', 'b'].forEach(key => press(editor(), key))
+    release()
+
+    await vi.waitFor(() => expect(editor().getHTML()).toBe('<p>Helabo</p>'))
+  })
+
   test('keys typed while another window holds the text go in where the caret was, in order, once the hold is released', async () => {
     const { editor, release } = await heldElsewhere()
 
@@ -873,6 +896,23 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
     await nextTick()
 
     expect([locked(editor()), wrapper.find('.cwa-tiptap-held').exists(), held()]).toEqual([false, false, [JSON.stringify({ hold: 'deleting' }), JSON.stringify({ hold: false })]])
+  })
+
+  test('an editor unmounted while its own Publish runs leaves no key listener on the page', async () => {
+    const { busy, wrapper } = await busyOnLive()
+    const [added, removed] = [vi.spyOn(window, 'addEventListener'), vi.spyOn(window, 'removeEventListener')]
+    const listening = () => {
+      const keys = (spy: typeof added) => spy.mock.calls.filter(([type]) => String(type) === 'keydown').map(([, listener]) => listener)
+      return keys(added).filter(listener => !keys(removed).includes(listener)).length
+    }
+    busy.value = 'publishing'
+    await nextTick()
+    const whileHeld = listening()
+
+    wrapper.unmount()
+    await nextTick()
+
+    expect([whileHeld, listening()]).toEqual([1, 0])
   })
 
   test('an editor unmounted while its action runs releases the text, though another editor in the tab still holds it', async () => {
@@ -970,7 +1010,7 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
     outsideOf(records).delete('applying')
     await nextTick()
 
-    expect([both, waiting, locked(editor())]).toEqual([[true, ['Deleting… What you type goes in once it is done.']], [true, ['Waiting for someone to choose which text to keep…']], false])
+    expect([both, waiting, locked(editor())]).toEqual([[true, ['Deleting…']], [true, ['Waiting for someone to choose which text to keep…']], false])
   })
 
   test('a text edited alone, built while an Add runs, writes typing to its model once the Add ends', async () => {

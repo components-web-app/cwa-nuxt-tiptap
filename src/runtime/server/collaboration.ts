@@ -87,8 +87,13 @@ export function createCollaboration() {
   function sendAway(key: string) {
     for (const document of collaboration.documents.values()) {
       connectionsOf(document, key).forEach(refuse)
-      document.saveMutex.runExclusive(() => typing.drop(key, document))
+      document.saveMutex.runExclusive(() => typing.drop(key, document)).then(() => forgetTypedIfSaved(document))
     }
+  }
+
+  function forgetTypedIfSaved(document: Document) {
+    const records = recordsOf.get(document)
+    records && typedOf(records).has(SERVER) && !fields.get(document)?.unsaved() && records.transact(() => typedOf(records).delete(SERVER), ORIGIN)
   }
 
   // Each person is asked about again with their own cookie, for a text they joined, so the API answers for them as it
@@ -305,7 +310,10 @@ export function createCollaboration() {
       await recordsLink?.catchUp(documentName, records)
       await shared.load((context as Person).cookie)
       busy.set(document, createBusyHold<object>(records, ORIGIN, { free: () => typing.typed(document).length && storeAs(document) }))
-      typing.watch(document, () => shared.waiting(), origin => [...windowsOf.get((origin as { connection?: Connection }).connection?.context) ?? []], windows => tell(document, windows))
+      typing.watch(document, () => shared.waiting(), origin => [...windowsOf.get((origin as { connection?: Connection }).connection?.context) ?? []], (windows) => {
+        tell(document, windows)
+        forgetTypedIfSaved(document)
+      })
       fields.set(document, shared)
     },
     async onStoreDocument(payload) {
@@ -358,7 +366,7 @@ export function createCollaboration() {
     async onStateless({ payload, document, connection }) {
       try {
         if (payload === 'refresh') {
-          refreshes.has(document) || refreshes.set(document, coalesce(asker => document.saveMutex.runExclusive(() => asThem(asker.context as Person, cookie => fields.get(document)!.refresh(cookie))).then(() => {}), REFRESH_GAP_MS))
+          refreshes.has(document) || refreshes.set(document, coalesce(asker => document.saveMutex.runExclusive(() => asThem(asker.context as Person, cookie => fields.get(document)!.refresh(cookie))).then(() => {}), REFRESH_GAP_MS, asker => !!(asker.context as Person).cookie))
           await refreshes.get(document)!(connection)
         }
         else {

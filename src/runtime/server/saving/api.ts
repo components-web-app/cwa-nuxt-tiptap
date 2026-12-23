@@ -17,7 +17,7 @@ export function createFieldApi(fetchFor: (cookie: string) => $Fetch, siteHeaders
     resource: (cookie, iri) => call(cookie, iri, { headers: BACKGROUND }),
     async write(cookie, iri, version, body) {
       if (version === undefined) {
-        throw new Error(`No version to write ${iri} with`)
+        throw Object.assign(new Error(`No version to write ${iri} with`), { status: 428 })
       }
       return call(cookie, iri, { method: 'PATCH', headers: { 'content-type': 'application/merge-patch+json', 'if-match': `"${version}"`, 'x-cwa-client-id': SERVER_CLIENT_ID }, body })
     },

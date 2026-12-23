@@ -2,6 +2,7 @@ import { describe, expect, test, vi } from 'vitest'
 import type { $Fetch } from 'ofetch'
 import { createCwaServerFetch } from '@cwa/nuxt/server'
 import { createFieldApi, SERVER_CLIENT_ID } from './api'
+import { retried } from '../text/shared-field'
 
 const config = vi.hoisted(() => ({ cwa: { apiUrl: '' }, public: {} }))
 vi.mock('nitropack/runtime', () => ({ useRuntimeConfig: () => config }))
@@ -28,6 +29,14 @@ describe('the server\'s calls to the API', () => {
 
     await expect(api.write('user=admin', '/_api/component/html_contents/1', undefined, { html: '' })).rejects.toThrow()
     expect(calls).toEqual([])
+  })
+
+  test('refuse a write without a version once, not again and again, since reading the resource again gives no version either', async () => {
+    const { api } = recording()
+
+    const refused = await api.write('user=admin', '/_api/component/html_contents/1', undefined, { html: '' }).catch((error: unknown) => error)
+
+    expect(retried(refused)).toBe(false)
   })
 
   test('carry the headers the site adds for the text\'s site on every call, beside the server\'s own', async () => {

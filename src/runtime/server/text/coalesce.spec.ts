@@ -17,6 +17,22 @@ function reads() {
 }
 
 describe('re-reads a window asks for', () => {
+  test('run as the newest asker who can still ask, so an asker who left since never drops the read', async () => {
+    vi.useFakeTimers()
+    const { started, run, end } = reads()
+    const gone = new Set<string>()
+    const refresh = coalesce(run, 1000, who => !gone.has(who))
+    void refresh('a')
+    void refresh('b')
+    void refresh('c')
+    gone.add('c')
+
+    await end()
+    await vi.advanceTimersByTimeAsync(1000)
+
+    expect(started).toEqual(['a', 'b'])
+  })
+
   test('asked many times while one runs, make only one more, as the last to ask, once it ends', async () => {
     vi.useFakeTimers()
     const { started, run, end } = reads()

@@ -109,6 +109,15 @@ describe('whose cookie the site\'s server saves a text with', { timeout: 15_000 
     expect(writesFrom(from)).toEqual([])
   })
 
+  test('once somebody sent away has their typing taken out, and nothing is left unsaved, no window is told anyone typed, so no saver waits for a save that never comes', async () => {
+    const { a, b, api } = await both()
+    api.refuse['session=a'] = { writes: 403 }
+    type(a, '<p>Typed by A</p>')
+    await until(() => a.refused && texts.toHtml(b.document) === stored('<p>Start</p>'))
+
+    await until(() => b.records?.typed.length === 0, 2000)
+  })
+
   test('typing of somebody sent away is taken out of the text, so the next save, as another, never carries it', async () => {
     const { a, b, api } = await both()
     api.refuse['session=a'] = { writes: 403 }
