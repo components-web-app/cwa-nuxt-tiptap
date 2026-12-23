@@ -34,7 +34,7 @@ function press(view: EditorView, event: KeyboardEvent) {
   event.key === 'Backspace' ? deleteBefore(view) : typeText(view, event.key)
 }
 
-export function holdKeys(wanted: () => boolean, limitMs: number | undefined = LIMIT_MS) {
+export function holdKeys(wanted: () => boolean, { limitMs = LIMIT_MS as number | undefined, throughShortcuts = false } = {}) {
   const held: KeyboardEvent[] = []
 
   function hold(event: KeyboardEvent) {
@@ -42,7 +42,7 @@ export function holdKeys(wanted: () => boolean, limitMs: number | undefined = LI
       return
     }
     if (!types(event)) {
-      stop()
+      throughShortcuts || stop()
       return
     }
     event.preventDefault()

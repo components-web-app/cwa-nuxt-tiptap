@@ -269,7 +269,7 @@ watch(() => [waiting.value, holdReason.value], () => editor.value && showLock(ed
 let keptKeys: ReturnType<typeof holdKeys> | undefined
 watch(() => !!holdReason.value, (holding) => {
   const kept = keptKeys
-  keptKeys = holding ? holdKeys(() => !!editor.value?.view.hasFocus(), undefined) : undefined
+  keptKeys = holding ? holdKeys(() => !!editor.value?.view.hasFocus(), { limitMs: undefined, throughShortcuts: true }) : undefined
   holding || nextTick(() => editor.value && !locked() ? kept?.typeInto(editor.value.view) : kept?.stop())
 }, { flush: 'sync' })
 

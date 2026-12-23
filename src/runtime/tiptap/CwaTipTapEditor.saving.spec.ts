@@ -774,6 +774,8 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
     await nextTick()
 
     expect(editor().getHTML()).toBe('<p>Hello</p>')
+  })
+
   const press = (editor: Editor, key: string) => editor.view.dom.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
 
   test('keys typed while another window holds the text go in where the caret was, in order, once the hold is released', async () => {
@@ -786,6 +788,17 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
     await vi.waitFor(() => expect(editor().getHTML()).toBe('<p>Helaclo</p>'))
 
     expect(whileHeld).toBe('<p>Hello</p>')
+  })
+
+  test('a shortcut pressed while held, such as undo, is refused but the keys typed after it are still kept', async () => {
+    const { editor, release } = await heldElsewhere()
+
+    press(editor(), 'a')
+    editor().view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }))
+    press(editor(), 'b')
+    release()
+
+    await vi.waitFor(() => expect(editor().getHTML()).toBe('<p>Helablo</p>'))
   })
 
   test('keys typed while held are never typed once the editor is gone, and the page\'s keys are its own again', async () => {
