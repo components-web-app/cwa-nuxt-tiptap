@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { createRecordsLink } from './records-link'
 import { createCatchUp } from './peer-catch-up'
 import type { Bus } from './peer-catch-up'
@@ -72,12 +72,10 @@ describe('the records a text\'s servers share through Redis', () => {
     const window = {}
     busy.ask(window, 'publishing')
     busy.take(window, 'publishing')
-    await settle()
-    const held = viewOf(two!.records, LIVE).held?.reason
+    await vi.waitFor(() => expect(viewOf(two!.records, LIVE).held?.reason).toBe('publishing'))
     busy.ask(window, false)
-    await settle()
 
-    expect([held, viewOf(two!.records, LIVE).held]).toEqual(['publishing', undefined])
+    await vi.waitFor(() => expect(viewOf(two!.records, LIVE).held).toBeUndefined())
   })
 
   test('a server that loads a text while a question is open on another catches it up before it reads the text, and takes out typing until the question ends', async () => {
@@ -93,9 +91,8 @@ describe('the records a text\'s servers share through Redis', () => {
     await two.catchUp(NAME, loading)
     const caught = waitsIn(loading)
     outsideOf(asking).delete('replaced')
-    await settle()
 
-    expect([caught, waitsIn(loading)]).toEqual([true, false])
+    await vi.waitFor(() => expect([caught, waitsIn(loading)]).toEqual([true, false]))
   })
 
   test('a catch-up with no other server, or with Redis away, waits for nothing', async () => {
@@ -124,9 +121,8 @@ describe('the records a text\'s servers share through Redis', () => {
 
     a.back()
     b.back()
-    await settle()
 
-    expect([away, holdsOf(theirs).size, waitsIn(mine)]).toEqual([[0, false], 1, true])
+    await vi.waitFor(() => expect([away, holdsOf(theirs).size, waitsIn(mine)]).toEqual([[0, false], 1, true]))
   })
 
   test('an update that arrives before one it builds on is healed by asking the others for what is missing', async () => {
@@ -139,9 +135,8 @@ describe('the records a text\'s servers share through Redis', () => {
     await settle()
     two.link(NAME, theirs)
     outsideOf(mine).set('applying', false)
-    await settle()
 
-    expect([outsideOf(theirs).get('applying'), theirs.store.pendingStructs]).toEqual([false, null])
+    await vi.waitFor(() => expect([outsideOf(theirs).get('applying'), theirs.store.pendingStructs]).toEqual([false, null]))
   })
 
   test('the record of saves from an older row that crosses from another server is replaced by the newer one, on both', async () => {
@@ -156,9 +151,8 @@ describe('the records a text\'s servers share through Redis', () => {
     two!.link.link(NAME, two!.records)
     await one!.link.catchUp(NAME, one!.records)
     await two!.link.catchUp(NAME, two!.records)
-    await settle()
 
-    expect([ledgerOf(one!.records).basedOn, ledgerOf(two!.records).basedOn]).toEqual([3, 3])
+    await vi.waitFor(() => expect([ledgerOf(one!.records).basedOn, ledgerOf(two!.records).basedOn]).toEqual([3, 3]))
   })
 
   test('shares one Redis subscriber with the catch-up before a change from outside, neither answering the other', async () => {
