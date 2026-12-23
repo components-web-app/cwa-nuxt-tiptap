@@ -1,4 +1,3 @@
-// @vitest-environment nuxt
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { computed, nextTick, reactive, ref } from 'vue'

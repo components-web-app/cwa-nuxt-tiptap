@@ -1,4 +1,3 @@
-// @vitest-environment node
 import { describe, expect, test } from 'vitest'
 import { limitMessages, MESSAGE_LIMIT } from './message-limit'
 

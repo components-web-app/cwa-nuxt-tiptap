@@ -1,4 +1,3 @@
-// @vitest-environment nuxt
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { computed, markRaw, nextTick, reactive, ref } from 'vue'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
