@@ -18,7 +18,7 @@ import { createHolding } from './saving/holding'
 import { createBusyHold } from './saving/busy-hold'
 import { HOLD_REASONS } from '../co-editing/records'
 import type { HoldReason } from '../co-editing/records'
-import { clearLegacy, createRecords, LEGACY_MAPS, savingOf, typedOf, viewOf } from './text/records'
+import { createRecords, savingOf, typedOf, viewOf } from './text/records'
 import { createJoinThrottle } from './access/join-throttle'
 import { hostname } from 'node:os'
 import { randomUUID } from 'node:crypto'
@@ -220,9 +220,6 @@ export function createCollaboration() {
       const typed = [...to].filter(([client, clock]) => clock > (from.get(client) ?? 0)).map(([client]) => client)
       const held = typedOf(records).get(SERVER) ?? []
       typed.some(client => !held.includes(client)) && records.transact(() => typedOf(records).set(SERVER, [...new Set([...held, ...typed])]), ORIGIN)
-    })
-    document.on('afterTransaction', (transaction: Y.Transaction) => {
-      [...transaction.changed.keys()].some(type => LEGACY_MAPS.some(name => document.share.get(name) === type)) && clearLegacy(document, ORIGIN)
     })
   }
 

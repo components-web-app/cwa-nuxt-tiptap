@@ -8,7 +8,6 @@ import type { RecordsView } from '../co-editing/records'
 import { applyAwarenessUpdate, Awareness, encodeAwarenessUpdate, removeAwarenessStates } from 'y-protocols/awareness'
 import { holdsOf, ledgerOf, outsideOf, savingOf, setLedger, viewOf } from './text/records'
 import * as Y from 'yjs'
-import { decodeUpdate, encodeUpdate } from './text/encoded-update'
 
 const site = vi.hoisted(() => ({ fake: undefined as unknown as ReturnType<typeof import('../../../test/utils/site-collaboration').fakeApi>, settings: {} as Record<string, unknown> }))
 
@@ -563,38 +562,6 @@ describe('a live text whose draft is permanently deleted', { timeout: 15_000 }, 
     await new Promise(resolve => setTimeout(resolve, 900))
 
     expect([texts.toHtml(a.document), a.records?.waits, a.records?.question, api.draft]).toEqual([stored('<p>Start, published</p>'), false, undefined, undefined])
-  })
-
-  test.each([
-    ['asks a question nobody connected can answer', (saved: Y.Doc) => {
-      saved.getMap('cwa:outside').set('replaced', { id: 'l 2', html: '<p>Mine</p>', theirs: 'Start', asked: [12345], until: Date.now() + 120_000 })
-      saved.getMap('cwa:outside').set('applying', true)
-    }],
-    ['was held by a Publish when its server stopped', (saved: Y.Doc) => saved.getMap('cwa:hold').set('stopped', { reason: 'publishing', until: Date.now() + 30_000, flushed: true })],
-  ])('a text whose state saved before this version %s is opened again holding nothing and asking nobody, and what is typed is saved', async (_, left) => {
-    const { open, synced, close, hocuspocus, api } = await start()
-    const a = open('session=a')
-    await synced(a)
-    type(a, '<p>Typed by A</p>')
-    await until(() => api.live.html === stored('<p>Typed by A</p>'))
-    await new Promise(resolve => setTimeout(resolve, 600))
-    await close(a)
-    await until(() => !hocuspocus.documents.size)
-    const saved = new Y.Doc()
-    Y.applyUpdate(saved, decodeUpdate(JSON.parse(api.state!.state).doc))
-    saved.transact(() => {
-      saved.getMap('cwa:stored').set(`@l ${api.live.version}`, api.live.html)
-      left(saved)
-    })
-    api.state!.state = encodeUpdate(Y.encodeStateAsUpdate(saved))
-    const again = open('session=b')
-    await synced(again)
-    await until(() => !!again.records)
-    const view = again.records
-    type(again, '<p>Typed by A, then B</p>')
-    await until(() => api.live.html === stored('<p>Typed by A, then B</p>'), 4000).catch(() => {})
-
-    expect([view?.waits, view?.question, view?.held, view?.stored, [...again.document.share.keys()].filter(name => name.startsWith('cwa:') && again.document.getMap(name).size), api.live.html]).toEqual([false, undefined, undefined, `${LIVE} ${api.live.version - 1}`, [], stored('<p>Typed by A, then B</p>')])
   })
 
   test('a refresh after the draft that followed a Publish is deleted holds the live version, and the state saved says so', async () => {
@@ -1269,28 +1236,6 @@ describe('a shared text whose server keeps its records apart from it', { timeout
     await until(() => api.live.html === stored('<p>Typed before the sync, Start</p>'), 4000).catch(() => {})
 
     expect([again.refused, api.live.html, [...new Set(writesFrom(from))]]).toEqual([false, stored('<p>Typed before the sync, Start</p>'), ['session=a']])
-  })
-
-  test('a window that comes back to a text opened again, holding the records a server before this version wrote into it, is let in, and its typing is saved as it', async () => {
-    const { open, synced, close, api, hocuspocus, writesFrom, serverRecords } = await start()
-    const a = open('session=a')
-    await synced(a)
-    const held = new Y.Doc()
-    Y.applyUpdate(held, Y.encodeStateAsUpdate(a.document))
-    held.transact(() => {
-      held.getMap('cwa:stored').set(`@l ${api.live.version}`, api.live.html)
-      held.getMap('cwa:stored').set(`>l ${api.live.version + 1} found`, '<p>Failed</p>')
-      held.getMap('cwa:saving').set('stopped', Date.now() + 30_000)
-    })
-    await close(a)
-    await until(() => !hocuspocus.documents.size)
-    const from = api.requests.length
-    const again = open('session=a', held)
-    await synced(again)
-    type(again, '<p>Typed after coming back</p>')
-    await until(() => api.live.html === stored('<p>Typed after coming back</p>'), 4000).catch(() => {})
-
-    expect([again.refused, api.live.html, [...new Set(writesFrom(from))], ledgerOf(serverRecords()).claims, [...savingOf(serverRecords()).keys()]]).toEqual([false, stored('<p>Typed after coming back</p>'), ['session=a'], [], []])
   })
 
   test('a window hears the lock, the question and the stored version as it joins, before it types', async () => {

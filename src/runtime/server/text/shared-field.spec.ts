@@ -78,7 +78,7 @@ const replacedIn = (doc: Y.Doc) => outsideOf(recordsOf.get(doc)!).get('replaced'
 
 function storedDoc(state: string) {
   const doc = new Y.Doc()
-  Y.applyUpdate(doc, decodeState(state, LIVE).update)
+  Y.applyUpdate(doc, decodeState(state).update)
   return doc
 }
 
