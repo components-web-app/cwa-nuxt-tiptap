@@ -7,6 +7,7 @@ import { RECHECK_MS } from './access/access'
 import { heldFor, holdsOf } from '../co-editing/held'
 import { removeAwarenessStates } from 'y-protocols/awareness'
 import { storedDraft } from '../co-editing/stored'
+import { OUTSIDE } from '../co-editing/replaced'
 
 const site = vi.hoisted(() => ({ fake: undefined as unknown as ReturnType<typeof import('../../../test/utils/site-collaboration').fakeApi>, settings: {} as Record<string, unknown> }))
 
@@ -430,6 +431,25 @@ describe('a live text whose draft is permanently deleted', { timeout: 15_000 }, 
     world.api.draft = undefined
     return { ...world, a }
   }
+
+  test('a refresh whose read of the published address answers the live version while the draft is still there keeps the draft and the typing', async () => {
+    const { open, synced, api } = await start({ drafts: true })
+    const a = open('session=a')
+    await synced(a)
+    type(a, '<p>Start typed</p>')
+    await until(() => api.draft?.html === stored('<p>Start typed</p>') && !!storedDraft(a.document))
+    await new Promise(resolve => setTimeout(resolve, 600))
+    api.servesLive = true
+    const outside: string[] = []
+    a.document.getMap(OUTSIDE).observe(event => outside.push(...[...event.keysChanged].filter(key => key !== 'saved')))
+    a.sendStateless('refresh')
+    await new Promise(resolve => setTimeout(resolve, 600))
+    type(a, '<p>Start typed more</p>')
+    await until(() => api.draft?.html === stored('<p>Start typed more</p>'), 3000).catch(() => {})
+    await new Promise(resolve => setTimeout(resolve, 600))
+
+    expect([outside, texts.toHtml(a.document), api.draft?.html, api.live.html, api.state?.htmlHash]).toEqual([[], stored('<p>Start typed more</p>'), stored('<p>Start typed more</p>'), '<p>Start</p>', texts.hash(stored('<p>Start typed more</p>'))])
+  })
 
   test('a refresh while the draft the text names is still there changes nothing in the text', async () => {
     const { open, synced, api } = await start({ drafts: true })
