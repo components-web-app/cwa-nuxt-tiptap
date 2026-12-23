@@ -4,6 +4,10 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
+### Fixed
+
+- After "Permanently delete draft", the first click into the text places the caret: the editor asks the server to catch up as the selection moves to the published version, and keeps a click that landed while it caught up
+
 ## [0.1.0-alpha.9] - 2026-12-23
 
 The last alpha before the beta.

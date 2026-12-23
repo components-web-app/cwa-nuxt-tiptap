@@ -909,6 +909,23 @@ describe('CwaTipTapEditor on a shared text still holding a draft the page delete
     expect([isShared(editorOf(wrapper)!), editorOf(wrapper)!.getText(), editorOf(wrapper)!.isEditable, refreshes() > 0]).toEqual([false, 'Hello', false, true])
   })
 
+  test('open on the draft as it is deleted, the selection then moving to the published version asks the server to read the text again at once, once more', async () => {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live() as never })
+    $cwa.resourcesManager.storeResource({ resource: draft(2, '<p>Deleted draft</p>') as never })
+    deletedDraftOnServer()
+    server.answer.stateless = () => {}
+    const { moveTo } = await mountShared(DRAFT, 'me')
+    await new Promise(resolve => setTimeout(resolve, 20))
+    $cwa.resourcesManager.removeResource({ resource: DRAFT } as never)
+    await nextTick()
+    const deleted = refreshes()
+
+    await moveTo(LIVE)
+
+    expect(refreshes() - deleted).toBe(1)
+  })
+
   test('once the text is corrected, it edits the published version, saving nothing', async () => {
     useCwa().resourcesManager.storeResource({ resource: live() as never })
     deletedDraftOnServer()
@@ -921,6 +938,69 @@ describe('CwaTipTapEditor on a shared text still holding a draft the page delete
     await vi.waitFor(() => expect(isShared(editorOf(wrapper)!)).toBe(true))
 
     expect([editorOf(wrapper)!.getText(), editorOf(wrapper)!.isEditable, writes, server.providers(NAME).flatMap(provider => provider.stateless).filter(payload => payload !== 'refresh')]).toEqual(['Hello', true, [], []])
+  })
+
+  describe('a press into the text while it is behind', () => {
+    async function behindThenPressed() {
+      useCwa().resourcesManager.storeResource({ resource: live() as never })
+      deletedDraftOnServer()
+      server.inTab('me')
+      const wrapper = mount(CwaTipTapEditor, { props: { model: model(() => LIVE) as never, iri: LIVE, field: 'html' }, attachTo: document.body })
+      mounted.push(wrapper)
+      await vi.waitFor(() => expect(connected()).toBe(true))
+      await new Promise(resolve => setTimeout(resolve, 20))
+      const behind = editorOf(wrapper)!
+      behind.view.dom.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+      return { wrapper, behind }
+    }
+
+    test('is kept once the text catches up: the new editor has the focus', async () => {
+      const { wrapper, behind } = await behindThenPressed()
+
+      corrected()
+      await vi.waitFor(() => expect(isShared(editorOf(wrapper)!)).toBe(true))
+      await nextTick()
+
+      expect([editorOf(wrapper) === behind, behind.isEditable, editorOf(wrapper)!.isEditable, editorOf(wrapper)!.view.hasFocus()]).toEqual([false, false, true, true])
+    })
+
+    test('followed by a press elsewhere is not: the new editor leaves the focus where it went', async () => {
+      const { wrapper } = await behindThenPressed()
+      const elsewhere = document.createElement('input')
+      document.body.append(elsewhere)
+      elsewhere.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+      elsewhere.focus()
+
+      corrected()
+      await vi.waitFor(() => expect(isShared(editorOf(wrapper)!)).toBe(true))
+      await nextTick()
+
+      expect([editorOf(wrapper)!.view.hasFocus(), document.activeElement === elsewhere]).toEqual([false, true])
+    })
+
+    test('followed by the focus moving elsewhere with no press, as by Tab, is not kept', async () => {
+      const { wrapper } = await behindThenPressed()
+      const elsewhere = document.createElement('input')
+      document.body.append(elsewhere)
+      elsewhere.focus()
+
+      corrected()
+      await vi.waitFor(() => expect(isShared(editorOf(wrapper)!)).toBe(true))
+      await nextTick()
+
+      expect([editorOf(wrapper)!.view.hasFocus(), document.activeElement === elsewhere]).toEqual([false, true])
+    })
+
+    test('followed by a press elsewhere that takes no focus is not kept either', async () => {
+      const { wrapper } = await behindThenPressed()
+      document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+
+      corrected()
+      await vi.waitFor(() => expect(isShared(editorOf(wrapper)!)).toBe(true))
+      await nextTick()
+
+      expect(editorOf(wrapper)!.view.hasFocus()).toBe(false)
+    })
   })
 
   test('the first save into a published text, making a draft the page does not hold yet, keeps the text editable and every word', async () => {
