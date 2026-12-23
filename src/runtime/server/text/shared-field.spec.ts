@@ -511,9 +511,11 @@ describe('a field\'s shared text kept in a draft', () => {
     expect([texts.toHtml(other.doc), other.outside, api.live.html]).toEqual(['<p>A B C</p>', [], '<p>A B C</p>'])
   })
 
-  test('a publish that copies the draft as it was a save or two before is no change from outside, also when the other server made that save, and every word typed since is kept', async () => {
+  test('a publish that copies the draft as it was a save or two before is a change from outside, and whoever typed since is asked about their text', async () => {
     const { api, fields } = draftsApi({ live: { html: '<p>A</p>', version: 5 }, draft: { html: '<p>A</p>', version: 1 } })
-    const one = serverWatching(fields)
+    const doc = new Y.Doc()
+    const outside: string[] = []
+    const one = { doc, field: createSharedField(doc, LIVE, 'html', fields, texts, 'server', { outside: () => outside.push(texts.toHtml(doc)!), windows: () => [doc.clientID] }) }
     const two = serverWatching(fields)
     for (const [doc, other] of [[one.doc, two.doc], [two.doc, one.doc]] as const) {
       doc.on('update', (update: Uint8Array, origin: unknown) => origin !== 'redis' && Y.applyUpdate(other, update, 'redis'))
@@ -533,9 +535,8 @@ describe('a field\'s shared text kept in a draft', () => {
 
     await one.field.refresh('cookie')
     await two.field.refresh('cookie')
-    await one.field.save('cookie')
 
-    expect([one.outside, two.outside, texts.toHtml(one.doc), api.live.html]).toEqual([[], [], '<p>A B C D E</p>', '<p>A B C D E</p>'])
+    expect([outside, two.outside, texts.toHtml(one.doc), replacedIn(one.doc)?.html, replacedIn(one.doc)?.asked]).toEqual([['<p>A B</p>'], [], '<p>A B</p>', '<p>A B C D E</p>', [one.doc.clientID]])
   })
 })
 
@@ -1101,6 +1102,26 @@ describe('a field\'s shared text on two servers, published while one knew only a
     await first!.refresh('cookie')
 
     expect([outside, texts.toHtml(one), texts.toHtml(two), api.live.html, api.draft?.html]).toEqual([[], '<p>A B C</p>', '<p>A B C</p>', '<p>A B</p>', '<p>A B C</p>'])
+  })
+
+  test('a deleted draft whose text equals an older version it had is taken as gone, not as published', async () => {
+    const { api, fields } = publishingApi()
+    const { docs: [, two], fields: [, second] } = linked(fields)
+    await second!.load('cookie')
+    type(two, ' B')
+    await second!.save('cookie')
+    api.draft!.html = '<p>A</p>'
+    api.draft!.version++
+    await second!.refresh('cookie')
+    type(two, ' C')
+    await second!.save('cookie')
+    const saved = api.draft!.html
+    api.draft = undefined
+    api.servesLive = true
+
+    await second!.refresh('cookie')
+
+    expect([saved, texts.toHtml(two)]).toEqual(['<p>A C</p>', '<p>A</p>'])
   })
 
   const kept = (doc: Y.Doc) => [...doc.getMap('cwa:stored').keys()].filter(key => key[0] === '^')

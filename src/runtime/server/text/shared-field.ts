@@ -138,12 +138,13 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     return [...new Set([...windows(), ...elsewhere])].filter(kept)
   }
 
-  function moved(place: string, html: Html, gone?: string[]) {
-    if (gone) {
-      return kindOf(place) === 'l' && gone.some(draft => texts.hash(draft) === texts.hash(html))
+  function moved(place: string, html: Html, gone?: string) {
+    if (gone !== undefined) {
+      return kindOf(place) === 'l' && texts.hash(gone) === texts.hash(html)
     }
-    const kept = publishable(doc).filter(key => kindOf(key.slice(1)) !== 'l' || numberOf(key.slice(1)) < numberOf(place))
-    const saved = [...entries(doc).filter(entry => !entry.claim && kindOf(entry.at) !== 'l').map(entry => entry.key), ...kept]
+    const drafts = entries(doc).filter(entry => !entry.claim && kindOf(entry.at) !== 'l')
+    const newest = drafts.filter(entry => !drafts.some(other => kindOf(other.at) === kindOf(entry.at) && numberOf(other.at) > numberOf(entry.at))).map(entry => entry.key)
+    const saved = [...newest, ...publishable(doc).filter(key => kindOf(key.slice(1)) !== 'l')]
     return kindOf(place) === 'l' && saved.some(key => texts.hash(known(doc).get(key)) === texts.hash(html))
   }
 
@@ -201,7 +202,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   const useTheirs = (id: string, client: number) => answerFor([client], id)
   const left = (clients: number[]) => answerFor(clients)
 
-  async function takeResource(cookie: string, item: Item, stateItem: Item | undefined, gone?: string[]) {
+  async function takeResource(cookie: string, item: Item, stateItem: Item | undefined, gone?: string) {
     const [html, place]: [Html, string] = [item[field], placeOf(item['@id'], versionOf(item))]
     const was = stored
     stored = { iri: item['@id'], version: versionOf(item), html, item }
@@ -210,7 +211,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
       named && named.iri !== kindOf(place) && remember(doc, `@${place}`, html, place)
       return true
     }
-    if (gone && [`@${place}`, `${PUBLISHABLE}${place}`].some(key => known(doc).has(key))) {
+    if (gone !== undefined && [`@${place}`, `${PUBLISHABLE}${place}`].some(key => known(doc).has(key))) {
       return await writeTaken(cookie, html, (taken) => {
         ASKED.forEach(key => outsideOf(taken).delete(key))
         texts.replace(taken, html)
@@ -289,7 +290,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     }
   }
 
-  async function heldDraftOr(cookie: string, item: Item, stateItem: Item | undefined): Promise<{ item: Item, gone?: string[] }> {
+  async function heldDraftOr(cookie: string, item: Item, stateItem: Item | undefined): Promise<{ item: Item, gone?: string }> {
     const named = namedDraft(stateItem)
     const iri = named?.iri ?? stored?.iri
     if (!iri || iri === published || item['@id'] !== published) {
@@ -302,7 +303,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
       if (statusOf(error) !== 404) {
         throw error
       }
-      return { item, gone: named?.htmls }
+      return { item, gone: named?.htmls[0] }
     }
   }
 

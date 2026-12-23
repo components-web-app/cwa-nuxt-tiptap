@@ -177,3 +177,21 @@ test('a server applying a change from outside first takes in typing still on its
 
   expect([words(replaced?.html), words(texts.toHtml(world.servers[0]!.doc)), world.problems()]).toEqual([[typed], [typed], []])
 })
+
+test('an API removal published before the server reads it is applied as a change from outside, and the removed word does not come back', async () => {
+  const world = createWorld()
+  world.start(0)
+  world.start(1)
+  await world.settle()
+  const removed = world.type(0)!
+  world.deliver()
+  world.save(0)
+  await world.settle()
+  world.type(1, 'start')
+
+  world.outsideRemoves(0)
+  world.publish()
+  await world.quiesce()
+
+  expect([world.problems(), world.servers.map(server => words(texts.toHtml(server.doc)).includes(removed)), words(world.api.live.html).includes(removed)]).toEqual([[], [false, false], false])
+})
