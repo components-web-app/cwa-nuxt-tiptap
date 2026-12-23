@@ -520,9 +520,12 @@ defineExpose({
 .cwa-tiptap-held,
 .cwa-tiptap-waiting {
   margin: 0.5rem 0 0;
+  padding: 0.375rem 0.625rem;
+  border-left: 3px solid currentColor;
+  border-radius: 0;
+  background: rgb(0 0 0 / 6%);
   font-size: 0.875rem;
   line-height: 1.25rem;
-  opacity: 0.75;
 }
 
 .cwa-tiptap-caret {
