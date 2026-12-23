@@ -1,10 +1,8 @@
 // Loads one field's shared document from the API and saves it back, applying what others stored meanwhile and keeping what it replaced for whoever typed, for as long as they may answer.
 import * as Y from 'yjs'
 import type { Texts } from './text'
-import { decodeUpdate, encodeUpdate } from './encoded-update'
-import { OUTSIDE, waitsIn } from '../../co-editing/replaced'
-import type { Replaced } from '../../co-editing/replaced'
-import { STORED, storedDraft } from '../../co-editing/stored'
+import { adopt, createRecords, decodeState, emptyLedger, encodeState, ledgerOf, outsideOf, setLedger, waitsIn } from './records'
+import type { Ledger, Place, Replaced } from './records'
 
 type Html = string | null | undefined
 interface Item { '@id': string, '_metadata'?: { version?: number, lastWrite?: { userId?: string } }, [field: string]: any }
@@ -17,8 +15,7 @@ export interface FieldApi {
 }
 
 const TRIES = 8
-const DRAFT_VERSIONS = 3
-const PUBLISHABLE = '^'
+const KEPT = 3
 const ASKED = ['applying', 'replaced', 'since']
 export const ASKING_MS = 2 * 60_000
 
@@ -55,54 +52,58 @@ function withoutWriter(item: Item): Item {
   return { ...item, _metadata: { ...item._metadata, lastWrite: write } }
 }
 
-export function createSharedField(doc: Y.Doc, published: string, field: string, api: FieldApi, texts: Texts, origin: unknown, { refused = () => {}, outside = () => {}, windows = () => [], catchUp = async () => [] }: { refused?: (status: number) => void, outside?: (html: Html) => void, windows?: () => number[], catchUp?: () => Promise<number[]> } = {}) {
+export function createSharedField(doc: Y.Doc, published: string, field: string, api: FieldApi, texts: Texts, origin: unknown, { refused = () => {}, outside = () => {}, windows = () => [], catchUp = async () => [], records = createRecords() }: { refused?: (status: number) => void, outside?: (html: Html) => void, windows?: () => number[], catchUp?: () => Promise<number[]>, records?: Y.Doc } = {}) {
   let stored: { iri: string, version: number | undefined, html: Html, item: Item } | undefined
   let state: { iri: string, version: number | undefined, sent?: string } | undefined
 
-  const placeOf = (iri: string, version: number | undefined) => `${iri === published ? 'l' : iri} ${version}`
-  const known = (target: Y.Doc) => target.getMap<string>(STORED)
-  const publishable = (target: Y.Doc) => [...known(target).keys()].filter(key => key[0] === PUBLISHABLE)
-  const entries = (target: Y.Doc) => [...known(target).keys()].filter(key => key[0] !== PUBLISHABLE).map((key) => {
-    const [kind, version, hash] = key.slice(1).split(' ')
-    return { key, claim: key[0] === '>', at: `${kind} ${version}`, hash }
-  })
-  const kindOf = (place: string) => place.split(' ')[0]
-  const numberOf = (place: string) => Number(place.split(' ')[1])
+  type At = { iri: string, version: number | undefined }
+  const isLive = (at: At) => at.iri === published
+  const same = (one: At, other: At) => one.iri === other.iri && one.version === other.version
+  const placeOf = (item: Item): Place => ({ iri: item['@id'], version: versionOf(item), html: item[field] })
+  const ledger = () => ledgerOf(records)
 
-  function after(place: string, other: string, next = false) {
-    if (kindOf(place) !== kindOf(other)) {
-      return !next || numberOf(place) === 1 || kindOf(place) === 'l'
+  function after(place: At, other: At, next = false) {
+    if (place.iri !== other.iri) {
+      return !next || place.version === 1 || isLive(place)
     }
-    return next ? numberOf(other) + 1 === numberOf(place) : numberOf(other) < numberOf(place)
+    return next ? (other.version ?? 0) + 1 === place.version : (other.version ?? 0) < (place.version ?? 0)
   }
 
-  function remember(target: Y.Doc, key: string, html: Html, from: string) {
-    const draftKept = (entry: ReturnType<typeof entries>[number]) => !entry.claim && kindOf(from) !== 'l' && kindOf(entry.at) === kindOf(from) && numberOf(from) - numberOf(entry.at) < DRAFT_VERSIONS
-    const replaces = (entry: ReturnType<typeof entries>[number]) => key[0] === '>' ? entry.claim && kindOf(entry.at) === kindOf(from) && numberOf(entry.at) < numberOf(from) : after(from, entry.at) && !draftKept(entry)
-    const replaced = entries(target).filter(replaces)
-    const earlier = key[0] === '@' ? replaced.filter(entry => !entry.claim && kindOf(entry.at) !== kindOf(from)) : []
-    const newest = earlier.filter(entry => !earlier.some(other => kindOf(other.at) === kindOf(entry.at) && numberOf(other.at) > numberOf(entry.at)))
-    target.transact(() => {
-      key[0] === '@' && kindOf(from) === 'l' && publishable(target).forEach(kept => known(target).delete(kept))
-      newest.forEach(entry => known(target).set(`${PUBLISHABLE}${entry.at}`, known(target).get(entry.key) ?? ''))
-      publishable(target).slice(0, -DRAFT_VERSIONS).forEach(kept => known(target).delete(kept))
-      replaced.forEach(entry => known(target).delete(entry.key))
-      known(target).set(key, html ?? '')
-    }, origin)
+  function remember(held: Ledger, place: Place): Ledger {
+    const was = held.at
+    const moved = !!was && was.iri !== place.iri
+    const kept = [...isLive(place) ? [] : held.kept, ...moved ? [was] : []].filter(other => other.iri !== place.iri)
+    return { ...held, at: place, claims: held.claims.filter(claim => !after(place, claim)), kept: kept.slice(-KEPT) }
+  }
+
+  function claimed(held: Ledger, html: Html): Ledger {
+    const claim = { iri: stored!.iri, version: stored!.version, hash: texts.hash(html) }
+    if (stored!.html === html || held.claims.some(other => same(other, claim) && other.hash === claim.hash)) {
+      return held
+    }
+    return { ...held, claims: [...held.claims.filter(other => other.iri !== claim.iri || (other.version ?? 0) >= (claim.version ?? 0)), claim] }
+  }
+
+  function readState(item: Item) {
+    const { update, ledger: read } = decodeState(item.state, published)
+    return { update, ledger: { ...read, basedOn: versionOf(item) } }
   }
 
   function takeState(item: Item) {
     state = { iri: item['@id'], version: versionOf(item) }
-    Y.applyUpdate(doc, decodeUpdate(item.state), origin)
+    const { update, ledger: read } = readState(item)
+    Y.applyUpdate(doc, update, origin)
+    adopt(records, read, read.basedOn, origin)
   }
 
-  function isKnown(place: string, html: Html) {
-    return known(doc).get(`@${place}`) === (html ?? '') || entries(doc).some(entry => entry.claim && entry.hash === texts.hash(html) && after(place, entry.at, true))
+  function isKnown(place: Place) {
+    const { at, claims } = ledger()
+    return (!!at && same(at, place) && (at.html ?? '') === (place.html ?? '')) || claims.some(claim => claim.hash === texts.hash(place.html) && after(place, claim, true))
   }
 
-  const outsideOf = (target: Y.Doc) => target.getMap<unknown>(OUTSIDE)
-  const savedOf = (target: Y.Doc) => {
-    const saved = outsideOf(target).get('saved')
+  const asking = outsideOf(records)
+  const savedOf = () => {
+    const saved = asking.get('saved')
     return saved instanceof Uint8Array ? Y.decodeSnapshot(saved) : Y.emptySnapshot
   }
 
@@ -112,14 +113,14 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     if (by !== origin && (by as { source?: string } | null)?.source !== 'redis') {
       typedHere = typedHere ? Y.mergeUpdates([typedHere, update]) : update
     }
-    if ((by as { source?: string } | null)?.source === 'connection' && waitsIn(outsideOf(doc))) {
+    if ((by as { source?: string } | null)?.source === 'connection' && waitsIn(records)) {
       const { from, to } = Y.parseUpdateMeta(update)
       to.forEach((end, client) => takenOut.set(client, [...takenOut.get(client) ?? [], [from.get(client) ?? 0, end]]))
     }
   })
 
   function forgetSavedTyping() {
-    typedHere && Y.snapshotContainsUpdate(savedOf(doc), typedHere) && (typedHere = undefined)
+    typedHere && Y.snapshotContainsUpdate(savedOf(), typedHere) && (typedHere = undefined)
   }
 
   function typedSince(target: Y.Doc, vector: unknown, elsewhere: number[]) {
@@ -138,38 +139,39 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     return [...new Set([...windows(), ...elsewhere])].filter(kept)
   }
 
-  function moved(place: string, html: Html, gone?: string) {
+  function moved(place: Place, gone?: Html) {
     if (gone !== undefined) {
-      return kindOf(place) === 'l' && texts.hash(gone) === texts.hash(html)
+      return isLive(place) && texts.hash(gone) === texts.hash(place.html)
     }
-    const drafts = entries(doc).filter(entry => !entry.claim && kindOf(entry.at) !== 'l')
-    const newest = drafts.filter(entry => !drafts.some(other => kindOf(other.at) === kindOf(entry.at) && numberOf(other.at) > numberOf(entry.at))).map(entry => entry.key)
-    const saved = [...newest, ...publishable(doc).filter(key => kindOf(key.slice(1)) !== 'l')]
-    return kindOf(place) === 'l' && saved.some(key => texts.hash(known(doc).get(key)) === texts.hash(html))
+    const { at, kept } = ledger()
+    return isLive(place) && [...at ? [at] : [], ...kept].some(saved => !isLive(saved) && texts.hash(saved.html) === texts.hash(place.html))
   }
 
-  function keepReplaced(target: Y.Doc, place: string, html: Html, elsewhere: number[]) {
-    const map = outsideOf(target)
-    const asked = typedSince(target, Y.encodeStateVector(savedOf(target).sv), elsewhere)
-    const before = map.get('replaced') as Replaced | undefined
+  function keepReplaced(target: Y.Doc, place: Place, elsewhere: number[]) {
+    const asked = typedSince(target, Y.encodeStateVector(savedOf().sv), elsewhere)
+    const before = replacedOf()
     if (!asked.length) {
-      return
+      return () => {}
     }
-    const same = before && !typedSince(target, map.get('since'), elsewhere).length
-    map.set('replaced', { id: place, html: same ? before.html : texts.toHtml(target), theirs: texts.plain(html), asked, until: Date.now() + ASKING_MS })
-    map.set('since', Y.encodeStateVector(target))
+    const unchanged = before && !typedSince(target, asking.get('since'), elsewhere).length
+    const replaced: Replaced = { id: `${isLive(place) ? 'l' : place.iri} ${place.version}`, html: unchanged ? before.html : texts.toHtml(target), theirs: texts.plain(place.html), asked, until: Date.now() + ASKING_MS }
+    const since = Y.encodeStateVector(target)
+    return () => {
+      asking.set('replaced', replaced)
+      asking.set('since', since)
+    }
   }
 
-  const replacedOf = (target: Y.Doc) => outsideOf(target).get('replaced') as Replaced | undefined
+  const replacedOf = () => asking.get('replaced') as Replaced | undefined
   let closing: { id: string, timer: ReturnType<typeof setTimeout> } | undefined
 
   function close(id: string) {
-    const replaced = replacedOf(doc)
-    replaced?.id === id && !replaced.kept && doc.transact(() => outsideOf(doc).delete('replaced'), origin)
+    const replaced = replacedOf()
+    replaced?.id === id && !replaced.kept && records.transact(() => asking.delete('replaced'), origin)
   }
 
   function closeOnTime() {
-    const replaced = replacedOf(doc)
+    const replaced = replacedOf()
     const id = replaced && !replaced.kept ? replaced.id : undefined
     if (closing?.id === id) {
       return
@@ -186,64 +188,74 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
       closing = { id, timer }
     }
   }
-  outsideOf(doc).observe(closeOnTime)
-  doc.on('destroy', () => closing && clearTimeout(closing.timer))
+  asking.observe(closeOnTime)
+  const stopClosing = () => closing && clearTimeout(closing.timer)
+  doc.on('destroy', stopClosing)
+  records.on('destroy', stopClosing)
 
   function answerFor(clients: number[], id?: string) {
-    const replaced = replacedOf(doc)
+    const replaced = replacedOf()
     if (!replaced || replaced.kept || (id !== undefined && replaced.id !== id) || !clients.some(client => replaced.asked.includes(client))) {
       return false
     }
     const answered = [...new Set([...replaced.answered ?? [], ...clients.filter(client => replaced.asked.includes(client))])]
-    doc.transact(() => replaced.asked.every(window => answered.includes(window)) ? outsideOf(doc).delete('replaced') : outsideOf(doc).set('replaced', { ...replaced, answered }), origin)
+    records.transact(() => replaced.asked.every(window => answered.includes(window)) ? asking.delete('replaced') : asking.set('replaced', { ...replaced, answered }), origin)
     return true
   }
 
   const useTheirs = (id: string, client: number) => answerFor([client], id)
   const left = (clients: number[]) => answerFor(clients)
 
-  async function takeResource(cookie: string, item: Item, stateItem: Item | undefined, gone?: string) {
-    const [html, place]: [Html, string] = [item[field], placeOf(item['@id'], versionOf(item))]
+  async function takeResource(cookie: string, item: Item, stateItem: Item | undefined, gone?: Html) {
+    const place = placeOf(item)
     const was = stored
-    stored = { iri: item['@id'], version: versionOf(item), html, item }
-    if (!stateItem || isKnown(place, html) || moved(place, html, gone) || texts.shows(doc, html)) {
-      const named = storedDraft(doc)
-      named && named.iri !== kindOf(place) && remember(doc, `@${place}`, html, place)
+    stored = { ...place, item }
+    if (!stateItem || isKnown(place) || moved(place, gone) || texts.shows(doc, place.html)) {
+      const { at } = ledger()
+      at && same(at, place) || setLedger(records, remember(ledger(), place), origin)
       return true
     }
-    if (gone !== undefined && [`@${place}`, `${PUBLISHABLE}${place}`].some(key => known(doc).has(key))) {
-      return await writeTaken(cookie, html, (taken) => {
-        ASKED.forEach(key => outsideOf(taken).delete(key))
-        texts.replace(taken, html)
-        remember(taken, `@${place}`, html, place)
+    if (gone !== undefined && [ledger().at, ...ledger().kept].some(saved => saved && same(saved, place))) {
+      return await writeTaken(cookie, place.html, (taken, held) => {
+        texts.replace(taken, place.html)
+        return [remember(held, place), () => ASKED.forEach(key => asking.delete(key))]
       }) || (stored = was, false)
     }
-    doc.transact(() => outsideOf(doc).set('applying', true), origin)
+    records.transact(() => asking.set('applying', true), origin)
     try {
       const elsewhere = await catchUp()
-      const written = await writeTaken(cookie, html, (taken) => {
-        outsideOf(taken).delete('applying')
-        keepReplaced(taken, place, html, elsewhere)
-        texts.replace(taken, html)
-        remember(taken, `@${place}`, html, place)
+      const written = await writeTaken(cookie, place.html, (taken, held) => {
+        const ask = keepReplaced(taken, place, elsewhere)
+        texts.replace(taken, place.html)
+        return [remember(held, place), () => {
+          asking.delete('applying')
+          ask()
+        }]
       })
-      written ? outside(html) : stored = was
+      written ? outside(place.html) : stored = was
       return written
     }
     finally {
-      outsideOf(doc).has('applying') && doc.transact(() => outsideOf(doc).delete('applying'), origin)
+      asking.has('applying') && records.transact(() => asking.delete('applying'), origin)
     }
   }
 
-  async function writeTaken(cookie: string, html: Html, change: (taken: Y.Doc) => void, as = origin) {
+  async function writeTaken(cookie: string, html: Html, change: (taken: Y.Doc, held: Ledger) => [Ledger, () => void], as = origin) {
     const taken = new Y.Doc()
     Y.applyUpdate(taken, Y.encodeStateAsUpdate(doc))
     const since = Y.encodeStateVector(taken)
-    taken.transact(() => change(taken))
+    let [next, recorded]: [Ledger, () => void] = [ledger(), () => {}]
+    taken.transact(() => {
+      [next, recorded] = change(taken, next)
+    })
     const edit = Y.encodeStateAsUpdate(taken, since)
     try {
-      const written = await api.write(cookie, state!.iri, state!.version, { state: encodeUpdate(Y.encodeStateAsUpdate(taken)), htmlHash: texts.hash(html) })
+      const written = await api.write(cookie, state!.iri, state!.version, { state: encodeState(taken, next), htmlHash: texts.hash(html) })
       state = { iri: written['@id'], version: versionOf(written) }
+      records.transact(() => {
+        setLedger(records, { ...next, basedOn: versionOf(written) }, origin)
+        recorded()
+      }, origin)
       Y.applyUpdate(doc, edit, as)
       return true
     }
@@ -260,13 +272,13 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
 
   async function keepMine(cookie: string, id: string, by: unknown = origin) {
     for (let tries = 0; tries < TRIES; tries++) {
-      const replaced = outsideOf(doc).get('replaced') as Replaced | undefined
+      const replaced = replacedOf()
       if (!replaced || replaced.kept || replaced.id !== id) {
         return false
       }
-      if (await writeTaken(cookie, stored!.html, (taken) => {
+      if (await writeTaken(cookie, stored!.html, (taken, held) => {
         texts.replace(taken, replaced.html)
-        outsideOf(taken).set('replaced', { ...replaced, kept: true })
+        return [held, () => asking.set('replaced', { ...replaced, kept: true })]
       }, by)) {
         return true
       }
@@ -276,21 +288,12 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   }
 
   function namedDraft(stateItem: Item | undefined) {
-    const named = storedDraft(doc)
-    if (named || !stateItem) {
-      return named
-    }
-    const held = new Y.Doc()
-    try {
-      Y.applyUpdate(held, decodeUpdate(stateItem.state))
-      return storedDraft(held)
-    }
-    finally {
-      held.destroy()
-    }
+    const held = ledger()
+    const read = stateItem && (held.basedOn === undefined || (versionOf(stateItem) ?? 0) > held.basedOn) ? readState(stateItem).ledger : held
+    return read.at && !isLive(read.at) ? read.at : undefined
   }
 
-  async function heldDraftOr(cookie: string, item: Item, stateItem: Item | undefined): Promise<{ item: Item, gone?: string }> {
+  async function heldDraftOr(cookie: string, item: Item, stateItem: Item | undefined): Promise<{ item: Item, gone?: Html }> {
     const named = namedDraft(stateItem)
     const iri = named?.iri ?? stored?.iri
     if (!iri || iri === published || item['@id'] !== published) {
@@ -303,7 +306,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
       if (statusOf(error) !== 404) {
         throw error
       }
-      return { item, gone: named?.htmls[0] }
+      return { item, gone: named && (named.html ?? '') }
     }
   }
 
@@ -319,11 +322,11 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   }
 
   async function dropUnanswerable() {
-    const replaced = replacedOf(doc)
+    const replaced = replacedOf()
     const elsewhere = replaced && !replaced.kept ? await catchUp() : []
     const open = !!replaced?.asked.some(window => !replaced.answered?.includes(window) && elsewhere.includes(window))
-    const dropped = ASKED.filter(key => outsideOf(doc).has(key) && (key === 'applying' || !open))
-    dropped.length && doc.transact(() => dropped.forEach(key => outsideOf(doc).delete(key)), origin)
+    const dropped = ASKED.filter(key => asking.has(key) && !open)
+    dropped.length && records.transact(() => dropped.forEach(key => asking.delete(key)), origin)
   }
 
   async function refresh(cookie: string, loading = false) {
@@ -345,9 +348,8 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     }
     const seeded = new Y.Doc()
     Y.applyUpdate(seeded, texts.seed(item[field]))
-    remember(seeded, `@${placeOf(item['@id'], versionOf(item))}`, item[field], placeOf(item['@id'], versionOf(item)))
     try {
-      const created = await api.createState(cookie, published, field, { state: encodeUpdate(Y.encodeStateAsUpdate(seeded)), htmlHash: texts.hash(item[field]) })
+      const created = await api.createState(cookie, published, field, { state: encodeState(seeded, remember(emptyLedger(), placeOf(item))), htmlHash: texts.hash(item[field]) })
       takeState(created)
     }
     catch (error) {
@@ -361,11 +363,9 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     }
   }
 
-  const claimOf = (html: Html) => `>${placeOf(stored!.iri, stored!.version)} ${texts.hash(html)}`
-
   async function saveState(cookie: string, html: Html) {
-    stored!.html === html || known(doc).has(claimOf(html)) || remember(doc, claimOf(html), html, placeOf(stored!.iri, stored!.version))
-    const body = { state: encodeUpdate(Y.encodeStateAsUpdate(doc)), htmlHash: texts.hash(html) }
+    const held = claimed(ledger(), html)
+    const body = { state: encodeState(doc, held), htmlHash: texts.hash(html) }
     const sent = `${body.htmlHash}#${body.state}`
     if (state?.sent === sent) {
       return true
@@ -373,6 +373,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     try {
       const item = state ? await api.write(cookie, state.iri, state.version, body) : await api.createState(cookie, published, field, body)
       state = { iri: item['@id'], version: versionOf(item), sent }
+      setLedger(records, { ...held, basedOn: versionOf(item) }, origin)
       return true
     }
     catch (error) {
@@ -392,11 +393,11 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     }
     try {
       const item = await api.write(cookie, stored!.iri, stored!.version, { [field]: html })
-      stored = { iri: item['@id'], version: versionOf(item), html: item[field], item }
-      remember(doc, `@${placeOf(item['@id'], versionOf(item))}`, item[field], placeOf(item['@id'], versionOf(item)))
-      doc.transact(() => {
-        outsideOf(doc).set('saved', saving)
-        ;(outsideOf(doc).get('replaced') as Replaced | undefined)?.kept && outsideOf(doc).delete('replaced')
+      stored = { ...placeOf(item), item }
+      records.transact(() => {
+        setLedger(records, remember(ledger(), placeOf(item)), origin)
+        asking.set('saved', saving)
+        replacedOf()?.kept && asking.delete('replaced')
       }, origin)
       return true
     }
@@ -423,19 +424,18 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     throw new Error('Others kept saving first')
   }
 
+  function newer() {
+    const { at } = ledger()
+    return !!stored && !!at && !same(at, stored) && after(at, stored)
+  }
+
   function unsaved() {
     forgetSavedTyping()
     if (!stored || !typedHere) {
       return false
     }
-    const place = placeOf(stored.iri, stored.version)
-    const savedSince = entries(doc).filter(entry => !entry.claim && after(entry.at, place)).map(entry => known(doc).get(entry.key))
-    return ![stored.html, ...savedSince].some(html => texts.shows(doc, html))
+    return ![stored.html, ...newer() ? [ledger().at!.html] : []].some(html => texts.shows(doc, html))
   }
 
-  function newer() {
-    return !!stored && entries(doc).some(entry => !entry.claim && after(entry.at, placeOf(stored!.iri, stored!.version)))
-  }
-
-  return { load, save, refresh, newer, keepMine, useTheirs, left, waiting: () => waitsIn(outsideOf(doc)), unsaved, stored: () => stored && withoutWriter(stored.item) }
+  return { load, save, refresh, newer, keepMine, useTheirs, left, waiting: () => waitsIn(records), unsaved, stored: () => stored && withoutWriter(stored.item) }
 }

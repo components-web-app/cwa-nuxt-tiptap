@@ -4,10 +4,12 @@ import { describe, expect, test } from 'vitest'
 import { createWorld, NESTED, tick } from '../../../../test/utils/shared-field-world'
 import type { Kind, Op } from '../../../../test/utils/shared-field-world'
 
-type Mode = 'flat' | 'nested'
+type Mode = 'flat' | 'nested' | 'flat, deleted and cold' | 'nested, deleted and cold'
 const WEIGHTS: Record<Mode, [Kind, number][]> = {
-  flat: [['type', 12], ['paragraph', 2], ['save', 6], ['refresh', 2], ['deliver', 12], ['apply', 12], ['answer', 12], ['publish', 1], ['edit', 1], ['remove', 1], ['cut', 1], ['restore', 1], ['reload', 1], ['keep', 1]],
-  nested: [['type', 12], ['paragraph', 2], ['erase', 2], ['retype', 1], ['mark', 1], ['save', 6], ['refresh', 2], ['deliver', 12], ['apply', 12], ['answer', 12], ['publish', 1], ['edit', 2], ['remove', 1], ['cut', 1], ['bold', 1], ['restore', 1], ['reload', 1], ['keep', 1]],
+  'flat': [['type', 12], ['paragraph', 2], ['save', 6], ['refresh', 2], ['deliver', 12], ['apply', 12], ['answer', 12], ['publish', 1], ['edit', 1], ['remove', 1], ['cut', 1], ['restore', 1], ['reload', 1], ['keep', 1]],
+  'nested': [['type', 12], ['paragraph', 2], ['erase', 2], ['retype', 1], ['mark', 1], ['save', 6], ['refresh', 2], ['deliver', 12], ['apply', 12], ['answer', 12], ['publish', 1], ['edit', 2], ['remove', 1], ['cut', 1], ['bold', 1], ['restore', 1], ['reload', 1], ['keep', 1]],
+  'flat, deleted and cold': [['type', 12], ['paragraph', 2], ['save', 6], ['refresh', 2], ['deliver', 12], ['apply', 12], ['answer', 12], ['publish', 1], ['deleteDraft', 1], ['edit', 1], ['remove', 1], ['cut', 1], ['restore', 1], ['reload', 1], ['cold', 2], ['keep', 1]],
+  'nested, deleted and cold': [['type', 12], ['paragraph', 2], ['erase', 2], ['retype', 1], ['mark', 1], ['save', 6], ['refresh', 2], ['deliver', 12], ['apply', 12], ['answer', 12], ['publish', 1], ['deleteDraft', 1], ['edit', 2], ['remove', 1], ['cut', 1], ['bold', 1], ['restore', 1], ['reload', 1], ['cold', 2], ['keep', 1]],
 }
 
 function random(seed: number) {
@@ -33,7 +35,7 @@ function opsFor(seed: number, mode: Mode, length = 70): { servers: number, ops: 
 
 async function play(servers: number, ops: Op[], mode: Mode, verbose = false) {
   seedRandom(ops.length * 7919 + servers)
-  const world = createWorld(mode === 'nested' ? { live: { html: NESTED, version: 1 } } : {})
+  const world = createWorld(mode.startsWith('nested') ? { live: { html: NESTED, version: 1 } } : {})
   world.verbose = verbose
   for (let index = 0; index < servers; index++) {
     world.start(index)
@@ -71,6 +73,19 @@ const NESTED_SEEDS = Array.from({ length: 150 }, (_, index) => index + 1)
 
 describe.each([['paragraphs', 'flat', CI_SEEDS], ['nested blocks, block types, marks and erasing', 'nested', NESTED_SEEDS]] as const)('a field\'s shared text of %s on two or three servers, under random typing, saves, refusals, Redis delays and writes from outside', (_, mode, seeds) => {
   test.each(seeds)('keeps every word once in every server and the stored HTML, but words removed and typing a change from outside or a keep replaced, and brings none back (seed %i)', async (seed) => {
+    const { servers, ops } = opsFor(seed, mode)
+    const { found } = await play(servers, ops, mode)
+    if (found.length) {
+      const replay = await play(servers, await shrink(servers, ops, mode), mode)
+      expect({ seed, found, trace: replay.trace }).toEqual({ seed, found: [], trace: [] })
+    }
+  }, 60_000)
+})
+
+const DELETED_SEEDS = Array.from({ length: 60 }, (_, index) => index + 1)
+
+describe.each([['paragraphs', 'flat, deleted and cold'], ['nested blocks, block types, marks and erasing', 'nested, deleted and cold']] as const)('a field\'s shared text of %s whose draft is permanently deleted, and whose every server unloads and opens it cold, among the same random steps', (_, mode) => {
+  test.each(DELETED_SEEDS)('never brings back a word that existed only in a deleted draft, and keeps every other word once (seed %i)', async (seed) => {
     const { servers, ops } = opsFor(seed, mode)
     const { found } = await play(servers, ops, mode)
     if (found.length) {

@@ -3,8 +3,8 @@ import * as Y from 'yjs'
 import { Document } from '@hocuspocus/server'
 import { ASKING_MS, createSharedField, retried } from './shared-field'
 import type { FieldApi } from './shared-field'
-import { OUTSIDE } from '../../co-editing/replaced'
-import type { Replaced } from '../../co-editing/replaced'
+import { createRecords, decodeState, ledgerOf, outsideOf, setLedger } from './records'
+import type { Replaced } from './records'
 import { createTexts } from './text'
 import { FIELD } from './y-document'
 import { invalidState } from '../../../../test/utils/collaboration-state'
@@ -65,9 +65,25 @@ function fakeApi(html: string, at = LIVE) {
   return { api, fields }
 }
 
+const recordsOf = new WeakMap<Y.Doc, Y.Doc>()
+
+function sharedOn(...[doc, published, field, fields, , origin, options]: Parameters<typeof createSharedField>) {
+  const records = createRecords()
+  recordsOf.set(doc, records)
+  return createSharedField(doc, published, field, fields, texts, origin, { ...options, records })
+}
+
+function linkRecords(one: Y.Doc, two: Y.Doc, origin: unknown) {
+  const [mine, theirs] = [recordsOf.get(one)!, recordsOf.get(two)!]
+  mine.on('update', (update: Uint8Array, by: unknown) => by !== origin && Y.applyUpdate(theirs, update, origin))
+  theirs.on('update', (update: Uint8Array, by: unknown) => by !== origin && Y.applyUpdate(mine, update, origin))
+  Y.applyUpdate(theirs, Y.encodeStateAsUpdate(mine), origin)
+  Y.applyUpdate(mine, Y.encodeStateAsUpdate(theirs), origin)
+}
+
 function server(fields: FieldApi, windows: number[] = [], elsewhere: number[] = []) {
   const doc = new Y.Doc()
-  return { doc, field: createSharedField(doc, LIVE, 'html', fields, texts, 'server', { windows: () => windows, catchUp: async () => elsewhere }) }
+  return { doc, field: sharedOn(doc, LIVE, 'html', fields, texts, 'server', { windows: () => windows, catchUp: async () => elsewhere }) }
 }
 
 const REDIS = { source: 'redis' }
@@ -76,18 +92,18 @@ function serverOnRedis(fields: FieldApi, bus: ReturnType<typeof hub>, id: string
   const doc = new Document('text')
   windows.forEach(window => doc.awareness.states.set(window, {}))
   const catchUp = createCatchUp(bus.busFor(), id, () => doc, REDIS)
-  return { doc, field: createSharedField(doc, LIVE, 'html', fields, texts, 'server', { windows: () => [...doc.awareness.getStates().keys()], catchUp: () => catchUp('text', doc) }) }
+  return { doc, field: sharedOn(doc, LIVE, 'html', fields, texts, 'server', { windows: () => [...doc.awareness.getStates().keys()], catchUp: () => catchUp('text', doc) }) }
 }
 
 function link(one: Y.Doc, two: Y.Doc) {
   one.on('update', (update: Uint8Array, origin: unknown) => origin !== REDIS && Y.applyUpdate(two, update, REDIS))
   two.on('update', (update: Uint8Array, origin: unknown) => origin !== REDIS && Y.applyUpdate(one, update, REDIS))
+  linkRecords(one, two, REDIS)
 }
 
 function linkedServers(fields: FieldApi) {
   const [one, two] = [server(fields), server(fields)]
-  one.doc.on('update', (update: Uint8Array, origin: unknown) => origin !== REDIS && Y.applyUpdate(two.doc, update, REDIS))
-  two.doc.on('update', (update: Uint8Array, origin: unknown) => origin !== REDIS && Y.applyUpdate(one.doc, update, REDIS))
+  link(one.doc, two.doc)
   return [one, two]
 }
 
@@ -100,11 +116,11 @@ function typeAs(doc: Y.Doc, client: number, words: string) {
   window.destroy()
 }
 
-const replacedIn = (doc: Y.Doc) => doc.getMap(OUTSIDE).get('replaced') as Replaced | undefined
+const replacedIn = (doc: Y.Doc) => outsideOf(recordsOf.get(doc)!).get('replaced') as Replaced | undefined
 
 function storedDoc(state: string) {
   const doc = new Y.Doc()
-  Y.applyUpdate(doc, Uint8Array.from(Buffer.from(state, 'base64')))
+  Y.applyUpdate(doc, decodeState(state, LIVE).update)
   return doc
 }
 
@@ -167,6 +183,24 @@ describe('a field\'s shared text on the site\'s server', () => {
     expect([theirs, held, again, one.field.unsaved()]).toEqual([false, true, true, false])
   })
 
+  test('a save on one linked server is read by the other as its own, from the saved state, never as a change from outside', async () => {
+    const { fields } = fakeApi('<p>Start</p>')
+    const [one, two] = [new Y.Doc(), new Y.Doc()]
+    one.on('update', (update: Uint8Array, origin: unknown) => origin !== REDIS && Y.applyUpdate(two, update, REDIS))
+    two.on('update', (update: Uint8Array, origin: unknown) => origin !== REDIS && Y.applyUpdate(one, update, REDIS))
+    const outside: string[] = []
+    const [first, second] = [one, two].map(doc => sharedOn(doc, LIVE, 'html', fields, texts, 'server', { outside: html => outside.push(html!) }))
+    await first!.load('cookie')
+    await second!.load('cookie')
+    type(one, ' typed')
+    await first!.save('cookie')
+    type(two, ' more')
+
+    await second!.refresh('cookie')
+
+    expect([outside, ledgerOf(recordsOf.get(two)!).at, texts.toHtml(two)]).toEqual([[], { iri: LIVE, version: 2, html: '<p>Start typed</p>' }, '<p>Start typed more</p>'])
+  })
+
   test('holds unsaved what is only deleted on this server', async () => {
     const { fields } = fakeApi('<p>Start</p>')
     const [one, two] = linkedServers(fields)
@@ -192,14 +226,14 @@ describe('a field\'s shared text on the site\'s server', () => {
   test('text typed and then deleted is not in the state it saves from the server\'s own document', async () => {
     const { api, fields } = fakeApi('<p>Start</p>')
     const doc = new Document('site.test/_api/component/html_contents/1#html')
-    const field = createSharedField(doc, LIVE, 'html', fields, texts, 'server')
+    const field = sharedOn(doc, LIVE, 'html', fields, texts, 'server')
     await field.load('user=admin')
     type(doc, ' Removedword')
     const text = (doc.getXmlFragment(FIELD).get(0) as Y.XmlElement).get(0) as Y.XmlText
     text.delete(5, ' Removedword'.length)
     await field.save('user=admin')
 
-    const state = Buffer.from(api.state!.state, 'base64').toString('latin1')
+    const state = Buffer.from(JSON.parse(api.state!.state).doc, 'base64').toString('latin1')
     expect([state.includes('Removedword'), state.includes('Start'), api.live.html]).toEqual([false, true, '<p>Start</p>'])
   })
 
@@ -311,6 +345,7 @@ describe('a field\'s shared text on the site\'s server', () => {
         fields.write = write
         await two.field.load('cookie')
         Y.applyUpdate(one.doc, Y.encodeStateAsUpdate(two.doc), 'redis')
+        Y.applyUpdate(recordsOf.get(one.doc)!, Y.encodeStateAsUpdate(recordsOf.get(two.doc)!), 'redis')
       }
       return write(cookie, iri, version, body)
     }
@@ -370,6 +405,7 @@ describe('a field\'s shared text on the site\'s server', () => {
     const two = server(slow)
     one.doc.on('update', (update: Uint8Array, origin: unknown) => origin !== 'redis' && Y.applyUpdate(two.doc, update, 'redis'))
     two.doc.on('update', (update: Uint8Array, origin: unknown) => origin !== 'redis' && Y.applyUpdate(one.doc, update, 'redis'))
+    linkRecords(one.doc, two.doc, 'redis')
     await one.field.load('cookie')
     await two.field.load('cookie')
 
@@ -461,7 +497,7 @@ function draftsApi({ live, draft }: { live: { html: string, version: number }, d
 function serverWatching(fields: FieldApi) {
   const doc = new Y.Doc()
   const outside: string[] = []
-  return { doc, outside, field: createSharedField(doc, LIVE, 'html', fields, texts, 'server', { outside: () => outside.push(texts.toHtml(doc)!) }) }
+  return { doc, outside, field: sharedOn(doc, LIVE, 'html', fields, texts, 'server', { outside: () => outside.push(texts.toHtml(doc)!) }) }
 }
 
 describe('a field\'s shared text kept in a draft', () => {
@@ -503,6 +539,7 @@ describe('a field\'s shared text kept in a draft', () => {
     type(saving.doc, ' B')
     await saving.field.save('cookie')
     Y.applyUpdate(other.doc, Y.encodeStateAsUpdate(saving.doc), 'redis')
+    Y.applyUpdate(recordsOf.get(other.doc)!, Y.encodeStateAsUpdate(recordsOf.get(saving.doc)!), 'redis')
     type(other.doc, ' C')
     api.publish()
 
@@ -515,11 +552,12 @@ describe('a field\'s shared text kept in a draft', () => {
     const { api, fields } = draftsApi({ live: { html: '<p>A</p>', version: 5 }, draft: { html: '<p>A</p>', version: 1 } })
     const doc = new Y.Doc()
     const outside: string[] = []
-    const one = { doc, field: createSharedField(doc, LIVE, 'html', fields, texts, 'server', { outside: () => outside.push(texts.toHtml(doc)!), windows: () => [doc.clientID] }) }
+    const one = { doc, field: sharedOn(doc, LIVE, 'html', fields, texts, 'server', { outside: () => outside.push(texts.toHtml(doc)!), windows: () => [doc.clientID] }) }
     const two = serverWatching(fields)
     for (const [doc, other] of [[one.doc, two.doc], [two.doc, one.doc]] as const) {
       doc.on('update', (update: Uint8Array, origin: unknown) => origin !== 'redis' && Y.applyUpdate(other, update, 'redis'))
     }
+    linkRecords(one.doc, two.doc, 'redis')
     await one.field.load('cookie')
     await two.field.load('cookie')
     type(one.doc, ' B')
@@ -600,6 +638,7 @@ describe('a text two servers hold while its draft is replaced', () => {
     docs.forEach(doc => doc.on('update', (update: Uint8Array, origin: unknown) => {
       origin !== 'redis' && docs.filter(other => other !== doc).forEach(other => Y.applyUpdate(other, update, 'redis'))
     }))
+    linkRecords(docs[0]!, docs[1]!, 'redis')
   }
 
   test('a server that last knew a deleted draft keeps every word typed once it finds the new draft, and saves into it', async () => {
@@ -639,14 +678,14 @@ describe('the hash a shared text keeps with its state', () => {
     const long = `/_api/component/html_contents/${'0123456789abcdef'.repeat(12)}`
     const { api, fields } = fakeApi('<p>Start</p>', long)
     const one = { doc: new Y.Doc(), outside: [] as string[] }
-    const field = createSharedField(one.doc, long, 'html', fields, texts, 'server', { outside: () => one.outside.push('outside') })
+    const field = sharedOn(one.doc, long, 'html', fields, texts, 'server', { outside: () => one.outside.push('outside') })
     await field.load('cookie')
     for (let save = 0; save < 40; save++) {
       type(one.doc, ` s${save}`)
       await field.save('cookie')
     }
     const other = { doc: new Y.Doc(), outside: [] as string[] }
-    const again = createSharedField(other.doc, long, 'html', fields, texts, 'server', { outside: () => other.outside.push('outside') })
+    const again = sharedOn(other.doc, long, 'html', fields, texts, 'server', { outside: () => other.outside.push('outside') })
 
     await again.load('cookie')
 
@@ -700,7 +739,7 @@ describe('the hash a shared text keeps with its state', () => {
     expect([retried(tooLarge), retried(down)]).toEqual([false, true])
   })
 
-  test('the stored HTML a text keeps in its document is the last one only, however many it takes in', async () => {
+  test('the stored version a text keeps is the last one only, however many it takes in, and kept apart from its document', async () => {
     const { api, fields } = fakeApi('<p>Start</p>')
     const { doc, field } = server(fields)
     await field.load('cookie')
@@ -711,12 +750,12 @@ describe('the hash a shared text keeps with its state', () => {
       await field.refresh('cookie')
     }
 
-    expect([doc.getMap('cwa:stored').toJSON(), [...doc.share.keys()].sort(), replacedIn(doc)]).toEqual([{ [`@l ${api.live.version}`]: '<p>Changed 11</p>' }, ['cwa:outside', 'cwa:stored', 'default'], undefined])
+    expect([ledgerOf(recordsOf.get(doc)!), [...doc.share.keys()], replacedIn(doc)]).toEqual([{ at: { iri: LIVE, version: api.live.version, html: '<p>Changed 11</p>' }, claims: [], kept: [], basedOn: api.state!.version }, ['default'], undefined])
   })
 })
 
 describe('what a change from outside replaced', () => {
-  test('is kept in the same state write that applies the change, for the windows that typed since the last save', async () => {
+  test('is kept for the windows that typed since the last save once the state write that applies the change is stored, and is never written into the state', async () => {
     const { api, fields } = fakeApi('<p>Start</p>')
     const { doc, field } = server(fields, [1, 2, 3, 4])
     await field.load('cookie')
@@ -729,9 +768,9 @@ describe('what a change from outside replaced', () => {
     await field.refresh('cookie')
 
     const written = storedDoc(api.state!.state)
-    expect([texts.toHtml(written), replacedIn(written), texts.toHtml(doc), replacedIn(doc)]).toEqual([
+    expect([texts.toHtml(written), api.state!.state.includes('replaced'), texts.toHtml(doc), replacedIn(doc)]).toEqual([
       '<p>Restored</p>',
-      { id: 'l 3', html: '<p>Start saved one two</p>', theirs: 'Restored', asked: [1, 2], until: expect.any(Number) },
+      false,
       '<p>Restored</p>',
       { id: 'l 3', html: '<p>Start saved one two</p>', theirs: 'Restored', asked: [1, 2], until: expect.any(Number) },
     ])
@@ -870,6 +909,7 @@ describe('what a change from outside replaced', () => {
     await one.field.load('cookie')
     await linked.field.load('cookie')
     one.doc.on('update', (update: Uint8Array, origin: unknown) => origin !== 'redis' && Y.applyUpdate(linked.doc, update, 'redis'))
+    linkRecords(one.doc, linked.doc, 'redis')
     typeAs(one.doc, 1, ' typed')
     api.live = { html: '<p>Restored</p>', version: api.live.version + 1 }
     await one.field.refresh('cookie')
@@ -951,7 +991,7 @@ describe('a text while its server applies a change from outside', () => {
     const doc = new Y.Doc()
     let caughtUp = () => {}
     const asking = { on: false }
-    const field = createSharedField(doc, LIVE, 'html', fields, texts, 'server', { windows: () => [], catchUp: () => {
+    const field = sharedOn(doc, LIVE, 'html', fields, texts, 'server', { windows: () => [], catchUp: () => {
       asking.on = true
       return new Promise<number[]>(resolve => caughtUp = () => resolve([]))
     } })
@@ -967,7 +1007,7 @@ describe('a text while its server applies a change from outside', () => {
     const typed = texts.toHtml(doc)
     caughtUp()
     await refreshed
-    const written = storedDoc(api.state!.state).getMap(OUTSIDE).has('applying')
+    const written = api.state!.state.includes('applying')
     await field.save('cookie')
 
     expect([during, typed, written, field.waiting(), texts.toHtml(doc), typing.typed(doc), api.live.html]).toEqual([true, '<p>Start</p>', false, false, '<p>Restored</p>', [], '<p>Restored</p>'])
@@ -978,7 +1018,7 @@ describe('a text while its server applies a change from outside', () => {
     const doc = new Y.Doc()
     let caughtUp = () => {}
     const asking = { on: false }
-    const field = createSharedField(doc, LIVE, 'html', fields, texts, 'server', { windows: () => [7], catchUp: () => {
+    const field = sharedOn(doc, LIVE, 'html', fields, texts, 'server', { windows: () => [7], catchUp: () => {
       asking.on = true
       return new Promise<number[]>(resolve => caughtUp = () => resolve([]))
     } })
@@ -1003,7 +1043,7 @@ describe('a text while its server applies a change from outside', () => {
   test('stops waiting when applying the change fails', async () => {
     const { api, fields } = fakeApi('<p>Start</p>')
     const doc = new Y.Doc()
-    const field = createSharedField(doc, LIVE, 'html', fields, texts, 'server', { catchUp: async () => {
+    const field = sharedOn(doc, LIVE, 'html', fields, texts, 'server', { catchUp: async () => {
       throw new Error('Redis gone')
     } })
     await field.load('cookie')
@@ -1083,7 +1123,8 @@ describe('a field\'s shared text on two servers, published while one knew only a
       origin !== 'linked' && Y.applyUpdate(docs[1 - at]!, update, 'linked')
     }))
     const outside: string[] = []
-    const fieldsOn = docs.map(doc => createSharedField(doc, LIVE, 'html', fields, texts, 'server', { outside: () => outside.push(texts.toHtml(doc)!) }))
+    const fieldsOn = docs.map(doc => sharedOn(doc, LIVE, 'html', fields, texts, 'server', { outside: () => outside.push(texts.toHtml(doc)!) }))
+    linkRecords(docs[0], docs[1], 'linked')
     return { docs, fields: fieldsOn, outside }
   }
 
@@ -1124,19 +1165,19 @@ describe('a field\'s shared text on two servers, published while one knew only a
     expect([saved, texts.toHtml(two)]).toEqual(['<p>A C</p>', '<p>A</p>'])
   })
 
-  const kept = (doc: Y.Doc) => [...doc.getMap('cwa:stored').keys()].filter(key => key[0] === '^')
+  const kept = (doc: Y.Doc) => ledgerOf(recordsOf.get(doc)!).kept.map(({ iri, version }) => `${iri === LIVE ? 'l' : iri} ${version}`)
 
   test('keeps what it saved into at most three earlier versions, dropping the oldest', async () => {
     const { api, fields } = publishingApi()
     api.draft = undefined
     const { docs: [, two], fields: [, second] } = linked(fields)
     await second!.load('cookie')
-    two.transact(() => ['a', 'b', 'c'].forEach(earlier => two.getMap('cwa:stored').set(`^${earlier} 1`, '<p>Earlier</p>')))
+    setLedger(recordsOf.get(two)!, { ...ledgerOf(recordsOf.get(two)!), kept: ['a', 'b', 'c'].map(earlier => ({ iri: earlier, version: 1, html: '<p>Earlier</p>' })) }, 'test')
     type(two, ' B')
 
     await second!.save('cookie')
 
-    expect(kept(two)).toEqual(['^b 1', '^c 1', '^l 5'])
+    expect(kept(two)).toEqual(['b 1', 'c 1', 'l 5'])
   })
 
   test('once a change from outside is applied, keeps only what it saved into the draft that change replaced', async () => {
@@ -1154,6 +1195,6 @@ describe('a field\'s shared text on two servers, published while one knew only a
 
     await second!.refresh('cookie')
 
-    expect([before, outside, kept(two)]).toEqual([2, ['<p>Restored</p>'], [`^${LIVE}-draft-2 1`]])
+    expect([before, outside, kept(two)]).toEqual([2, ['<p>Restored</p>'], [`${LIVE}-draft-2 1`]])
   })
 })
