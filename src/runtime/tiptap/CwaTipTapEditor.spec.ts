@@ -813,6 +813,29 @@ describe('CwaTipTapEditor: the field\'s saved state while the site\'s server sav
     await vi.waitFor(() => expect([isShared(editor()), editor().isEditable]).toEqual([true, true]))
   })
 
+  test('while another window is asked about a change from outside, this one, never asked, cannot type and says it waits, until the question closes', async () => {
+    const { editor, wrapper } = await connected()
+    const map = server.providers(sharedTextName(LIVE, 'html'))[0]!.document.getMap('cwa:outside')
+
+    map.set('replaced', { id: 'l 2', html: '<p>Mine</p>', theirs: 'Restored', asked: [1] })
+    await vi.waitFor(() => expect([isShared(editor()), editor().isEditable, wrapper.find('.cwa-tiptap-waiting').text()]).toEqual([true, false, 'Waiting for someone to choose which text to keep…']))
+
+    map.delete('replaced')
+    await vi.waitFor(() => expect([isShared(editor()), editor().isEditable, wrapper.find('.cwa-tiptap-waiting').exists()]).toEqual([true, true, false]))
+  })
+
+  test('a window that joins while someone is asked about a change from outside starts read-only', async () => {
+    await connected()
+    server.providers(sharedTextName(LIVE, 'html'))[0]!.document.getMap('cwa:outside').set('replaced', { id: 'l 2', html: '<p>Mine</p>', theirs: 'Restored', asked: [1] })
+    server.inTab('other')
+    const other = mount(CwaTipTapEditor, { props: { model: resourceModel('<p>Hello</p>').field as any, iri: LIVE, field: 'html' }, attachTo: document.body })
+    mounted.push(other)
+
+    await vi.waitFor(() => expect([isShared(editorOf(other)!), editorOf(other)!.isEditable]).toEqual([true, false]))
+    await wait(50)
+    expect(editorOf(other)!.isEditable).toBe(false)
+  })
+
   test('a connection closed for any other reason leaves the text editable', async () => {
     const { editor } = await connected()
 

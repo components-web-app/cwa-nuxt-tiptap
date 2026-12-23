@@ -6,11 +6,16 @@ import type { ConflictSaver, Replaced, Writer } from './replaced'
 function window(writers = new Map<string, Writer>()) {
   const doc = new Y.Doc()
   const saver = { conflict: vi.fn<ConflictSaver['conflict']>(), resolved: vi.fn() }
-  const keep = vi.fn()
-  const asker = askAboutReplaced(doc, saver, keep, id => writers.get(id))
+  const send = vi.fn()
+  const waits: boolean[] = []
+  const asker = askAboutReplaced(doc, saver, send, id => writers.get(id), on => (waits.at(-1) ?? false) === on || waits.push(on))
   const replace = (replaced: Partial<Replaced> | undefined) => replaced ? doc.getMap(OUTSIDE).set('replaced', { id: 'l 2', html: '<p>Mine</p>', theirs: 'Theirs', asked: [doc.clientID], ...replaced }) : doc.getMap(OUTSIDE).delete('replaced')
   const answer = (choice: 'keepMine' | 'loadNew') => saver.conflict.mock.lastCall![0][choice]()
-  return { doc, saver, keep, asker, replace, answer }
+  const keep = { get mock() {
+    return { calls: send.mock.calls.filter(([, keeps]) => keeps).map(([id]) => [id]) }
+  } }
+  const waiting = () => waits.at(-1) ?? false
+  return { doc, saver, send, keep, waits, waiting, asker, replace, answer }
 }
 
 describe('a window asked about a change from outside that replaced its typing', () => {
@@ -41,7 +46,7 @@ describe('a window asked about a change from outside that replaced its typing', 
     expect([own.saver.conflict.mock.calls.length, asked, later.asker.asking(), later.saver.resolved.mock.calls.length]).toEqual([0, true, false, 1])
   })
 
-  test('sends keeping theirs to the site\'s server, and loading the new version sends nothing', () => {
+  test('sends its answer to the site\'s server, keeping theirs or loading the new version', () => {
     const keeping = window()
     const loading = window()
     keeping.replace({})
@@ -50,7 +55,15 @@ describe('a window asked about a change from outside that replaced its typing', 
     keeping.answer('keepMine')
     loading.answer('loadNew')
 
-    expect([keeping.keep.mock.calls, loading.keep.mock.calls, keeping.asker.asking(), loading.asker.asking()]).toEqual([[['l 2']], [], false, false])
+    expect([keeping.send.mock.calls, loading.send.mock.calls, keeping.asker.asking(), loading.asker.asking()]).toEqual([[['l 2', true]], [['l 2', false]], false, false])
+  })
+
+  test('a change its own person made is answered with the new version for it, unasked', () => {
+    const own = window(new Map([['l 2', { self: true }]]))
+    own.replace({})
+    own.replace({ answered: [] })
+
+    expect([own.send.mock.calls, own.saver.conflict.mock.calls.length]).toEqual([[['l 2', false]], 0])
   })
 
   test('is not asked again about a change it answered, and is asked again about a newer one', () => {
@@ -93,5 +106,47 @@ describe('a window asked about a change from outside that replaced its typing', 
     replace({ id: 'l 3' })
 
     expect([saver.resolved.mock.calls.length, saver.conflict.mock.calls.length]).toEqual([1, 1])
+  })
+})
+
+describe('a window on a text that waits on someone\'s answer', () => {
+  test('is told to wait while another window is asked, also when it was never asked, and not once that is kept or gone', () => {
+    const { doc, replace, waits } = window()
+    const others = { asked: [doc.clientID + 1] }
+    replace(others)
+    replace({ ...others, kept: true })
+    replace(others)
+    replace(undefined)
+
+    expect(waits).toEqual([true, false, true, false])
+  })
+
+  test('that is asked is not told to wait while its question is open, and after keeping theirs waits until the server shows it kept', () => {
+    const { replace, answer, waits, waiting } = window()
+    replace({})
+    const asked = waiting()
+    answer('keepMine')
+    const afterAnswer = waiting()
+    replace({ kept: true })
+
+    expect([asked, afterAnswer, waiting(), waits]).toEqual([false, true, false, [true, false]])
+  })
+
+  test('that loaded the new version waits until the server closes the question', () => {
+    const { replace, answer, waiting } = window()
+    replace({})
+    answer('loadNew')
+    const answered = waiting()
+    replace(undefined)
+
+    expect([answered, waiting()]).toEqual([true, false])
+  })
+
+  test('stops waiting when the text closes', () => {
+    const { doc, replace, asker, waiting } = window()
+    replace({ asked: [doc.clientID + 1] })
+    asker.stop()
+
+    expect(waiting()).toBe(false)
   })
 })

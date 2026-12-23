@@ -88,3 +88,34 @@ test('a text unloaded is forgotten, with all its typing', () => {
 
   expect([typing.typed(doc), typing.size()]).toEqual([[], 0])
 })
+
+describe('a window\'s typing while its text waits for an answer', () => {
+  test('is taken back out at once, and is nobody\'s typing to save, while what the server or a kept text writes stays', () => {
+    const typing = createTyping<Y.Doc>()
+    const doc = new Y.Doc()
+    let waiting = false
+    typing.watch(doc, () => waiting)
+    const type = (origin: unknown, words: string) => doc.transact(() => doc.getText('t').insert(doc.getText('t').length, words), origin)
+    type(by('a'), 'before ')
+    typing.saving(doc)()
+    waiting = true
+    type(by('a'), 'during ')
+    type({ source: 'local' }, 'server ')
+    type(kept('b'), 'kept ')
+    const during = [doc.getText('t').toString(), typing.typed(doc)]
+    waiting = false
+    type(by('a'), 'after')
+
+    expect([during, doc.getText('t').toString(), typing.typed(doc)]).toEqual([['before server kept ', ['b']], 'before server kept after', ['a', 'b']])
+  })
+
+  test('brings back what the window erased', () => {
+    const typing = createTyping<Y.Doc>()
+    const doc = new Y.Doc()
+    typing.watch(doc, () => true)
+    doc.getText('t').insert(0, 'keep this')
+    doc.transact(() => doc.getText('t').delete(0, 5), by('a'))
+
+    expect([doc.getText('t').toString(), typing.typed(doc)]).toEqual(['keep this', []])
+  })
+})

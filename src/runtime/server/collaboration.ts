@@ -187,7 +187,7 @@ export function createCollaboration() {
         catchUp: async () => await catchUp?.(documentName, document) ?? [],
       })
       await shared.load((context as Person).cookie)
-      typing.watch(document)
+      typing.watch(document, shared.waiting)
       fields.set(document, shared)
     },
     async onStoreDocument(payload) {
@@ -226,7 +226,8 @@ export function createCollaboration() {
           storeAs(document, connection.context)
         }
         else {
-          const { keep } = JSON.parse(payload) as { keep?: string }
+          const { keep, theirs, client } = JSON.parse(payload) as { keep?: string, theirs?: string, client?: number }
+          theirs && typeof client === 'number' && fields.get(document)!.useTheirs(theirs, client)
           const kept = keep && await document.saveMutex.runExclusive(() => asThem(connection.context as Person, cookie => fields.get(document)!.keepMine(cookie, keep, { source: 'local', context: connection.context })))
           kept && log('outside-kept', { document: document.name })
         }

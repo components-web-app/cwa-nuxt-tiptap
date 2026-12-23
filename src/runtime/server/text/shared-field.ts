@@ -1,8 +1,8 @@
-// Loads one field's shared document from the API and saves it back, applying what others stored meanwhile and keeping what it replaced for whoever typed.
+// Loads one field's shared document from the API and saves it back, applying what others stored meanwhile and keeping what it replaced for whoever typed, for as long as they may answer.
 import * as Y from 'yjs'
 import type { Texts } from './text'
 import { decodeUpdate, encodeUpdate } from './encoded-update'
-import { OUTSIDE } from '../../co-editing/replaced'
+import { OUTSIDE, waitsIn } from '../../co-editing/replaced'
 import type { Replaced } from '../../co-editing/replaced'
 
 type Html = string | null | undefined
@@ -18,6 +18,7 @@ export interface FieldApi {
 const TRIES = 8
 export const STORED = 'cwa:stored'
 const DRAFT_VERSIONS = 3
+export const ASKING_MS = 2 * 60_000
 
 export function statusOf(error: unknown) {
   return (error as { status?: number, response?: { status?: number } })?.response?.status ?? (error as { status?: number })?.status
@@ -125,8 +126,47 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
       return
     }
     const same = before && !typedSince(target, map.get('since'), elsewhere).length
-    map.set('replaced', { id: place, html: same ? before.html : texts.toHtml(target), theirs: texts.plain(html), asked })
+    map.set('replaced', { id: place, html: same ? before.html : texts.toHtml(target), theirs: texts.plain(html), asked, until: Date.now() + ASKING_MS })
     map.set('since', Y.encodeStateVector(target))
+  }
+
+  const replacedOf = (target: Y.Doc) => outsideOf(target).get('replaced') as Replaced | undefined
+  let closing: { id: string, timer: ReturnType<typeof setTimeout> } | undefined
+
+  function close(id: string) {
+    const replaced = replacedOf(doc)
+    replaced?.id === id && !replaced.kept && doc.transact(() => outsideOf(doc).delete('replaced'), origin)
+  }
+
+  function closeOnTime() {
+    const replaced = replacedOf(doc)
+    const id = replaced && !replaced.kept ? replaced.id : undefined
+    if (closing?.id === id) {
+      return
+    }
+    closing && clearTimeout(closing.timer)
+    closing = undefined
+    const left = (replaced?.until ?? 0) - Date.now()
+    if (id && left <= 0) {
+      close(id)
+    }
+    else if (id) {
+      const timer = setTimeout(() => close(id), left)
+      timer.unref?.()
+      closing = { id, timer }
+    }
+  }
+  outsideOf(doc).observe(closeOnTime)
+  doc.on('destroy', () => closing && clearTimeout(closing.timer))
+
+  function useTheirs(id: string, client: number) {
+    const replaced = replacedOf(doc)
+    if (!replaced || replaced.kept || replaced.id !== id || !replaced.asked.includes(client)) {
+      return false
+    }
+    const answered = [...new Set([...replaced.answered ?? [], client])]
+    doc.transact(() => replaced.asked.every(window => answered.includes(window)) ? outsideOf(doc).delete('replaced') : outsideOf(doc).set('replaced', { ...replaced, answered }), origin)
+    return true
   }
 
   async function takeResource(cookie: string, item: Item, stateItem: Item | undefined) {
@@ -303,5 +343,5 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     return ![stored.html, ...savedSince].some(html => texts.shows(doc, html))
   }
 
-  return { load, save, refresh, keepMine, unsaved, stored: () => stored && withoutWriter(stored.item) }
+  return { load, save, refresh, keepMine, useTheirs, waiting: () => waitsIn(outsideOf(doc)), unsaved, stored: () => stored && withoutWriter(stored.item) }
 }

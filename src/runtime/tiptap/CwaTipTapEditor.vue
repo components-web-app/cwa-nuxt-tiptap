@@ -101,6 +101,13 @@
       :change="shownChange"
       class="cwa-tiptap-conflict"
     />
+    <p
+      v-else-if="waiting && shared"
+      class="cwa-tiptap-waiting"
+      role="status"
+    >
+      Waiting for someone to choose which text to keep…
+    </p>
   </CwaUiFieldPresence>
 </template>
 
@@ -190,7 +197,7 @@ const saves = serverSavesFor({
   store: resource => $cwa.resourcesManager.storeResource({ resource }),
   draftOf: iri => $cwa.resources.findDraftComponentIri(iri).value,
 })
-const { shared, answering, refused, connect, disconnect } = useConnection({
+const { shared, answering, refused, waiting, connect, disconnect } = useConnection({
   name: () => name.value,
   baseURL,
   saver: () => saver,
@@ -205,7 +212,8 @@ const savesTo = computed(() => shared.value || answering.value || ((refused.valu
 const saver = useCwaFieldSaver(savesTo, props.field, { flush: saves.flush, label: props.label ?? 'Content' })
 const shownChange = computed(() => saver.remoteChange.value ?? remoteChange.value)
 watch(name, () => saves.savedTo.value = undefined)
-watch(() => !!saver.remoteChange.value, deciding => bound && !disabled.value && editor.value?.setEditable(!deciding))
+const deciding = computed(() => !!saver.remoteChange.value || waiting.value)
+watch(deciding, isDeciding => bound && !disabled.value && editor.value?.setEditable(!isDeciding))
 
 function storedHtml(): string | null | undefined {
   return $cwa.resources.getResource(props.iri).value?.data?.[props.field]
@@ -232,7 +240,7 @@ function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof h
   const focus = wantsFocus && !focusTaken(editorElement()) && !besideClicked(editorElement())
   const caret = focus ? caretIn(previous) : undefined
   let rendered = !with_
-  const editable = !disabled.value && (!!with_ || alone.value) && !(with_ && saver.remoteChange.value)
+  const editable = !disabled.value && (!!with_ || alone.value) && !(with_ && deciding.value)
   bound = !!with_
   editor.value = new Editor({
     ...(with_ ? {} : { content: html.value }),
@@ -406,6 +414,12 @@ defineExpose({
 }
 .cwa-tiptap-conflict {
   margin-top: 0.5rem;
+}
+.cwa-tiptap-waiting {
+  margin: 0.5rem 0 0;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  opacity: 0.75;
 }
 
 .cwa-tiptap-caret {

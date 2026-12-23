@@ -39,12 +39,13 @@ afterEach(() => {
 function connection(options: { synced?: boolean } = {}) {
   held.synced = options.synced ?? false
   const calls: unknown[][] = []
+  const asked: { keepMine: () => void, loadNew: () => void }[] = []
   const saver = {
     pending: () => calls.push(['pending']),
     saving: () => calls.push(['saving']),
     saved: () => calls.push(['saved']),
     failed: (message: string) => calls.push(['failed', message]),
-    conflict: () => calls.push(['conflict']),
+    conflict: (options: { keepMine: () => void, loadNew: () => void }) => calls.push(['conflict']) && asked.push(options),
     resolved: () => calls.push(['resolved']),
   }
   const saves = serverSavesFor({ iri: () => '/component/1', saver: () => saver, provider: () => undefined, stored: () => undefined, store: () => {}, draftOf: () => undefined })
@@ -66,10 +67,27 @@ function connection(options: { synced?: boolean } = {}) {
     },
   })
   const provider = () => held.providers.at(-1)
-  return { ...connected, calls, builds, heard, stopWaiting, provider }
+  return { ...connected, calls, asked, builds, heard, stopWaiting, provider }
 }
 
 describe('the connection to a field\'s shared text', () => {
+  test('sends a window\'s answers about a change from outside to the site\'s server, naming the window for the new version, and waits on the text until the question closes', () => {
+    const { connect, provider, waiting, asked } = connection()
+    connect(false)
+    const map = provider().document.getMap('cwa:outside')
+    const client = provider().document.clientID
+    map.set('replaced', { id: 'l 2', html: '<p>Mine</p>', theirs: 'Theirs', asked: [client] })
+    const whileAsked = waiting.value
+    asked.at(-1)!.keepMine()
+    const afterKeeping = waiting.value
+    map.set('replaced', { id: 'l 3', html: '<p>Mine</p>', theirs: 'Theirs', asked: [client] })
+    asked.at(-1)!.loadNew()
+    const afterLoading = waiting.value
+    map.delete('replaced')
+
+    expect([whileAsked, afterKeeping, afterLoading, waiting.value, provider().sent]).toEqual([false, true, true, false, [JSON.stringify({ keep: 'l 2' }), JSON.stringify({ theirs: 'l 3', client })]])
+  })
+
   test('is refused when the server turns the sign-in away or closes the socket as forbidden, and not on another close', () => {
     const failed = connection()
     failed.connect(false)

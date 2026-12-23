@@ -1,7 +1,7 @@
-import { describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { Document } from '@hocuspocus/server'
-import { createSharedField, retried } from './shared-field'
+import { ASKING_MS, createSharedField, retried } from './shared-field'
 import type { FieldApi } from './shared-field'
 import { OUTSIDE } from '../../co-editing/replaced'
 import type { Replaced } from '../../co-editing/replaced'
@@ -293,7 +293,7 @@ describe('a field\'s shared text on the site\'s server', () => {
 
     await field.save('cookie')
 
-    expect([texts.toHtml(doc), api.live.html, replacedIn(doc)]).toEqual(['<p>Start other</p>', '<p>Start other</p>', { id: 'l 3', html: '<p>Start typed</p>', theirs: 'Start other', asked: [1] }])
+    expect([texts.toHtml(doc), api.live.html, replacedIn(doc)]).toEqual(['<p>Start other</p>', '<p>Start other</p>', { id: 'l 3', html: '<p>Start typed</p>', theirs: 'Start other', asked: [1], until: expect.any(Number) }])
   })
 
   test('a server loading while another\'s save is refused by a change from outside applies that change once, and neither repeats that save\'s typing', async () => {
@@ -729,9 +729,9 @@ describe('what a change from outside replaced', () => {
     const written = storedDoc(api.state!.state)
     expect([texts.toHtml(written), replacedIn(written), texts.toHtml(doc), replacedIn(doc)]).toEqual([
       '<p>Restored</p>',
-      { id: 'l 3', html: '<p>Start saved one two</p>', theirs: 'Restored', asked: [1, 2] },
+      { id: 'l 3', html: '<p>Start saved one two</p>', theirs: 'Restored', asked: [1, 2], until: expect.any(Number) },
       '<p>Restored</p>',
-      { id: 'l 3', html: '<p>Start saved one two</p>', theirs: 'Restored', asked: [1, 2] },
+      { id: 'l 3', html: '<p>Start saved one two</p>', theirs: 'Restored', asked: [1, 2], until: expect.any(Number) },
     ])
   })
 
@@ -799,8 +799,8 @@ describe('what a change from outside replaced', () => {
     await field.refresh('cookie')
 
     expect([quiet, replacedIn(doc)]).toEqual([
-      { id: 'l 3', html: '<p>Start one</p>', theirs: 'Second', asked: [1] },
-      { id: 'l 4', html: '<p>Second two</p>', theirs: 'Third', asked: [1, 2] },
+      { id: 'l 3', html: '<p>Start one</p>', theirs: 'Second', asked: [1], until: expect.any(Number) },
+      { id: 'l 4', html: '<p>Second two</p>', theirs: 'Third', asked: [1, 2], until: expect.any(Number) },
     ])
   })
 
@@ -817,7 +817,7 @@ describe('what a change from outside replaced', () => {
 
     await field.refresh('cookie')
 
-    expect([texts.toHtml(doc), replacedIn(doc)]).toEqual(['<p>Second</p>', { id: 'l 2', html: '<p>Start one</p>', theirs: 'First', asked: [1] }])
+    expect([texts.toHtml(doc), replacedIn(doc)]).toEqual(['<p>Second</p>', { id: 'l 2', html: '<p>Start one</p>', theirs: 'First', asked: [1], until: expect.any(Number) }])
   })
 
   test('is kept for a linked server\'s window that typed since the last save when a server loads the text fresh to apply the change, and keeping theirs puts those words back everywhere', async () => {
@@ -838,7 +838,7 @@ describe('what a change from outside replaced', () => {
     await two.field.save('cookie')
 
     expect([replaced, kept, texts.toHtml(one.doc), texts.toHtml(two.doc), api.live.html]).toEqual([
-      { id: 'l 3', html: '<p>Start saved b1 b2</p>', theirs: 'Restored', asked: [2] },
+      { id: 'l 3', html: '<p>Start saved b1 b2</p>', theirs: 'Restored', asked: [2], until: expect.any(Number) },
       true,
       '<p>Start saved b1 b2</p>',
       '<p>Start saved b1 b2</p>',
@@ -862,5 +862,68 @@ describe('what a change from outside replaced', () => {
     const kept = await restarted.field.keepMine('cookie', 'l 2')
 
     expect([replacedIn(linked.doc)?.html, texts.toHtml(linked.doc), kept, texts.toHtml(restarted.doc)]).toEqual(['<p>Start typed</p>', '<p>Restored</p>', true, '<p>Start typed</p>'])
+  })
+})
+
+describe('the question a change from outside asks', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  async function asked(windows = [1]) {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    const { doc, field } = server(fields, windows)
+    await field.load('cookie')
+    windows.forEach(window => typeAs(doc, window, ` w${window}`))
+    api.live = { html: '<p>Restored</p>', version: api.live.version + 1 }
+    await field.refresh('cookie')
+    return { api, fields, doc, field }
+  }
+
+  test('makes the text wait from the moment it is asked until it is kept', async () => {
+    const { doc, field } = await asked()
+    const before = field.waiting()
+
+    await field.keepMine('cookie', 'l 2')
+
+    expect([before, field.waiting(), texts.toHtml(doc)]).toEqual([true, false, '<p>Start w1</p>'])
+  })
+
+  test('closes 2 minutes after it is asked when nobody answers, leaving the change from outside as it is', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const { doc, field } = await asked()
+    vi.advanceTimersByTime(ASKING_MS - 1)
+    const before = field.waiting()
+
+    vi.advanceTimersByTime(1)
+
+    expect([before, field.waiting(), replacedIn(doc), texts.toHtml(doc), await field.keepMine('cookie', 'l 2')]).toEqual([true, false, undefined, '<p>Restored</p>', false])
+  })
+
+  test('a server that loads it after its 2 minutes closes it at once, and one that loads it sooner closes it on time', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const { fields, field } = await asked()
+    await field.save('cookie')
+    vi.advanceTimersByTime(ASKING_MS / 2)
+    const sooner = server(fields)
+    await sooner.field.load('cookie')
+    const soonerWaits = sooner.field.waiting()
+    vi.advanceTimersByTime(ASKING_MS / 2)
+    const later = server(fields)
+    await later.field.load('cookie')
+
+    expect([soonerWaits, sooner.field.waiting(), later.field.waiting()]).toEqual([true, false, false])
+  })
+
+  test('closes once every window asked loaded the new version, and stays while one has not', async () => {
+    const { doc, field } = await asked([1, 2])
+
+    const first = field.useTheirs('l 2', 1)
+    const once = [field.waiting(), replacedIn(doc)?.answered]
+    const stranger = field.useTheirs('l 2', 3)
+    const stale = field.useTheirs('l 1', 2)
+    const last = field.useTheirs('l 2', 2)
+
+    expect([first, once, stranger, stale, last, field.waiting(), replacedIn(doc), texts.toHtml(doc)]).toEqual([true, [true, [1]], false, false, true, false, undefined, '<p>Restored</p>'])
   })
 })

@@ -7,6 +7,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 ### Fixed
 
 - A save still in flight when a text goes read-only, switches to the published version or unmounts is still heard for up to 10 seconds: the resource it saved is stored in the page unless the page holds a newer version, a failure stays shown on the field, and Publish waits for it
+- While someone is asked about a change from outside, every window on the text is read-only and says it waits, the server takes out typing that arrives anyway, Keep mine stays read-only until the text is back, and the question closes after 2 minutes, so Keep mine no longer drops another window's typing
 
 ## [0.1.0-alpha.8] - 2026-12-22
 

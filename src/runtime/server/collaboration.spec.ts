@@ -201,6 +201,46 @@ describe('whose cookie the site\'s server saves a text with', { timeout: 15_000 
   })
 })
 
+describe('a change from outside that replaced typing', { timeout: 15_000 }, () => {
+  async function restored() {
+    const world = await both()
+    world.a.awareness!.setLocalStateField('user', { name: 'A' })
+    world.b.awareness!.setLocalStateField('user', { name: 'B' })
+    type(world.b, '<p>Typed by B</p>')
+    await until(() => world.api.live.html === stored('<p>Typed by B</p>'))
+    type(world.b, '<p>Typed by B, unsaved</p>')
+    await until(() => texts.toHtml(world.a.document) === stored('<p>Typed by B, unsaved</p>'))
+    world.api.live = { html: stored('<p>Restored</p>'), version: world.api.live.version + 1 }
+    world.a.sendStateless('refresh')
+    const replaced = () => world.a.document.getMap('cwa:outside').get('replaced') as { id: string, kept?: boolean } | undefined
+    await until(() => !!replaced())
+    return { ...world, replaced }
+  }
+
+  test('typing a window that was not asked sends while another is asked is taken out, and neither kept nor saved, and the text kept is the asked window\'s', async () => {
+    const { a, b, api, replaced, writesFrom } = await restored()
+    const from = api.requests.length
+    type(a, '<p>Restored, and A</p>')
+    await until(() => texts.toHtml(b.document) === stored('<p>Restored</p>') && texts.toHtml(a.document) === stored('<p>Restored</p>'))
+
+    b.sendStateless(JSON.stringify({ keep: replaced()!.id }))
+    await until(() => api.live.html === stored('<p>Typed by B, unsaved</p>'))
+    await new Promise(resolve => setTimeout(resolve, 600))
+
+    expect([texts.toHtml(a.document), new Set(writesFrom(from))]).toEqual([stored('<p>Typed by B, unsaved</p>'), new Set(['session=b'])])
+  })
+
+  test('the asked window loading the new version closes the question for everyone, and the text is theirs to type in again', async () => {
+    const { a, b, api, replaced } = await restored()
+
+    b.sendStateless(JSON.stringify({ theirs: replaced()!.id, client: b.document.clientID }))
+    await until(() => !replaced())
+    type(a, '<p>Restored, and A</p>')
+
+    await until(() => api.live.html === stored('<p>Restored, and A</p>'))
+  })
+})
+
 test('a Redis the server cannot set up still lets the collaboration be made, so it is never made broken for good', async () => {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
   site.settings = { redisUrl: 'not a url' }

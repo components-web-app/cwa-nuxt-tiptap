@@ -235,12 +235,19 @@ test('a restore while two people type asks only them, never the admin who restor
   expect([await restorer.getByTestId('remote-change').count(), await text(b), await text(a)]).toEqual([0, 'An old version', 'An old version'])
   await b.getByTestId('remote-change-accept').click()
   await expect(b.getByTestId('remote-change')).toHaveCount(0)
-  await expect(b.locator('.ProseMirror[contenteditable="true"]')).toBeVisible({ timeout: 2_000 })
-  expect([await text(a), await text(b)]).toEqual(['An old version', 'An old version'])
+  for (const waiting of [b, restorer]) {
+    await expect(waiting.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false')
+    await expect(waiting.locator('.cwa-tiptap-waiting')).toBeVisible()
+  }
+  await restorer.locator('.ProseMirror p').first().click()
+  await restorer.keyboard.type('blocked', { delay: 25 })
+  await wait(1000)
+  expect([await text(a), await text(b), await text(restorer)]).toEqual(['An old version', 'An old version', 'An old version'])
   await control({ set: { refuse: 0 } })
   await a.getByTestId('remote-change-keep').click()
   await expectEverywhere([a, b, restorer], [...typed, ...unsaved], 40_000)
   await expect.poll(() => Promise.all([a, b, restorer].map(page => page.getByTestId('remote-change').count()))).toEqual([0, 0, 0])
+  await expect.poll(() => Promise.all([a, b, restorer].map(page => page.locator('.ProseMirror[contenteditable="true"]').count()))).toEqual([1, 1, 1])
 })
 
 test('a change made elsewhere is saved as somebody connected, never with no cookie, also once the window has closed', async ({ browser }) => {

@@ -27,6 +27,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
   const shared = shallowRef<Held>()
   const answering = shallowRef<Held>()
   const refused = ref(false)
+  const waiting = ref(false)
   let keys: Keys | undefined
   let answered = () => {}
 
@@ -71,7 +72,8 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
       saver().failed('You can no longer edit this text. Sign in again to go on.')
     }
     const onClose = ({ event }: { event?: { code?: number } }) => event?.code === FORBIDDEN && onFailed()
-    const asked = askAboutReplaced(doc, saver(), id => provider.sendStateless(JSON.stringify({ keep: id })), writer.writerOf)
+    const answer = (id: string, keeps: boolean) => provider.sendStateless(JSON.stringify(keeps ? { keep: id } : { theirs: id, client: doc.clientID }))
+    const asked = askAboutReplaced(doc, saver(), answer, writer.writerOf, on => waiting.value = on)
     const stopWriter = watch(writer.lastWrite, () => asked.check())
     const onUpdate = (_update: Uint8Array, origin: unknown) => {
       origin !== provider && saves.typed()
@@ -113,5 +115,5 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     provider.synced && onSynced()
   }
 
-  return { shared, answering, refused, connect, disconnect }
+  return { shared, answering, refused, waiting, connect, disconnect }
 }

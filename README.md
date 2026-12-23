@@ -136,6 +136,7 @@ A restore from History, or a write to the API by anything else, replaces the sha
 - A single change over 1 MB, such as a very large paste, is refused.
 - Typing is saved as the admin who typed it as they leave. If that save fails, as while the API is down, the server keeps the text for 10 minutes, holding no cookie, so it saves when that admin comes back or someone else types there; after that the typing is lost, and the server warns, naming the text.
 - Someone signed out or refused has what they typed since the last save taken back out of the text, so a word typed in the second before signing out can go.
+- While someone who typed is asked whether to keep their text after a change from outside, every window on that text is read-only, for up to 2 minutes. Nobody answering by then keeps the change from outside.
 - With WebSocket support on, Nitro's Node server accepts a WebSocket upgrade on any path. Only `/_cwa/collaboration` does anything with it.
 
 ### Hosting
