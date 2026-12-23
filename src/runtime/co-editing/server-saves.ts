@@ -20,7 +20,7 @@ const versionOf = (resource: CwaResource | undefined) => (resource?._metadata as
 export function serverSavesFor({ iri, saver, provider, stored, store, draftOf }: ServerSavesDeps) {
   const savedTo = ref<string>()
   let unsaved = false
-  let flying = false
+  const flying = ref(false)
   const failing = ref(false)
   let flushed: ((resource: CwaResource | false) => void) | undefined
 
@@ -41,11 +41,11 @@ export function serverSavesFor({ iri, saver, provider, stored, store, draftOf }:
   function heard(payload: string) {
     const message = JSON.parse(payload) as { saving?: boolean, saved?: CwaResource, failed?: number }
     if (message.saving) {
-      flying = true
+      flying.value = true
       saver().saving()
     }
     else if (message.saved) {
-      flying = unsaved = failing.value = false
+      flying.value = unsaved = failing.value = false
       const held = pageCopyOver(message.saved)
       const resource = held ?? message.saved
       held || store(resource)
@@ -55,7 +55,7 @@ export function serverSavesFor({ iri, saver, provider, stored, store, draftOf }:
       return true
     }
     else if (message.failed !== undefined) {
-      flying = false
+      flying.value = false
       failing.value = true
       saver().failed(`The site's server could not save this text (${message.failed})`, askToSave)
       flushed?.(false)
@@ -93,7 +93,8 @@ export function serverSavesFor({ iri, saver, provider, stored, store, draftOf }:
     heard,
     typed,
     flush,
-    busy: () => unsaved || flying || !!flushed,
+    busy: () => unsaved || flying.value || !!flushed,
+    saving: () => flying.value,
     stopWaiting: () => flushed?.(false),
   }
 }

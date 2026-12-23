@@ -13,6 +13,9 @@ import { sharedTextName } from '../co-editing/shared-text'
 import { fakeCollaboration as server } from '../../../test/utils/fake-collaboration'
 import { OUTSIDE } from '../co-editing/replaced'
 import { HOLD } from '../co-editing/held'
+import { BEHIND_MESSAGE } from '../co-editing/behind'
+import { STORED } from '../co-editing/stored'
+import { createTexts } from '../server/text/text'
 import type { ConflictSaver } from '../co-editing/replaced'
 
 vi.mock('#build/cwa-tiptap-config', () => ({ default: [] }))
@@ -598,5 +601,166 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
     editorOf(wrapper)!.commands.insertContentAt(6, ' typed')
 
     expect([whileAdding, editorOf(wrapper)!.isEditable, writes.at(-1)]).toEqual([false, true, [LIVE, '<p>Hello typed</p>']])
+  })
+})
+
+describe('CwaTipTapEditor on a shared text still holding a draft the page deleted', () => {
+  const NAME = sharedTextName(LIVE, 'html')
+  const texts = createTexts([])
+
+  function deletedDraftOnServer() {
+    server.seeds[NAME] = '<p>Deleted draft</p>'
+    server.serverDoc(NAME).getMap(STORED).set(`@${DRAFT} 2`, '<p>Deleted draft</p>')
+  }
+
+  function corrected() {
+    const doc = server.serverDoc(NAME)
+    doc.transact(() => {
+      texts.replace(doc, '<p>Hello</p>')
+      doc.getMap(STORED).delete(`@${DRAFT} 2`)
+      doc.getMap(STORED).set('@l 1', '<p>Hello</p>')
+    })
+  }
+
+  const refreshes = () => server.providers(NAME).flatMap(provider => provider.stateless).filter(payload => payload === 'refresh').length
+  const connected = () => server.providers(NAME).some(provider => provider.synced)
+
+  test('selected after the delete, before the text is corrected, it shows the published version read-only', async () => {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live() as never })
+    $cwa.resourcesManager.storeResource({ resource: draft(2, '<p>Deleted draft</p>') as never })
+    deletedDraftOnServer()
+    const iri = ref(DRAFT)
+    const wrapper = mount(CwaTipTapEditor, { props: { model: model(() => iri.value) as never, iri: DRAFT, field: 'html', disabled: true }, attachTo: document.body })
+    mounted.push(wrapper)
+    await vi.waitFor(() => expect(editorOf(wrapper)).toBeDefined())
+
+    $cwa.resourcesManager.removeResource({ resource: DRAFT } as never)
+    iri.value = LIVE
+    await wrapper.setProps({ iri: LIVE, disabled: false })
+    await vi.waitFor(() => expect(connected()).toBe(true))
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    expect([isShared(editorOf(wrapper)!), editorOf(wrapper)!.getText(), editorOf(wrapper)!.isEditable, refreshes() > 0]).toEqual([false, 'Hello', false, true])
+  })
+
+  test('once the text is corrected, it edits the published version, saving nothing', async () => {
+    useCwa().resourcesManager.storeResource({ resource: live() as never })
+    deletedDraftOnServer()
+    server.inTab('me')
+    const wrapper = mount(CwaTipTapEditor, { props: { model: model(() => LIVE) as never, iri: LIVE, field: 'html' }, attachTo: document.body })
+    mounted.push(wrapper)
+    await vi.waitFor(() => expect(connected()).toBe(true))
+
+    corrected()
+    await vi.waitFor(() => expect(isShared(editorOf(wrapper)!)).toBe(true))
+
+    expect([editorOf(wrapper)!.getText(), editorOf(wrapper)!.isEditable, writes, server.providers(NAME).flatMap(provider => provider.stateless).filter(payload => payload !== 'refresh')]).toEqual(['Hello', true, [], []])
+  })
+
+  test('the first save into a published text, making a draft the page does not hold yet, keeps the text editable and every word', async () => {
+    useCwa().resourcesManager.storeResource({ resource: live() as never })
+    server.seeds[NAME] = '<p>Hello</p>'
+    server.answer.stateless = () => {}
+    const { editor, told } = await mountShared(LIVE, 'me')
+    const first = editor()
+
+    editor().commands.insertContentAt(6, ' a')
+    told({ saving: true })
+    server.serverDoc(NAME).getMap(STORED).set(`@${DRAFT} 1`, '<p>Hello a</p>')
+    await nextTick()
+    editor().commands.insertContentAt(end(editor()), ' b')
+    await nextTick()
+
+    expect([editor() === first, editor().isEditable, editor().getText()]).toEqual([true, true, 'Hello a b'])
+  })
+
+  test('a window already open on the draft, with its save in flight, shows the published version read-only once the draft is deleted, and edits it once the text is corrected', async () => {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live() as never })
+    $cwa.resourcesManager.storeResource({ resource: draft(2, '<p>Deleted draft</p>') as never })
+    deletedDraftOnServer()
+    server.answer.stateless = () => {}
+    const { editor, told, moveTo } = await mountShared(DRAFT, 'me')
+    told({ saving: true })
+
+    $cwa.resourcesManager.removeResource({ resource: DRAFT } as never)
+    await moveTo(LIVE)
+    await nextTick()
+    const deleted = [isShared(editor()), editor().getText(), editor().isEditable]
+    corrected()
+    await vi.waitFor(() => expect(isShared(editor())).toBe(true))
+
+    expect([deleted, editor().getText(), editor().isEditable]).toEqual([[false, 'Hello', false], 'Hello', true])
+  })
+
+  test('a text never corrected is asked for again after 5 seconds, then shown as failed with a Retry that asks again, and is never editable', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      useCwa().resourcesManager.storeResource({ resource: live() as never })
+      deletedDraftOnServer()
+      server.inTab('me')
+      const wrapper = mount(CwaTipTapEditor, { props: { model: model(() => LIVE) as never, iri: LIVE, field: 'html' }, attachTo: document.body })
+      mounted.push(wrapper)
+      await vi.advanceTimersByTimeAsync(10)
+      const asked = [refreshes()]
+      await vi.advanceTimersByTimeAsync(4_980)
+      asked.push(refreshes())
+      await vi.advanceTimersByTimeAsync(20)
+      asked.push(refreshes())
+      await vi.advanceTimersByTimeAsync(4_980)
+      const failedEarly = savers.at(-1)!.failed.mock.calls.length
+      await vi.advanceTimersByTimeAsync(20)
+      const [message, retry] = savers.at(-1)!.failed.mock.lastCall as [string, () => void]
+      retry()
+      asked.push(refreshes())
+      await vi.advanceTimersByTimeAsync(5_000)
+
+      expect([asked, failedEarly, message, savers.at(-1)!.failed.mock.calls.length, editorOf(wrapper)!.isEditable, isShared(editorOf(wrapper)!)]).toEqual([[1, 1, 2, 3], 0, BEHIND_MESSAGE, 2, false, false])
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('a draft this window never held, named by the text while the page holds the published version and nothing is saving, is treated as deleted', async () => {
+    useCwa().resourcesManager.storeResource({ resource: live() as never })
+    deletedDraftOnServer()
+    server.inTab('me')
+    const wrapper = mount(CwaTipTapEditor, { props: { model: model(() => LIVE) as never, iri: LIVE, field: 'html' }, attachTo: document.body })
+    mounted.push(wrapper)
+    const everShared: boolean[] = []
+    wrapper.vm.$watch(() => editorOf(wrapper), built => built && everShared.push(isShared(built)), { flush: 'sync' })
+    await vi.waitFor(() => expect(connected()).toBe(true))
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    expect([everShared.includes(true), editorOf(wrapper)!.getText(), editorOf(wrapper)!.isEditable]).toEqual([false, 'Hello', false])
+  })
+
+  test('after a Publish, a text still naming the published draft, holding what the page shows, stays editable', async () => {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live('<p>Published</p>') as never })
+    $cwa.resourcesManager.storeResource({ resource: draft(2, '<p>Published</p>') as never })
+    server.seeds[NAME] = '<p>Published</p>'
+    server.serverDoc(NAME).getMap(STORED).set(`@${DRAFT} 2`, '<p>Published</p>')
+    const { editor, moveTo } = await mountShared(DRAFT, 'me')
+    const first = editor()
+
+    $cwa.resourcesManager.removeResource({ resource: DRAFT } as never)
+    await moveTo(LIVE)
+    await nextTick()
+
+    expect([editor() === first, editor().isEditable]).toEqual([true, true])
+  })
+
+  test('a text naming the page\'s own draft at an older version than the page holds stays editable', async () => {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live() as never })
+    $cwa.resourcesManager.storeResource({ resource: draft(3, '<p>Newer</p>') as never })
+    deletedDraftOnServer()
+    const { editor } = await mountShared(DRAFT, 'me')
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    expect([isShared(editor()), editor().isEditable]).toEqual([true, true])
   })
 })

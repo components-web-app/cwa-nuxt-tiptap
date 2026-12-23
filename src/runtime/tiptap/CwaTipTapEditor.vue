@@ -138,6 +138,7 @@ import { closeTabSocket } from '../co-editing/socket'
 import { writerFor } from '../co-editing/writer'
 import { serverSavesFor } from '../co-editing/server-saves'
 import { useConnection } from '../co-editing/connection'
+import { useBehind } from '../co-editing/behind'
 import type { Shared } from '../co-editing/connection'
 import type { HoldReason } from '../co-editing/held'
 import { caretFor, relabel } from './caret'
@@ -209,11 +210,30 @@ const { shared, answering, refused, held, connect, disconnect } = useConnection(
   writer,
   holdKeys: () => holdKeys(() => !focusTaken(editorElement())),
   bound: () => bound,
-  build,
+  build: bindTo,
 })
 const disabled = computed(() => props.disabled || readOnly.value || signedOut.value || refused.value)
 const savesTo = computed(() => shared.value || answering.value || ((refused.value || saves.failing.value) && !alone.value) ? saves.savedTo.value ?? props.iri : undefined)
 const saver = useCwaFieldSaver(savesTo, props.field, { flush: saves.flush, label: props.label ?? 'Content' })
+const behind = useBehind({
+  doc: () => shared.value?.doc,
+  published: () => publishedIri(props.iri),
+  draftOf: () => $cwa.resources.findDraftComponentIri(publishedIri(props.iri)).value,
+  pageHtml: () => html.value,
+  holdsCurrent: () => !!$cwa.resources.getResource(props.iri).value?.data,
+  saving: saves.saving,
+  refresh: () => shared.value?.provider.sendStateless('refresh'),
+  failed: (message, retry) => saver.failed(message, retry),
+})
+watch(behind, (on) => {
+  const current = shared.value
+  if (on && bound) {
+    build()
+  }
+  else if (!on && current && !bound && current.provider.synced) {
+    build(current)
+  }
+})
 const shownChange = computed(() => saver.remoteChange.value ?? remoteChange.value)
 const busy = computed(() => (saver as { busy?: Readonly<Ref<false | HoldReason>> }).busy?.value || false)
 const holdReason = computed(() => busy.value || held.value)
@@ -254,6 +274,14 @@ function editorExtensions(with_?: Shared) {
       : []),
     ...site.extensions,
   ]
+}
+
+function bindTo(with_: Shared, focus: boolean, pressed: ReturnType<typeof holdKeys> | undefined) {
+  if (behind.value) {
+    pressed?.stop()
+    return
+  }
+  build(with_, focus, pressed)
 }
 
 function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof holdKeys>) {
