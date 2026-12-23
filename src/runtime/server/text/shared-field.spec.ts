@@ -3,7 +3,7 @@ import * as Y from 'yjs'
 import { Document } from '@hocuspocus/server'
 import { ASKING_MS, createSharedField, retried } from './shared-field'
 import type { FieldApi } from './shared-field'
-import { createRecords, decodeState, ledgerOf, outsideOf, setLedger } from './records'
+import { createRecords, decodeState, ledgerOf, outsideOf, setLedger, waitsIn } from './records'
 import type { Replaced } from './records'
 import { createTexts } from './text'
 import { FIELD } from './y-document'
@@ -11,6 +11,7 @@ import { createFakeCwaApi } from '../../../../test/utils/fake-cwa-api'
 import type { FakeCwaApi } from '../../../../test/utils/fake-cwa-api'
 import { hub } from '../../../../test/utils/catch-up-bus'
 import { createCatchUp } from '../linking/peer-catch-up'
+import { createRecordsLink } from '../linking/records-link'
 import { createTyping } from '../saving/typing'
 
 const LIVE = '/_api/component/html_contents/1'
@@ -906,6 +907,29 @@ describe('the question a change from outside asks', () => {
 })
 
 describe('a text while its server applies a change from outside', () => {
+  test('makes windows on a linked server read-only before the change\'s text arrives there, and lets them type once it is applied', async () => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    const bus = hub()
+    const [one, two] = [server(fields), server(fields)]
+    for (const [from, to] of [[one.doc, two.doc], [two.doc, one.doc]] as const) {
+      from.on('update', (update: Uint8Array, origin: unknown) => origin !== REDIS && setTimeout(() => Y.applyUpdate(to, update, REDIS), 10))
+    }
+    const links = [createRecordsLink(bus.busFor(10), 'one', REDIS), createRecordsLink(bus.busFor(10), 'two', REDIS)]
+    links[0]!.link('text', recordsOf.get(one.doc)!)
+    links[1]!.link('text', recordsOf.get(two.doc)!)
+    await one.field.load('cookie')
+    await two.field.load('cookie')
+    const before: boolean[] = []
+    recordsOf.get(two.doc)!.on('update', () => texts.toHtml(two.doc) === '<p>Start</p>' && before.push(waitsIn(recordsOf.get(two.doc)!)))
+    api.live = { html: '<p>Restored</p>', version: api.live.version + 1 }
+
+    await one.field.refresh('cookie')
+    await vi.waitFor(() => expect(texts.toHtml(two.doc)).toBe('<p>Restored</p>'))
+    await vi.waitFor(() => expect(waitsIn(recordsOf.get(two.doc)!)).toBe(false))
+
+    expect(before.includes(true)).toBe(true)
+  })
+
   test('waits from before it asks the linked servers until the change is applied, and typing sent meanwhile is taken out, neither merged nor saved', async () => {
     const { api, fields } = fakeApi('<p>Start</p>')
     const doc = new Y.Doc()

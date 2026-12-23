@@ -25,6 +25,7 @@ import { randomUUID } from 'node:crypto'
 import * as Y from 'yjs'
 import { collaborationLogOn, createCollaborationLog } from './collaboration-log'
 import { linkServers } from './linking/linked-servers'
+import type { createRecordsLink } from './linking/records-link'
 import { textFor } from './access/site-host'
 import type { CwaCollaborationRequest } from './access/site-host'
 import { readSharedTextName } from '../co-editing/shared-text'
@@ -62,6 +63,7 @@ export function createCollaboration() {
   const log = createCollaborationLog({ enabled: collaborationLogOn(settings?.collaborationLog), host: hostname() })
   let redis = false
   let catchUp: ((name: string, doc: Document) => Promise<number[]>) | undefined
+  let recordsLink: ReturnType<typeof createRecordsLink> | undefined
 
   async function siteHeaders(host: string) {
     const request: CwaCollaborationRequest = { host, headers: {} }
@@ -286,7 +288,11 @@ export function createCollaboration() {
       const { host, iri, field } = readSharedTextName(documentName)!
       const records = createRecords()
       recordsOf.set(document, records)
-      document.on('destroy', () => records.destroy())
+      const unlink = recordsLink?.link(documentName, records)
+      document.on('destroy', () => {
+        unlink?.()
+        records.destroy()
+      })
       const shared = createSharedField(document, iri, field, apiFor(host), texts, ORIGIN, {
         refused: status => log('refused', { document: documentName, status, then: 'read again and retried' }),
         outside: () => log('outside-change', { document: documentName }),
@@ -295,6 +301,7 @@ export function createCollaboration() {
         records,
       })
       keepRecordsApart(document, records)
+      await recordsLink?.catchUp(documentName, records)
       await shared.load((context as Person).cookie)
       busy.set(document, createBusyHold<object>(records, ORIGIN, { free: () => typing.typed(document).length && storeAs(document) }))
       typing.watch(document, () => shared.waiting(), origin => [...windowsOf.get((origin as { connection?: Connection }).connection?.context) ?? []], windows => tell(document, windows))
@@ -379,7 +386,8 @@ export function createCollaboration() {
     },
   }).then((on) => {
     redis = !!on
-    catchUp = on
+    catchUp = on?.catchUp
+    recordsLink = on?.records
     on && log('redis-on')
   }, (error) => {
     console.warn('[@cwa/nuxt-tiptap] Redis could not be set up; each server carries on alone.', (error as Error).message)

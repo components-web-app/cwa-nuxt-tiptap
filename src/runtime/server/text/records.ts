@@ -12,6 +12,8 @@ export interface Replaced { id: string, html: Html, theirs: string, asked: numbe
 
 export interface Hold { reason: HoldReason, until: number, flushed?: true }
 
+const KEPT = { source: 'local', kept: 'ledger' }
+
 export const LEGACY_MAPS = ['cwa:stored', 'cwa:outside', 'cwa:hold', 'cwa:taken', 'cwa:saving']
 const LEDGER = 'ledger'
 const STATE_FORM = 2
@@ -55,6 +57,17 @@ export function ledgerOf(records: Y.Doc): Ledger {
 
 export function setLedger(records: Y.Doc, ledger: Ledger, origin: unknown) {
   records.transact(() => records.getMap<Ledger>(LEDGER).set(LEDGER, ledger), origin)
+}
+
+export function keepNewestLedger(records: Y.Doc, linked: unknown) {
+  const ledgers = records.getMap<Ledger>(LEDGER)
+  const keep = (event: Y.YMapEvent<Ledger>, transaction: Y.Transaction) => {
+    const before = event.changes.keys.get(LEDGER)?.oldValue as Ledger | undefined
+    const now = ledgerOf(records)
+    transaction.origin === linked && before?.basedOn !== undefined && (now.basedOn === undefined || now.basedOn < before.basedOn) && setLedger(records, before, KEPT)
+  }
+  ledgers.observe(keep)
+  return () => ledgers.unobserve(keep)
 }
 
 export function adopt(records: Y.Doc, ledger: Ledger, basedOn: number | undefined, origin: unknown) {
