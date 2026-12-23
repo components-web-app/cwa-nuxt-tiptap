@@ -157,6 +157,7 @@ export function createFakeCollaboration() {
       const paragraph = text(name).doc.getXmlFragment(FIELD).get(0) as Y.XmlElement
       ;(paragraph.get(0) as Y.XmlText).insert(0, words)
       setMine(text(name).states, { typed: [-1] })
+      text(name).clients.forEach(client => client.synced && tell(client))
     },
     open: () => [...alive].map(provider => provider.name),
     reset() {
