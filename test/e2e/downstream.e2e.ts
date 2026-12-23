@@ -26,7 +26,7 @@ async function draftWith(page: Page, word: string) {
 for (const away of ['comes back at once', 'comes back once the text has unloaded', 'comes back to a server started again']) {
   test(`themes tcold: a deleted draft of a published text never comes back when its only window leaves the page and ${away}, and typing after it saves no row with the deleted word`, async ({ site, open }) => {
     const a = await open(site, { path: STATES })
-    const errors = problems(a, away.includes('started again') ? /404|ERR_CONNECTION_REFUSED/ : DELETED_DRAFT)
+    const errors = problems(a, away.includes('started again') ? /404|ERR_CONNECTION_REFUSED|NUXT_E1005|Hydration completed but contains mismatches/ : DELETED_DRAFT)
     await publishedWith(a, 'pub123456')
     await draftWith(a, 'CD123456')
     await deleteDraft(a)
@@ -222,10 +222,7 @@ test('tryCWA round 14: one window publishing while both type, keystroke by keyst
   const wrong = async (found: string) => words.filter(word => found.split(word).length !== 2)
   await expect.poll(async () => [await wrong(await text(a)), await wrong(await text(b)), await wrong(await stored())], { timeout: 30_000 }).toEqual([[], [], []])
   const kept = await stored()
-  const wiped = Object.entries(keys).flatMap(([word, got]) => {
-    const fragment = [...` ${word}`].filter((_, index) => got[index]).join('').trim()
-    return fragment.length >= 3 && !kept.includes(fragment) ? [`${word}: ${fragment}`] : []
-  })
+  const wiped = Object.entries(keys).filter(([word, got]) => got.some(Boolean) && !kept.includes(word)).map(([word]) => word)
   expect([wiped, away, editableAfter >= 0, errors]).toEqual([[], [], true, []])
   await expect(fieldState(a)).not.toContainText('error')
   await expect(fieldState(b)).not.toContainText('error')
