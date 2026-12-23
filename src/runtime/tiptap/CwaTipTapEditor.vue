@@ -228,10 +228,12 @@ const behind = useBehind({
   published: () => publishedIri(props.iri),
   draftOf: () => $cwa.resources.findDraftComponentIri(publishedIri(props.iri)).value,
   pageHtml: () => html.value,
+  holds: iri => !!$cwa.resources.getResource(iri).value?.data,
   holdsCurrent: () => !!$cwa.resources.getResource(props.iri).value?.data,
   saving: saves.saving,
   refresh: () => shared.value?.provider.sendStateless('refresh'),
   failed: (message, retry) => saver.failed(message, retry),
+  recovered: () => saver.saved(),
 })
 watch(behind, (on) => {
   const current = shared.value

@@ -4,7 +4,7 @@ import type { Texts } from './text'
 import { decodeUpdate, encodeUpdate } from './encoded-update'
 import { OUTSIDE, waitsIn } from '../../co-editing/replaced'
 import type { Replaced } from '../../co-editing/replaced'
-import { STORED } from '../../co-editing/stored'
+import { STORED, storedDraft } from '../../co-editing/stored'
 
 type Html = string | null | undefined
 interface Item { '@id': string, '_metadata'?: { version?: number, lastWrite?: { userId?: string } }, [field: string]: any }
@@ -192,6 +192,8 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     const was = stored
     stored = { iri: item['@id'], version: versionOf(item), html, item }
     if (!stateItem || isKnown(place, html) || moved(place, html) || texts.shows(doc, html)) {
+      const named = storedDraft(doc)
+      named && named.iri !== kindOf(place) && remember(doc, `@${place}`, html, place)
       return true
     }
     doc.transact(() => outsideOf(doc).set('applying', true), origin)

@@ -738,6 +738,26 @@ describe('CwaTipTapEditor on a shared text still holding a draft the page delete
     expect([editor() === first, editor().isEditable, editor().getText()]).toEqual([true, true, 'Hello a b'])
   })
 
+  test('the first save into a published text, answered with the draft it made before the page links that draft to the published version, asks for no refresh and keeps the text editable', async () => {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live() as never })
+    server.seeds[NAME] = '<p>Hello</p>'
+    const { editor, told } = await mountShared(LIVE, 'me')
+    const first = editor()
+
+    editor().commands.insertContentAt(6, ' a')
+    told({ saving: true })
+    server.serverDoc(NAME).getMap(STORED).set(`@${DRAFT} 1`, '<p>Hello a</p>')
+    const { publishedResource: _linked, ...unlinked } = draft(1, '<p>Hello a</p>')
+    told({ saved: unlinked })
+    await nextTick()
+    const gap = [$cwa.resources.findDraftComponentIri(LIVE).value, refreshes(), editor() === first, editor().isEditable]
+    $cwa.resourcesManager.storeResource({ resource: draft(1, '<p>Hello a</p>') as never })
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    expect([gap, refreshes(), editor() === first, editor().isEditable]).toEqual([[undefined, 0, true, true], 0, true, true])
+  })
+
   test('a window already open on the draft, with its save in flight, shows the published version read-only once the draft is deleted, and edits it once the text is corrected', async () => {
     const $cwa = useCwa()
     $cwa.resourcesManager.storeResource({ resource: live() as never })
@@ -780,6 +800,28 @@ describe('CwaTipTapEditor on a shared text still holding a draft the page delete
       await vi.advanceTimersByTimeAsync(5_000)
 
       expect([asked, failedEarly, message, savers.at(-1)!.failed.mock.calls.length, editorOf(wrapper)!.isEditable, isShared(editorOf(wrapper)!)]).toEqual([[1, 1, 2, 3], 0, BEHIND_MESSAGE, 2, false, false])
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('a text shown as failed while it was behind is no longer failed once it is corrected, and edits the published version', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      useCwa().resourcesManager.storeResource({ resource: live() as never })
+      deletedDraftOnServer()
+      server.inTab('me')
+      const wrapper = mount(CwaTipTapEditor, { props: { model: model(() => LIVE) as never, iri: LIVE, field: 'html' }, attachTo: document.body })
+      mounted.push(wrapper)
+      await vi.advanceTimersByTimeAsync(10_010)
+      await vi.waitFor(() => expect(savingAnywhere()[0]).toBe('error'))
+      const failed = savingAnywhere()[0]
+      corrected()
+      await vi.advanceTimersByTimeAsync(20)
+      await new Promise(resolve => setImmediate(resolve))
+
+      expect([failed, savingAnywhere()[0] === 'error', isShared(editorOf(wrapper)!), editorOf(wrapper)!.isEditable]).toEqual(['error', false, true, true])
     }
     finally {
       vi.useRealTimers()
