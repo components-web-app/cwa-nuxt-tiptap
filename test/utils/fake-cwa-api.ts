@@ -131,7 +131,6 @@ export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1
     api.gone.add(resource.draft!.iri)
     resource.live = { html, version: resource.live.version + 1 }
     setDraft(resource, published, undefined)
-    saved(html)
   }
 
   function checked(ifMatch: string | undefined, version: number, refuse: () => never) {
@@ -177,6 +176,7 @@ export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1
     const html = (body && mainField in body ? body[mainField] : current.html) as string
     if (toDraft && body?.publishedAt === 'now') {
       publishDraft(resource, published, html)
+      saved(html)
       return itemOf(published, resource, false)
     }
     if (!toDraft && resource.publishable) {

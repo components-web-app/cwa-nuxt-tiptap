@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vitest'
-import { createWorld, texts, words } from '../../../../test/utils/shared-field-world'
+import { createWorld, LIVE, texts, words } from '../../../../test/utils/shared-field-world'
 import { OUTSIDE } from '../../co-editing/replaced'
 import type { Replaced } from '../../co-editing/replaced'
+import { statusOf } from './shared-field'
 
 type World = ReturnType<typeof createWorld>
 
@@ -46,6 +47,25 @@ test('the replays start from two servers that keep every word through sixteen pu
   expect([world.problems(), world.api.draft?.version, world.api.live.version]).toEqual([[], 5, 36])
 })
 
+test('the first-edit race: two servers save into a published text at once, the loser\'s state is refused, so it never writes the published IRI while the winner\'s draft exists, and takes that draft as a save of its own', async () => {
+  const world = createWorld()
+  world.start(0)
+  world.start(1)
+  await world.settle()
+  world.type(0)
+  world.type(1)
+  world.save(0)
+  world.save(1)
+
+  const refused = [await world.handle(0, 'write state'), await world.handle(1, 'write state')].map(outcome => statusOf(outcome?.error))
+  await world.drain(0)
+  await world.drain(1)
+  await world.quiesce()
+
+  const liveWrites = world.api.requests.filter(({ method, request }) => method === 'PATCH' && request === LIVE).length
+  expect([refused, liveWrites, world.servers.map(server => server.outside), world.problems()]).toEqual([[undefined, 412], 1, [0, 0], []])
+})
+
 describe('the sequences of CK\'s scaled run on hocus.5, replayed', () => {
   test('the sign-out round: a save refused, merged with the state and the HTML the other server saved, and retried, keeps every word', async () => {
     const world = await twoServersOnADraftAtVersion(5)
@@ -57,7 +77,7 @@ describe('the sequences of CK\'s scaled run on hocus.5, replayed', () => {
     world.type(1)
 
     world.save(1)
-    expect([await world.handle(1, 'write state'), await world.handle(1, 'get state')].map(outcome => (outcome?.error as Error | undefined)?.message)).toEqual(['412', undefined])
+    expect([await world.handle(1, 'write state'), await world.handle(1, 'get state')].map(outcome => statusOf(outcome?.error))).toEqual([412, undefined])
     await world.drain(1)
     await world.quiesce()
 
@@ -100,7 +120,7 @@ describe('the sequences of CK\'s scaled run on hocus.5, replayed', () => {
     world.type(1)
 
     world.save(1)
-    expect(((await world.handle(1, 'write state'))?.error as Error).message).toBe('412')
+    expect(statusOf((await world.handle(1, 'write state'))?.error)).toBe(412)
     await world.handle(1, 'get state')
     await world.handle(1, 'get')
     await world.handle(1, 'get state')
@@ -123,7 +143,7 @@ describe('a server that saves while another writes the state, then a third that 
     await world.handle(0, 'write 0a4b7c1e-live')
     world.type(1)
     world.save(1)
-    expect(((await world.handle(1, 'write state'))?.error as Error).message).toBe('412')
+    expect(statusOf((await world.handle(1, 'write state'))?.error)).toBe(412)
     await world.handle(1, 'get state')
     await world.handle(1, 'get')
     await world.handle(1, 'get state')
