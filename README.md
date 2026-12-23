@@ -191,8 +191,9 @@ pnpm test
 pnpm test:types
 pnpm build
 pnpm test:fresh-app
+pnpm test:e2e
 ```
 
-`test:fresh-app` installs the packed module in a new app, then type-checks, builds and serves it.
+`test:fresh-app` installs the packed module in a new app, then type-checks, builds and serves it. `test:e2e` builds the test app and runs the browser tests in Chromium; CI runs them on every pull request and before a release, keeping a trace of any test that fails.
 
 To release, rename **Unreleased** in the changelog to the version, set the same version in `package.json`, and push a `v` tag for it. CI stages the release on npm, where a maintainer approves it.
