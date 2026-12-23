@@ -243,7 +243,8 @@ watch(behind, (on) => {
   }
 })
 const shownChange = computed(() => saver.remoteChange.value ?? remoteChange.value)
-const busy = computed(() => (saver as { busy?: Readonly<Ref<false | HoldReason>> }).busy?.value || false)
+type MaybeBusy = { busy?: Readonly<Ref<false | HoldReason>> }
+const busy = computed(() => (saver as MaybeBusy).busy?.value || (props.model as MaybeBusy).busy?.value || false)
 const holdReason = computed(() => busy.value || held.value)
 watch(name, () => saves.savedTo.value = undefined)
 watch(() => [!!saver.remoteChange.value, waiting.value, holdReason.value], () => (bound || alone.value) && !disabled.value && editor.value?.setEditable(editable(bound)))

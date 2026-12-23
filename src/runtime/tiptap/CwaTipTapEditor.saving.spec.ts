@@ -896,3 +896,24 @@ describe('CwaTipTapEditor while another window types in the shared text', () => 
     expect(savers.at(-1)!.pending).not.toHaveBeenCalled()
   })
 })
+
+describe('CwaTipTapEditor editing alone while an Add runs', () => {
+  test('is read-only, showing why, while the field\'s model is busy, and editable again once it is not', async () => {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live() as never })
+    $cwa.admin.resourceStackManager.forcePublishedVersion.value = true
+    $cwa.resourcesManager.storeResource({ resource: draft(1, '<p>Hello</p>') as never })
+    const busy = ref<false | string>(false)
+    const wrapper = mount(CwaTipTapEditor, { props: { model: { ...model(() => LIVE), busy } as never, iri: LIVE, field: 'html' }, attachTo: document.body })
+    mounted.push(wrapper)
+    await vi.waitFor(() => expect(editorOf(wrapper)?.isEditable).toBe(true))
+
+    busy.value = 'adding'
+    await nextTick()
+    const adding = [editorOf(wrapper)!.isEditable, wrapper.find('.cwa-tiptap-held').text()]
+    busy.value = false
+    await nextTick()
+
+    expect([adding, editorOf(wrapper)!.isEditable, wrapper.find('.cwa-tiptap-held').exists()]).toEqual([[false, 'Adding…'], true, false])
+  })
+})
