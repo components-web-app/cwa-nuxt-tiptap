@@ -217,6 +217,15 @@ describe('CwaTipTapEditor: the field on the page', () => {
     const pressed = Object.fromEntries(toggles.map(button => [button.textContent!.trim(), button.getAttribute('aria-pressed')]))
     expect(pressed).toMatchObject({ 'Bold': 'true', 'Italic': 'false', 'H1': 'false', 'Bullet List': 'false' })
     expect(Object.values(pressed).every(value => value === 'true' || value === 'false')).toBe(true)
+  test('focusing, leaving and pointing at the text reach the field\'s presence, so the others see who is in this field', async () => {
+    const { wrapper, field } = await mountEditor()
+    const text = wrapper.find('[contenteditable]')
+
+    await text.trigger('pointerdown')
+    await text.trigger('focusin')
+    await text.trigger('focusout')
+
+    expect([field.focusListeners.onPointerdown, field.focusListeners.onFocusin, field.focusListeners.onFocusout].map(listener => listener.mock.calls.length)).toEqual([1, 1, 1])
   })
 
   test('pressing a menu button never takes focus from the editor, so the field stays focused for the others', async () => {
