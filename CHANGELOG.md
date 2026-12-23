@@ -2,6 +2,12 @@
 
 Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version's section as its GitHub release notes.
 
+## Unreleased
+
+### Fixed
+
+- A save still in flight when a text goes read-only, switches to the published version or unmounts is still heard: its draft is stored, the save bar settles and Publish waits for it, for up to 10 seconds
+
 ## [0.1.0-alpha.8] - 2026-12-22
 
 The beta release candidate: the same code is to become 0.1.0-beta.1, needing `@cwa/nuxt` 2.0.0-beta.1.

@@ -16,6 +16,7 @@ export interface ServerSavesDeps {
 export function serverSavesFor({ iri, saver, provider, stored }: ServerSavesDeps) {
   const savedTo = ref<string>()
   let unsaved = false
+  let flying = false
   let flushed: ((resource: CwaResource | false) => void) | undefined
 
   function askToSave() {
@@ -25,18 +26,23 @@ export function serverSavesFor({ iri, saver, provider, stored }: ServerSavesDeps
   function heard(payload: string) {
     const message = JSON.parse(payload) as { saving?: boolean, saved?: CwaResource, failed?: number }
     if (message.saving) {
+      flying = true
       saver().saving()
     }
     else if (message.saved) {
-      unsaved = false
+      flying = unsaved = false
       savedTo.value = message.saved['@id'] === iri() ? undefined : message.saved['@id']
       saver().saved(message.saved)
       flushed?.(message.saved)
+      return true
     }
     else if (message.failed !== undefined) {
+      flying = false
       saver().failed(`The site's server could not save this text (${message.failed})`, askToSave)
       flushed?.(false)
+      return true
     }
+    return false
   }
 
   function typed() {
@@ -67,6 +73,7 @@ export function serverSavesFor({ iri, saver, provider, stored }: ServerSavesDeps
     heard,
     typed,
     flush,
+    busy: () => unsaved || flying || !!flushed,
     stopWaiting: () => flushed?.(false),
   }
 }

@@ -185,10 +185,10 @@ const writer = writerFor({
 const saves = serverSavesFor({
   iri: () => props.iri,
   saver: () => saver,
-  provider: () => shared.value?.provider,
+  provider: () => (shared.value ?? answering.value)?.provider,
   stored: () => $cwa.resources.getResource(props.iri).value?.data as CwaResource | undefined,
 })
-const { shared, refused, connect, disconnect } = useConnection({
+const { shared, answering, refused, connect, disconnect } = useConnection({
   name: () => name.value,
   baseURL,
   saver: () => saver,
@@ -199,7 +199,7 @@ const { shared, refused, connect, disconnect } = useConnection({
   build,
 })
 const disabled = computed(() => props.disabled || readOnly.value || signedOut.value || refused.value)
-const savesTo = computed(() => (disabled.value && !refused.value) || alone.value ? undefined : saves.savedTo.value ?? props.iri)
+const savesTo = computed(() => shared.value || answering.value || (refused.value && !alone.value) ? saves.savedTo.value ?? props.iri : undefined)
 const saver = useCwaFieldSaver(savesTo, props.field, { flush: saves.flush, label: props.label ?? 'Content' })
 const shownChange = computed(() => saver.remoteChange.value ?? remoteChange.value)
 watch(name, () => saves.savedTo.value = undefined)

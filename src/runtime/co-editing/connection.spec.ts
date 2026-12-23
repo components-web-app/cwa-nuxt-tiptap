@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { useConnection } from './connection'
 import type { Shared } from './connection'
-import { serverSavesFor } from './server-saves'
+import { FLUSH_MS, serverSavesFor } from './server-saves'
 
 type Listener = (payload: any) => void
 
@@ -88,7 +88,7 @@ describe('the connection to a field\'s shared text', () => {
     const text = connection()
     text.connect(false)
     const provider = text.provider()
-    provider.emit('stateless', { payload: '{"saving":true}' })
+    provider.emit('stateless', { payload: '{"saved":{"@id":"/component/1"}}' })
 
     text.disconnect()
     provider.emit('stateless', { payload: '{"saving":true}' })
@@ -97,7 +97,7 @@ describe('the connection to a field\'s shared text', () => {
     provider.emit('synced')
     provider.document.getMap('typed').set('a', 1)
 
-    expect([text.heard.mock.calls, text.refused.value, text.builds.length, text.calls, [...provider.listeners.values()].map(listeners => listeners.size), held.released, text.shared.value, text.stopWaiting.mock.calls.length]).toEqual([[['{"saving":true}']], false, 0, [['saving']], [0, 0, 0, 0], ['/component/1#html'], undefined, 2])
+    expect([text.heard.mock.calls, text.refused.value, text.builds.length, text.calls, [...provider.listeners.values()].map(listeners => listeners.size), held.released, text.shared.value, text.stopWaiting.mock.calls.length]).toEqual([[['{"saved":{"@id":"/component/1"}}']], false, 0, [['saved']], [0, 0, 0, 0], ['/component/1#html'], undefined, 2])
   })
 
   test('builds the editor once, on the first sync, or at once when the text is already synced', () => {
@@ -146,5 +146,39 @@ describe('the connection to a field\'s shared text', () => {
     doc.getMap('typed').set('b', 2)
 
     expect([fromServer, text.calls]).toEqual([[], [['pending']]])
+  })
+
+  test('a save still to be answered when it disconnects keeps the text until the server answers it, or 10 seconds', () => {
+    vi.useFakeTimers()
+    const answered = connection()
+    answered.connect(false)
+    answered.provider().emit('stateless', { payload: '{"saving":true}' })
+    answered.disconnect()
+    const before = [...held.released]
+    answered.provider().emit('stateless', { payload: '{"failed":500}' })
+    const afterAnswer = [...held.released]
+    held.released = []
+    const silent = connection()
+    silent.connect(false)
+    silent.provider().emit('stateless', { payload: '{"saving":true}' })
+    silent.disconnect()
+    vi.advanceTimersByTime(FLUSH_MS - 1)
+    const beforeTimeout = [...held.released]
+    vi.advanceTimersByTime(1)
+    vi.useRealTimers()
+
+    expect([before, afterAnswer, beforeTimeout, held.released, silent.stopWaiting.mock.calls.length]).toEqual([[], ['/component/1#html'], [], ['/component/1#html'], 2])
+  })
+
+  test('connected again while a save is still to be answered, hears its answer once and keeps the text', () => {
+    const text = connection()
+    text.connect(false)
+    text.provider().emit('stateless', { payload: '{"saving":true}' })
+    text.disconnect()
+    text.connect(false)
+
+    text.provider().emit('stateless', { payload: '{"saved":{"@id":"/component/1"}}' })
+
+    expect([text.calls, held.released, !!text.shared.value]).toEqual([[['saving'], ['saved']], ['/component/1#html'], true])
   })
 })

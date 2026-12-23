@@ -1,9 +1,10 @@
-// Holds a field's shared text open while it is co-edited: hears its provider, and builds the editor once the text arrives.
+// Holds a field's shared text open while it is co-edited, and until a save still in flight is answered: hears its provider, and builds the editor once the text arrives.
 import { ref, shallowRef, watch } from 'vue'
 import type { HocuspocusProvider } from '@hocuspocus/provider'
 import type * as Y from 'yjs'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
 import { askAboutReplaced } from './replaced'
+import { FLUSH_MS } from './server-saves'
 import type { ConflictSaver, Writer } from './replaced'
 import { FORBIDDEN } from './shared-text'
 import { holdSharedText } from './socket'
@@ -14,7 +15,7 @@ export interface ConnectionDeps<Keys extends { stop: () => void }> {
   name: () => string
   baseURL: string
   saver: () => ConflictSaver & Pick<CwaFieldSaver, 'failed'>
-  saves: { heard: (payload: string) => void, typed: () => void, stopWaiting: () => void }
+  saves: { heard: (payload: string) => boolean, typed: () => void, busy: () => boolean, stopWaiting: () => void }
   writer: { writerOf: (id: string) => Writer | undefined, lastWrite: () => unknown }
   holdKeys: () => Keys
   bound: () => boolean
@@ -22,24 +23,49 @@ export interface ConnectionDeps<Keys extends { stop: () => void }> {
 }
 
 export function useConnection<Keys extends { stop: () => void }>({ name, baseURL, saver, saves, writer, holdKeys, bound, build }: ConnectionDeps<Keys>) {
-  const shared = shallowRef<Shared & { release: () => void }>()
+  type Held = Shared & { quiet: () => void, release: () => void }
+  const shared = shallowRef<Held>()
+  const answering = shallowRef<Held>()
   const refused = ref(false)
   let keys: Keys | undefined
+  let answered = () => {}
+
+  function letGo() {
+    answered()
+    answered = () => {}
+  }
 
   function disconnect() {
     keys?.stop()
     keys = undefined
-    saves.stopWaiting()
-    shared.value?.release()
+    const current = shared.value
     shared.value = undefined
+    if (!current || refused.value || !saves.busy()) {
+      saves.stopWaiting()
+      current?.release()
+      return
+    }
+    letGo()
+    current.quiet()
+    answering.value = current
+    const timer = setTimeout(() => {
+      saves.stopWaiting()
+      letGo()
+    }, FLUSH_MS)
+    answered = () => {
+      clearTimeout(timer)
+      answering.value === current && (answering.value = undefined)
+      current.release()
+    }
   }
 
   function connect(focus: boolean) {
     disconnect()
     keys = focus ? holdKeys() : undefined
     const { provider, release } = holdSharedText(name(), baseURL)
+    letGo()
     const doc = provider.document
-    const onStateless = ({ payload }: { payload: string }) => saves.heard(payload)
+    const onStateless = ({ payload }: { payload: string }) => saves.heard(payload) && answering.value === current && letGo()
     const onFailed = () => {
       refused.value = true
       saver().failed('You can no longer edit this text. Sign in again to go on.')
@@ -50,17 +76,25 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     const onUpdate = (_update: Uint8Array, origin: unknown) => {
       origin !== provider && saves.typed()
     }
-    const current: Shared & { release: () => void } = {
+    let quiet = false
+    const current: Held = {
       doc,
       provider,
-      release() {
-        provider.off('stateless', onStateless)
+      quiet() {
+        if (quiet) {
+          return
+        }
+        quiet = true
         provider.off('authenticationFailed', onFailed)
         provider.off('close', onClose)
         provider.off('synced', onSynced)
         doc.off('update', onUpdate)
         asked.stop()
         stopWriter()
+      },
+      release() {
+        current.quiet()
+        provider.off('stateless', onStateless)
         release()
       },
     }
@@ -79,5 +113,5 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     provider.synced && onSynced()
   }
 
-  return { shared, refused, connect, disconnect }
+  return { shared, answering, refused, connect, disconnect }
 }
