@@ -11,6 +11,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -29,7 +30,7 @@ jobs:
           node -e '
             const { name, version } = require("./node_modules/@cwa/nuxt/package.json")
             if (name !== "@cwa/nuxt-edge") throw new Error(`@cwa/nuxt is ${name}@${version}, not the edge release`)
-            console.log(`${name}@${version}, module commit ${version.split(".").pop()}`)
+            console.log(`${name}@${version}, module commit ${version.split(".").pop()}. Dependencies resolved fresh, so a red run may come from another package: check the log.`)
           ' | tee -a "$GITHUB_STEP_SUMMARY"
       - run: pnpm dev:prepare
       - run: pnpm test:types
@@ -68,7 +69,7 @@ jobs:
           node -e '
             const { name, version } = require("./node_modules/@cwa/nuxt/package.json")
             if (name !== "@cwa/nuxt-edge") throw new Error(`@cwa/nuxt is ${name}@${version}, not the edge release`)
-            console.log(`${name}@${version}, module commit ${version.split(".").pop()}`)
+            console.log(`${name}@${version}, module commit ${version.split(".").pop()}. Dependencies resolved fresh, so a red run may come from another package: check the log.`)
           ' | tee -a "$GITHUB_STEP_SUMMARY"
       - run: pnpm dev:prepare
       - run: pnpm exec playwright install --with-deps chromium
