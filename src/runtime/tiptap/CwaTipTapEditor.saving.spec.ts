@@ -797,12 +797,16 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
 
     press(editor(), 'a')
     wrapper.unmount()
+    const pageKey = (key: string) => {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      document.body.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    const beforeRelease = pageKey('b')
     release()
     await new Promise(resolve => setTimeout(resolve, 20))
-    const pageKey = new KeyboardEvent('keydown', { key: 'b', bubbles: true, cancelable: true })
-    document.body.dispatchEvent(pageKey)
 
-    expect([view.state.doc.textContent, pageKey.defaultPrevented]).toEqual(['Hello', false])
+    expect([view.state.doc.textContent, beforeRelease, pageKey('c')]).toEqual(['Hello', false, false])
   })
 
   test('while held, the notice says what typed is kept for', async () => {

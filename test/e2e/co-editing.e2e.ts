@@ -519,7 +519,7 @@ test('a text held by one window\'s Publish is read-only in every other window, s
     await typing
     for (const page of pages) {
       await expect(page.locator('.ProseMirror')).toHaveAttribute('aria-readonly', 'true', { timeout: 10_000 })
-      await expect(page.locator('.cwa-tiptap-held')).toHaveText('Publishing…')
+      await expect(page.locator('.cwa-tiptap-held')).toHaveText('Publishing… What you type goes in once it is done.')
     }
     const shown = await text(pages[1]!)
     const focused = await pages[1]!.evaluate(() => !!document.activeElement?.closest('.ProseMirror'))
