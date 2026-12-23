@@ -158,7 +158,7 @@ export function createWorld(start: Start = {}) {
   const violations = new Set<string>()
   const retypes: { client: number, clock: number }[] = []
   const missesRetype = (server: Server) => retypes.some(({ client, clock }) => client !== server.window.id && (Y.decodeStateVector(Y.encodeStateVector(server.doc)).get(client) ?? 0) < clock)
-  const leftovers = (html: string | null) => (html ?? '').replace(/<\/?strong>/g, '').replace(/<[^>]+>/g, ' ').split(/\s+/).filter(token => token && token !== 'Start' && !typed.includes(token) && !outsideWords.has(token)).join('')
+  const leftovers = (html: string | null, erased = true) => (html ?? '').replace(/<\/?strong>/g, '').replace(/<[^>]+>/g, ' ').split(/\s+/).filter(token => token && token !== 'Start' && ((!typed.includes(token) && !outsideWords.has(token)) || (erased && removed.has(token)))).join('')
   const noteExcused = (doc: Y.Doc) => {
     const html = texts.toHtml(doc)
     const seen = words(html)
@@ -179,6 +179,7 @@ export function createWorld(start: Start = {}) {
   const holdersOf = new Map<string, number>()
   let redisDown = false
   let takingBack = false
+  const takeBacks: Uint8Array[] = []
   let counter = 0
   let generation = 0
 
@@ -254,7 +255,10 @@ export function createWorld(start: Start = {}) {
   function sendAway(server: Server) {
     const before = words(texts.toHtml(server.doc))
     takingBack = true
+    const took = (update: Uint8Array) => takeBacks.push(update)
+    server.doc.on('update', took)
     server.typing.drop(server.person.key, server.doc)
+    server.doc.off('update', took)
     takingBack = false
     const after = words(texts.toHtml(server.doc))
     const elsewhere = (word: string) => live().some(other => other !== server && other.words.includes(word))
@@ -519,7 +523,10 @@ export function createWorld(start: Start = {}) {
       return done ? (typed.push(word), counter++, word) : undefined
     },
     besideTakeBack(server: Server, word: string) {
-      if (deliveries.some(delivery => delivery.kind === 'text' && delivery.to === server && delivery.takingBack)) {
+      const reached = (update: Uint8Array) => live().every(other => Y.snapshotContainsUpdate(Y.snapshot(other.doc), update))
+      takeBacks.splice(0, takeBacks.length, ...takeBacks.filter(update => !reached(update)))
+      const snapshot = Y.snapshot(server.doc)
+      if (takeBacks.some(update => !Y.snapshotContainsUpdate(snapshot, update))) {
         excused.add(word)
         trace.push(`${word} may be lost: it went into the text while a refused person's typing was being taken back out of it, and can go with it`)
       }
@@ -668,6 +675,9 @@ export function createWorld(start: Start = {}) {
         Y.applyUpdate(server.doc, Y.encodeStateAsUpdate(window.doc, Y.encodeStateVector(server.doc)), server.connection)
         trace.push(`server ${at}'s window syncs what it holds`)
         held.filter(word => !before.includes(word) && !server.words.includes(word)).forEach(word => world.takenOut(server, word))
+        const erased = before.filter(word => !held.includes(word) && !server.words.includes(word))
+        erased.forEach(word => removed.add(word))
+        erased.length && trace.push(`${erased.join(' ')} erased again: the window had erased them before its server crashed`)
       })
       return true
     },
@@ -815,6 +825,7 @@ export function createWorld(start: Start = {}) {
         await world.settle()
       }
       world.dropRedis()
+      takeBacks.splice(0)
       servers.forEach(stopServer)
       for (let index = 0; index < count; index++) {
         startServer(index, servers[index]!.process)
@@ -1032,7 +1043,7 @@ export function createWorld(start: Start = {}) {
         const seen = words(html)
         const lost = [...typed, ...outsideWords].filter(word => !removed.has(word) && !replacedWords.has(word) && !excused.has(word) && !seen.includes(word))
         const twice = [...new Set(seen)].filter(word => seen.filter(other => other === word).length > 1)
-        const back = [...new Set(seen)].filter(word => removed.has(word) && !halfSaved.has(word) && !leftovers(html))
+        const back = [...new Set(seen)].filter(word => removed.has(word) && !halfSaved.has(word) && !leftovers(html, false))
         lost.length && found.push(`${where} lost ${lost.join(' ')}`)
         twice.length && found.push(`${where} repeats ${twice.join(' ')}`)
         back.length && found.push(`${where} brings back ${back.join(' ')}`)
