@@ -7,6 +7,8 @@ import type { Collaboration } from '../../src/runtime/server/collaboration'
 import { createTexts } from '../../src/runtime/server/text/text'
 import { httpError } from './http-error'
 
+const realTimeout = globalThis.setTimeout
+
 export const HOST = 'site.test'
 export const LIVE = '/_api/component/html_contents/1'
 export const TEXT = `${HOST}${LIVE}#html`
@@ -152,7 +154,7 @@ export async function until(done: () => boolean, within = 5000) {
     if (Date.now() - start > within) {
       throw new Error('Timed out')
     }
-    await new Promise(resolve => setTimeout(resolve, 20))
+    await new Promise(resolve => realTimeout(resolve, 20))
   }
 }
 

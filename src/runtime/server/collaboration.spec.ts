@@ -57,6 +57,7 @@ const stored = (html: string) => texts.serialize(texts.parse(html))
 
 const MINUTES = 60_000
 const clock = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true })
+const stopped = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
 const left = (hocuspocus: { documents: Map<string, { getConnectionsCount: () => number }> }) => until(() => [...hocuspocus.documents.values()].every(document => !document.getConnectionsCount()))
 
 describe('whose cookie the site\'s server saves a text with', { timeout: 15_000 }, () => {
@@ -145,13 +146,14 @@ describe('whose cookie the site\'s server saves a text with', { timeout: 15_000 
 
   test('leaving with typing unsaved saves it at once, as the one who leaves, never as who stays', async () => {
     const { a, b, api, writesFrom, from, close } = await both()
+    stopped()
     type(a, '<p>Typed by A</p>')
     await until(() => texts.toHtml(b.document) === stored('<p>Typed by A</p>'))
+    const before = [api.live.html, writesFrom(from)]
     await close(a)
 
-    await until(() => api.live.html === stored('<p>Typed by A</p>'), 400)
-    await new Promise(resolve => setTimeout(resolve, 600))
-    expect(new Set(writesFrom(from))).toEqual(new Set(['session=a']))
+    await until(() => api.live.html === stored('<p>Typed by A</p>'))
+    expect([before, new Set(writesFrom(from))]).toEqual([['<p>Start</p>', []], new Set(['session=a'])])
   })
 
   test('once a window closes, nothing the server keeps holds its cookie, nor is any key the cookie itself', async () => {
@@ -754,12 +756,17 @@ describe('a text held while a window\'s Publish, Delete or Add runs', { timeout:
   })
 
   test('a flush while the text is held saves what was typed before it', async () => {
-    const { a, api } = await both()
+    const { a, b, api } = await both()
+    stopped()
     type(a, '<p>Typed by A</p>')
     hold(a, 'publishing')
+    await until(() => heldFor(b.document) === 'publishing' && texts.toHtml(b.document) === stored('<p>Typed by A</p>'))
+    const before = api.live.html
     a.sendStateless(JSON.stringify({ flush: 'f' }))
 
-    await until(() => api.live.html === stored('<p>Typed by A</p>'), 1000)
+    await until(() => a.heard.some(message => message.includes('"flushed":"f"')))
+    const reply = JSON.parse(a.heard.find(message => message.includes('"flushed":"f"'))!)
+    expect([before, reply.saved?.html, api.live.html]).toEqual(['<p>Start</p>', stored('<p>Typed by A</p>'), stored('<p>Typed by A</p>')])
   })
 
   test('the window that held the text releases it, and typing is saved again', async () => {
