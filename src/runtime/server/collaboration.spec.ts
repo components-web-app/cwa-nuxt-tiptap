@@ -277,6 +277,26 @@ describe('a change from outside that replaced typing', { timeout: 15_000 }, () =
 
     await until(() => api.live.html === stored('<p>Restored, and A</p>'))
   })
+
+  test('a window answering for another window is ignored, and the question stays open', async () => {
+    const { a, b, replaced } = await restored()
+
+    a.sendStateless(JSON.stringify({ theirs: replaced()!.id, client: b.document.clientID }))
+    await new Promise(resolve => setTimeout(resolve, 500))
+
+    expect(replaced()).toEqual(expect.objectContaining({ asked: [b.document.clientID] }))
+    expect(replaced()!.answered).toBeUndefined()
+  })
+
+  test('the asked window closing without an answer closes the question at once, and the text is everyone\'s to type in again', async () => {
+    const { a, b, api, replaced, close } = await restored()
+
+    await close(b)
+    await until(() => !replaced(), 1000)
+    type(a, '<p>Restored, and A</p>')
+
+    await until(() => api.live.html === stored('<p>Restored, and A</p>'))
+  })
 })
 
 test('a Redis the server cannot set up still lets the collaboration be made, so it is never made broken for good', async () => {

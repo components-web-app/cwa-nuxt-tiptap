@@ -957,6 +957,33 @@ describe('a text while its server applies a change from outside', () => {
     expect([during, typed, written, field.waiting(), texts.toHtml(doc), typing.typed(doc), api.live.html]).toEqual([true, '<p>Start</p>', false, false, '<p>Restored</p>', [], '<p>Restored</p>'])
   })
 
+  test('a window whose only typing since the last save was taken out meanwhile is not asked, and the text stops waiting once the change is applied', async () => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    const doc = new Y.Doc()
+    let caughtUp = () => {}
+    const asking = { on: false }
+    const field = createSharedField(doc, LIVE, 'html', fields, texts, 'server', { windows: () => [7], catchUp: () => {
+      asking.on = true
+      return new Promise<number[]>(resolve => caughtUp = () => resolve([]))
+    } })
+    const typing = createTyping<Y.Doc>()
+    await field.load('cookie')
+    typing.watch(doc, field.waiting)
+    api.live = { html: '<p>Restored</p>', version: api.live.version + 1 }
+
+    const refreshed = field.refresh('cookie')
+    await vi.waitFor(() => expect(asking.on).toBe(true))
+    const window = new Y.Doc()
+    window.clientID = 7
+    Y.applyUpdate(window, Y.encodeStateAsUpdate(doc))
+    type(window, ' typed')
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(window, Y.encodeStateVector(doc)), { source: 'connection', connection: { context: { key: 'b' } } })
+    caughtUp()
+    await refreshed
+
+    expect([replacedIn(doc), field.waiting(), texts.toHtml(doc)]).toEqual([undefined, false, '<p>Restored</p>'])
+  })
+
   test('stops waiting when applying the change fails', async () => {
     const { api, fields } = fakeApi('<p>Start</p>')
     const doc = new Y.Doc()

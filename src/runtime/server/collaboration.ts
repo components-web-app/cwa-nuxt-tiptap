@@ -37,6 +37,7 @@ export function createCollaboration() {
   const reasons = new WeakMap<Document, string>()
   const warned = new WeakSet<Document>()
   const typing = createTyping<Document>()
+  const windowsHere = new WeakMap<Document, Set<number>>()
 
   const stopping = createStopping<Document>({ name: document => document.name, unsaved: document => !!fields.get(document)?.unsaved() })
   const settings = useRuntimeConfig().cwa
@@ -217,6 +218,13 @@ export function createCollaboration() {
         throw error
       }
     },
+    async onAwarenessUpdate({ document, connection, added, updated, removed }) {
+      const here = windowsHere.get(document) ?? new Set<number>()
+      windowsHere.set(document, here)
+      connection && [...added, ...updated].forEach(client => here.add(client))
+      const gone = removed.filter(client => here.delete(client))
+      gone.length && fields.get(document)?.left(gone)
+    },
     async onStateless({ payload, document, connection }) {
       try {
         if (payload === 'refresh') {
@@ -227,7 +235,7 @@ export function createCollaboration() {
         }
         else {
           const { keep, theirs, client } = JSON.parse(payload) as { keep?: string, theirs?: string, client?: number }
-          theirs && typeof client === 'number' && fields.get(document)!.useTheirs(theirs, client)
+          theirs && typeof client === 'number' && document.getClients(connection).has(client) && fields.get(document)!.useTheirs(theirs, client)
           const kept = keep && await document.saveMutex.runExclusive(() => asThem(connection.context as Person, cookie => fields.get(document)!.keepMine(cookie, keep, { source: 'local', context: connection.context })))
           kept && log('outside-kept', { document: document.name })
         }

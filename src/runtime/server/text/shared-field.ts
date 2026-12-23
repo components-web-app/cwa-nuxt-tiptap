@@ -98,9 +98,14 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   }
 
   let typedHere: Uint8Array | undefined
+  const takenOut = new Map<number, [number, number][]>()
   doc.on('update', (update: Uint8Array, by: unknown) => {
     if (by !== origin && (by as { source?: string } | null)?.source !== 'redis') {
       typedHere = typedHere ? Y.mergeUpdates([typedHere, update]) : update
+    }
+    if ((by as { source?: string } | null)?.source === 'connection' && waitsIn(outsideOf(doc))) {
+      const { from, to } = Y.parseUpdateMeta(update)
+      to.forEach((end, client) => takenOut.set(client, [...takenOut.get(client) ?? [], [from.get(client) ?? 0, end]]))
     }
   })
 
@@ -111,7 +116,17 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   function typedSince(target: Y.Doc, vector: unknown, elsewhere: number[]) {
     const before = vector instanceof Uint8Array ? Y.decodeStateVector(vector) : new Map<number, number>()
     const now = Y.decodeStateVector(Y.encodeStateVector(target))
-    return [...new Set([...windows(), ...elsewhere])].filter(client => (now.get(client) ?? 0) > (before.get(client) ?? 0))
+    const kept = (client: number) => {
+      let from = before.get(client) ?? 0
+      for (const [start, end] of [...takenOut.get(client) ?? []].sort(([one], [two]) => one - two)) {
+        if (start > from) {
+          break
+        }
+        from = Math.max(from, end)
+      }
+      return from < (now.get(client) ?? 0)
+    }
+    return [...new Set([...windows(), ...elsewhere])].filter(kept)
   }
 
   function moved(place: string, html: Html) {
@@ -159,15 +174,18 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   outsideOf(doc).observe(closeOnTime)
   doc.on('destroy', () => closing && clearTimeout(closing.timer))
 
-  function useTheirs(id: string, client: number) {
+  function answerFor(clients: number[], id?: string) {
     const replaced = replacedOf(doc)
-    if (!replaced || replaced.kept || replaced.id !== id || !replaced.asked.includes(client)) {
+    if (!replaced || replaced.kept || (id !== undefined && replaced.id !== id) || !clients.some(client => replaced.asked.includes(client))) {
       return false
     }
-    const answered = [...new Set([...replaced.answered ?? [], client])]
+    const answered = [...new Set([...replaced.answered ?? [], ...clients.filter(client => replaced.asked.includes(client))])]
     doc.transact(() => replaced.asked.every(window => answered.includes(window)) ? outsideOf(doc).delete('replaced') : outsideOf(doc).set('replaced', { ...replaced, answered }), origin)
     return true
   }
+
+  const useTheirs = (id: string, client: number) => answerFor([client], id)
+  const left = (clients: number[]) => answerFor(clients)
 
   async function takeResource(cookie: string, item: Item, stateItem: Item | undefined) {
     const [html, place]: [Html, string] = [item[field], placeOf(item['@id'], versionOf(item))]
@@ -350,5 +368,5 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     return ![stored.html, ...savedSince].some(html => texts.shows(doc, html))
   }
 
-  return { load, save, refresh, keepMine, useTheirs, waiting: () => waitsIn(outsideOf(doc)), unsaved, stored: () => stored && withoutWriter(stored.item) }
+  return { load, save, refresh, keepMine, useTheirs, left, waiting: () => waitsIn(outsideOf(doc)), unsaved, stored: () => stored && withoutWriter(stored.item) }
 }
