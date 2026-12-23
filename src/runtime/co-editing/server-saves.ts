@@ -103,6 +103,7 @@ export function serverSavesFor({ iri, saver, provider, stored, store, draftOf, r
 
   function storedMoved() {
     if (flying.value) {
+      clearTimeout(savingTimer)
       savingTimer = setTimeout(savedElsewhere, MOVED_MS)
     }
   }

@@ -141,6 +141,18 @@ describe('a save another window\'s server reports', () => {
     expect([before, server.calls, server.saving()]).toEqual([[['saving']], [['saving'], ['saved', undefined]], false])
   })
 
+  test('a saving ended by its answer after the text named a newer stored version is never failed later, while typing goes on', () => {
+    vi.useFakeTimers()
+    const server = saves()
+    server.tell({ saving: true })
+    server.storedMoved()
+    server.tell({ saved: { '@id': LIVE } })
+    server.typed()
+    vi.advanceTimersByTime(SAVING_MS)
+
+    expect(server.calls).toEqual([['saving'], ['saved', { '@id': LIVE }], ['pending']])
+  })
+
   test('a saving whose own answer follows the text naming a newer stored version is ended once, by that answer', () => {
     vi.useFakeTimers()
     const server = saves()
