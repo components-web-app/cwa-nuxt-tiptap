@@ -18,7 +18,7 @@ import { createHolding } from './saving/holding'
 import { createBusyHold } from './saving/busy-hold'
 import { HOLD_REASONS } from '../co-editing/records'
 import type { HoldReason } from '../co-editing/records'
-import { createRecords, viewOf } from './text/records'
+import { createRecords, viewOf, waitsIn } from './text/records'
 import { createServerStates, leave, mineOf, setMine, statesOf, whileSaving } from './text/server-state'
 import type { ServerStates } from './text/server-state'
 import { createJoinThrottle } from './access/join-throttle'
@@ -94,7 +94,7 @@ export function createCollaboration() {
 
   function forgetTypedIfSaved(document: Document) {
     const states = statesOfText.get(document)
-    states && mineOf(states).typed.length && !fields.get(document)?.unsaved() && setMine(states, { typed: [] })
+    states && mineOf(states).typed.length && !fields.get(document)?.unsaved() && setMine(states, { typed: [], erased: [] })
   }
 
   // Each person is asked about again with their own cookie, for a text they joined, so the API answers for them as it
@@ -128,7 +128,7 @@ export function createCollaboration() {
       return whileSaving(states, async () => {
         const item = await fields.get(document)!.save(cookie)
         saved()
-        setMine(states, { typed: [] })
+        setMine(states, { typed: [], erased: [] })
         return item
       })
     })
@@ -217,9 +217,11 @@ export function createCollaboration() {
         return
       }
       const { from, to } = Y.parseUpdateMeta(update)
+      const erased: number[] = Y.decodeUpdate(update).ds.clients.size && !waitsIn(records, states) ? [...document.getClients((origin as { connection: Connection }).connection)] : []
       const typed = [...to].filter(([client, clock]) => clock > (from.get(client) ?? 0)).map(([client]) => client)
-      const held = mineOf(states).typed
-      typed.some(client => !held.includes(client)) && setMine(states, { typed: [...new Set([...held, ...typed])] })
+      const held = mineOf(states)
+      const next = { typed: [...new Set([...held.typed, ...typed, ...erased])], erased: [...new Set([...held.erased, ...erased])] }
+      ;(next.typed.length > held.typed.length || next.erased.length > held.erased.length) && setMine(states, next)
     })
   }
 

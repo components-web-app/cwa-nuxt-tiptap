@@ -3,7 +3,7 @@ import * as Y from 'yjs'
 import type { Texts } from './text'
 import { adopt, createRecords, decodeState, emptyLedger, encodeState, ledgerOf, outsideOf, setLedger, waitsIn } from './records'
 import type { Ledger, Place, Replaced } from './records'
-import { createServerStates, mineOf, setMine } from './server-state'
+import { createServerStates, mineOf, setMine, statesOf } from './server-state'
 import type { ServerStates } from './server-state'
 
 type Html = string | null | undefined
@@ -125,7 +125,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     typedHere && Y.snapshotContainsUpdate(savedOf(), typedHere) && (typedHere = undefined)
   }
 
-  function typedSince(target: Y.Doc, vector: unknown, elsewhere: number[]) {
+  function typedSince(target: Y.Doc, vector: unknown, elsewhere: number[], erased: number[] = []) {
     const before = vector instanceof Uint8Array ? Y.decodeStateVector(vector) : new Map<number, number>()
     const now = Y.decodeStateVector(Y.encodeStateVector(target))
     const kept = (client: number) => {
@@ -136,7 +136,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
         }
         from = Math.max(from, end)
       }
-      return from < (now.get(client) ?? 0)
+      return from < (now.get(client) ?? 0) || erased.includes(client)
     }
     return [...new Set([...windows(), ...elsewhere])].filter(kept)
   }
@@ -150,7 +150,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   }
 
   function keepReplaced(target: Y.Doc, place: Place, elsewhere: number[]) {
-    const asked = typedSince(target, Y.encodeStateVector(savedOf().sv), elsewhere)
+    const asked = typedSince(target, Y.encodeStateVector(savedOf().sv), elsewhere, statesOf(states).flatMap(({ erased }) => erased))
     const before = replacedOf()
     if (!asked.length) {
       return () => {}
