@@ -4,6 +4,8 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
+- Typing that reaches the server while a Publish, Delete or Add runs is kept, never taken back out; a locked text keeps the caret, and a window whose typing a change from outside took out says so
+
 ## [0.1.0-alpha.9] - 2026-12-23
 
 The last alpha before the beta.

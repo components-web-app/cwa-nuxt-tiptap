@@ -13,12 +13,13 @@ function linkedServers() {
     (origin as { source?: string })?.source !== 'redis' && Y.applyUpdate(docs[1 - at]!, update, { source: 'redis' })
   }))
   const typing = createTyping<Y.Doc>()
-  const holds = docs.map((doc) => {
-    const hold = createBusyHold<object>(doc, SERVER)
-    typing.watch(doc, hold.held)
+  const freed = [0, 0]
+  const holds = docs.map((doc, at) => {
+    const hold = createBusyHold<object>(doc, SERVER, { free: () => freed[at]!++ })
+    typing.watch(doc)
     return hold
   })
-  return { docs, holds, typing }
+  return { docs, holds, typing, freed }
 }
 
 afterEach(() => {
@@ -26,7 +27,7 @@ afterEach(() => {
 })
 
 describe('a text held on one of the linked servers', () => {
-  test('takes back typing from a window on another server, and saves none of it', async () => {
+  test('keeps typing from a window on another server', async () => {
     const { docs: [here, there], holds: [hold], typing } = linkedServers()
     there.getText('t').insert(0, 'Start')
     const window = {}
@@ -36,7 +37,21 @@ describe('a text held on one of the linked servers', () => {
     there.transact(() => there.getText('t').insert(5, ' typed'), by('b'))
     await new Promise(resolve => setTimeout(resolve))
 
-    expect([heldFor(there), here.getText('t').toString(), there.getText('t').toString(), typing.typed(there)]).toEqual(['publishing', 'Start', 'Start', []])
+    expect([heldFor(there), here.getText('t').toString(), there.getText('t').toString(), typing.typed(there)]).toEqual(['publishing', 'Start typed', 'Start typed', ['b']])
+  })
+
+  test('once flushed on one server, saves on none until the hold ends, then frees each to save', () => {
+    const { holds: [hold, other], freed } = linkedServers()
+    const window = {}
+    hold!.ask(window, 'publishing')
+    hold!.take(window, 'publishing')
+    const before = [hold!.saves(), other!.saves()]
+
+    hold!.flushed()
+    const flushed = [hold!.saves(), other!.saves(), [...freed]]
+    hold!.ask(window, false)
+
+    expect([before, flushed, [hold!.saves(), other!.saves()], freed]).toEqual([[true, true], [false, false, [0, 0]], [true, true], [1, 1]])
   })
 
   test('left behind by a server that stopped, is released on another once its 30 seconds pass', async () => {

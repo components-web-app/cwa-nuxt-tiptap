@@ -1,4 +1,4 @@
-// Holds a field's shared text open while it is co-edited, until a save still in flight is answered, and for a retry asked after: hears its provider, notes typing here and in other windows, reads whether the text is held or waits, and builds the editor once the text arrives.
+// Holds a field's shared text open while it is co-edited, until a save still in flight is answered, and for a retry asked after: hears its provider, notes typing here and in other windows, reads whether the text is held or waits or took this window's typing out, and builds the editor once the text arrives.
 import { ref, shallowRef, watch } from 'vue'
 import type { HocuspocusProvider } from '@hocuspocus/provider'
 import type * as Y from 'yjs'
@@ -8,7 +8,7 @@ import { FLUSH_MS } from './server-saves'
 import type { ConflictSaver, Writer } from './replaced'
 import { FORBIDDEN } from './shared-text'
 import { heldFor, holdsOf } from './held'
-import { SERVER_MAPS } from './server-maps'
+import { SERVER_MAPS, TAKEN } from './server-maps'
 import type { HoldReason } from './held'
 import { holdSharedText } from './socket'
 
@@ -32,6 +32,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
   const refused = ref(false)
   const waiting = ref(false)
   const held = ref<HoldReason>()
+  const takenOut = ref(false)
   let keys: Keys | undefined
   let answered = () => {}
 
@@ -46,6 +47,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     const current = shared.value
     shared.value = undefined
     held.value = undefined
+    takenOut.value = false
     if (!current || refused.value || !saves.busy()) {
       saves.stopWaiting()
       current?.release()
@@ -110,7 +112,12 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     const onHold = () => {
       shared.value === current && (held.value = heldFor(doc))
     }
+    const taken = doc.getMap<unknown>(TAKEN)
+    const onTaken = () => {
+      shared.value === current && (takenOut.value = (taken.get('windows') as number[] | undefined)?.includes(doc.clientID) ?? false)
+    }
     const onUpdate = (_update: Uint8Array, origin: unknown) => {
+      origin !== provider && (takenOut.value = false)
       origin !== provider && saves.typed()
     }
     const serverMaps: unknown[] = SERVER_MAPS.map(map => doc.getMap(map))
@@ -133,6 +140,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
         doc.off('update', onUpdate)
         doc.off('afterTransaction', onTransaction)
         holds.unobserve(onHold)
+        taken.unobserve(onTaken)
         asked.stop()
         stopWriter()
       },
@@ -151,6 +159,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     shared.value = current
     held.value = heldFor(doc)
     holds.observe(onHold)
+    taken.observe(onTaken)
     provider.on('stateless', onStateless)
     provider.on('authenticationFailed', onFailed)
     provider.on('close', onClose)
@@ -160,5 +169,5 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     provider.synced && onSynced()
   }
 
-  return { shared, answering, refused, waiting, held, connect, disconnect, retry }
+  return { shared, answering, refused, waiting, held, takenOut, connect, disconnect, retry }
 }

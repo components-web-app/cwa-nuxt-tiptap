@@ -109,11 +109,11 @@
       {{ HELD[holdReason] }}
     </p>
     <p
-      v-else-if="waiting && shared"
+      v-else-if="(waiting && shared) || takenOut"
       class="cwa-tiptap-waiting"
       role="status"
     >
-      Waiting for someone to choose which text to keep…
+      {{ [waiting && shared ? 'Waiting for someone to choose which text to keep…' : '', takenOut ? 'Your last change was taken out while the text was locked.' : ''].filter(Boolean).join(' ') }}
     </p>
   </CwaUiFieldPresence>
 </template>
@@ -137,6 +137,7 @@ import { mergeConfigs } from './config'
 import { parseOptions, textExtensions } from './extensions'
 import { focusEnd } from './focus-end'
 import { holdKeys } from './held-keys'
+import { inputLock, showLock } from './input-lock'
 import { useMarkPopover } from './mark-popover'
 import { besideClicked, caretIn, focusTaken } from './focus-keep'
 import { useTouchPanel } from './touch-panel'
@@ -210,7 +211,7 @@ const saves = serverSavesFor({
   draftOf: iri => $cwa.resources.findDraftComponentIri(iri).value,
   reopen: () => retry(),
 })
-const { shared, answering, refused, waiting, held, connect, disconnect, retry } = useConnection({
+const { shared, answering, refused, waiting, held, takenOut, connect, disconnect, retry } = useConnection({
   name: () => name.value,
   baseURL,
   saver: () => saver,
@@ -247,7 +248,8 @@ type MaybeBusy = { busy?: Readonly<Ref<false | HoldReason>> }
 const busy = computed(() => (saver as MaybeBusy).busy?.value || (props.model as MaybeBusy).busy?.value || false)
 const holdReason = computed(() => busy.value || held.value)
 watch(name, () => saves.savedTo.value = undefined)
-watch(() => [!!saver.remoteChange.value, waiting.value, holdReason.value], () => (bound || alone.value) && !disabled.value && editor.value?.setEditable(editable(bound)))
+watch(() => !!saver.remoteChange.value, () => (bound || alone.value) && !disabled.value && editor.value?.setEditable(editable(bound)))
+watch(() => [waiting.value, holdReason.value], () => editor.value && showLock(editor.value))
 
 let holdingOn: Shared['provider'] | undefined
 watch(busy, (reason) => {
@@ -262,7 +264,11 @@ watch(busy, (reason) => {
 }, { flush: 'sync' })
 
 function editable(with_: boolean) {
-  return !disabled.value && (with_ || alone.value) && !holdReason.value && !(with_ && (saver.remoteChange.value || waiting.value))
+  return !disabled.value && (with_ || alone.value) && !(with_ && saver.remoteChange.value)
+}
+
+function locked() {
+  return !!holdReason.value || (bound && waiting.value)
 }
 
 function storedHtml(): string | null | undefined {
@@ -282,6 +288,7 @@ function editorExtensions(with_?: Shared) {
         ]
       : []),
     ...site.extensions,
+    inputLock(locked),
   ]
 }
 

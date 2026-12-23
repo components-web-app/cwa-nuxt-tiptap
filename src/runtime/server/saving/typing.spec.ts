@@ -111,6 +111,17 @@ describe('a window\'s typing while its text waits for an answer', () => {
     expect([during, doc.getText('t').toString(), typing.typed(doc)]).toEqual([['before server kept ', ['b']], 'before server kept after', ['a', 'b']])
   })
 
+  test('names the windows of the connection it came from, so only they are told', () => {
+    const typing = createTyping<Y.Doc>()
+    const doc = new Y.Doc()
+    const from = by('a')
+    typing.watch(doc, () => true, origin => origin === from ? [7, 8] : [])
+
+    doc.transact(() => doc.getText('t').insert(0, 'typed'), from)
+
+    expect(doc.getMap(TAKEN).get('windows')).toEqual([7, 8])
+  })
+
   test('brings back what the window erased', () => {
     const typing = createTyping<Y.Doc>()
     const doc = new Y.Doc()

@@ -35,6 +35,8 @@ export type Collaboration = ReturnType<typeof createCollaboration>
 export function createCollaboration() {
   const texts = createTexts(configs)
   const ORIGIN = { source: 'local' as const }
+  const FLUSH = { source: 'local' as const }
+  const LEAVING = { source: 'local' as const }
   const fields = new WeakMap<Document, ReturnType<typeof createSharedField>>()
   const retries = new WeakMap<Document, number>()
   const reasons = new WeakMap<Document, string>()
@@ -86,8 +88,8 @@ export function createCollaboration() {
     return document.getConnections().map(connection => connection.context as Person)
   }
 
-  function asThem<T>(person: Person, act: (cookie: string) => Promise<T>) {
-    return actAs(person, { confirm: who => access.confirm(who), sendAway }, act)
+  async function asThem<T>(person: Person, act: (cookie: string) => Promise<T>) {
+    return person.cookie ? actAs(person, { confirm: who => access.confirm(who), sendAway }, act) : undefined
   }
 
   async function saveAsTypist(document: Document, last: Partial<Person> | undefined) {
@@ -104,13 +106,13 @@ export function createCollaboration() {
     })
   }
 
-  function storeAs(document: Document, lastContext?: Person) {
-    return collaboration.storeDocumentHooks(document, { instance: collaboration, clientsCount: document.getConnectionsCount(), document, documentName: document.name, lastContext, lastTransactionOrigin: ORIGIN }, true)
+  function storeAs(document: Document, lastContext?: Person, origin: typeof ORIGIN = ORIGIN) {
+    return collaboration.storeDocumentHooks(document, { instance: collaboration, clientsCount: document.getConnectionsCount(), document, documentName: document.name, lastContext, lastTransactionOrigin: origin }, true)
   }
 
   async function flushFor(document: Document, connection: Connection, id: string) {
     outcomes.delete(document)
-    await storeAs(document, connection.context)
+    await storeAs(document, connection.context, FLUSH)
     const field = fields.get(document)
     const outcome = outcomes.get(document) ?? (field?.unsaved() ? { failed: 0 } : { saved: field?.stored() })
     connection.sendStateless(JSON.stringify({ flushed: id, ...outcome }))
@@ -175,7 +177,7 @@ export function createCollaboration() {
       busy.get(document)?.close(person)
       const windows = [...windowsOf.get(person) ?? []]
       windows.length && fields.get(document)?.left(windows)
-      !connectionsOf(document, person.key).length && typing.typed(document).includes(person.key) && await storeAs(document, person)
+      !connectionsOf(document, person.key).length && typing.typed(document).includes(person.key) && await storeAs(document, person, LEAVING)
       connected().some(other => other.key === person.key) || access.forget(person.key)
       person.cookie = ''
       log('closed', { document: documentName, redis })
@@ -205,13 +207,17 @@ export function createCollaboration() {
         catchUp: async () => await catchUp?.(documentName, document) ?? [],
       })
       await shared.load((context as Person).cookie)
-      const held = createBusyHold<object>(document, ORIGIN)
-      busy.set(document, held)
-      typing.watch(document, () => held.held() || shared.waiting())
+      busy.set(document, createBusyHold<object>(document, ORIGIN, { free: () => typing.typed(document).length && storeAs(document) }))
+      typing.watch(document, () => shared.waiting(), origin => [...windowsOf.get((origin as { connection?: Connection }).connection?.context) ?? []])
       fields.set(document, shared)
     },
     async onStoreDocument(payload) {
-      const { document, lastContext } = payload
+      const { document, lastContext, lastTransactionOrigin } = payload
+      const held = busy.get(document)
+      if (held && !held.saves() && lastTransactionOrigin !== FLUSH && lastTransactionOrigin !== LEAVING) {
+        return
+      }
+      lastTransactionOrigin === FLUSH && held?.flushed()
       log('saving', { document: document.name })
       try {
         const saved = await saveAsTypist(document, lastContext as Partial<Person> | undefined)

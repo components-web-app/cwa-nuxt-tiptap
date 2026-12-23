@@ -67,6 +67,8 @@ test.afterEach(async ({}, testInfo) => {
     const windows = await Promise.all(open.flatMap(context => context.pages()).map(page => page.evaluate(() => ({
       text: document.querySelector('.ProseMirror')?.textContent,
       editable: document.querySelector('.ProseMirror')?.getAttribute('contenteditable'),
+      readonly: document.querySelector('.ProseMirror')?.getAttribute('aria-readonly'),
+      notice: document.querySelector('[role="status"]')?.textContent,
       focused: !!document.activeElement?.closest('.ProseMirror'),
       bar: document.querySelector('.cwa-tiptap-status, [data-cwa-tiptap-status]')?.textContent,
     })).catch(error => String(error))))
@@ -236,7 +238,7 @@ test('a restore while two people type asks only them, never the admin who restor
   await b.getByTestId('remote-change-accept').click()
   await expect(b.getByTestId('remote-change')).toHaveCount(0)
   for (const waiting of [b, restorer]) {
-    await expect(waiting.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false')
+    await expect(waiting.locator('.ProseMirror')).toHaveAttribute('aria-readonly', 'true')
     await expect(waiting.locator('.cwa-tiptap-waiting')).toBeVisible()
   }
   await restorer.locator('.ProseMirror p').first().click()
@@ -247,7 +249,7 @@ test('a restore while two people type asks only them, never the admin who restor
   await a.getByTestId('remote-change-keep').click()
   await expectEverywhere([a, b, restorer], [...typed, ...unsaved], 40_000)
   await expect.poll(() => Promise.all([a, b, restorer].map(page => page.getByTestId('remote-change').count()))).toEqual([0, 0, 0])
-  await expect.poll(() => Promise.all([a, b, restorer].map(page => page.locator('.ProseMirror[contenteditable="true"]').count()))).toEqual([1, 1, 1])
+  await expect.poll(() => Promise.all([a, b, restorer].map(page => page.locator('.ProseMirror[contenteditable="true"]:not([aria-readonly])').count()))).toEqual([1, 1, 1])
 })
 
 test('a change made elsewhere is saved as somebody connected, never with no cookie, also once the window has closed', async ({ browser }) => {
@@ -475,23 +477,39 @@ test('the site\'s calls for a text name its site when joining, saving and checki
   expect([before.some(line => line.startsWith('PATCH html')), after.slice(before.length).filter(line => line.startsWith('GET state')).length > 0, after.filter(line => !line.endsWith(' 127.0.0.1:4961'))]).toEqual([true, true, []])
 })
 
-test('a text held by one window\'s Publish is read-only in every other window, showing why, and editable again once released', async ({ browser }) => {
+test('a text held by one window\'s Publish is read-only in every other window, showing why, keeps every word typed up to the hold and the typist\'s caret, and is editable again once released', async ({ browser }) => {
   const pages = [await window(browser), await window(browser)]
   const publishing = siteClient('127.0.0.1:4961')
   try {
     await publishing.synced()
+    const typing = typeWords(pages[1]!, 'b', 16, 'end')
+    await wait(500)
     publishing.hold('publishing')
+    await typing
     for (const page of pages) {
-      await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false', { timeout: 10_000 })
+      await expect(page.locator('.ProseMirror')).toHaveAttribute('aria-readonly', 'true', { timeout: 10_000 })
       await expect(page.locator('.cwa-tiptap-held')).toHaveText('Publishing…')
     }
+    const shown = await text(pages[1]!)
+    const focused = await pages[1]!.evaluate(() => !!document.activeElement?.closest('.ProseMirror'))
     publishing.hold(false)
 
     for (const page of pages) {
-      await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true', { timeout: 10_000 })
+      await expect(page.locator('.ProseMirror')).not.toHaveAttribute('aria-readonly', 'true', { timeout: 10_000 })
       await expect(page.locator('.cwa-tiptap-held')).toHaveCount(0)
     }
-    await expectEverywhere(pages, await typeWords(pages[1]!, 'b', 2, 'end'))
+    await expect.poll(async () => (await stored()).replace(/<[^>]+>/g, ''), { timeout: 20_000 }).toBe(shown)
+    await pages[1]!.keyboard.type(' after', { delay: 25 })
+    await expect.poll(() => text(pages[0]!), { timeout: 10_000 }).toBe(`${shown} after`)
+    expect([focused, shown.includes('b00'), await text(pages[0]!)]).toEqual([true, true, `${shown} after`])
+    await expect.poll(async () => (await stored()).replace(/<[^>]+>/g, ''), { timeout: 20_000 }).toBe(`${shown} after`)
+    await control({ set: { refuse: 1000 } })
+    await pages[1]!.keyboard.type(' unsaved', { delay: 25 })
+    await expect.poll(() => text(pages[0]!), { timeout: 10_000 }).toBe(`${shown} after unsaved`)
+    await control({ outside: '<p>An old version</p>', by: '/_api/users/third' })
+    await expect(pages[1]!.getByTestId('remote-change-keep')).toBeVisible({ timeout: 10_000 })
+    await expect(pages[0]!.locator('.cwa-tiptap-waiting')).toBeVisible()
+    await control({ set: { refuse: 0 } })
   }
   finally {
     publishing.close()

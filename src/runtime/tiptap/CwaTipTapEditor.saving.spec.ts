@@ -258,6 +258,9 @@ async function mountShared(at: string, tab: string) {
   }
 }
 
+const locked = (editor: Editor) => editor.view.dom.getAttribute('aria-readonly') === 'true'
+const type = (editor: Editor, text: string) => editor.view.dispatch(editor.state.tr.insertText(text))
+
 function isShared(editor: Editor) {
   return editor.extensionManager.extensions.some(extension => extension.name === 'collaboration')
 }
@@ -570,13 +573,60 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
     return { busy, editor, wrapper, provider, held: () => provider.stateless.filter(payload => payload.includes('hold')) }
   }
 
+  async function heldElsewhere() {
+    useCwa().resourcesManager.storeResource({ resource: live() as never })
+    server.seeds[NAME] = '<p>Hello</p>'
+    const { editor, wrapper } = await mountShared(LIVE, 'me')
+    editor().commands.setTextSelection(4)
+    editor().view.focus()
+    server.serverDoc(NAME).getMap(HOLD).set('elsewhere', { reason: 'publishing', until: Date.now() + 30_000 })
+    await nextTick()
+    return { editor, wrapper, release: () => server.serverDoc(NAME).getMap(HOLD).delete('elsewhere') }
+  }
+
+  test('another window\'s hold keeps this window\'s focus and caret, and what is typed here changes nothing', async () => {
+    const { editor } = await heldElsewhere()
+
+    type(editor(), 'typed')
+    await nextTick()
+
+    expect([editor().getHTML(), editor().isEditable, editor().view.hasFocus(), editor().state.selection.from, locked(editor())]).toEqual(['<p>Hello</p>', true, true, 4, true])
+  })
+
+  test('a held text still reads as read-only once the page takes off the read-only mark it gave the editor while it could not be edited', async () => {
+    const { editor } = await heldElsewhere()
+
+    editor().view.dom.removeAttribute('aria-readonly')
+    await new Promise(resolve => setTimeout(resolve))
+
+    expect(locked(editor())).toBe(true)
+  })
+
+  test('a change from another window still arrives while the text is held', async () => {
+    const { editor } = await heldElsewhere()
+
+    server.typeElsewhere(NAME, 'Elsewhere ')
+
+    await vi.waitFor(() => expect(editor().getHTML()).toBe('<p>Elsewhere Hello</p>'))
+  })
+
+  test('once the hold is released, typing goes in where the caret was, with no click', async () => {
+    const { editor, release } = await heldElsewhere()
+    release()
+    await nextTick()
+
+    type(editor(), '!')
+
+    expect([editor().getHTML(), locked(editor())]).toEqual(['<p>Hel!lo</p>', false])
+  })
+
   test('this window\'s action makes the text read-only, shows why, and holds the text for every window', async () => {
     const { busy, editor, wrapper, held } = await busyOnLive()
 
     busy.value = 'publishing'
     await nextTick()
 
-    expect([editor().isEditable, wrapper.find('.cwa-tiptap-held').text(), held()]).toEqual([false, 'Publishing…', [JSON.stringify({ hold: 'publishing' })]])
+    expect([locked(editor()), wrapper.find('.cwa-tiptap-held').text(), held()]).toEqual([true, 'Publishing…', [JSON.stringify({ hold: 'publishing' })]])
   })
 
   test('once it ends, the text is editable again and released for every window', async () => {
@@ -587,7 +637,7 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
     busy.value = false
     await nextTick()
 
-    expect([editor().isEditable, wrapper.find('.cwa-tiptap-held').exists(), held()]).toEqual([true, false, [JSON.stringify({ hold: 'deleting' }), JSON.stringify({ hold: false })]])
+    expect([locked(editor()), wrapper.find('.cwa-tiptap-held').exists(), held()]).toEqual([false, false, [JSON.stringify({ hold: 'deleting' }), JSON.stringify({ hold: false })]])
   })
 
   test('a flush while it runs still asks the site\'s server to save, and resolves with its answer', async () => {
@@ -607,7 +657,7 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
     editor().commands.insertContentAt(6, '!')
     await nextTick()
 
-    expect([editor().isEditable, wrapper.find('.cwa-tiptap-held').exists(), server.providers(NAME).flatMap(provider => provider.stateless).filter(payload => payload.includes('hold'))]).toEqual([true, false, []])
+    expect([locked(editor()), wrapper.find('.cwa-tiptap-held').exists(), server.providers(NAME).flatMap(provider => provider.stateless).filter(payload => payload.includes('hold'))]).toEqual([false, false, []])
   })
 
   test('another window\'s hold makes the text read-only here, showing why, until it is released', async () => {
@@ -618,11 +668,11 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
 
     holds.set('elsewhere', { reason: 'publishing', until: Date.now() + 30_000 })
     await nextTick()
-    const whileHeld = [editor().isEditable, wrapper.find('.cwa-tiptap-held').text()]
+    const whileHeld = [locked(editor()), wrapper.find('.cwa-tiptap-held').text()]
     holds.delete('elsewhere')
     await nextTick()
 
-    expect([whileHeld, editor().isEditable, wrapper.find('.cwa-tiptap-held').exists()]).toEqual([[false, 'Publishing…'], true, false])
+    expect([whileHeld, locked(editor()), wrapper.find('.cwa-tiptap-held').exists()]).toEqual([[true, 'Publishing…'], false, false])
   })
 
   test('a text both held and waiting on someone\'s answer shows only why it is held, and is editable only once both end', async () => {
@@ -636,14 +686,14 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
       doc.getMap(OUTSIDE).set('applying', true)
     })
     await nextTick()
-    const both = [editor().isEditable, wrapper.findAll('[role="status"]').map(notice => notice.text())]
+    const both = [locked(editor()), wrapper.findAll('[role="status"]').map(notice => notice.text())]
     doc.getMap(HOLD).delete('elsewhere')
     await nextTick()
-    const waiting = [editor().isEditable, wrapper.findAll('[role="status"]').map(notice => notice.text())]
+    const waiting = [locked(editor()), wrapper.findAll('[role="status"]').map(notice => notice.text())]
     doc.getMap(OUTSIDE).delete('applying')
     await nextTick()
 
-    expect([both, waiting, editor().isEditable]).toEqual([[false, ['Deleting…']], [false, ['Waiting for someone to choose which text to keep…']], true])
+    expect([both, waiting, locked(editor())]).toEqual([[true, ['Deleting…']], [true, ['Waiting for someone to choose which text to keep…']], false])
   })
 
   test('a text edited alone, built while an Add runs, writes typing to its model once the Add ends', async () => {
@@ -657,13 +707,13 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
     const wrapper = mount(CwaTipTapEditor, { props: { model: model(() => LIVE) as never, iri: LIVE, field: 'html' }, attachTo: document.body })
     mounted.push(wrapper)
     await vi.waitFor(() => expect(editorOf(wrapper)).toBeDefined())
-    const whileAdding = editorOf(wrapper)!.isEditable
+    const whileAdding = locked(editorOf(wrapper)!)
 
     busy.value = false
     await nextTick()
     editorOf(wrapper)!.commands.insertContentAt(6, ' typed')
 
-    expect([whileAdding, editorOf(wrapper)!.isEditable, writes.at(-1)]).toEqual([false, true, [LIVE, '<p>Hello typed</p>']])
+    expect([whileAdding, locked(editorOf(wrapper)!), writes.at(-1)]).toEqual([true, false, [LIVE, '<p>Hello typed</p>']])
   })
 })
 
@@ -916,6 +966,22 @@ describe('CwaTipTapEditor while another window types in the shared text', () => 
 })
 
 describe('CwaTipTapEditor editing alone while an Add runs', () => {
+  test('still shows what another admin saved while the model is busy', async () => {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live() as never })
+    $cwa.admin.resourceStackManager.forcePublishedVersion.value = true
+    $cwa.resourcesManager.storeResource({ resource: draft(1, '<p>Hello</p>') as never })
+    const html = ref('<p>Hello</p>')
+    const busy = ref<false | string>('adding')
+    const wrapper = mount(CwaTipTapEditor, { props: { model: { ...model(() => LIVE), model: computed({ get: () => html.value, set: () => {} }), busy } as never, iri: LIVE, field: 'html' }, attachTo: document.body })
+    mounted.push(wrapper)
+    await vi.waitFor(() => expect(editorOf(wrapper)).toBeDefined())
+
+    html.value = '<p>Saved elsewhere</p>'
+
+    await vi.waitFor(() => expect([editorOf(wrapper)!.getHTML(), locked(editorOf(wrapper)!)]).toEqual(['<p>Saved elsewhere</p>', true]))
+  })
+
   test('is read-only, showing why, while the field\'s model is busy, and editable again once it is not', async () => {
     const $cwa = useCwa()
     $cwa.resourcesManager.storeResource({ resource: live() as never })
@@ -928,10 +994,10 @@ describe('CwaTipTapEditor editing alone while an Add runs', () => {
 
     busy.value = 'adding'
     await nextTick()
-    const adding = [editorOf(wrapper)!.isEditable, wrapper.find('.cwa-tiptap-held').text()]
+    const adding = [locked(editorOf(wrapper)!), wrapper.find('.cwa-tiptap-held').text()]
     busy.value = false
     await nextTick()
 
-    expect([adding, editorOf(wrapper)!.isEditable, wrapper.find('.cwa-tiptap-held').exists()]).toEqual([[false, 'Adding…'], true, false])
+    expect([adding, locked(editorOf(wrapper)!), wrapper.find('.cwa-tiptap-held').exists()]).toEqual([[true, 'Adding…'], false, false])
   })
 })

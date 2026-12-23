@@ -1,4 +1,4 @@
-// Holds a shared text read-only for every window while one window's Publish, Delete or Add runs, until that window releases it or closes, or 30 seconds pass.
+// Holds a shared text read-only for every window while one window's Publish, Delete or Add runs, until that window releases it or closes, or 30 seconds pass, and once flushed keeps it from being saved until then.
 import { randomUUID } from 'node:crypto'
 import type * as Y from 'yjs'
 import { holdsOf } from '../../co-editing/held'
@@ -6,12 +6,14 @@ import type { HoldReason } from '../../co-editing/held'
 
 export const HOLD_MS = 30_000
 
-export function createBusyHold<Window extends object>(doc: Y.Doc, origin: unknown, now = () => Date.now()) {
+export function createBusyHold<Window extends object>(doc: Y.Doc, origin: unknown, { now = () => Date.now(), free = () => {} }: { now?: () => number, free?: () => void } = {}) {
   const holds = holdsOf(doc)
   const taken = new Map<Window, string>()
   const asked = new Map<Window, HoldReason | false>()
   const closed = new WeakSet<Window>()
   let timer: ReturnType<typeof setTimeout> | undefined
+  const saves = () => ![...holds.values()].some(hold => hold.flushed)
+  let saving = saves()
 
   function expire() {
     const at = now()
@@ -32,7 +34,14 @@ export function createBusyHold<Window extends object>(doc: Y.Doc, origin: unknow
     }
   }
 
+  function freeOnceSaving() {
+    const was = saving
+    saving = saves()
+    !was && saving && free()
+  }
+
   holds.observe(schedule)
+  holds.observe(freeOnceSaving)
   expire()
   schedule()
 
@@ -60,10 +69,15 @@ export function createBusyHold<Window extends object>(doc: Y.Doc, origin: unknow
       asked.delete(window)
       release(window)
     },
+    flushed() {
+      doc.transact(() => holds.forEach((hold, key) => holds.set(key, { ...hold, flushed: true })), origin)
+    },
     held: () => holds.size > 0,
+    saves,
     stop() {
       clearTimeout(timer)
       holds.unobserve(schedule)
+      holds.unobserve(freeOnceSaving)
     },
   }
 }

@@ -431,18 +431,114 @@ describe('a text held while a window\'s Publish, Delete or Add runs', { timeout:
     expect([heldFor(a.document), heldFor(b.document)]).toEqual(['publishing', 'publishing'])
   })
 
-  test('typing sent while the text is held is taken back out of it, and never saved', async () => {
+  test('typing sent while the text is held stays in it, in every window', async () => {
+    const { a, b } = await both()
+    hold(a, 'publishing')
+    await until(() => heldFor(b.document) === 'publishing')
+    type(b, '<p>Typed by B while held</p>')
+    await until(() => texts.toHtml(a.document) === stored('<p>Typed by B while held</p>'))
+
+    await new Promise(resolve => setTimeout(resolve, 900))
+    expect([texts.toHtml(a.document), texts.toHtml(b.document)]).toEqual([stored('<p>Typed by B while held</p>'), stored('<p>Typed by B while held</p>')])
+  })
+
+  test('the holding window\'s flush saves typing that reached the text while it was held, as whoever typed it', async () => {
     const { a, b, api, writesFrom, from } = await both()
     hold(a, 'publishing')
     await until(() => heldFor(b.document) === 'publishing')
     type(b, '<p>Typed by B while held</p>')
-    await until(() => texts.toHtml(a.document) === stored('<p>Typed by B while held</p>')).catch(() => {})
-
-    await until(() => texts.toHtml(b.document) === stored('<p>Start</p>') && texts.toHtml(a.document) === stored('<p>Start</p>'))
-    await new Promise(resolve => setTimeout(resolve, 900))
+    await until(() => texts.toHtml(a.document) === stored('<p>Typed by B while held</p>'))
     a.sendStateless(JSON.stringify({ flush: 'f' }))
-    await new Promise(resolve => setTimeout(resolve, 300))
-    expect([api.live.html, writesFrom(from), texts.toHtml(b.document)]).toEqual(['<p>Start</p>', [], stored('<p>Start</p>')])
+
+    await until(() => a.heard.some(message => message.includes('"flushed":"f"')))
+    expect([api.live.html, [...new Set(writesFrom(from))]]).toEqual([stored('<p>Typed by B while held</p>'), ['session=b']])
+  })
+
+  test('typing after the flush of a held text is saved only once the hold is released, as whoever typed it', async () => {
+    const { a, b, api, writesFrom, from } = await both()
+    hold(a, 'publishing')
+    await until(() => heldFor(b.document) === 'publishing')
+    a.sendStateless(JSON.stringify({ flush: 'f' }))
+    await until(() => a.heard.some(message => message.includes('"flushed":"f"')))
+    type(b, '<p>Typed by B after the flush</p>')
+    await until(() => texts.toHtml(a.document) === stored('<p>Typed by B after the flush</p>'))
+    await new Promise(resolve => setTimeout(resolve, 2500))
+    const whileHeld = [api.live.html, writesFrom(from)]
+
+    hold(a, false)
+
+    await until(() => api.live.html === stored('<p>Typed by B after the flush</p>'))
+    expect([whileHeld, [...new Set(writesFrom(from))]]).toEqual([['<p>Start</p>', []], ['session=b']])
+  })
+
+  test('a typist leaving while a flushed hold is on is saved at once, as them', async () => {
+    const { a, b, api, writesFrom, from, close } = await both()
+    hold(a, 'publishing')
+    await until(() => heldFor(b.document) === 'publishing')
+    a.sendStateless(JSON.stringify({ flush: 'f' }))
+    await until(() => a.heard.some(message => message.includes('"flushed":"f"')))
+    type(b, '<p>Typed by B after the flush</p>')
+    await until(() => texts.toHtml(a.document) === stored('<p>Typed by B after the flush</p>'))
+    await close(b)
+
+    await until(() => api.live.html === stored('<p>Typed by B after the flush</p>'), 1000)
+    expect([...new Set(writesFrom(from))]).toEqual(['session=b'])
+  })
+
+  test('typing held back by a hold flushed on a linked server is saved, as whoever typed it, once that server releases it', async () => {
+    const { b, api, writesFrom, from, hocuspocus } = await both()
+    const doc = [...hocuspocus.documents.values()][0]!
+    const linked = { source: 'redis' }
+    doc.transact(() => holdsOf(doc).set('there', { reason: 'publishing', until: Date.now() + 30_000, flushed: true }), linked)
+    type(b, '<p>Typed by B while held there</p>')
+    await until(() => texts.toHtml(doc) === stored('<p>Typed by B while held there</p>'))
+    await new Promise(resolve => setTimeout(resolve, 2500))
+    const whileHeld = api.live.html
+
+    doc.transact(() => holdsOf(doc).delete('there'), linked)
+
+    await until(() => api.live.html === stored('<p>Typed by B while held there</p>'))
+    expect([whileHeld, [...new Set(writesFrom(from))]]).toEqual(['<p>Start</p>', ['session=b']])
+  })
+
+  test('typing after a held Publish is released is asked about by a change from outside, as any other typing', async () => {
+    const { a, b, api } = await both()
+    b.awareness!.setLocalStateField('user', { name: 'B' })
+    hold(a, 'publishing')
+    await until(() => heldFor(b.document) === 'publishing')
+    type(b, '<p>Typed by B while held</p>')
+    await until(() => texts.toHtml(a.document) === stored('<p>Typed by B while held</p>'))
+    a.sendStateless(JSON.stringify({ flush: 'f' }))
+    await until(() => a.heard.some(message => message.includes('"flushed":"f"')))
+    hold(a, false)
+    await until(() => heldFor(b.document) === undefined)
+    type(b, '<p>Typed by B after</p>')
+    await until(() => api.live.html === stored('<p>Typed by B after</p>'))
+    type(b, '<p>Typed by B after, unsaved</p>')
+    await until(() => texts.toHtml(a.document) === stored('<p>Typed by B after, unsaved</p>'))
+    api.live = { html: stored('<p>Restored</p>'), version: api.live.version + 1 }
+    a.sendStateless('refresh')
+
+    await until(() => !!b.document.getMap('cwa:outside').get('replaced'))
+    expect((b.document.getMap('cwa:outside').get('replaced') as { asked: number[] }).asked).toEqual([b.document.clientID])
+  })
+
+  test('typing after the flush of a held text is saved once the hold ends after 30 seconds', async () => {
+    const { a, b, api, writesFrom, from } = await both()
+    clock()
+    hold(a, 'adding')
+    await until(() => heldFor(b.document) === 'adding')
+    a.sendStateless(JSON.stringify({ flush: 'f' }))
+    await until(() => a.heard.some(message => message.includes('"flushed":"f"')))
+    type(b, '<p>Typed by B after the flush</p>')
+    await until(() => texts.toHtml(a.document) === stored('<p>Typed by B after the flush</p>'))
+    await vi.advanceTimersByTimeAsync(29_000)
+    const whileHeld = api.live.html
+
+    await vi.advanceTimersByTimeAsync(1000)
+
+    await until(() => api.live.html === stored('<p>Typed by B after the flush</p>'))
+    expect([whileHeld, [...new Set(writesFrom(from))]]).toEqual(['<p>Start</p>', ['session=b']])
   })
 
   test('a flush while the text is held saves what was typed before it', async () => {
@@ -590,4 +686,25 @@ describe('a window asking for its text to be saved now', { timeout: 15_000 }, ()
     const flushed = await answerTo(a, 'f4')
     expect([flushed.saved?.html, new Set(writesFrom(from))]).toEqual([stored('<p>Typed by B</p>'), new Set(['session=b'])])
   })
+})
+
+test('what a window asked as it closed is dropped quietly once its cookie is let go, never sending its person away', { timeout: 15_000 }, async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const { a, b, api, close, open, synced } = await both()
+  const again = open('session=a')
+  await synced(again)
+  api.refuse[''] = { all: 401 }
+  const answer = site.fake.fetchFor
+  site.fake.fetchFor = cookie => async (...asked) => {
+    cookie === 'session=b' && await new Promise(resolve => setTimeout(resolve, 300))
+    return answer(cookie)(...asked)
+  }
+  b.sendStateless('refresh')
+  await new Promise(resolve => setTimeout(resolve, 50))
+  a.sendStateless('refresh')
+  await new Promise(resolve => setTimeout(resolve, 50))
+  await close(a)
+  await new Promise(resolve => setTimeout(resolve, 1000))
+
+  expect([warn.mock.calls.map(([line]) => String(line)).filter(line => line.includes('could not be done')), api.requests.filter(({ cookie }) => !cookie), again.refused]).toEqual([[], [], false])
 })

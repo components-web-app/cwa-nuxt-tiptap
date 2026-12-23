@@ -5,7 +5,7 @@ export const HOLD = 'cwa:hold'
 export const HOLD_REASONS = ['publishing', 'deleting', 'adding'] as const
 
 export type HoldReason = typeof HOLD_REASONS[number]
-export interface Hold { reason: HoldReason, until: number }
+export interface Hold { reason: HoldReason, until: number, flushed?: true }
 
 export function holdsOf(doc: Y.Doc) {
   return doc.getMap<Hold>(HOLD)

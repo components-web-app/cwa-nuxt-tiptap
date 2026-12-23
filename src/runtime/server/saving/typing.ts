@@ -1,4 +1,4 @@
-// Keeps what each person typed in a text since its last save: who a save may go out as, and what to take back out of the text if they are sent away or typed while it was locked.
+// Keeps what each person typed in a text since its last save: who a save may go out as, and what to take back out of the text if they are sent away or typed while it was locked, naming the windows told.
 import * as Y from 'yjs'
 import { TAKEN } from '../../co-editing/server-maps'
 
@@ -9,10 +9,12 @@ function keyOf(origin: unknown) {
   return source === 'connection' ? connection?.context?.key : source === 'local' ? context?.key : undefined
 }
 
-function takeBack(text: Y.Doc, undo: Y.UndoManager) {
+function takeBack(text: Y.Doc, undo: Y.UndoManager, windows?: number[]) {
   text.transact(() => {
     undo.undo()
-    text.getMap<number>(TAKEN).set('at', (text.getMap<number>(TAKEN).get('at') ?? 0) + 1)
+    const taken = text.getMap<unknown>(TAKEN)
+    taken.set('at', (taken.get('at') as number | undefined ?? 0) + 1)
+    windows && taken.set('windows', windows)
   }, { source: 'local' })
 }
 
@@ -21,7 +23,7 @@ export function createTyping<Text extends Y.Doc>() {
   let clock = 0
 
   return {
-    watch(text: Text, locked: () => boolean = () => false) {
+    watch(text: Text, locked: () => boolean = () => false, windowsOf: (origin: unknown) => number[] = () => []) {
       const people = new Map<string, { undo: Y.UndoManager, at: number }>()
       texts.set(text, people)
       text.on('beforeTransaction', (transaction: Y.Transaction) => {
@@ -36,7 +38,7 @@ export function createTyping<Text extends Y.Doc>() {
             return
           }
           if ((origin as NonNullable<Origin>)?.source === 'connection' && locked()) {
-            takeBack(text, undo)
+            takeBack(text, undo, windowsOf(origin))
             undo.clear(false, true)
             return
           }
