@@ -4,6 +4,11 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
+### Changed
+
+- The README says that the Publish, Delete and Add locks and the failed-save toast need `@cwa/nuxt` alpha.89 or later [#15](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/15)
+- The README's Known limits says that an edit to the published version of a component with a draft isn't carried into the draft [#15](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/15)
+
 ## [0.1.0-alpha.9] - 2026-12-23
 
 The last alpha before the beta.
