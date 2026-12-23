@@ -1,5 +1,42 @@
-import { describe, expect, test } from 'vitest'
-import { collaborationUrl } from './socket'
+import { describe, expect, test, vi } from 'vitest'
+import { closeTabSocket, collaborationUrl, createTab, holdSharedText } from './socket'
+
+const made = vi.hoisted(() => ({ providers: [] as { name: string, attached: boolean, destroyed: boolean, document: { destroyed: boolean, destroy: () => void } }[], sockets: [] as { url: string, destroyed: boolean }[] }))
+vi.mock('@hocuspocus/provider', () => ({
+  HocuspocusProviderWebsocket: class {
+    url: string
+    destroyed = false
+    constructor({ url }: { url: string }) {
+      this.url = url
+      made.sockets.push(this)
+    }
+
+    destroy() {
+      this.destroyed = true
+    }
+  },
+  HocuspocusProvider: class {
+    name: string
+    attached = false
+    destroyed = false
+    document = { destroyed: false, destroy() {
+      this.destroyed = true
+    } }
+
+    constructor({ name }: { name: string }) {
+      this.name = name
+      made.providers.push(this)
+    }
+
+    attach() {
+      this.attached = true
+    }
+
+    destroy() {
+      this.destroyed = true
+    }
+  },
+}))
 
 describe('the address a tab co-edits at', () => {
   test('is under the site\'s base URL, with or without its slashes', () => {
@@ -14,5 +51,62 @@ describe('the address a tab co-edits at', () => {
 
   test('is secure when the page is', () => {
     expect(collaborationUrl({ protocol: 'https:', host: 'site.test:8443' }, '/sub/')).toBe('wss://site.test:8443/sub/_cwa/collaboration')
+  })
+})
+
+describe('the shared texts a tab holds', () => {
+  test('one text held twice is one provider over the tab\'s one socket, named for the site, kept until both let go', () => {
+    const tab = createTab()
+    const [one, two] = [tab.holdSharedText('/_api/a#html', '/'), tab.holdSharedText('/_api/a#html', '/')]
+    const other = tab.holdSharedText('/_api/b#html', '/')
+    one.release()
+    const afterOne = one.provider.destroyed
+    two.release()
+
+    expect([one.provider === two.provider, other.provider === one.provider, (one.provider as never as { name: string }).name, one.provider.attached, afterOne, one.provider.destroyed, one.provider.document.destroyed, other.provider.destroyed, made.sockets.filter(socket => !socket.destroyed).length]).toEqual([true, false, `${location.host}/_api/a#html`, true, false, true, true, false, 1])
+    tab.closeTabSocket()
+  })
+
+  test('a hold released twice lets go once, so another holder keeps the provider', () => {
+    const tab = createTab()
+    const [one, two] = [tab.holdSharedText('/_api/a#html', '/'), tab.holdSharedText('/_api/a#html', '/')]
+
+    one.release()
+    one.release()
+
+    expect([two.provider.destroyed]).toEqual([false])
+    tab.closeTabSocket()
+  })
+
+  test('a release of a provider the tab no longer holds leaves the one opened since', () => {
+    const tab = createTab()
+    const old = tab.holdSharedText('/_api/a#html', '/')
+    tab.closeTabSocket()
+    const fresh = tab.holdSharedText('/_api/a#html', '/')
+
+    old.release()
+
+    expect([old.provider === fresh.provider, fresh.provider.destroyed, tab.holdSharedText('/_api/a#html', '/').provider === fresh.provider]).toEqual([false, false, true])
+    tab.closeTabSocket()
+  })
+
+  test('closing the tab\'s socket destroys every provider and the socket, and the next hold opens a new socket', () => {
+    const tab = createTab()
+    const held = tab.holdSharedText('/_api/a#html', '/')
+    const socketsBefore = made.sockets.length
+    tab.closeTabSocket()
+    const closed = [held.provider.destroyed, held.provider.document.destroyed, made.sockets.at(-1)!.destroyed]
+    tab.holdSharedText('/_api/a#html', '/sub/')
+
+    expect([closed, made.sockets.length - socketsBefore, made.sockets.at(-1)!.url]).toEqual([[true, true, true], 1, `ws://${location.host}/sub/_cwa/collaboration`])
+    tab.closeTabSocket()
+  })
+
+  test('the page has one tab, whose holds these are', () => {
+    const one = holdSharedText('/_api/a#html', '/')
+    const two = holdSharedText('/_api/a#html', '/')
+
+    expect(one.provider).toBe(two.provider)
+    closeTabSocket()
   })
 })
