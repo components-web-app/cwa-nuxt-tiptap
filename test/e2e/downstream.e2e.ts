@@ -166,7 +166,50 @@ test('template lock survives reload: a fresh window opened after a draft was del
 
 const TOPIC = '<p>This text belongs to the topic.</p><ul><li><p>One</p></li><li><p>Two</p></li></ul>'
 
-async function keyed(page: Page, word: string, keys: Record<string, boolean[]>, away: string[]) {
+interface Typed { word: string, from: number, to: number }
+
+function placed(found: string, inner: Typed[], outer: Typed[]) {
+  const wrong: string[] = []
+  const cuts: { at: number, first: Typed }[] = []
+  let rest = ''
+  let from = 0
+  let following = false
+  for (const typed of inner) {
+    const at = found.indexOf(typed.word, from)
+    if (at < 0 || found.split(typed.word).length !== 2) {
+      wrong.push(`${typed.word.trim()} ${found.split(typed.word).length - 1} times or out of order`)
+      following = false
+      continue
+    }
+    if (at !== from || !following) {
+      cuts.push({ at: rest.length + at - from, first: typed })
+    }
+    following = true
+    rest += found.slice(from, at)
+    from = at + typed.word.length
+  }
+  rest += found.slice(from)
+  from = 0
+  for (const typed of outer) {
+    const at = rest.indexOf(typed.word, from)
+    if (at < 0 || rest.split(typed.word).length !== 2) {
+      wrong.push(`${typed.word.trim()} ${rest.split(typed.word).length - 1} times or out of order`)
+      continue
+    }
+    const end = at + typed.word.length
+    cuts.filter(cut => cut.at > at && cut.at < end && !(typed.from <= cut.first.to && cut.first.from <= typed.to)).forEach(cut => wrong.push(`${typed.word.trim()} split by ${cut.first.word.trim()}, not typed at once`))
+    from = end
+  }
+  return wrong
+}
+
+function byTypist(found: string, a: Typed[], b: Typed[]) {
+  const [first, second] = [placed(found, a, b), placed(found, b, a)]
+  return first.length && second.length ? [...first, `in ${found}`] : []
+}
+
+async function keyed(page: Page, word: string, keys: Record<string, boolean[]>, away: string[], typed: Typed[]) {
+  const from = Date.now()
   const focused = () => page.evaluate(() => !!document.activeElement?.closest('.ProseMirror')?.hasAttribute('contenteditable'))
   await focused() || away.push(word)
   const got: boolean[] = []
@@ -180,25 +223,28 @@ async function keyed(page: Page, word: string, keys: Record<string, boolean[]>, 
     await page.waitForTimeout(45)
   }
   keys[word.trim()] = got
+  typed.push({ word, from, to: Date.now() })
 }
 
-test('tryCWA round 14: one window publishing while both type, keystroke by keystroke, loses, repeats and wipes no word in either window or the store, and never takes the other\'s cursor', async ({ site, open }) => {
+test('tryCWA round 14: one window publishing while both type, keystroke by keystroke, keeps each typist\'s words whole, once and in their order in either window and the store, split only by the other\'s run typed at once at the same spot, and never takes the other\'s cursor', async ({ site, open }) => {
   test.setTimeout(180_000)
   await control({ reset: { drafts: true, live: { html: TOPIC } }, set: { reword: 'none' } })
   const [a, b] = [await open(site, { path: STATES }), await open(site, { path: STATES })]
   const errors = [...problems(a), ...problems(b)]
   const keys: Record<string, boolean[]> = {}
   const away: string[] = []
+  const typedA: Typed[] = []
+  const typedB: Typed[] = []
   await a.locator('.ProseMirror li').last().click()
   await a.keyboard.press('End')
   let stop = false
-  let typedA = 0
+  let wordsA = 0
   let editableAfter = -1
   const alpha = (async () => {
     while (!stop) {
-      await keyed(a, ` alpha${++typedA}.`, keys, [])
+      await keyed(a, ` alpha${++wordsA}.`, keys, [], typedA)
       await a.waitForTimeout(250)
-      if (typedA === 10) {
+      if (wordsA === 10) {
         await publishNow(a)
         await expect(version(a)).toHaveText('Live', { timeout: 20_000 })
         const clicked = Date.now()
@@ -212,17 +258,16 @@ test('tryCWA round 14: one window publishing while both type, keystroke by keyst
   await b.locator('.ProseMirror li').last().click()
   await b.keyboard.press('End')
   for (let n = 1; n <= 30; n++) {
-    await keyed(b, ` bravo${n}.`, keys, away)
+    await keyed(b, ` bravo${n}.`, keys, away, typedB)
   }
-  await expect.poll(() => typedA, { timeout: 60_000 }).toBeGreaterThan(10)
+  await expect.poll(() => wordsA, { timeout: 60_000 }).toBeGreaterThan(10)
   stop = true
   await alpha
-  const words = [...Array.from({ length: typedA }, (_, n) => `alpha${n + 1}.`), ...Array.from({ length: 30 }, (_, n) => `bravo${n + 1}.`)]
 
-  const wrong = async (found: string) => words.filter(word => found.split(word).length !== 2).map(word => `${word} ${found.split(word).length - 1} times in ${found}`)
-  await expect.poll(async () => [await wrong(await text(a)), await wrong(await text(b)), await wrong(await stored())], { timeout: 30_000 }).toEqual([[], [], []])
+  await expect.poll(async () => [byTypist(await text(a), typedA, typedB), byTypist(await text(b), typedA, typedB), byTypist(await stored(), typedA, typedB)], { timeout: 30_000 }).toEqual([[], [], []])
   const kept = await stored()
-  const wiped = Object.entries(keys).filter(([word, got]) => got.some(Boolean) && !kept.includes(word)).map(([word]) => word)
+  const missing = [placed(kept, typedA, typedB), placed(kept, typedB, typedA)].sort((x, y) => x.length - y.length)[0]!.join(' ')
+  const wiped = Object.entries(keys).filter(([word, got]) => got.some(Boolean) && missing.includes(`${word} 0 times`)).map(([word]) => word)
   expect([wiped, away, editableAfter >= 0, errors]).toEqual([[], [], true, []])
   await expect(fieldState(a)).not.toContainText('error')
   await expect(fieldState(b)).not.toContainText('error')
