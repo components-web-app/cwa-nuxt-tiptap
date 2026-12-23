@@ -286,6 +286,21 @@ describe('what each of a text\'s linked servers is doing with it, shared beside 
     expect([viewOn(deaf!).typed, [...onThird]]).toEqual([[], ['[7]']])
   })
 
+  test('each renewal is one publish by its own server, never sent on by another, also when one drops another for silence', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    const servers = onLossyBus(3)
+    servers.forEach(({ states }) => setMine(states, {}))
+    await vi.advanceTimersByTimeAsync(0)
+    const bus = servers[0]!.bus
+    bus.cut(servers[1]!.id, servers[0]!.id)
+    const from = bus.sent.length
+
+    await seconds(40)
+    const sent = bus.sent.slice(from).filter(({ message }) => message.includes('"awareness"'))
+
+    expect([servers[0]!.states.getStates().has(servers[1]!.states.clientID), servers.map(({ id }) => sent.filter(message => message.from === id).length)]).toEqual([false, [8, 8, 8]])
+  })
+
   test('a server that has just loaded a text sees another\'s hold and its applying of a change from outside once caught up, before its first view', async () => {
     const bus = lossyHub()
     const [holding] = onLossyBus(1, bus)
