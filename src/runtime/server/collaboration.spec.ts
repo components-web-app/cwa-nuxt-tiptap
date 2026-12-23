@@ -290,6 +290,16 @@ describe('a change from outside that replaced typing', { timeout: 15_000 }, () =
     expect(replaced()!.answered).toBeUndefined()
   })
 
+  test('the asked window\'s awareness going out of date, as in a background tab, keeps the question open', async () => {
+    const { b, hocuspocus, replaced } = await restored()
+
+    removeAwarenessStates([...hocuspocus.documents.values()][0]!.awareness, [b.document.clientID], 'timeout')
+    await new Promise(resolve => setTimeout(resolve, 300))
+
+    expect(replaced()).toEqual(expect.objectContaining({ asked: [b.document.clientID] }))
+    expect(replaced()!.answered).toBeUndefined()
+  })
+
   test('the asked window closing without an answer closes the question at once, and the text is everyone\'s to type in again', async () => {
     const { a, b, api, replaced, close } = await restored()
 

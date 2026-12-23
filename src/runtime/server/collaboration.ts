@@ -40,7 +40,7 @@ export function createCollaboration() {
   const reasons = new WeakMap<Document, string>()
   const warned = new WeakSet<Document>()
   const typing = createTyping<Document>()
-  const windowsHere = new WeakMap<Document, Set<number>>()
+  const windowsOf = new WeakMap<Person, Set<number>>()
   const outcomes = new WeakMap<Document, { saved?: unknown, failed?: number }>()
   const busy = new WeakMap<Document, ReturnType<typeof createBusyHold<object>>>()
 
@@ -173,6 +173,8 @@ export function createCollaboration() {
     async onDisconnect({ document, documentName, context }) {
       const person = context as Person
       busy.get(document)?.close(person)
+      const windows = [...windowsOf.get(person) ?? []]
+      windows.length && fields.get(document)?.left(windows)
       !connectionsOf(document, person.key).length && typing.typed(document).includes(person.key) && await storeAs(document, person)
       connected().some(other => other.key === person.key) || access.forget(person.key)
       person.cookie = ''
@@ -237,12 +239,13 @@ export function createCollaboration() {
         throw error
       }
     },
-    async onAwarenessUpdate({ document, connection, added, updated, removed }) {
-      const here = windowsHere.get(document) ?? new Set<number>()
-      windowsHere.set(document, here)
-      connection && [...added, ...updated].forEach(client => here.add(client))
-      const gone = removed.filter(client => here.delete(client))
-      gone.length && fields.get(document)?.left(gone)
+    async onAwarenessUpdate({ connection, added, updated }) {
+      const context = connection?.context as Person | undefined
+      if (context) {
+        const windows = windowsOf.get(context) ?? new Set<number>()
+        windowsOf.set(context, windows)
+        ;[...added, ...updated].forEach(client => windows.add(client))
+      }
     },
     async onStateless({ payload, document, connection }) {
       try {
