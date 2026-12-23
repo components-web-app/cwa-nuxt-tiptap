@@ -17,6 +17,12 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 - A lock or a question about a change from outside is never saved with the text, so neither can outlast a reload or a server restart [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - Keep mine is taken only from a window that was asked, and an answer or a window closing counts only for that person's own windows [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - A window is free to type again after a change from outside only once the changed text has reached it, never just before; and a window hears its typing was taken out only after it has been [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+- Keys that move the caret are refused while typed keys are kept during a Publish, Delete or Add, so the kept text goes in where it was typed; a forward Delete is kept too [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+- An editor closed during its own Publish, Delete or Add stops listening for keys [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+- During a Delete the notice no longer promises that typing goes in afterwards, since the component may be gone [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+- A window asking for its text to be read again is never left waiting when another window that asked at the same time has just closed [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+- Once someone sent away has their typing taken out, other windows no longer show a save as due [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+- A save refused for having no version is reported once, not tried again every 15 seconds [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 
 ### Changed
 
