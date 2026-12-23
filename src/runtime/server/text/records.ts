@@ -1,6 +1,7 @@
-// Keeps a shared text's records on its server apart from the text: which stored version it holds, as a ledger saved beside the text in its state, and turns a state into the text and that ledger and back, reading a state saved before the ledger too.
+// Keeps a shared text's records on its server apart from the text, in a doc no window holds: the ledger of the stored version, saved beside the text in its state, the holds, the question a change from outside asks, the saving marks and the windows that typed; reads them as a window's view, and turns a state into the text and its ledger and back, reading a state saved before the ledger too.
 import * as Y from 'yjs'
 import { decodeUpdate, encodeUpdate } from './encoded-update'
+import type { HoldReason, RecordsView } from '../../co-editing/records'
 
 type Html = string | null | undefined
 
@@ -8,6 +9,8 @@ export interface Place { iri: string, version: number | undefined, html: Html }
 export interface Claim { iri: string, version: number | undefined, hash: string }
 export interface Ledger { basedOn?: number, at?: Place, claims: Claim[], kept: Place[] }
 export interface Replaced { id: string, html: Html, theirs: string, asked: number[], answered?: number[], until?: number, kept?: boolean }
+
+export interface Hold { reason: HoldReason, until: number, flushed?: true }
 
 export const LEGACY_MAPS = ['cwa:stored', 'cwa:outside', 'cwa:hold', 'cwa:taken', 'cwa:saving']
 const LEDGER = 'ledger'
@@ -26,6 +29,24 @@ export function outsideOf(records: Y.Doc) {
 export function waitsIn(records: Y.Doc) {
   const replaced = outsideOf(records).get('replaced') as Replaced | undefined
   return !!outsideOf(records).get('applying') || (!!replaced && !replaced.kept)
+}
+
+export const holdsOf = (records: Y.Doc) => records.getMap<Hold>('hold')
+export const savingOf = (records: Y.Doc) => records.getMap<number>('saving')
+export const typedOf = (records: Y.Doc) => records.getMap<number[]>('typed')
+
+export function viewOf(records: Y.Doc, published: string, now = Date.now()): RecordsView {
+  const held = [...holdsOf(records).values()].filter(({ until }) => until > now).sort((a, b) => b.until - a.until)[0]
+  const replaced = outsideOf(records).get('replaced') as Replaced | undefined
+  const { at } = ledgerOf(records)
+  return {
+    ...held && { held: { reason: held.reason, until: held.until } },
+    waits: waitsIn(records),
+    ...replaced && !replaced.kept && { question: { id: replaced.id, theirs: replaced.theirs, asked: replaced.asked, ...replaced.answered && { answered: replaced.answered } } },
+    ...at && at.iri !== published && { draft: { iri: at.iri, htmls: [at.html ?? ''] } },
+    ...at && { stored: `${at.iri} ${at.version}` },
+    typed: [...new Set([...typedOf(records).values()].flat())],
+  }
 }
 
 export function ledgerOf(records: Y.Doc): Ledger {

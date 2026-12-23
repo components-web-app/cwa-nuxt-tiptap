@@ -1,27 +1,21 @@
-// Asks a window that typed whether to keep its text when a change from outside replaced it, sends the answer to the site's server, and says when the text waits on someone's answer.
-import type * as Y from 'yjs'
+// Asks a window that typed whether to keep its text when a change from outside replaced it, as the server's view of the text names it, sends the answer to the site's server, and says when the text waits on someone's answer.
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
-
-export const OUTSIDE = 'cwa:outside'
-
-export interface Replaced { id: string, html: string | null | undefined, theirs: string, asked: number[], answered?: number[], until?: number, kept?: boolean }
-
-export function waitsIn(map: Y.Map<unknown>) {
-  const replaced = map.get('replaced') as Replaced | undefined
-  return !!map.get('applying') || (!!replaced && !replaced.kept)
-}
+import type { RecordsView } from './records'
 
 export type ConflictSaver = Pick<CwaFieldSaver, 'conflict' | 'resolved'>
 export interface Writer { self: boolean, user?: NonNullable<Parameters<CwaFieldSaver['conflict']>[0]['user']> }
 
-export function askAboutReplaced(doc: Y.Doc, saver: ConflictSaver, send: (id: string, keeps: boolean) => void, writerOf: (id: string) => Writer | undefined = () => undefined, waiting: (on: boolean) => void = () => {}) {
-  const map = doc.getMap<unknown>(OUTSIDE)
+export function askAboutReplaced(view: () => RecordsView | undefined, window: number, saver: ConflictSaver, send: (id: string, keeps: boolean) => void, writerOf: (id: string) => Writer | undefined = () => undefined, waiting: (on: boolean) => void = () => {}) {
   const answered = new Set<string>()
   let open: string | undefined
+  let stopped = false
 
   function check() {
-    const replaced = map.get('replaced') as Replaced | undefined
-    const asked = replaced && !replaced.kept && replaced.asked.includes(doc.clientID) && !answered.has(replaced.id) ? replaced : undefined
+    if (stopped) {
+      return
+    }
+    const question = view()?.question
+    const asked = question && question.asked.includes(window) && !answered.has(question.id) ? question : undefined
     if (asked && writerOf(asked.id)?.self) {
       answered.add(asked.id)
       send(asked.id, false)
@@ -42,16 +36,15 @@ export function askAboutReplaced(doc: Y.Doc, saver: ConflictSaver, send: (id: st
       open = undefined
       saver.resolved()
     }
-    waiting(!open && waitsIn(map))
+    waiting(!open && !!view()?.waits)
   }
 
-  map.observe(check)
   check()
   return {
     asking: () => open !== undefined,
     check,
     stop() {
-      map.unobserve(check)
+      stopped = true
       open && saver.resolved()
       waiting(false)
     },

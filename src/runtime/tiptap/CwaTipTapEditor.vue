@@ -147,9 +147,8 @@ import { writerFor } from '../co-editing/writer'
 import { serverSavesFor } from '../co-editing/server-saves'
 import { useConnection } from '../co-editing/connection'
 import { useBehind } from '../co-editing/behind'
-import { storedDraft } from '../co-editing/stored'
 import type { Shared } from '../co-editing/connection'
-import type { HoldReason } from '../co-editing/held'
+import type { HoldReason } from '../co-editing/records'
 import { caretFor, relabel } from './caret'
 import siteConfigs from '#build/cwa-tiptap-config'
 import { useCwa, useCwaFieldSaver, useCwaInlineEditor, useCwaRealtime, useNuxtApp, useRuntimeConfig } from '#imports'
@@ -212,7 +211,7 @@ const saves = serverSavesFor({
   draftOf: iri => $cwa.resources.findDraftComponentIri(iri).value,
   reopen: () => retry<CwaResource>(),
 })
-const { shared, answering, refused, waiting, held, takenOut, connect, disconnect, retry } = useConnection({
+const { shared, answering, refused, waiting, held, takenOut, records, connect, disconnect, retry } = useConnection({
   name: () => name.value,
   baseURL,
   saver: () => saver,
@@ -230,7 +229,7 @@ function heldSavedTo() {
 const savesTo = computed(() => shared.value || answering.value || ((refused.value || saves.failing.value) && !alone.value) ? heldSavedTo() ?? props.iri : undefined)
 const saver = useCwaFieldSaver(savesTo, props.field, { flush: saves.flush, label: props.label ?? 'Content' })
 const behind = useBehind({
-  doc: () => shared.value?.doc,
+  draft: () => shared.value ? records.value?.draft : undefined,
   published: () => publishedIri(props.iri),
   draftOf: () => $cwa.resources.findDraftComponentIri(publishedIri(props.iri)).value,
   pageHtml: () => html.value,
@@ -411,8 +410,7 @@ watch(html, (value) => {
 })
 
 function namesDraftGone() {
-  const doc = shared.value?.doc
-  const draft = doc && storedDraft(doc)
+  const draft = shared.value && records.value?.draft
   return !!draft && !$cwa.resources.getResource(draft.iri).value?.data
 }
 

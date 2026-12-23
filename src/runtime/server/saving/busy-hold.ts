@@ -1,8 +1,9 @@
-// Holds a shared text read-only for every window while one window's Publish, Delete or Add runs, until that window releases it or closes, or 30 seconds pass, and once flushed keeps it from being saved until then; a text loaded again holds nothing but what a linked server still takes.
+// Holds a shared text read-only for every window while one window's Publish, Delete or Add runs, until that window releases it or closes, or 30 seconds pass, and once flushed keeps it from being saved until then, in the text's records.
 import { randomUUID } from 'node:crypto'
 import type * as Y from 'yjs'
-import { holdsOf } from '../../co-editing/held'
-import type { Hold, HoldReason } from '../../co-editing/held'
+import { holdsOf } from '../text/records'
+import type { Hold } from '../text/records'
+import type { HoldReason } from '../../co-editing/records'
 
 export const HOLD_MS = 30_000
 
@@ -46,8 +47,6 @@ export function createBusyHold<Window extends object>(doc: Y.Doc, origin: unknow
     lost.length && doc.transact(() => lost.forEach(([key, hold]) => holds.set(key, hold)), origin)
   }
 
-  const loaded = [...holds.keys()]
-  loaded.length && doc.transact(() => loaded.forEach(key => holds.delete(key)), origin)
   holds.observe(keepMine)
   holds.observe(schedule)
   holds.observe(freeOnceSaving)
