@@ -2,6 +2,8 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import type { Extension } from '@hocuspocus/server'
 import { fakeApi, LIVE, reaches, serve, texts, type, until } from '../../../test/utils/site-collaboration'
+import { httpError } from '../../../test/utils/http-error'
+import { RECHECK_MS } from './access/access'
 
 const site = vi.hoisted(() => ({ fake: undefined as unknown as ReturnType<typeof import('../../../test/utils/site-collaboration').fakeApi>, settings: {} as Record<string, unknown> }))
 
@@ -84,6 +86,42 @@ describe('whose cookie the site\'s server saves a text with', { timeout: 15_000 
 
     await until(() => api.live.html === stored('<p>Start, and B</p>'))
     expect(texts.toHtml(b.document)).toBe(stored('<p>Start, and B</p>'))
+  })
+
+  test('somebody sent away while their save is succeeding keeps what it saved, and only what they typed after it is taken out', async () => {
+    const realNow = Date.now.bind(Date)
+    const later = { by: 0 }
+    vi.spyOn(Date, 'now').mockImplementation(() => realNow() + later.by)
+    const { a, b, api } = await both()
+    let release = () => {}
+    const held = new Promise<void>(resolve => release = resolve)
+    const at = { gated: false, refusing: false }
+    const answer = site.fake.fetchFor
+    site.fake.fetchFor = cookie => async (request, options = {}) => {
+      if (cookie === 'session=a' && request === LIVE && options.method === 'PATCH') {
+        at.gated = true
+        await held
+      }
+      if (cookie === 'session=a' && at.refusing && (options.method ?? 'GET') === 'GET') {
+        throw httpError(403, undefined, { request })
+      }
+      return answer(cookie)(request, options)
+    }
+    type(a, '<p>Saved by A</p>')
+    await until(() => at.gated)
+    type(a, '<p>Saved by A, then more</p>')
+    await until(() => texts.toHtml(b.document) === stored('<p>Saved by A, then more</p>'))
+    later.by = RECHECK_MS + 1000
+    at.refusing = true
+    a.sendStateless('{}')
+    await new Promise(resolve => setTimeout(resolve, 300))
+
+    release()
+
+    await until(() => api.live.html === stored('<p>Saved by A</p>'))
+    await until(() => texts.toHtml(b.document) === stored('<p>Saved by A</p>'))
+    await new Promise(resolve => setTimeout(resolve, 600))
+    expect([texts.toHtml(b.document), api.live.html]).toEqual([stored('<p>Saved by A</p>'), stored('<p>Saved by A</p>')])
   })
 
   test('leaving with typing unsaved saves it at once, as the one who leaves, never as who stays', async () => {

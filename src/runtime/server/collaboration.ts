@@ -65,8 +65,8 @@ export function createCollaboration() {
   function sendAway(key: string) {
     for (const document of collaboration.documents.values()) {
       connectionsOf(document, key).forEach(refuse)
+      document.saveMutex.runExclusive(() => typing.drop(key, document))
     }
-    typing.drop(key)
   }
 
   // Each person is asked about again with their own cookie, for a text they joined, so the API answers for them as it

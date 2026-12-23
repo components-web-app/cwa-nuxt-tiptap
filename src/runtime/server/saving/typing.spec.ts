@@ -55,7 +55,7 @@ describe('who typed in a text since it was last saved', () => {
 })
 
 describe('the typing of somebody sent away', () => {
-  test('is taken back out of every text, leaving what others typed and what was saved', () => {
+  test('is taken back out of each text, leaving what others typed and what was saved', () => {
     const { typing, text, type } = setUp()
     const [doc, other] = [text(), text()]
     type(doc, by('a'), 'saved ')
@@ -63,7 +63,8 @@ describe('the typing of somebody sent away', () => {
     type(doc, by('b'), 'theirs ')
     type(doc, by('a'), 'mine ', 0)
     type(other, by('a'), 'mine')
-    typing.drop('a')
+    typing.drop('a', doc)
+    typing.drop('a', other)
 
     expect([doc.getText('t').toString(), other.getText('t').toString(), typing.typed(doc), typing.typed(other)]).toEqual(['saved theirs ', '', ['b'], []])
   })
@@ -74,7 +75,7 @@ describe('the typing of somebody sent away', () => {
     type(doc, by('b'), 'keep this')
     typing.saving(doc)()
     doc.transact(() => doc.getText('t').delete(0, 5), by('a'))
-    typing.drop('a')
+    typing.drop('a', doc)
 
     expect(doc.getText('t').toString()).toBe('keep this')
   })

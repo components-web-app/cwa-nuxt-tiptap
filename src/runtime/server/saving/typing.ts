@@ -44,15 +44,13 @@ export function createTyping<Text extends Y.Doc>() {
       const marks = [...texts.get(text)?.values() ?? []].map(typed => [typed, typed.undo.undoStack.length] as const)
       return () => marks.forEach(([{ undo }, length]) => undo.undoStack.splice(0, length))
     },
-    drop(key: string) {
-      for (const people of texts.values()) {
-        const typed = people.get(key)
-        while (typed?.undo.undoStack.length) {
-          typed.undo.undo()
-        }
-        typed?.undo.destroy()
-        people.delete(key)
+    drop(key: string, text: Text) {
+      const typed = texts.get(text)?.get(key)
+      while (typed?.undo.undoStack.length) {
+        typed.undo.undo()
       }
+      typed?.undo.destroy()
+      texts.get(text)?.delete(key)
     },
     forget(text: Text) {
       texts.get(text)?.forEach(({ undo }) => undo.destroy())
