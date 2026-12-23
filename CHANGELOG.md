@@ -4,6 +4,10 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
+### Fixed
+
+- Retry on a failed save works after the editor has unmounted, as from `@cwa/nuxt` alpha.89's toast: it answers with the saved resource, or `false`, and a second Retry joins the first
+
 ## [0.1.0-alpha.9] - 2026-12-23
 
 The last alpha before the beta.

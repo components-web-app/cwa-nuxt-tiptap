@@ -11,6 +11,7 @@ import CwaTipTapEditor from './CwaTipTapEditor.vue'
 import CwaHtmlField from '../html-field/CwaHtmlField.vue'
 import { sharedTextName } from '../co-editing/shared-text'
 import { answerFlush, fakeCollaboration as server } from '../../../test/utils/fake-collaboration'
+import type { FakeProvider } from '../../../test/utils/fake-collaboration'
 import { OUTSIDE } from '../co-editing/replaced'
 import { HOLD } from '../co-editing/held'
 import { BEHIND_MESSAGE } from '../co-editing/behind'
@@ -25,11 +26,11 @@ vi.mock('../co-editing/socket', async () => {
   const { fakeCollaboration } = await import('../../../test/utils/fake-collaboration')
   return { holdSharedText: (name: string) => fakeCollaboration.holdSharedText(name), closeTabSocket: () => fakeCollaboration.closeTab() }
 })
-const savers = vi.hoisted(() => [] as { target: () => unknown, conflict: MockInstance<ConflictSaver['conflict']>, resolved: MockInstance, pending: MockInstance, failed: MockInstance, flush: () => Promise<unknown> }[])
+const savers = vi.hoisted(() => [] as { target: () => unknown, conflict: MockInstance<ConflictSaver['conflict']>, resolved: MockInstance, pending: MockInstance, failed: MockInstance, saved: MockInstance, flush: () => Promise<unknown> }[])
 const alpha89 = vi.hoisted(() => ({ busy: undefined as undefined | { value: false | string } }))
 mockNuxtImport('useCwaFieldSaver', original => (...args: Parameters<typeof original>) => {
   const saver = alpha89.busy ? Object.assign(original(...args), { busy: alpha89.busy }) : original(...args)
-  savers.push({ target: () => (args[0] as { value?: unknown }).value, conflict: vi.spyOn(saver, 'conflict'), resolved: vi.spyOn(saver, 'resolved'), pending: vi.spyOn(saver, 'pending'), failed: vi.spyOn(saver, 'failed'), flush: args[2].flush })
+  savers.push({ target: () => (args[0] as { value?: unknown }).value, conflict: vi.spyOn(saver, 'conflict'), resolved: vi.spyOn(saver, 'resolved'), pending: vi.spyOn(saver, 'pending'), failed: vi.spyOn(saver, 'failed'), saved: vi.spyOn(saver, 'saved'), flush: args[2].flush })
   return saver
 })
 mockNuxtImport('useCwaRealtime', () => () => ({ peers: computed(() => []), send: () => true, on: () => () => {} }))
@@ -335,6 +336,134 @@ describe('CwaTipTapEditor when its field goes read-only or away while the site\'
     return { $cwa, wrapper, told, answered }
   }
 
+  test('deselected but mounted, Retry answers with the stored draft and still tells the saver it saved', async () => {
+    const { wrapper, told } = await savingOnLive()
+    await wrapper.setProps({ disabled: true })
+    await nextTick()
+    told({ failed: 500 })
+    await nextTick()
+    const saver = savers.at(-1)!
+
+    const retried = (saver.failed.mock.lastCall![1] as () => Promise<unknown>)()
+    await vi.waitFor(() => expect(server.providers(NAME).at(-1)?.stateless).toEqual([expect.stringMatching(/^{"flush":"[^"]+"}$/)]))
+    const reopened = server.providers(NAME).at(-1)!
+    answerFlush(reopened, reopened.stateless[0]!, { saved: draft(1, '<p>Hello!</p>') })
+
+    expect([((await retried) as { '@id'?: string })['@id'], saver.saved.mock.lastCall?.[0]?.['@id'], savingAnywhere().includes('error')]).toEqual([DRAFT, DRAFT, false])
+  })
+
+  test('selected, Retry asks the server over the open text and answers with its save', async () => {
+    const { told } = await savingOnLive()
+    told({ failed: 500 })
+    await nextTick()
+    const saver = savers.at(-1)!
+    const provider = server.providers(NAME).at(-1)!
+
+    const retried = (saver.failed.mock.lastCall![1] as () => Promise<unknown>)()
+    answerFlush(provider, provider.stateless.at(-1)!, { saved: draft(1, '<p>Hello!</p>') })
+
+    expect([((await retried) as { '@id'?: string })['@id'], server.open()]).toEqual([DRAFT, [NAME]])
+  })
+
+  describe('unmounted with its failure shown, Retry from the module\'s toast', () => {
+    async function failedThenUnmounted() {
+      const world = await savingOnLive()
+      world.wrapper.unmount()
+      await nextTick()
+      world.told({ failed: 503 })
+      await nextTick()
+      const saver = savers.at(-1)!
+      return { ...world, saver, retry: () => (saver.failed.mock.lastCall![1] as () => Promise<unknown>)() }
+    }
+    let reopened: FakeProvider | undefined
+    const flushes = () => reopened!.stateless.filter(payload => payload.startsWith('{"flush"'))
+    const asked = () => vi.waitFor(() => {
+      reopened = server.providers(NAME).at(-1)
+      expect(flushes().length).toBeGreaterThan(0)
+    })
+
+    test('once the API is back, asks the server to save, stores the draft its answer made, tells the saver it saved and closes the text', async () => {
+      const { $cwa, saver, retry } = await failedThenUnmounted()
+      const openAfterFailing = server.open()
+
+      const retried = retry()
+      await asked()
+      answerFlush(reopened!, flushes()[0]!, { saved: draft(1, '<p>Hello!</p>') })
+      const answer = await retried
+
+      expect([openAfterFailing, flushes().length, $cwa.resources.getResource(DRAFT).value?.data?.html, (answer as { '@id'?: string })['@id'], saver.saved.mock.lastCall?.[0]?.['@id'], server.open()]).toEqual([[], 1, '<p>Hello!</p>', DRAFT, DRAFT, []])
+    })
+
+    test('while the API is still down, fails again with a Retry that still works, and closes the text each time', async () => {
+      const { saver, retry } = await failedThenUnmounted()
+      const first = retry()
+      await asked()
+      reopened!.emit('stateless', { payload: JSON.stringify({ failed: 503 }) })
+      answerFlush(reopened!, flushes()[0]!, { failed: 503 })
+      const afterFailing = [await first, saver.failed.mock.calls.length, server.open()]
+
+      const second = (saver.failed.mock.lastCall![1] as () => Promise<unknown>)()
+      await asked()
+      answerFlush(reopened!, flushes()[0]!, { saved: draft(1, '<p>Hello!</p>') })
+
+      expect([afterFailing, ((await second) as { '@id'?: string })['@id'], server.open()]).toEqual([[false, 2, []], DRAFT, []])
+    })
+
+    test('that never reaches the server within 10 seconds answers false and closes the text', async () => {
+      const { retry } = await failedThenUnmounted()
+      server.latency.ms = 60_000
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        const retried = retry()
+        vi.advanceTimersByTime(FLUSH_MS)
+
+        expect([await retried, server.open()]).toEqual([false, []])
+      }
+      finally {
+        vi.useRealTimers()
+      }
+    })
+
+    test('with no answer within 10 seconds, fails again and closes the text', async () => {
+      const { saver, retry } = await failedThenUnmounted()
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        const retried = retry()
+        await asked()
+        vi.advanceTimersByTime(FLUSH_MS)
+
+        expect([await retried, saver.failed.mock.calls.length, typeof saver.failed.mock.lastCall![1], server.open()]).toEqual([false, 2, 'function', []])
+      }
+      finally {
+        vi.useRealTimers()
+      }
+    })
+
+    test('a second Retry while one runs joins it: one ask, answered once', async () => {
+      const { saver, retry } = await failedThenUnmounted()
+      const first = retry()
+      const second = retry()
+      await asked()
+      answerFlush(reopened!, flushes()[0]!, { saved: draft(1, '<p>Hello!</p>') })
+      const answers = await Promise.all([first, second])
+
+      expect([flushes().length, saver.saved.mock.calls.length, answers.map(answer => (answer as { '@id'?: string })['@id']), server.open()]).toEqual([1, 1, [DRAFT, DRAFT], []])
+    })
+
+    test('with the editor mounted again while it runs, one ask, answered once, and the editor keeps the text', async () => {
+      const { saver, retry } = await failedThenUnmounted()
+      const retried = retry()
+      await asked()
+      const again = mount(CwaTipTapEditor, { props: { model: model(() => LIVE) as never, iri: LIVE, field: 'html' }, attachTo: document.body })
+      mounted.push(again)
+      await vi.waitFor(() => expect(editorOf(again) && isShared(editorOf(again)!)).toBe(true), { timeout: 4000 })
+      answerFlush(reopened!, flushes()[0]!, { saved: draft(1, '<p>Hello!</p>') })
+      const answer = await retried
+
+      expect([server.providers(NAME).length, flushes().length, saver.saved.mock.calls.length, (answer as { '@id'?: string })['@id'], server.open()]).toEqual([1, 1, 1, DRAFT, [NAME]])
+    })
+  })
+
   test.each([
     ['deselected', (wrapper: VueWrapper) => wrapper.setProps({ disabled: true })],
     ['unmounted', (wrapper: VueWrapper) => wrapper.unmount()],
@@ -448,12 +577,12 @@ describe('CwaTipTapEditor when its field goes read-only or away while the site\'
     told({ failed: 500 })
     await nextTick()
 
-    savers.at(-1)!.failed.mock.lastCall![1]()
+    const first = savers.at(-1)!.failed.mock.lastCall![1]()
     await vi.waitFor(() => expect(server.providers(NAME).at(-1)?.stateless).toEqual([expect.stringMatching(/^{"flush":"[^"]+"}$/)]))
     const reopened = server.providers(NAME).at(-1)!
     reopened.emit('stateless', { payload: JSON.stringify({ failed: 503 }) })
     answerFlush(reopened, reopened.stateless[0]!, { failed: 503 })
-    await nextTick()
+    await first
     const afterFailing = [server.open(), savingAnywhere()[0]]
     savers.at(-1)!.failed.mock.lastCall![1]()
 

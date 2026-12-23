@@ -1,4 +1,4 @@
-// Holds a field's shared text open while it is co-edited, until a save still in flight is answered or fails unanswered, and for a retry asked after: hears its provider, notes typing here and in other windows, reads whether the text is held or waits or took this window's typing out, and builds the editor once the text arrives.
+// Holds a field's shared text open while it is co-edited, until a save still in flight is answered or fails unanswered, and for a retry asked after, answering it with the save or false: hears its provider, notes typing here and in other windows, reads whether the text is held or waits or took this window's typing out, and builds the editor once the text arrives.
 import { ref, shallowRef, watch } from 'vue'
 import type { HocuspocusProvider } from '@hocuspocus/provider'
 import type * as Y from 'yjs'
@@ -72,26 +72,31 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     }
   }
 
-  function retry() {
-    const { provider, release } = holdSharedText(name(), baseURL)
-    const flush = () => {
-      provider.off('synced', flush)
-      saves.flush(provider)
-    }
-    const onStateless = ({ payload }: { payload: string }) => saves.heard(payload) && answering.value === current && !saves.waiting() && letGo()
-    const current: Held = {
-      doc: provider.document,
-      provider,
-      quiet: () => {},
-      release() {
+  function retry<T>() {
+    return new Promise<T | false>((resolve) => {
+      const { provider, release } = holdSharedText(name(), baseURL)
+      let asked = false
+      const flush = () => {
         provider.off('synced', flush)
-        provider.off('stateless', onStateless)
-        release()
-      },
-    }
-    provider.on('stateless', onStateless)
-    waitOn(current)
-    provider.synced ? flush() : provider.on('synced', flush)
+        asked = true
+        saves.flush(provider).then(answer => resolve(answer as T | false))
+      }
+      const onStateless = ({ payload }: { payload: string }) => saves.heard(payload) && answering.value === current && !saves.waiting() && letGo()
+      const current: Held = {
+        doc: provider.document,
+        provider,
+        quiet: () => {},
+        release() {
+          provider.off('synced', flush)
+          provider.off('stateless', onStateless)
+          release()
+          asked || resolve(false)
+        },
+      }
+      provider.on('stateless', onStateless)
+      waitOn(current)
+      provider.synced ? flush() : provider.on('synced', flush)
+    })
   }
 
   function connect(focus: boolean) {
