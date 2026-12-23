@@ -444,17 +444,18 @@ describe('a live text whose draft is permanently deleted', { timeout: 15_000 }, 
     await new Promise(resolve => setTimeout(resolve, 300))
     world.api.publish()
     type(a, '<p>Start, published, DD0822</p>')
-    await until(() => world.api.draft?.html === stored('<p>Start, published, DD0822</p>') && storedDraft(a.document)?.iri === world.api.draftIri)
+    await until(() => world.api.draft?.html === stored('<p>Start, published, DD0822</p>') && storedDraft(a.document)?.iri === world.api.draft?.iri)
     await new Promise(resolve => setTimeout(resolve, 300))
+    const iri = world.api.draft!.iri
     world.api.draft = undefined
-    return { ...world, a }
+    return { ...world, a, iri }
   }
 
   test('a draft deleted while its window has typing in it not yet saved asks nobody, and the window holds the live version, editable at once', async () => {
-    const { a, api } = await typedIntoDraftAfterAPublish()
+    const { a, api, iri } = await typedIntoDraftAfterAPublish()
     a.awareness!.setLocalStateField('user', { name: 'A' })
     await new Promise(resolve => setTimeout(resolve, 100))
-    api.draft = { html: stored('<p>Start, published, DD0822</p>'), version: 1 }
+    api.draft = { iri, html: stored('<p>Start, published, DD0822</p>'), version: 1 }
     type(a, '<p>Start, published, DD0822 unsaved</p>')
     api.draft = undefined
     a.sendStateless('refresh')
@@ -514,7 +515,7 @@ describe('a live text whose draft is permanently deleted', { timeout: 15_000 }, 
     await new Promise(resolve => setTimeout(resolve, 300))
     world.api.publish()
     type(a, '<p>Start, published, DD0822</p>')
-    await until(() => world.api.draft?.html === stored('<p>Start, published, DD0822</p>') && storedDraft(a.document)?.iri === world.api.draftIri)
+    await until(() => world.api.draft?.html === stored('<p>Start, published, DD0822</p>') && storedDraft(a.document)?.iri === world.api.draft?.iri)
     await new Promise(resolve => setTimeout(resolve, 300))
     await world.close(a)
     await until(() => !world.hocuspocus.documents.size)
@@ -916,7 +917,7 @@ describe('a window asking for its text to be saved now', { timeout: 15_000 }, ()
     const asked = Date.now()
     const answered = answerTo(a, 'f-elsewhere')
     await new Promise(resolve => setTimeout(resolve, 400))
-    api.draft = { html: stored('<p>Start A, B</p>'), version: 2 }
+    api.draft = { iri: DRAFT, html: stored('<p>Start A, B</p>'), version: 2 }
     doc.transact(() => {
       texts.replace(doc, '<p>Start A, B</p>')
       doc.getMap(STORED).set(`@${DRAFT} 2`, stored('<p>Start A, B</p>'))
