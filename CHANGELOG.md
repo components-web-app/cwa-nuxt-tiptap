@@ -4,16 +4,6 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
-- Typing that reaches the server while a Publish, Delete or Add runs is kept, never taken back out; a locked text keeps the caret, and a window whose typing a change from outside took out says so
-### Fixed
-
-- A text whose draft was permanently deleted becomes editable on the published version once read again, also after typing taken back out, and its "not saved" error clears
-- Once its draft is deleted, a field saves to, and is read-only for Delete on, the version the page shows
-- The first save into a published text no longer asks the server to read the text again before the page links the new draft
-### Fixed
-
-- A save that fails before it reaches the API, as when access cannot be checked while the API is down, or that the server never answers within 10 seconds of deselecting, shows as failed with a Retry that saves it once the API is back
-
 ## [0.1.0-alpha.9] - 2026-12-23
 
 The last alpha before the beta.
@@ -21,10 +11,11 @@ The last alpha before the beta.
 ### Fixed
 
 - A save still in flight when the editor is deselected, switched or unmounted is still heard: its new draft is stored in the page, and a failure shows with a working Retry [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
-- Publish, Delete and Add make the text read-only in every window while they run, showing why (with `@cwa/nuxt` alpha.89) [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
+- Publish, Delete and Add make the text read-only in every window while they run, showing why, keeping the caret and every word typed (with `@cwa/nuxt` alpha.89) [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
 - Publish waits for its own save, and for unsaved typing in other windows [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
 - Every window is read-only while a change from outside is applied or someone is asked about it, and until Keep mine has landed; an unanswered question closes after 2 minutes, or as soon as the asked window closes [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
-- After "Permanently delete draft", the editor shows the live text read-only until the site's server catches up [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
+- After "Permanently delete draft", the editor shows the live text read-only until the site's server catches up, then is editable again with no false error [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
+- A save that fails while the API is down, or goes unanswered for 10 seconds after deselecting, shows as failed with a Retry that saves it once the API is back [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
 - Someone refused mid-save keeps what that save stored [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
 
 ### Changed
