@@ -13,7 +13,7 @@ import { hub, lossyHub } from '../../../../test/utils/catch-up-bus'
 import { createCatchUp } from '../linking/peer-catch-up'
 import { createRecordsLink } from '../linking/records-link'
 import { createTyping } from '../saving/typing'
-import { createServerStates, whileSaving } from './server-state'
+import { createServerStates, leave, whileSaving } from './server-state'
 import type { ServerStates } from './server-state'
 import { linkStates, sendOwn } from '../../../../test/utils/linked-states'
 
@@ -940,7 +940,7 @@ describe('the question a change from outside asks', () => {
     expect([soonerWaits, sooner.field.waiting(), later.field.waiting()]).toEqual([true, false, false])
   })
 
-  test('is closed at its 2 minutes only by the server that asked, on its own clock, and by another once the asker\'s state is gone', async () => {
+  test('is closed at its 2 minutes only by the server that asked, while the asker\'s state is there, and by another on its own clock once it is gone', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
     const { api, fields } = fakeApi('<p>Start</p>')
     const [one, two] = [server(fields, [1]), server(fields, [], [1])]
@@ -964,6 +964,55 @@ describe('the question a change from outside asks', () => {
     vi.advanceTimersByTime(33_000)
 
     expect([asked, onTime, two.field.waiting()]).toEqual([true, [false, true], false])
+  })
+
+  async function askedOnAnother() {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+    const { api, fields } = fakeApi('<p>Start</p>')
+    const asker = server(fields, [], [2])
+    const other = server(fields, [2])
+    await asker.field.load('cookie')
+    await other.field.load('cookie')
+    link(asker.doc, other.doc)
+    typeAs(other.doc, 2, ' mine')
+    api.live = { html: '<p>Restored</p>', version: api.live.version + 1 }
+    await asker.field.refresh('cookie')
+    const unload = () => {
+      leave(statesOf.get(asker.doc)!)
+      recordsOf.get(asker.doc)!.destroy()
+    }
+    return { fields, asker, other, unload }
+  }
+
+  test('stays open for a window on another server after the asking server unloads, so Keep mine there still puts their text back', async () => {
+    const { other, unload } = await askedOnAnother()
+    vi.advanceTimersByTime(10_000)
+    unload()
+    vi.advanceTimersByTime(50_000)
+
+    expect([await other.field.keepMine('cookie', 'l 2', [2]), texts.toHtml(other.doc)]).toEqual([true, '<p>Start mine</p>'])
+  })
+
+  test('stays open on a server that loads it without hearing the asking server, so Keep mine elsewhere still puts the text back', async () => {
+    const { fields, other } = await askedOnAnother()
+    vi.advanceTimersByTime(10_000)
+    const loading = server(fields, [], [2])
+    linkRecords(other.doc, loading.doc, 'loading')
+    await loading.field.load('cookie')
+    vi.advanceTimersByTime(50_000)
+
+    expect([loading.field.waiting(), await other.field.keepMine('cookie', 'l 2', [2]), texts.toHtml(other.doc)]).toEqual([true, true, '<p>Start mine</p>'])
+  })
+
+  test('closes at its 2 minutes on another server when nobody answers after the asking server unloads', async () => {
+    const { other, unload } = await askedOnAnother()
+    vi.advanceTimersByTime(10_000)
+    unload()
+    vi.advanceTimersByTime(ASKING_MS - 10_001)
+    const before = other.field.waiting()
+    vi.advanceTimersByTime(1)
+
+    expect([before, other.field.waiting(), replacedIn(other.doc)]).toEqual([true, false, undefined])
   })
 
   test('closes once every window asked loaded the new version, and stays while one has not', async () => {

@@ -179,8 +179,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
 
   function closeOnTime() {
     const replaced = replacedOf()
-    const id = replaced && !replaced.kept && replaced.by === states.clientID ? replaced.id : undefined
-    replaced && !replaced.kept && !id && loaded && !states.getStates().has(replaced.by) && close(replaced.id)
+    const id = replaced && !replaced.kept && (replaced.by === states.clientID || (loaded && !states.getStates().has(replaced.by))) ? replaced.id : undefined
     if (closing?.id === id) {
       return
     }
@@ -332,7 +331,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   async function dropUnanswerable() {
     const replaced = replacedOf()
     const elsewhere = replaced && !replaced.kept ? await catchUp() : []
-    const open = !!replaced && states.getStates().has(replaced.by) && replaced.asked.some(window => !replaced.answered?.includes(window) && elsewhere.includes(window))
+    const open = !!replaced?.asked.some(window => !replaced.answered?.includes(window) && elsewhere.includes(window))
     const dropped = ASKED.filter(key => asking.has(key) && !open)
     dropped.length && records.transact(() => dropped.forEach(key => asking.delete(key)), origin)
   }
