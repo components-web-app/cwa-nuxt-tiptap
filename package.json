@@ -30,7 +30,7 @@
     "lint:fix": "eslint --fix .",
     "test": "vitest --run",
     "test:watch": "vitest",
-    "test:types": "vue-tsc --noEmit && vue-tsc --noEmit -p tsconfig.server.json",
+    "test:types": "vue-tsc --noEmit && vue-tsc --noEmit -p tsconfig.server.json && vue-tsc --noEmit -p tsconfig.spec.json && vue-tsc --noEmit -p tsconfig.server.spec.json",
     "test:fresh-app": "scripts/check-fresh-app.sh"
   },
   "dependencies": {

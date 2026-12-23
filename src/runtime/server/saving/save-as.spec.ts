@@ -53,7 +53,7 @@ describe('whose cookie a save goes out with', () => {
   test('never somebody who typed and has gone, their cookie let go', async () => {
     const { deps, act, used } = setUp()
 
-    await expect(saveAs(['a'], [], person('a', ''), deps, act)).rejects.toBeInstanceOf(NobodyToSaveAs)
+    await expect(saveAs(['a'], [] as ReturnType<typeof person>[], person('a', ''), deps, act)).rejects.toBeInstanceOf(NobodyToSaveAs)
     expect(used).toEqual([])
   })
 

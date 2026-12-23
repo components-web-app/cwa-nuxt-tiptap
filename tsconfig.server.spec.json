@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.server.json",
+  "include": [".nuxt/types/nitro.d.ts", ".nuxt/types/nitro-nuxt.d.ts", "src/runtime/server", "test/utils"],
+  "exclude": []
+}

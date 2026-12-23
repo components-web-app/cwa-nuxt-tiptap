@@ -36,7 +36,7 @@ export function createFakeCollaboration() {
   const held: string[] = []
   const seeds: Record<string, string | null> = {}
   const latency = { ms: 0 }
-  const answer = { stateless: savedAsIs }
+  const answer: { stateless: (provider: FakeProvider, payload: string) => unknown } = { stateless: savedAsIs }
   let tab = 'me'
 
   function text(name: string) {

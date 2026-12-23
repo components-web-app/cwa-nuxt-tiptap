@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { computed, markRaw, nextTick, reactive, ref } from 'vue'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
+import type { useCwaResourceModel } from '#imports'
 import { useCwaHtmlField } from './useCwaHtmlField'
 
 const LIVE = '/component/html_contents/1'
@@ -12,7 +13,7 @@ let readOnly = ref(false)
 let html = ref<string | null>('<p>Now</p>')
 
 mockNuxtImport('useCwa', () => () => cwa.current)
-mockNuxtImport('useCwaResourceModel', () => resourceModel.mockImplementation(() => ({ model: html, readOnly })))
+mockNuxtImport<typeof useCwaResourceModel>('useCwaResourceModel', () => resourceModel.mockImplementation(() => ({ model: html, readOnly })))
 
 function selected({ iri, current, forced, editing = true }: { iri: string, current?: string, forced?: boolean, editing?: boolean }) {
   const admin = { isEditing: editing, resourceStackManager: { currentIri: ref(current), forcePublishedVersion: ref(forced), redrawFocus: vi.fn() } }

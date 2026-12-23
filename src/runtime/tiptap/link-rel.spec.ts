@@ -26,7 +26,7 @@ describe('a link holds the rel the API stores, so a save never comes back differ
     ['only what is missing, after its own', 'target="_blank" rel="nofollow NoOpener"', 'nofollow NoOpener noreferrer'],
     ['nothing missing', 'target="_blank" rel="noreferrer noopener sponsored"', 'noreferrer noopener sponsored'],
   ])('loaded: %s', (_, attributes, rel) => {
-    expect(edited(`<p><a ${attributes} href="/a">Hello</a></p>`).getJSON().content![0].content![0].marks![0].attrs!.rel).toBe(rel)
+    expect(edited(`<p><a ${attributes} href="/a">Hello</a></p>`).getJSON().content![0]!.content![0]!.marks![0]!.attrs!.rel).toBe(rel)
   })
 
   test.each([

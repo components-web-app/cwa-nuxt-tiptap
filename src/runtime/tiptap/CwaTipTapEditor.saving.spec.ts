@@ -5,6 +5,7 @@ import type { VueWrapper } from '@vue/test-utils'
 import { computed, defineComponent, h, nextTick, ref } from 'vue'
 import type { Editor } from '@tiptap/core'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
+import type { useCwaRealtime, useCwaFieldSaver } from '#imports'
 import { useCwa } from '#imports'
 import CwaTipTapEditor from './CwaTipTapEditor.vue'
 import CwaHtmlField from '../html-field/CwaHtmlField.vue'
@@ -27,12 +28,12 @@ vi.mock('../co-editing/socket', async () => {
 })
 const savers = vi.hoisted(() => [] as { target: () => unknown, conflict: MockInstance<ConflictSaver['conflict']>, resolved: MockInstance, pending: MockInstance, failed: MockInstance, saved: MockInstance, flush: () => Promise<unknown> }[])
 const alpha89 = vi.hoisted(() => ({ busy: undefined as undefined | { value: false | string } }))
-mockNuxtImport('useCwaFieldSaver', original => (...args: Parameters<typeof original>) => {
+mockNuxtImport<typeof useCwaFieldSaver>('useCwaFieldSaver', original => (...args: Parameters<typeof original>) => {
   const saver = alpha89.busy ? Object.assign(original(...args), { busy: alpha89.busy }) : original(...args)
   savers.push({ target: () => (args[0] as { value?: unknown }).value, conflict: vi.spyOn(saver, 'conflict'), resolved: vi.spyOn(saver, 'resolved'), pending: vi.spyOn(saver, 'pending'), failed: vi.spyOn(saver, 'failed'), saved: vi.spyOn(saver, 'saved'), flush: args[2].flush })
   return saver
 })
-mockNuxtImport('useCwaRealtime', () => () => ({ peers: computed(() => []), send: () => true, on: () => () => {} }))
+mockNuxtImport<typeof useCwaRealtime>('useCwaRealtime', () => () => ({ peers: computed(() => []), send: () => true, on: () => () => {} }))
 
 const LIVE = '/component/html_contents/saving-live'
 const DRAFT = '/component/html_contents/saving-draft'

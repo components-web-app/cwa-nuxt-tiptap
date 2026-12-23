@@ -8,6 +8,7 @@ import { removeAwarenessStates } from 'y-protocols/awareness'
 import { STORED, storedDraft } from '../co-editing/stored'
 import { SAVING } from '../co-editing/server-maps'
 import { OUTSIDE } from '../co-editing/replaced'
+import type { Replaced } from '../co-editing/replaced'
 import * as Y from 'yjs'
 import { decodeUpdate, encodeUpdate } from './text/encoded-update'
 
@@ -47,7 +48,7 @@ async function start({ drafts = false } = {}) {
   return { collaboration, hocuspocus, contexts, serverDoc, handled, writesFrom, ...sockets, ...site.fake }
 }
 
-function changesOf(map: Y.Map<unknown>) {
+function changesOf<T>(map: Y.Map<T>) {
   const changes: [string, string, unknown][] = []
   map.observe(event => event.changes.keys.forEach(({ action }, key) => changes.push([action, key, map.get(key)])))
   return changes
@@ -282,7 +283,7 @@ describe('a change from outside that replaced typing', { timeout: 15_000 }, () =
     await until(() => texts.toHtml(world.a.document) === stored('<p>Typed by B, unsaved</p>'))
     world.api.live = { html: stored('<p>Restored</p>'), version: world.api.live.version + 1 }
     world.a.sendStateless('refresh')
-    const replaced = () => world.a.document.getMap('cwa:outside').get('replaced') as { id: string, kept?: boolean } | undefined
+    const replaced = () => world.a.document.getMap('cwa:outside').get('replaced') as Replaced | undefined
     await until(() => !!replaced())
     return { ...world, replaced }
   }
