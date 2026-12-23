@@ -96,6 +96,10 @@ function type(doc: Y.Doc, words: string) {
   text.insert(text.length, words)
 }
 
+function htmlWrites(fields: FieldApi, held: (write: () => Promise<unknown>) => Promise<unknown>) {
+  return { ...fields, write: async (...args: Parameters<FieldApi['write']>) => 'html' in args[3] ? held(() => fields.write(...args)) as never : fields.write(...args) }
+}
+
 describe('a field\'s shared text on the site\'s server', () => {
   test('is seeded from the stored HTML once, and saves what is typed as HTML', async () => {
     const { api, fields } = fakeApi('<p>Start</p>')
@@ -447,10 +451,6 @@ describe('a field\'s shared text on the site\'s server', () => {
     expect([missing(texts.toHtml(one.doc)), missing(texts.toHtml(two.doc)), missing(api.live.html)]).toEqual([[], [], []])
   })
 
-  function htmlWrites(fields: FieldApi, held: (write: () => Promise<unknown>) => Promise<unknown>) {
-    return { ...fields, write: async (...args: Parameters<FieldApi['write']>) => 'html' in args[3] ? held(() => fields.write(...args)) as never : fields.write(...args) }
-  }
-
   test('a state read while another server\'s HTML write is in flight loses nothing once Redis carries it', async () => {
     const { api, fields } = fakeApi('<p>Start</p>')
     let land = () => {}
@@ -543,6 +543,29 @@ describe('a field\'s shared text on the site\'s server', () => {
     await two.load('cookie')
 
     expect([texts.toHtml(doc), outside]).toEqual(['<p>Restored</p>', []])
+  })
+
+  test('typing that reaches the text after a save\'s state write and before its HTML lands, from someone then refused, does not come back to a server that loads the text after a crash', async () => {
+    const { fields } = fakeApi('<p>Start</p>')
+    let land = () => {}
+    let landing = false
+    const one = server(htmlWrites(fields, async (write) => {
+      landing = true
+      await new Promise<void>(resolve => land = resolve)
+      return write()
+    }))
+    await one.field.load('cookie')
+    type(one.doc, ' typed')
+    const saving = one.field.save('cookie')
+    await vi.waitFor(() => expect(landing).toBe(true))
+    typeAs(one.doc, 7, ' refused')
+    land()
+    await saving
+    const two = server(fields)
+
+    await two.field.load('cookie')
+
+    expect(texts.toHtml(two.doc)).toBe('<p>Start typed</p>')
   })
 
   test('a refused save is tried again with the stored text, and typing is never dropped', async () => {
@@ -862,6 +885,46 @@ describe('what a change from outside replaced', () => {
     await field.save('cookie')
 
     expect([kept, edits[0], texts.toHtml(doc), api.live, replacedIn(doc)]).toEqual([true, 'keeper', '<p>Start typed</p>', { html: '<p>Start typed</p>', version: 3 }, undefined])
+  })
+
+  test('kept by someone refused before the next save does not come back to a server that loads the text after a crash', async () => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    const { doc, field } = server(fields, [1])
+    await field.load('cookie')
+    typeAs(doc, 1, ' typed')
+    api.live = { html: '<p>Restored</p>', version: api.live.version + 1 }
+    await field.refresh('cookie')
+    await field.keepMine('cookie', 'l 2', [1], 'keeper')
+    const two = server(fields)
+
+    await two.field.load('cookie')
+
+    expect(texts.toHtml(two.doc)).toBe('<p>Restored</p>')
+  })
+
+  test('kept, then saved with an HTML write that never lands, does not come back to a server that loads the text after a crash', async () => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    let crashing = false
+    const crashy = htmlWrites(fields, async (write) => {
+      if (crashing) {
+        throw Object.assign(new Error('crashed'), { status: 503 })
+      }
+      return write()
+    })
+    const doc = new Y.Doc()
+    const field = sharedOn(doc, LIVE, 'html', crashy, texts, 'server', { windows: () => [1] })
+    await field.load('cookie')
+    typeAs(doc, 1, ' typed')
+    api.live = { html: '<p>Restored</p>', version: api.live.version + 1 }
+    await field.refresh('cookie')
+    await field.keepMine('cookie', 'l 2', [1], 'keeper')
+    crashing = true
+    await expect(field.save('cookie')).rejects.toThrow('crashed')
+    const two = server(fields)
+
+    await two.field.load('cookie')
+
+    expect(texts.toHtml(two.doc)).toBe('<p>Restored</p>')
   })
 
   test('is put back once: keeping theirs for a change already kept, or no longer the newest, changes nothing', async () => {

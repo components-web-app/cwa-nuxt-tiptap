@@ -278,10 +278,11 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     })
     const edit = Y.encodeStateAsUpdate(taken, since)
     const whole = Y.encodeStateAsUpdate(taken)
+    const lands = texts.shows(taken, html)
     try {
-      const written = await api.write(cookie, state!.iri, state!.version, { state: encodeState(taken, next), htmlHash: texts.hash(html) })
+      const written = await api.write(cookie, state!.iri, state!.version, { state: encodeState(taken, next, lands ? undefined : landed), htmlHash: texts.hash(html) })
       state = { iri: written['@id'], version: versionOf(written) }
-      landed = whole
+      lands && (landed = whole)
       records.transact(() => {
         setLedger(records, { ...next, basedOn: versionOf(written) }, origin)
         recorded()
@@ -398,11 +399,11 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     }
   }
 
-  async function saveState(cookie: string, html: Html) {
+  async function saveState(cookie: string, html: Html, lands?: Uint8Array) {
     const held = claimed(ledger(), html)
-    const landing = stored!.html !== html && landed
+    const base = lands ?? (stored!.html !== html ? landed : undefined)
     const whole = Y.encodeStateAsUpdate(doc)
-    const body = { state: encodeState(doc, held, landing || undefined), htmlHash: texts.hash(html) }
+    const body = { state: encodeState(doc, held, base), htmlHash: texts.hash(html) }
     const sent = `${body.htmlHash}#${body.state}`
     if (state?.sent === sent) {
       return true
@@ -410,7 +411,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     try {
       const item = state ? await api.write(cookie, state.iri, state.version, body) : await api.createState(cookie, published, field, body)
       state = { iri: item['@id'], version: versionOf(item), sent }
-      landing || (landed = whole)
+      landed = lands ?? (base ? landed : whole)
       setLedger(records, { ...held, basedOn: versionOf(item) }, origin)
       return true
     }
@@ -453,8 +454,9 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     for (let tries = 0; tries < TRIES; tries++) {
       const html = texts.shows(doc, stored!.html) ? stored!.html : texts.toHtml(doc)
       const saving = Y.encodeSnapshot(Y.snapshot(doc))
+      const lands = Y.encodeStateAsUpdate(doc)
       if (await saveState(cookie, html) && await saveHtml(cookie, html, saving)) {
-        for (let again = 0; again < TRIES && !await saveState(cookie, stored!.html); again++);
+        for (let again = 0; again < TRIES && !await saveState(cookie, stored!.html, lands); again++);
         forgetSavedTyping()
         return withoutWriter(stored!.item)
       }
