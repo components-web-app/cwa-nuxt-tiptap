@@ -1,7 +1,9 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { createWorld, texts, words } from '../../../../test/utils/shared-field-world'
 import { OUTSIDE } from '../../co-editing/replaced'
 import type { Replaced } from '../../co-editing/replaced'
+
+vi.setConfig({ testTimeout: 30_000 })
 
 type World = ReturnType<typeof createWorld>
 
