@@ -5,6 +5,8 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 ## Unreleased
 
 ### Fixed
+- On a site run on several servers, what a server is doing with a text (unsaved typing, a save, a change from outside, a lock) now ends on the others within about a minute when that server stops, and at once when it shuts down, instead of lasting until the text closes everywhere [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+- On a site run on several servers, a question about a change from outside stays open for its 2 minutes when the server that asked it stops or loses Redis [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - On a site run on several servers, two servers missing the same records no longer ask each other for them without end [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - A Publish's save no longer brings back locks other windows had released [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - A window that leaves while a change from outside is written is no longer asked about it, which kept every window read-only for 2 minutes [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
