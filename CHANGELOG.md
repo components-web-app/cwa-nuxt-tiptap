@@ -4,6 +4,20 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
+### Fixed
+
+- Keys typed in a window while another window publishes, deletes or adds are kept and typed in at the caret once it ends, and the window says so, instead of being refused [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+- Undo and redo can no longer change a text while it is locked [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+- A save is never sent without the version last read, so it can never write over someone else's save [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+- Two servers opening a never-edited text at the same moment both load it, though the API answers the second with a 500 [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+- A heading id, `lang` or `dir` is stored only if the editor would read it from HTML [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+- A window asking the server to read a text again many times costs one more read at a time, at most one a second [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+- The menus' formatting buttons say whether they are on, with `aria-pressed` [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+
+### Changed
+
+- CI runs the browser tests on every pull request and before a release, and checks the packed module in a new app on Nuxt 4.6.4 as well as the latest [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+
 ## [0.1.0-alpha.11] - 2026-12-23
 
 ### Fixed
