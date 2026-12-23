@@ -451,7 +451,7 @@ describe('a live text whose draft is permanently deleted', { timeout: 15_000 }, 
   test('a refresh after the draft that followed a Publish is deleted holds the live version, and the state saved says so', async () => {
     const { a, api } = await typedIntoDraftAfterAPublish()
     a.sendStateless('refresh')
-    await until(() => api.state?.htmlHash === texts.hash(stored('<p>Start, published</p>'))).catch(() => {})
+    await until(() => !storedDraft(a.document) && api.state?.htmlHash === texts.hash(stored('<p>Start, published</p>'))).catch(() => {})
 
     expect([texts.toHtml(a.document), storedDraft(a.document), api.state?.htmlHash]).toEqual([stored('<p>Start, published</p>'), undefined, texts.hash(stored('<p>Start, published</p>'))])
   })
