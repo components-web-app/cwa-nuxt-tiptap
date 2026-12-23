@@ -25,6 +25,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 - A save refused for having no version is reported once, not tried again every 15 seconds [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 
 ### Changed
+- `@cwa/nuxt`'s edge releases are accepted as well as `2.0.0-alpha.88` and later [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 
 - CI runs the browser tests on every pull request and before a release, and checks the packed module in a new app on Nuxt 4.6.4 as well as the latest [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - The notice that a text is locked, or waits for someone's choice, is a bar under the field, no longer a faded line [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
