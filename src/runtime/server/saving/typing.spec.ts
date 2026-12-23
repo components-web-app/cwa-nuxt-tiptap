@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
 import { createTyping } from './typing'
+import { TAKEN } from '../../co-editing/server-maps'
 
 const by = (key: string) => ({ source: 'connection', connection: { context: { key } } })
 const kept = (key: string) => ({ source: 'local', context: { key } })
@@ -118,5 +119,31 @@ describe('a window\'s typing while its text waits for an answer', () => {
     doc.transact(() => doc.getText('t').delete(0, 5), by('a'))
 
     expect([doc.getText('t').toString(), typing.typed(doc)]).toEqual(['keep this', []])
+  })
+
+  test('takes it back in a transaction that also marks the server\'s own map, so no window reads it as someone\'s typing', () => {
+    const typing = createTyping<Y.Doc>()
+    const doc = new Y.Doc()
+    typing.watch(doc, () => true)
+    const taken: boolean[] = []
+    doc.on('afterTransaction', (transaction: Y.Transaction) => {
+      transaction.origin !== by('a').source && transaction.changed.has(doc.getText('t')) && taken.push(transaction.changed.has(doc.getMap(TAKEN)))
+    })
+    doc.transact(() => doc.getText('t').insert(0, 'typed'), by('a'))
+
+    expect([doc.getText('t').toString(), taken.slice(1)]).toEqual(['', [true]])
+  })
+
+  test('takes a refused person\'s typing back out in transactions that mark the server\'s own map', () => {
+    const typing = createTyping<Y.Doc>()
+    const doc = new Y.Doc()
+    typing.watch(doc)
+    doc.transact(() => doc.getText('t').insert(0, 'typed'), by('a'))
+    const marked: boolean[] = []
+    doc.on('afterTransaction', (transaction: Y.Transaction) => marked.push(transaction.changed.has(doc.getMap(TAKEN))))
+
+    typing.drop('a', doc)
+
+    expect([doc.getText('t').toString(), marked]).toEqual(['', [true]])
   })
 })

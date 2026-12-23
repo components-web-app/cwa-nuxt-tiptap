@@ -1,11 +1,19 @@
 // Keeps what each person typed in a text since its last save: who a save may go out as, and what to take back out of the text if they are sent away or typed while it was locked.
 import * as Y from 'yjs'
+import { TAKEN } from '../../co-editing/server-maps'
 
 type Origin = { source?: string, connection?: { context?: { key?: string } }, context?: { key?: string } } | null | undefined
 
 function keyOf(origin: unknown) {
   const { source, connection, context } = (origin ?? {}) as NonNullable<Origin>
   return source === 'connection' ? connection?.context?.key : source === 'local' ? context?.key : undefined
+}
+
+function takeBack(text: Y.Doc, undo: Y.UndoManager) {
+  text.transact(() => {
+    undo.undo()
+    text.getMap<number>(TAKEN).set('at', (text.getMap<number>(TAKEN).get('at') ?? 0) + 1)
+  }, { source: 'local' })
 }
 
 export function createTyping<Text extends Y.Doc>() {
@@ -28,7 +36,7 @@ export function createTyping<Text extends Y.Doc>() {
             return
           }
           if ((origin as NonNullable<Origin>)?.source === 'connection' && locked()) {
-            undo.undo()
+            takeBack(text, undo)
             undo.clear(false, true)
             return
           }
@@ -47,7 +55,7 @@ export function createTyping<Text extends Y.Doc>() {
     drop(key: string, text: Text) {
       const typed = texts.get(text)?.get(key)
       while (typed?.undo.undoStack.length) {
-        typed.undo.undo()
+        takeBack(text, typed.undo)
       }
       typed?.undo.destroy()
       texts.get(text)?.delete(key)

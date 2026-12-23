@@ -3,12 +3,12 @@ import { ref, shallowRef, watch } from 'vue'
 import type { HocuspocusProvider } from '@hocuspocus/provider'
 import type * as Y from 'yjs'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
-import { askAboutReplaced, OUTSIDE } from './replaced'
+import { askAboutReplaced } from './replaced'
 import { FLUSH_MS } from './server-saves'
 import type { ConflictSaver, Writer } from './replaced'
 import { FORBIDDEN } from './shared-text'
-import { HOLD, heldFor, holdsOf } from './held'
-import { STORED } from './stored'
+import { heldFor, holdsOf } from './held'
+import { SERVER_MAPS } from './server-maps'
 import type { HoldReason } from './held'
 import { holdSharedText } from './socket'
 
@@ -113,9 +113,10 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     const onUpdate = (_update: Uint8Array, origin: unknown) => {
       origin !== provider && saves.typed()
     }
-    const serverMaps: unknown[] = [STORED, OUTSIDE, HOLD].map(map => doc.getMap(map))
+    const serverMaps: unknown[] = SERVER_MAPS.map(map => doc.getMap(map))
     const onTransaction = (transaction: Y.Transaction) => {
-      transaction.origin === provider && provider.synced && [...transaction.changed.keys()].some(type => !serverMaps.includes(type)) && saves.typedElsewhere()
+      const changed = [...transaction.changed.keys()]
+      transaction.origin === provider && provider.synced && changed.length && !changed.some(type => serverMaps.includes(type)) && saves.typedElsewhere()
     }
     let quiet = false
     const current: Held = {

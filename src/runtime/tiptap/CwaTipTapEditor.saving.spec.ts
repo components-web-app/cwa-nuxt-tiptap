@@ -15,6 +15,7 @@ import { OUTSIDE } from '../co-editing/replaced'
 import { HOLD } from '../co-editing/held'
 import { BEHIND_MESSAGE } from '../co-editing/behind'
 import { STORED } from '../co-editing/stored'
+import { TAKEN } from '../co-editing/server-maps'
 import { createTexts } from '../server/text/text'
 import type { ConflictSaver } from '../co-editing/replaced'
 
@@ -892,6 +893,23 @@ describe('CwaTipTapEditor while another window types in the shared text', () => 
     doc.getMap(OUTSIDE).set('saved', new Uint8Array([0]))
     doc.getMap(OUTSIDE).set('applying', true)
     doc.getMap(HOLD).set('elsewhere', { reason: 'publishing', until: Date.now() + 30_000 })
+
+    expect(savers.at(-1)!.pending).not.toHaveBeenCalled()
+  })
+
+  test.each([
+    ['a change from outside the server applies', OUTSIDE, 'since'],
+    ['typing the server takes back out of a locked text', TAKEN, 'at'],
+  ])('%s, changing the text with the server\'s own map, marks nothing pending', async (_, map, key) => {
+    useCwa().resourcesManager.storeResource({ resource: live() as never })
+    server.seeds[NAME] = '<p>Hello</p>'
+    await mountShared(LIVE, 'me')
+    const doc = server.serverDoc(NAME)
+
+    doc.transact(() => {
+      createTexts([]).replace(doc, '<p>Restored</p>')
+      doc.getMap(map).set(key, 1)
+    })
 
     expect(savers.at(-1)!.pending).not.toHaveBeenCalled()
   })
