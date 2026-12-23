@@ -106,7 +106,7 @@
       class="cwa-tiptap-held"
       role="status"
     >
-      {{ HELD[holdReason] }}
+      {{ HELD[holdReason] }} {{ KEPT }}
     </p>
     <p
       v-else-if="(waiting && shared) || takenOut"
@@ -159,6 +159,7 @@ import type { HtmlEditorProps } from '../html-field/html-editor'
 type CwaResource = NonNullable<Parameters<ReturnType<typeof useCwaFieldSaver>['saved']>[0]>
 
 const HELD: Record<HoldReason, string> = { publishing: 'Publishing…', deleting: 'Deleting…', adding: 'Adding…' }
+const KEPT = 'What you type goes in once it is done.'
 
 const props = defineProps<HtmlEditorProps & {
   label?: string
@@ -262,6 +263,13 @@ const holdReason = computed(() => busy.value || held.value)
 watch(name, () => saves.savedTo.value = undefined)
 watch(() => !!saver.remoteChange.value, () => (bound || alone.value) && !disabled.value && editor.value?.setEditable(editable(bound)))
 watch(() => [waiting.value, holdReason.value], () => editor.value && showLock(editor.value))
+
+let keptKeys: ReturnType<typeof holdKeys> | undefined
+watch(() => !!holdReason.value, (holding) => {
+  const kept = keptKeys
+  keptKeys = holding ? holdKeys(() => !!editor.value?.view.hasFocus(), undefined) : undefined
+  holding || nextTick(() => editor.value && !locked() ? kept?.typeInto(editor.value.view) : kept?.stop())
+}, { flush: 'sync' })
 
 let holdingOn: Shared['provider'] | undefined
 watch(busy, (reason) => {
