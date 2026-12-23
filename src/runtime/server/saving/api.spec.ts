@@ -1,11 +1,10 @@
-import { afterEach, describe, expect, test, vi } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import type { $Fetch } from 'ofetch'
 import { createCwaServerFetch } from '@cwa/nuxt/server'
 import { createFieldApi, SERVER_CLIENT_ID } from './api'
 
 const config = vi.hoisted(() => ({ cwa: { apiUrl: '' }, public: {} }))
 vi.mock('nitropack/runtime', () => ({ useRuntimeConfig: () => config }))
-afterEach(() => vi.unstubAllGlobals())
 
 function recording() {
   const calls: { cookie: string, path: string, options: Record<string, any> }[] = []

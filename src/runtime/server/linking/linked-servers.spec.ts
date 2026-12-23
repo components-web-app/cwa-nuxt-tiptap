@@ -1,8 +1,12 @@
 import { Document, Hocuspocus } from '@hocuspocus/server'
 import { EventEmitter } from 'node:events'
-import { describe, expect, test, vi } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 import { busOf, keepEditingWithoutRedis, redisConnection } from './linked-servers'
 import { createCatchUp } from './peer-catch-up'
+
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 const skipped = () => Object.assign(new (class extends Error {})('Another instance is already storing this document'), { name: 'SkipFurtherHooksError' })
 
@@ -105,7 +109,6 @@ describe('editing carries on while Redis is away', () => {
     await expect(redis.onStoreDocument(payload)).rejects.toBe(skip)
     expect(retryStore).not.toHaveBeenCalled()
     vi.advanceTimersByTime(1200)
-    vi.useRealTimers()
 
     expect(retryStore).toHaveBeenCalledWith(payload)
   })

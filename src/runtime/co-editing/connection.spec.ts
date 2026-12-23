@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { useConnection } from './connection'
@@ -32,6 +31,7 @@ vi.mock('./socket', async () => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   held.providers = []
   held.released = []
   held.names = []
@@ -203,7 +203,6 @@ describe('the connection to a field\'s shared text', () => {
     vi.advanceTimersByTime(FLUSH_MS - 1)
     const beforeTimeout = [...held.released]
     vi.advanceTimersByTime(1)
-    vi.useRealTimers()
 
     expect([before, afterAnswer, beforeTimeout, held.released, silent.stopWaiting.mock.calls.length]).toEqual([[], ['/component/1#html'], [], ['/component/1#html'], 2])
   })
@@ -229,7 +228,6 @@ describe('the connection to a field\'s shared text', () => {
     vi.advanceTimersByTime(FLUSH_MS - 1)
     const beforeTimeout = [...held.released]
     vi.advanceTimersByTime(1)
-    vi.useRealTimers()
 
     expect([unsynced, text.provider().sent, beforeTimeout, held.released, text.builds.length]).toEqual([[], [expect.stringMatching(/^{"flush":"[^"]+"}$/)], [], ['/component/1#html'], 0])
   })
@@ -247,7 +245,6 @@ describe('the connection to a field\'s shared text', () => {
     test('a failure the server reports offers Retry, the text no longer held, and the failure kept', () => {
       const text = typedThenLeft()
       text.provider().emit('stateless', { payload: '{"failed":0}' })
-      vi.useRealTimers()
 
       expect([text.calls, text.retries.length, held.released, text.answering.value, text.saves.failing.value]).toEqual([[['pending'], ['failed', 'The site\'s server could not save this text (0)']], 1, ['/component/1#html'], undefined, true])
     })
@@ -257,7 +254,6 @@ describe('the connection to a field\'s shared text', () => {
       vi.advanceTimersByTime(FLUSH_MS - 1)
       const before = [...text.calls]
       vi.advanceTimersByTime(1)
-      vi.useRealTimers()
 
       expect([before, text.calls, text.retries.length, held.released, text.saves.failing.value]).toEqual([[['pending']], [['pending'], ['failed', 'This text\'s save could not be confirmed.']], 1, ['/component/1#html'], true])
     })
@@ -267,7 +263,6 @@ describe('the connection to a field\'s shared text', () => {
       const text = connection()
       text.retry()
       vi.advanceTimersByTime(FLUSH_MS)
-      vi.useRealTimers()
 
       expect([text.calls, text.saves.failing.value]).toEqual([[], false])
     })
@@ -280,7 +275,6 @@ describe('the connection to a field\'s shared text', () => {
       const asked = JSON.parse(reopened.sent.at(-1)) as { flush: string }
       reopened.emit('stateless', { payload: JSON.stringify({ saving: true }) })
       reopened.emit('stateless', { payload: JSON.stringify({ flushed: asked.flush, saved: { '@id': '/component/1' } }) })
-      vi.useRealTimers()
 
       expect([held.providers.length, text.calls.slice(2), text.saves.failing.value, held.released, text.answering.value]).toEqual([2, [['saving'], ['saved']], false, ['/component/1#html', '/component/1#html'], undefined])
     })

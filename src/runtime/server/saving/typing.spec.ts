@@ -5,6 +5,7 @@ import { TAKEN } from '../../co-editing/server-maps'
 
 const by = (key: string) => ({ source: 'connection', connection: { context: { key } } })
 const kept = (key: string) => ({ source: 'local', context: { key } })
+const changed = (transaction: Y.Transaction, type: unknown) => [...transaction.changed.keys()].some(changedType => changedType === type)
 
 function setUp() {
   const typing = createTyping<Y.Doc>()
@@ -138,7 +139,7 @@ describe('a window\'s typing while its text waits for an answer', () => {
     typing.watch(doc, () => true)
     const taken: boolean[] = []
     doc.on('afterTransaction', (transaction: Y.Transaction) => {
-      transaction.origin !== by('a').source && transaction.changed.has(doc.getText('t')) && taken.push(transaction.changed.has(doc.getMap(TAKEN)))
+      transaction.origin !== by('a').source && changed(transaction, doc.getText('t')) && taken.push(changed(transaction, doc.getMap(TAKEN)))
     })
     doc.transact(() => doc.getText('t').insert(0, 'typed'), by('a'))
 
@@ -151,7 +152,7 @@ describe('a window\'s typing while its text waits for an answer', () => {
     typing.watch(doc)
     doc.transact(() => doc.getText('t').insert(0, 'typed'), by('a'))
     const marked: boolean[] = []
-    doc.on('afterTransaction', (transaction: Y.Transaction) => marked.push(transaction.changed.has(doc.getMap(TAKEN))))
+    doc.on('afterTransaction', (transaction: Y.Transaction) => marked.push(changed(transaction, doc.getMap(TAKEN))))
 
     typing.drop('a', doc)
 

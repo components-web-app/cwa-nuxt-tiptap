@@ -1,15 +1,15 @@
-// @vitest-environment nuxt
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { computed, nextTick, reactive, ref } from 'vue'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
+import type { useCwaResourceModel } from '#imports'
 import CwaHtmlField from './CwaHtmlField.vue'
 
 const IRI = '/component/html_contents/1'
 const state = vi.hoisted(() => ({ cwa: undefined as any, models: [] as unknown[][], model: {} as any }))
 
 mockNuxtImport('useCwa', () => () => state.cwa)
-mockNuxtImport('useCwaResourceModel', () => (...args: unknown[]) => {
+mockNuxtImport<typeof useCwaResourceModel>('useCwaResourceModel', () => (...args: unknown[]) => {
   state.models.push(args)
   return state.model
 })

@@ -1,4 +1,3 @@
-// @vitest-environment nuxt
 import { expect, test } from 'vitest'
 import { useCwa } from '#imports'
 

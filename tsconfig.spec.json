@@ -1,0 +1,4 @@
+{
+  "extends": "./tsconfig.json",
+  "exclude": ["test/fresh-app", "test/e2e/app", "dist", "node_modules", "playground", "src/runtime/server/**/*.spec.ts"]
+}

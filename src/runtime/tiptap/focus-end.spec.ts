@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 import { afterEach, expect, test } from 'vitest'
 import { Editor } from '@tiptap/core'
 import { StarterKit } from '@tiptap/starter-kit'

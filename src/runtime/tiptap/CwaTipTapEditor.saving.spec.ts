@@ -1,11 +1,11 @@
-// @vitest-environment nuxt
-import { afterEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, describe, expect, onTestFinished, test, vi } from 'vitest'
 import type { MockInstance } from 'vitest'
 import { mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { computed, defineComponent, h, nextTick, ref } from 'vue'
 import type { Editor } from '@tiptap/core'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
+import type { useCwaRealtime, useCwaFieldSaver } from '#imports'
 import { useCwa } from '#imports'
 import CwaTipTapEditor from './CwaTipTapEditor.vue'
 import CwaHtmlField from '../html-field/CwaHtmlField.vue'
@@ -28,12 +28,12 @@ vi.mock('../co-editing/socket', async () => {
 })
 const savers = vi.hoisted(() => [] as { target: () => unknown, conflict: MockInstance<ConflictSaver['conflict']>, resolved: MockInstance, pending: MockInstance, failed: MockInstance, saved: MockInstance, flush: () => Promise<unknown> }[])
 const alpha89 = vi.hoisted(() => ({ busy: undefined as undefined | { value: false | string } }))
-mockNuxtImport('useCwaFieldSaver', original => (...args: Parameters<typeof original>) => {
+mockNuxtImport<typeof useCwaFieldSaver>('useCwaFieldSaver', original => (...args: Parameters<typeof original>) => {
   const saver = alpha89.busy ? Object.assign(original(...args), { busy: alpha89.busy }) : original(...args)
   savers.push({ target: () => (args[0] as { value?: unknown }).value, conflict: vi.spyOn(saver, 'conflict'), resolved: vi.spyOn(saver, 'resolved'), pending: vi.spyOn(saver, 'pending'), failed: vi.spyOn(saver, 'failed'), saved: vi.spyOn(saver, 'saved'), flush: args[2].flush })
   return saver
 })
-mockNuxtImport('useCwaRealtime', () => () => ({ peers: computed(() => []), send: () => true, on: () => () => {} }))
+mockNuxtImport<typeof useCwaRealtime>('useCwaRealtime', () => () => ({ peers: computed(() => []), send: () => true, on: () => () => {} }))
 
 const LIVE = '/component/html_contents/saving-live'
 const DRAFT = '/component/html_contents/saving-draft'
@@ -67,6 +67,7 @@ function savingAnywhere() {
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   alpha89.busy = undefined
   writes.length = 0
   savers.length = 0
@@ -413,30 +414,20 @@ describe('CwaTipTapEditor when its field goes read-only or away while the site\'
       const { retry } = await failedThenUnmounted()
       server.latency.ms = 60_000
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-      try {
-        const retried = retry()
-        vi.advanceTimersByTime(FLUSH_MS)
+      const retried = retry()
+      vi.advanceTimersByTime(FLUSH_MS)
 
-        expect([await retried, server.open()]).toEqual([false, []])
-      }
-      finally {
-        vi.useRealTimers()
-      }
+      expect([await retried, server.open()]).toEqual([false, []])
     })
 
     test('with no answer within 10 seconds, fails again and closes the text', async () => {
       const { saver, retry } = await failedThenUnmounted()
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-      try {
-        const retried = retry()
-        await asked()
-        vi.advanceTimersByTime(FLUSH_MS)
+      const retried = retry()
+      await asked()
+      vi.advanceTimersByTime(FLUSH_MS)
 
-        expect([await retried, saver.failed.mock.calls.length, typeof saver.failed.mock.lastCall![1], server.open()]).toEqual([false, 2, 'function', []])
-      }
-      finally {
-        vi.useRealTimers()
-      }
+      expect([await retried, saver.failed.mock.calls.length, typeof saver.failed.mock.lastCall![1], server.open()]).toEqual([false, 2, 'function', []])
     })
 
     test('a second Retry while one runs joins it: one ask, answered once', async () => {
@@ -593,23 +584,18 @@ describe('CwaTipTapEditor when its field goes read-only or away while the site\'
   test('deselected, a save the server never answers within 10 seconds is shown failed on the field, and Retry once the API is back saves it and clears the error', async () => {
     const { $cwa, wrapper } = await savingOnLive()
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    try {
-      await wrapper.setProps({ disabled: true })
-      await nextTick()
-      vi.advanceTimersByTime(FLUSH_MS)
-      await new Promise(resolve => setImmediate(resolve))
-      const shown = [server.open(), savingAnywhere()[0], savers.at(-1)!.failed.mock.lastCall![0]]
-      savers.at(-1)!.failed.mock.lastCall![1]()
-      await vi.waitFor(() => expect(server.providers(NAME).at(-1)?.stateless).toEqual([expect.stringMatching(/^{"flush":"[^"]+"}$/)]))
-      const reopened = server.providers(NAME).at(-1)!
-      answerFlush(reopened, reopened.stateless[0]!, { saved: draft(1, '<p>Hello!</p>') })
-      await nextTick()
+    await wrapper.setProps({ disabled: true })
+    await nextTick()
+    vi.advanceTimersByTime(FLUSH_MS)
+    await new Promise(resolve => setImmediate(resolve))
+    const shown = [server.open(), savingAnywhere()[0], savers.at(-1)!.failed.mock.lastCall![0]]
+    savers.at(-1)!.failed.mock.lastCall![1]()
+    await vi.waitFor(() => expect(server.providers(NAME).at(-1)?.stateless).toEqual([expect.stringMatching(/^{"flush":"[^"]+"}$/)]))
+    const reopened = server.providers(NAME).at(-1)!
+    answerFlush(reopened, reopened.stateless[0]!, { saved: draft(1, '<p>Hello!</p>') })
+    await nextTick()
 
-      expect([shown, server.open(), $cwa.resources.getResource(DRAFT).value?.data?.html, savingAnywhere().includes('error')]).toEqual([[[], 'error', 'This text\'s save could not be confirmed.'], [], '<p>Hello!</p>', false])
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    expect([shown, server.open(), $cwa.resources.getResource(DRAFT).value?.data?.html, savingAnywhere().includes('error')]).toEqual([[[], 'error', 'This text\'s save could not be confirmed.'], [], '<p>Hello!</p>', false])
   })
 
   test('deselected, a failed save is shown to the admin on the field, and the text is let go', async () => {
@@ -634,6 +620,11 @@ describe('CwaHtmlField while the site\'s server saves a published text with no d
     server.answer.stateless = () => {}
     $cwa.admin.toggleEdit(true)
     const ignoreSignOut = vi.spyOn($cwa.admin, 'toggleEdit').mockImplementation(() => {})
+    onTestFinished(() => {
+      ignoreSignOut.mockRestore()
+      $cwa.admin.toggleEdit(false)
+      $cwa.admin.resourceStackManager.resetStack(true)
+    })
     $cwa.admin.resourceStackManager.selectStack([{ iri: LIVE, domElements: ref([]), displayName: 'Text', clickTarget: document.body }] as never, 'page')
     const stored = vi.spyOn($cwa.resourcesManager, 'storeResource')
     const Position = defineComponent(() => () => {
@@ -666,8 +657,6 @@ describe('CwaHtmlField while the site\'s server saves a published text with no d
     await nextTick()
     told({ saved: draft(1, '<p>Hello!</p>') })
     await nextTick()
-    ignoreSignOut.mockRestore()
-    $cwa.admin.toggleEdit(false)
 
     expect([editable, stored.mock.calls.some(([{ resource }]) => resource['@id'] === DRAFT), $cwa.resources.getResource(DRAFT).value?.data?.html, editor() && editor().editor === first]).toEqual([true, true, '<p>Hello!</p>', true])
   })
@@ -680,6 +669,11 @@ describe('CwaHtmlField while the site\'s server saves a published text with no d
     server.answer.stateless = () => {}
     $cwa.admin.toggleEdit(true)
     const ignoreSignOut = vi.spyOn($cwa.admin, 'toggleEdit').mockImplementation(() => {})
+    onTestFinished(() => {
+      ignoreSignOut.mockRestore()
+      $cwa.admin.toggleEdit(false)
+      $cwa.admin.resourceStackManager.resetStack(true)
+    })
     $cwa.admin.resourceStackManager.selectStack([{ iri: LIVE, domElements: ref([]), displayName: 'Text', clickTarget: document.body }] as never, 'page')
     const loading = ref(false)
     const Position = defineComponent(() => () => {
@@ -705,8 +699,6 @@ describe('CwaHtmlField while the site\'s server saves a published text with no d
     await nextTick()
     loading.value = false
     await vi.waitFor(() => expect(wrapper.findComponent(CwaTipTapEditor).exists() && editor().editor && isShared(editor().editor!)).toBe(true), { timeout: 4000 })
-    ignoreSignOut.mockRestore()
-    $cwa.admin.toggleEdit(false)
 
     expect([$cwa.resources.getResource(DRAFT).value?.data?.html, wrapper.findComponent(CwaTipTapEditor).props('iri')]).toEqual(['<p>Hello!</p>', DRAFT])
   })
@@ -942,7 +934,6 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
 
     await vi.advanceTimersByTimeAsync(1000)
     await nextTick()
-    vi.useRealTimers()
 
     expect([stale, shown, locked(editor()), wrapper.find('.cwa-tiptap-held').exists()]).toEqual([[false, false], true, false, false])
   })
@@ -1209,53 +1200,43 @@ describe('CwaTipTapEditor on a shared text still holding a draft the page delete
 
   test('a text never corrected is asked for again after 5 seconds, then shown as failed with a Retry that asks again, and is never editable', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    try {
-      useCwa().resourcesManager.storeResource({ resource: live() as never })
-      deletedDraftOnServer()
-      server.inTab('me')
-      const wrapper = mount(CwaTipTapEditor, { props: { model: model(() => LIVE) as never, iri: LIVE, field: 'html' }, attachTo: document.body })
-      mounted.push(wrapper)
-      await vi.advanceTimersByTimeAsync(10)
-      const asked = [refreshes()]
-      await vi.advanceTimersByTimeAsync(4_980)
-      asked.push(refreshes())
-      await vi.advanceTimersByTimeAsync(20)
-      asked.push(refreshes())
-      await vi.advanceTimersByTimeAsync(4_980)
-      const failedEarly = savers.at(-1)!.failed.mock.calls.length
-      await vi.advanceTimersByTimeAsync(20)
-      const [message, retry] = savers.at(-1)!.failed.mock.lastCall as [string, () => void]
-      retry()
-      asked.push(refreshes())
-      await vi.advanceTimersByTimeAsync(5_000)
+    useCwa().resourcesManager.storeResource({ resource: live() as never })
+    deletedDraftOnServer()
+    server.inTab('me')
+    const wrapper = mount(CwaTipTapEditor, { props: { model: model(() => LIVE) as never, iri: LIVE, field: 'html' }, attachTo: document.body })
+    mounted.push(wrapper)
+    await vi.advanceTimersByTimeAsync(10)
+    const asked = [refreshes()]
+    await vi.advanceTimersByTimeAsync(4_980)
+    asked.push(refreshes())
+    await vi.advanceTimersByTimeAsync(20)
+    asked.push(refreshes())
+    await vi.advanceTimersByTimeAsync(4_980)
+    const failedEarly = savers.at(-1)!.failed.mock.calls.length
+    await vi.advanceTimersByTimeAsync(20)
+    const [message, retry] = savers.at(-1)!.failed.mock.lastCall as [string, () => void]
+    retry()
+    asked.push(refreshes())
+    await vi.advanceTimersByTimeAsync(5_000)
 
-      expect([asked, failedEarly, message, savers.at(-1)!.failed.mock.calls.length, editorOf(wrapper)!.isEditable, isShared(editorOf(wrapper)!)]).toEqual([[1, 1, 2, 3], 0, BEHIND_MESSAGE, 2, false, false])
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    expect([asked, failedEarly, message, savers.at(-1)!.failed.mock.calls.length, editorOf(wrapper)!.isEditable, isShared(editorOf(wrapper)!)]).toEqual([[1, 1, 2, 3], 0, BEHIND_MESSAGE, 2, false, false])
   })
 
   test('a text shown as failed while it was behind is no longer failed once it is corrected, and edits the published version', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    try {
-      useCwa().resourcesManager.storeResource({ resource: live() as never })
-      deletedDraftOnServer()
-      server.inTab('me')
-      const wrapper = mount(CwaTipTapEditor, { props: { model: model(() => LIVE) as never, iri: LIVE, field: 'html' }, attachTo: document.body })
-      mounted.push(wrapper)
-      await vi.advanceTimersByTimeAsync(10_010)
-      await vi.waitFor(() => expect(savingAnywhere()[0]).toBe('error'))
-      const failed = savingAnywhere()[0]
-      corrected()
-      await vi.advanceTimersByTimeAsync(20)
-      await new Promise(resolve => setImmediate(resolve))
+    useCwa().resourcesManager.storeResource({ resource: live() as never })
+    deletedDraftOnServer()
+    server.inTab('me')
+    const wrapper = mount(CwaTipTapEditor, { props: { model: model(() => LIVE) as never, iri: LIVE, field: 'html' }, attachTo: document.body })
+    mounted.push(wrapper)
+    await vi.advanceTimersByTimeAsync(10_010)
+    await vi.waitFor(() => expect(savingAnywhere()[0]).toBe('error'))
+    const failed = savingAnywhere()[0]
+    corrected()
+    await vi.advanceTimersByTimeAsync(20)
+    await new Promise(resolve => setImmediate(resolve))
 
-      expect([failed, savingAnywhere()[0] === 'error', isShared(editorOf(wrapper)!), editorOf(wrapper)!.isEditable]).toEqual(['error', false, true, true])
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    expect([failed, savingAnywhere()[0] === 'error', isShared(editorOf(wrapper)!), editorOf(wrapper)!.isEditable]).toEqual(['error', false, true, true])
   })
 
   test('once the draft its saves went to is deleted, the field saves to, and reads Delete\'s hold from, the resource the page shows', async () => {
@@ -1382,19 +1363,14 @@ describe('CwaTipTapEditor while the site\'s server saves typing that goes on', (
     server.seeds[NAME] = '<p>Hello</p>'
     const { editor, told } = await mountShared(LIVE, 'me')
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    try {
-      editor().commands.insertContentAt(6, ' a')
-      told({ saving: true })
-      server.serverDoc(NAME).getMap(STORED).set('@l 2', '<p>Hello a</p>')
-      told({ saved: live('<p>Hello a</p>') })
-      editor().commands.insertContentAt(end(editor()), ' b')
-      await vi.advanceTimersByTimeAsync(16_000)
+    editor().commands.insertContentAt(6, ' a')
+    told({ saving: true })
+    server.serverDoc(NAME).getMap(STORED).set('@l 2', '<p>Hello a</p>')
+    told({ saved: live('<p>Hello a</p>') })
+    editor().commands.insertContentAt(end(editor()), ' b')
+    await vi.advanceTimersByTimeAsync(16_000)
 
-      expect(savers.at(-1)!.failed.mock.calls).toEqual([])
-    }
-    finally {
-      vi.useRealTimers()
-    }
+    expect(savers.at(-1)!.failed.mock.calls).toEqual([])
   })
 })
 

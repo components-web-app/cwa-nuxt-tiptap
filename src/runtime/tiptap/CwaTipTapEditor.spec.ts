@@ -1,11 +1,14 @@
-// @vitest-environment nuxt
-import { afterEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, describe, expect, onTestFinished, test, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, toValue, watch } from 'vue'
+import type { MaybeRefOrGetter } from 'vue'
 import type { Editor } from '@tiptap/core'
 import { TAKEN } from '../co-editing/server-maps'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
+import type { useCwaFieldSaver, useCwaRealtime } from '#imports'
+import type { CwaFieldSaver, CwaFieldSaverOptions } from '#cwa/composables/cwa-field-saver'
+import type { RealtimePeer } from '#cwa/composables/cwa-realtime'
 import { useNuxtApp, useRuntimeConfig } from '#imports'
 import { BubbleMenu, FloatingMenu } from '@tiptap/vue-3/menus'
 import type { FocusedPeer } from '#cwa/composables/cwa-resource-model'
@@ -35,9 +38,9 @@ vi.mock('../co-editing/socket', async () => {
   }
 })
 const saver = vi.hoisted(() => ({ calls: [] as unknown[][], iri: undefined as undefined | (() => string | undefined), flush: undefined as undefined | (() => Promise<unknown>), retry: undefined as undefined | (() => void) }))
-mockNuxtImport('useCwaFieldSaver', () => {
-  return (iri: never, field: string, options: { flush: () => Promise<unknown> }) => {
-    saver.iri = () => typeof iri === 'function' ? (iri as () => string | undefined)() : (iri as { value?: string } | undefined)?.value
+mockNuxtImport<typeof useCwaFieldSaver>('useCwaFieldSaver', () => {
+  return (iri: MaybeRefOrGetter<string | undefined>, field: string, options: CwaFieldSaverOptions) => {
+    saver.iri = () => toValue(iri)
     saver.flush = options.flush
     return {
       pending: () => saver.calls.push(['pending', field]),
@@ -60,11 +63,11 @@ const OLD = '<p>An old version</p>'
 
 const current = vi.hoisted(() => ({ cwa: undefined as unknown }))
 mockNuxtImport('useCwa', () => () => current.cwa)
-mockNuxtImport('useCwaRealtime', () => () => ({ peers: computed(() => presence.value), send: () => true, on: () => () => {} }))
+mockNuxtImport<typeof useCwaRealtime>('useCwaRealtime', () => () => ({ peers: computed(() => presence.value), send: () => true, on: () => () => {} }))
 
 const drafted = ref<Record<string, string>>({})
-const deciding = ref<unknown>()
-const presence = ref<{ user: { id: string }, name: string, colour: string, isSelf: boolean }[]>([])
+const deciding = ref<CwaFieldSaver['remoteChange']['value']>()
+const presence = ref<RealtimePeer[]>([])
 const mounted: VueWrapper[] = []
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -147,7 +150,6 @@ afterEach(() => {
   mounted.splice(0).forEach(wrapper => wrapper.unmount())
   server.reset()
   document.body.innerHTML = ''
-  vi.restoreAllMocks()
 })
 
 describe('CwaTipTapEditor: the field on the page', () => {
@@ -265,14 +267,13 @@ describe('CwaTipTapEditor: stored HTML as it comes and goes', () => {
     const app = useRuntimeConfig().app
     const base = app.baseURL
     app.baseURL = '/sub/'
-    try {
-      const { editor } = await mountEditor('<p>Hello</p>')
-      await vi.waitFor(() => expect(isShared(editor())).toBe(true))
-      expect(baseURLs).toEqual(['/sub/'])
-    }
-    finally {
+    onTestFinished(() => {
       app.baseURL = base
-    }
+    })
+    const { editor } = await mountEditor('<p>Hello</p>')
+    await vi.waitFor(() => expect(isShared(editor())).toBe(true))
+
+    expect(baseURLs).toEqual(['/sub/'])
   })
 
   test('typing in a shared text never writes the field\'s model, so the module never holds it as unsent', async () => {
@@ -621,7 +622,7 @@ describe('CwaTipTapEditor: another window\'s caret', () => {
     const { labels } = await withCaretOf('/users/sam')
     await vi.waitFor(() => expect(labels()).toEqual(['Someone']))
 
-    presence.value = [{ user: { id: '/users/sam' }, name: 'Sam', colour: '#c084fc', isSelf: false }]
+    presence.value = [{ clientId: 'sam', user: { id: '/users/sam' }, name: 'Sam', state: 'editing', expiresAt: Date.now() + 60_000, colour: '#c084fc', isSelf: false, idle: false }]
 
     await vi.waitFor(() => expect(labels()).toEqual(['Sam']))
   })
@@ -834,7 +835,7 @@ describe('CwaTipTapEditor: the field\'s saved state while the site\'s server sav
   test('while the save bar asks whether to keep a text a change from outside replaced, nobody can type into it, and it stays shared', async () => {
     const { editor } = await connected()
 
-    deciding.value = { user: { name: 'Ann' }, value: 'Restored' }
+    deciding.value = { user: { id: '/users/ann', name: 'Ann', isSelf: false }, name: 'html', value: 'Restored', accept: () => {}, keep: async () => {} }
     await vi.waitFor(() => expect([isShared(editor()), editor().isEditable, saver.iri!()]).toEqual([true, false, LIVE]))
 
     deciding.value = undefined

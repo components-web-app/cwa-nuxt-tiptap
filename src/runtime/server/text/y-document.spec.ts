@@ -1,7 +1,9 @@
-// @vitest-environment happy-dom
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { createDocument, getHTMLFromFragment, getSchema } from '@tiptap/core'
+import { getSchema } from '@tiptap/core'
+import { generateHTML, generateJSON } from '@tiptap/html/server'
+import { Node } from '@tiptap/pm/model'
+import type { ParseOptions } from '@tiptap/pm/model'
 import { StarterKit } from '@tiptap/starter-kit'
 import { prosemirrorToYXmlFragment, yXmlFragmentToProseMirrorRootNode } from '@tiptap/y-tiptap'
 import { encodeUpdate } from './encoded-update'
@@ -9,9 +11,10 @@ import { FIELD, seedClientId, seedUpdate } from './y-document'
 
 const extensions = [StarterKit]
 const schema = getSchema(extensions)
+const parse = (html: string, options?: ParseOptions) => Node.fromJSON(schema, generateJSON(html, extensions, options))
 
 function html(doc: Y.Doc) {
-  return getHTMLFromFragment(yXmlFragmentToProseMirrorRootNode(doc.getXmlFragment(FIELD), schema).content, schema)
+  return generateHTML(yXmlFragmentToProseMirrorRootNode(doc.getXmlFragment(FIELD), schema).toJSON(), extensions)
 }
 
 function exchange(one: Y.Doc, other: Y.Doc) {
@@ -23,13 +26,13 @@ function exchange(one: Y.Doc, other: Y.Doc) {
 
 function randomlySeeded(source: string) {
   const doc = new Y.Doc()
-  prosemirrorToYXmlFragment(createDocument(source, schema), doc.getXmlFragment(FIELD))
+  prosemirrorToYXmlFragment(parse(source), doc.getXmlFragment(FIELD))
   return doc
 }
 
 function seeded(source: string, clientId?: number) {
   const doc = new Y.Doc()
-  Y.applyUpdate(doc, seedUpdate(source, createDocument(source, schema), clientId))
+  Y.applyUpdate(doc, seedUpdate(source, parse(source), clientId))
   return doc
 }
 
@@ -48,7 +51,7 @@ describe('two tabs building their Yjs document from the same stored HTML (#435 q
   })
 
   test('seeding under one fixed client ID gives identical updates, so merging does not double', () => {
-    expect(seedUpdate(STORED, createDocument(STORED, schema), 1)).toEqual(seedUpdate(STORED, createDocument(STORED, schema), 1))
+    expect(seedUpdate(STORED, parse(STORED), 1)).toEqual(seedUpdate(STORED, parse(STORED), 1))
     const one = seeded(STORED, 1)
     const other = seeded(STORED, 1)
     one.getXmlFragment(FIELD).insert(0, [new Y.XmlElement('paragraph')])
@@ -99,7 +102,7 @@ describe('two tabs building their Yjs document from the same stored HTML (#435 q
 describe('seeding with the editor\'s parse options (#435)', () => {
   test('spaces typed in a row are kept, as the editor shows them with pre-wrap', () => {
     const doc = new Y.Doc()
-    Y.applyUpdate(doc, seedUpdate('<p>Hello  there,   Sam</p>', createDocument('<p>Hello  there,   Sam</p>', schema, { preserveWhitespace: true })))
+    Y.applyUpdate(doc, seedUpdate('<p>Hello  there,   Sam</p>', parse('<p>Hello  there,   Sam</p>', { preserveWhitespace: true })))
 
     expect(html(doc)).toBe('<p>Hello  there,   Sam</p>')
   })
@@ -118,8 +121,8 @@ describe('how much rich text fits in one real-time event (#435 questions 2 and 3
     const fits = article(35)
     const tooLarge = article(40)
 
-    expect(body(seedUpdate(fits, createDocument(fits, schema)))).toBeLessThan(16_384)
-    expect(body(seedUpdate(tooLarge, createDocument(tooLarge, schema)))).toBeGreaterThan(16_384)
+    expect(body(seedUpdate(fits, parse(fits)))).toBeLessThan(16_384)
+    expect(body(seedUpdate(tooLarge, parse(tooLarge)))).toBeGreaterThan(16_384)
     expect(fits.length).toBeGreaterThan(6_000)
     expect(tooLarge.length).toBeLessThan(7_000)
   })

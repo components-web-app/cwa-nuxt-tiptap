@@ -88,7 +88,7 @@ function linkedServers(fields: FieldApi) {
   const [one, two] = [server(fields), server(fields)]
   one.doc.on('update', (update: Uint8Array, origin: unknown) => origin !== REDIS && Y.applyUpdate(two.doc, update, REDIS))
   two.doc.on('update', (update: Uint8Array, origin: unknown) => origin !== REDIS && Y.applyUpdate(one.doc, update, REDIS))
-  return [one, two]
+  return [one, two] as const
 }
 
 function typeAs(doc: Y.Doc, client: number, words: string) {
