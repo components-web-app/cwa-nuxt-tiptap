@@ -1,11 +1,12 @@
 // @vitest-environment node
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import type { Extension } from '@hocuspocus/server'
-import { fakeApi, LIVE, reaches, serve, texts, type, until } from '../../../test/utils/site-collaboration'
+import { DRAFT, fakeApi, LIVE, reaches, serve, texts, type, until } from '../../../test/utils/site-collaboration'
 import { httpError } from '../../../test/utils/http-error'
 import { RECHECK_MS } from './access/access'
 import { heldFor, holdsOf } from '../co-editing/held'
 import { removeAwarenessStates } from 'y-protocols/awareness'
+import { storedDraft } from '../co-editing/stored'
 
 const site = vi.hoisted(() => ({ fake: undefined as unknown as ReturnType<typeof import('../../../test/utils/site-collaboration').fakeApi>, settings: {} as Record<string, unknown> }))
 
@@ -20,8 +21,8 @@ afterEach(async () => {
   site.settings = {}
 })
 
-async function start() {
-  site.fake = fakeApi()
+async function start({ drafts = false } = {}) {
+  site.fake = fakeApi('<p>Start</p>', { drafts })
   const { createCollaboration } = await import('./collaboration')
   const collaboration = createCollaboration()
   await collaboration.linked
@@ -401,6 +402,79 @@ describe('a window that comes back to a text that unloaded', { timeout: 20_000 }
 
     await until(() => api.live.html === stored('<p>Typed</p>'), 4000).catch(() => {})
     expect([a.refused, errors.mock.calls.map(call => String(call[0])).filter(line => line.includes('beforeSync')), api.live.html]).toEqual([false, [], stored('<p>Typed</p>')])
+  })
+})
+
+describe('a live text whose draft is permanently deleted', { timeout: 15_000 }, () => {
+  async function typedIntoDraft() {
+    const world = await start({ drafts: true })
+    const a = world.open('session=a')
+    await world.synced(a)
+    type(a, '<p>Start typed</p>')
+    await until(() => world.api.draft?.html === stored('<p>Start typed</p>') && !!storedDraft(a.document))
+    await new Promise(resolve => setTimeout(resolve, 300))
+    world.api.draft = undefined
+    return { ...world, a }
+  }
+
+  test('a refresh while the draft the text names is still there changes nothing in the text', async () => {
+    const { open, synced, api } = await start({ drafts: true })
+    const a = open('session=a')
+    await synced(a)
+    type(a, '<p>Start typed</p>')
+    await until(() => api.draft?.html === stored('<p>Start typed</p>') && !!storedDraft(a.document))
+    await new Promise(resolve => setTimeout(resolve, 600))
+    const heard: unknown[] = []
+    a.document.on('update', update => heard.push(update))
+    a.sendStateless('refresh')
+    await new Promise(resolve => setTimeout(resolve, 600))
+
+    expect([heard.length, storedDraft(a.document)?.iri]).toEqual([0, DRAFT])
+  })
+
+  test('a window that asks for a refresh holds the live version, and is no longer behind a draft', async () => {
+    const { a } = await typedIntoDraft()
+    a.sendStateless('refresh')
+
+    await until(() => texts.toHtml(a.document) === stored('<p>Start</p>')).catch(() => {})
+    expect([texts.toHtml(a.document), storedDraft(a.document)]).toEqual([stored('<p>Start</p>'), undefined])
+  })
+
+  test('a window that takes its typing back out, and asks for a refresh before that is saved, is no longer behind the deleted draft', async () => {
+    const { a } = await typedIntoDraft()
+    type(a, '<p>Start</p>')
+    a.sendStateless('refresh')
+    await new Promise(resolve => setTimeout(resolve, 1500))
+
+    expect([texts.toHtml(a.document), storedDraft(a.document)]).toEqual([stored('<p>Start</p>'), undefined])
+  })
+
+  test('a window that opens it again after the text unloaded holds the live version, and is no longer behind a draft', async () => {
+    const { a, open, synced, close, hocuspocus } = await typedIntoDraft()
+    a.sendStateless('refresh')
+    await until(() => texts.toHtml(a.document) === stored('<p>Start</p>')).catch(() => {})
+    await close(a)
+    await until(() => !hocuspocus.documents.size)
+    const again = open('session=a')
+    await synced(again)
+
+    expect([texts.toHtml(again.document), storedDraft(again.document)]).toEqual([stored('<p>Start</p>'), undefined])
+  })
+
+  test('a window that opens it once it unloaded before the delete holds the live version at once, and is no longer behind a draft', async () => {
+    const world = await start({ drafts: true })
+    const a = world.open('session=a')
+    await world.synced(a)
+    type(a, '<p>Start typed</p>')
+    await until(() => world.api.draft?.html === stored('<p>Start typed</p>') && !!storedDraft(a.document))
+    await new Promise(resolve => setTimeout(resolve, 300))
+    await world.close(a)
+    await until(() => !world.hocuspocus.documents.size)
+    world.api.draft = undefined
+    const again = world.open('session=a')
+    await world.synced(again)
+
+    expect([texts.toHtml(again.document), storedDraft(again.document)]).toEqual([stored('<p>Start</p>'), undefined])
   })
 })
 

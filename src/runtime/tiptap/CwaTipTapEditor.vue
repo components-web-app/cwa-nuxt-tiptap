@@ -222,17 +222,23 @@ const { shared, answering, refused, waiting, held, takenOut, connect, disconnect
   build: bindTo,
 })
 const disabled = computed(() => props.disabled || readOnly.value || signedOut.value || refused.value)
-const savesTo = computed(() => shared.value || answering.value || ((refused.value || saves.failing.value) && !alone.value) ? saves.savedTo.value ?? props.iri : undefined)
+function heldSavedTo() {
+  const to = saves.savedTo.value
+  return to && $cwa.resources.getResource(to).value?.data ? to : undefined
+}
+const savesTo = computed(() => shared.value || answering.value || ((refused.value || saves.failing.value) && !alone.value) ? heldSavedTo() ?? props.iri : undefined)
 const saver = useCwaFieldSaver(savesTo, props.field, { flush: saves.flush, label: props.label ?? 'Content' })
 const behind = useBehind({
   doc: () => shared.value?.doc,
   published: () => publishedIri(props.iri),
   draftOf: () => $cwa.resources.findDraftComponentIri(publishedIri(props.iri)).value,
   pageHtml: () => html.value,
+  holds: iri => !!$cwa.resources.getResource(iri).value?.data,
   holdsCurrent: () => !!$cwa.resources.getResource(props.iri).value?.data,
   saving: saves.saving,
   refresh: () => shared.value?.provider.sendStateless('refresh'),
   failed: (message, retry) => saver.failed(message, retry),
+  recovered: () => saver.saved(),
 })
 watch(behind, (on) => {
   const current = shared.value
