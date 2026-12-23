@@ -268,8 +268,12 @@ watch(() => [waiting.value, holdReason.value], () => editor.value && showLock(ed
 let keptKeys: ReturnType<typeof holdKeys> | undefined
 watch(() => !!holdReason.value, (holding) => {
   const kept = keptKeys
-  keptKeys = holding ? holdKeys(() => !!editor.value?.view.hasFocus(), { limitMs: undefined, throughShortcuts: true }) : undefined
-  holding || nextTick(() => editor.value && !locked() ? kept?.typeInto(editor.value.view) : kept?.stop())
+  const mounted = () => editor.value?.isDestroyed === false ? editor.value : undefined
+  keptKeys = holding ? holdKeys(() => !!mounted()?.view.hasFocus(), { limitMs: undefined, throughShortcuts: true }) : undefined
+  holding || nextTick(() => {
+    const current = mounted()
+    current && !locked() ? kept?.typeInto(current.view) : kept?.stop()
+  })
 }, { flush: 'sync' })
 
 let holdingOn: Shared['provider'] | undefined
