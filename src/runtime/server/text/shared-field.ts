@@ -1,4 +1,4 @@
-// Loads one field's shared document from the API and saves it back, applying what others stored meanwhile and keeping what it replaced for whoever typed, for as long as they may answer.
+// Loads one field's shared document from the API and saves it back, applying what others stored meanwhile and keeping what it replaced for whoever typed, for as long as they may answer, and answering for its own windows that left while another server applied it.
 import * as Y from 'yjs'
 import type { Texts } from './text'
 import { adopt, createRecords, decodeState, emptyLedger, encodeState, ledgerOf, outsideOf, setLedger, waitsIn } from './records'
@@ -212,7 +212,25 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   }
 
   const useTheirs = (id: string, client: number) => answerFor([client], id)
-  const left = (clients: number[]) => answerFor(clients)
+  const applyingAnywhere = () => statesOf(states).some(({ applying }) => applying)
+  const departed = new Set<number>()
+  function left(clients: number[]) {
+    const answered = answerFor(clients)
+    answered || (applyingAnywhere() && clients.forEach(client => departed.add(client)))
+    return answered
+  }
+
+  function answerDeparted() {
+    const replaced = replacedOf()
+    if (departed.size && replaced && !replaced.kept) {
+      const gone = [...departed].filter(window => !windows().includes(window))
+      departed.clear()
+      answerFor(gone)
+    }
+    applyingAnywhere() || departed.clear()
+  }
+  asking.observe(answerDeparted)
+  states.on('change', answerDeparted)
 
   async function takeResource(cookie: string, item: Item, stateItem: Item | undefined, gone?: Html) {
     const place = placeOf(item)

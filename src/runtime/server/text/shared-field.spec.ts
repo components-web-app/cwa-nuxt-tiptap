@@ -1181,6 +1181,54 @@ describe('a text while its server applies a change from outside', () => {
     expect([replacedIn(doc), field.waiting(), texts.toHtml(doc)]).toEqual([undefined, false, '<p>Restored</p>'])
   })
 
+  async function leavingLinked() {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    let written = () => {}
+    let writing = false
+    const gated = { ...fields, write: async (...args: Parameters<FieldApi['write']>) => {
+      if ('state' in args[3] && api.live.html === '<p>Restored</p>') {
+        writing = true
+        await new Promise<void>(resolve => written = resolve)
+      }
+      return fields.write(...args)
+    } }
+    const seenOnTwo = [7]
+    const one = server(gated, [], [7])
+    const two = { doc: new Y.Doc() }
+    const twoField = sharedOn(two.doc, LIVE, 'html', gated, texts, 'server', { windows: () => [...seenOnTwo] })
+    link(one.doc, two.doc)
+    await one.field.load('cookie')
+    await twoField.load('cookie')
+    typeAs(two.doc, 7, ' typed')
+    api.live = { html: '<p>Restored</p>', version: api.live.version + 1 }
+    const refreshed = one.field.refresh('cookie')
+    await vi.waitFor(() => expect(writing).toBe(true))
+    const leave = async (stillSeen: boolean) => {
+      stillSeen || seenOnTwo.splice(0)
+      twoField.left([7])
+      written()
+      await refreshed
+      await settle()
+    }
+    return { one, two: { ...two, field: twoField }, leave }
+  }
+
+  test('a window that leaves a linked server while another server writes a change from outside is not left asked, so the text stops waiting once it is applied', async () => {
+    const { one, two, leave } = await leavingLinked()
+
+    await leave(false)
+
+    expect([replacedIn(one.doc), one.field.waiting(), two.field.waiting()]).toEqual([undefined, false, false])
+  })
+
+  test('a window that leaves a linked server while another server writes a change from outside, and is open on a third, is still asked', async () => {
+    const { one, two, leave } = await leavingLinked()
+
+    await leave(true)
+
+    expect([replacedIn(two.doc)?.asked, replacedIn(two.doc)?.answered]).toEqual([[7], undefined])
+  })
+
   test('stops waiting when applying the change fails', async () => {
     const { api, fields } = fakeApi('<p>Start</p>')
     const doc = new Y.Doc()
