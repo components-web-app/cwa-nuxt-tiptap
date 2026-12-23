@@ -22,7 +22,7 @@ export function createTexts(configs: CwaTipTapConfig[]) {
   function toHtml(doc: Y.Doc) {
     const node = read(doc)
     const empty = node.childCount === 1 && node.firstChild!.isTextblock && !node.firstChild!.childCount && node.firstChild!.type === schema.topNodeType.contentMatch.defaultType
-    return empty || !node.childCount ? null : site.toStoredHtml(generateHTML(node.toJSON(), extensions))
+    return empty || !node.childCount ? null : site.toStoredHtml(generateHTML(parse(generateHTML(node.toJSON(), extensions)).toJSON(), extensions))
   }
 
   return {

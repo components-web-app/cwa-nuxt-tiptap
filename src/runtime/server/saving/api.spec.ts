@@ -1,11 +1,10 @@
-import { afterEach, describe, expect, test, vi } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import type { $Fetch } from 'ofetch'
 import { createCwaServerFetch } from '@cwa/nuxt/server'
 import { createFieldApi, SERVER_CLIENT_ID } from './api'
 
 const config = vi.hoisted(() => ({ cwa: { apiUrl: '' }, public: {} }))
 vi.mock('nitropack/runtime', () => ({ useRuntimeConfig: () => config }))
-afterEach(() => vi.unstubAllGlobals())
 
 function recording() {
   const calls: { cookie: string, path: string, options: Record<string, any> }[] = []
@@ -22,6 +21,13 @@ describe('the server\'s calls to the API', () => {
     await api.write('user=admin', '/_api/component/html_contents/1', 4, { html: '<p>Hi</p>' })
 
     expect(calls).toEqual([{ cookie: 'user=admin', path: '/_api/component/html_contents/1', options: { method: 'PATCH', headers: { 'content-type': 'application/merge-patch+json', 'if-match': '"4"', 'x-cwa-client-id': SERVER_CLIENT_ID }, body: { html: '<p>Hi</p>' }, retry: 0, timeout: 20_000 } }])
+  })
+
+  test('never write without the version last read, so a write is never unchecked: the API writes over anything when If-Match is missing', async () => {
+    const { calls, api } = recording()
+
+    await expect(api.write('user=admin', '/_api/component/html_contents/1', undefined, { html: '' })).rejects.toThrow()
+    expect(calls).toEqual([])
   })
 
   test('carry the headers the site adds for the text\'s site on every call, beside the server\'s own', async () => {

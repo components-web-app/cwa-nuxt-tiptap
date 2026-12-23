@@ -11,6 +11,7 @@ const READ_ONLY = 'aria-readonly'
 export function inputLock(locked: () => boolean) {
   return Extension.create({
     name: 'cwaInputLock',
+    priority: 10_000,
     addProseMirrorPlugins: () => [new Plugin({
       key: KEY,
       view(view) {

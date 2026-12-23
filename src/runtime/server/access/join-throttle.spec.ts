@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test, vi } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { Hocuspocus } from '@hocuspocus/server'
 import { createJoinThrottle } from './join-throttle'
 
@@ -22,10 +22,6 @@ async function times(count: number, act: () => Promise<string>) {
   }
   return results
 }
-
-afterEach(() => {
-  vi.restoreAllMocks()
-})
 
 describe('joins from one address', () => {
   test('are refused once it has failed too often, without asking the API', async () => {

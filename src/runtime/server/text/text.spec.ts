@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
 import { createTexts } from './text'
+import { FIELD } from './y-document'
 
 const texts = createTexts([{ toStoredHtml: html => html.replace('<p>Tidy</p>', '<p>Tidied</p>') }])
 
@@ -21,6 +22,16 @@ describe('the HTML the server makes', () => {
 
   test('an empty text is stored as nothing, and the site\'s toStoredHtml applies', () => {
     expect([stored(''), stored(null), stored('<p>Tidy</p>')]).toEqual([null, null, '<p>Tidied</p>'])
+  })
+
+  test('a heading id, lang or dir a window wrote straight into the shared text is stored only if the editor would read it from HTML', () => {
+    const doc = new Y.Doc()
+    Y.applyUpdate(doc, texts.seed('<h2 id="kept">T</h2><p><span lang="fr" dir="rtl">x</span></p><h3 id="also">U</h3><p><span lang="de">y</span></p>'))
+    const fragment = doc.getXmlFragment(FIELD)
+    ;(fragment.get(0) as Y.XmlElement).setAttribute('id', '1 not an id')
+    ;((fragment.get(1) as Y.XmlElement).get(0) as Y.XmlText).format(0, 1, { language: { lang: 'not a language', dir: 'sideways' } })
+
+    expect(texts.toHtml(doc)).toBe('<h2>T</h2><p>x</p><h3 id="also">U</h3><p><span lang="de">y</span></p>')
   })
 
   test('a document shows only the HTML it holds', () => {

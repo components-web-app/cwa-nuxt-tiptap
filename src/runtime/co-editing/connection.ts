@@ -14,6 +14,20 @@ import type { HoldReason, RecordsView } from './records'
 export type Shared = { doc: Y.Doc, provider: HocuspocusProvider }
 
 const views = new WeakMap<HocuspocusProvider, RecordsView>()
+const heard = new WeakSet<HocuspocusProvider>()
+
+function holdText(name: string, baseURL: string) {
+  const hold = holdSharedText(name, baseURL)
+  const { provider } = hold
+  if (!heard.has(provider)) {
+    heard.add(provider)
+    provider.on('stateless', ({ payload }: { payload: string }) => {
+      const view = payload.startsWith('{"records"') && readRecords(payload)
+      view && views.set(provider, view)
+    })
+  }
+  return hold
+}
 
 export interface ConnectionDeps<Keys extends { stop: () => void }> {
   name: () => string
@@ -76,7 +90,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
 
   function retry<T>() {
     return new Promise<T | false>((resolve) => {
-      const { provider, release } = holdSharedText(name(), baseURL)
+      const { provider, release } = holdText(name(), baseURL)
       let asked = false
       const flush = () => {
         provider.off('synced', flush)
@@ -104,14 +118,13 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
   function connect(focus: boolean) {
     disconnect()
     keys = focus ? holdKeys() : undefined
-    const { provider, release } = holdSharedText(name(), baseURL)
+    const { provider, release } = holdText(name(), baseURL)
     letGo()
     const doc = provider.document
     let viewed = false
     const onStateless = ({ payload }: { payload: string }) => {
       if (payload.startsWith('{"records"')) {
         const view = readRecords(payload)
-        view && views.set(provider, view)
         view && shared.value === current && heardView(view)
         return
       }

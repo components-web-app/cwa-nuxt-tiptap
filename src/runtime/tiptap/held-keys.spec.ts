@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 import { expect, test } from 'vitest'
 import type { EditorView } from '@tiptap/pm/view'
 import { holdKeys } from './held-keys'

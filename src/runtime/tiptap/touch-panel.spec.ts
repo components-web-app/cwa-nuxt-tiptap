@@ -1,4 +1,3 @@
-// @vitest-environment nuxt
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
@@ -6,6 +5,7 @@ import { computed, defineComponent, h, ref } from 'vue'
 import type { Editor } from '@tiptap/core'
 import { BubbleMenu, FloatingMenu } from '@tiptap/vue-3/menus'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
+import type { useCwaRealtime, useCwaScreen } from '#imports'
 import { CwaServices } from '#cwa/cwa-services'
 import { managerPanelOf } from '#cwa/admin/editing/manager-panel'
 import ManagerPanel from '#cwa/templates/components/main/admin/resource-manager/_parts/ManagerPanel.vue'
@@ -18,8 +18,8 @@ const IRI = '/component/html_contents/1'
 const state = vi.hoisted(() => ({ cwa: undefined as any, touch: undefined as any }))
 
 mockNuxtImport('useCwa', () => () => state.cwa)
-mockNuxtImport('useCwaScreen', () => () => ({ touch: state.touch }))
-mockNuxtImport('useCwaRealtime', () => () => ({ peers: ref([]), send: () => false, on: () => () => {} }))
+mockNuxtImport<typeof useCwaScreen>('useCwaScreen', () => () => ({ mobile: computed(() => false), tablet: computed(() => false), desktop: computed(() => true), widescreen: computed(() => false), touch: state.touch }))
+mockNuxtImport<typeof useCwaRealtime>('useCwaRealtime', () => () => ({ peers: computed(() => []), send: () => false, on: () => () => {} }))
 
 const mounted: VueWrapper[] = []
 
@@ -43,7 +43,7 @@ async function show(html = '<p>Hello there</p>', options: { touch?: boolean, pro
   const wrapper = mount(CwaTipTapEditor, { props: { model: model as any, iri: IRI, field: 'html', ...options.props }, attachTo: document.body })
   const bar = mount(defineComponent(() => () => {
     const panel = managerPanelOf(state.cwa).value
-    return panel ? h(ManagerPanel, { key: panel.key, panel, entry: () => document.querySelector('[data-testid="manager-panel-back"]') }) : undefined
+    return panel ? h(ManagerPanel, { key: panel.key, panel, entry: () => document.querySelector<HTMLElement>('[data-testid="manager-panel-back"]') }) : undefined
   }), { attachTo: document.body })
   mounted.push(wrapper, bar)
   const editor = () => (wrapper.vm as unknown as { editor: Editor }).editor

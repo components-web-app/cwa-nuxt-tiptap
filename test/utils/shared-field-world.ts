@@ -1,15 +1,18 @@
-// Several servers holding one field's shared text over a fake API with the real one's rules, step by step.
+// Several servers holding one field's shared text over the one fake API, each of its calls a step.
 import * as Y from 'yjs'
 import { Transform } from '@tiptap/pm/transform'
 import type { Node } from '@tiptap/pm/model'
 import { updateYFragment } from '@tiptap/y-tiptap'
-import { createSharedField } from '../../src/runtime/server/text/shared-field'
+import { createSharedField, statusOf } from '../../src/runtime/server/text/shared-field'
 import type { FieldApi } from '../../src/runtime/server/text/shared-field'
 import { createTexts } from '../../src/runtime/server/text/text'
 import { FIELD } from '../../src/runtime/server/text/y-document'
 import { createRecords, outsideOf } from '../../src/runtime/server/text/records'
 import type { Replaced } from '../../src/runtime/server/text/records'
-import { invalidState } from './collaboration-state'
+import type { $Fetch } from 'ofetch'
+import { createFieldApi } from '../../src/runtime/server/saving/api'
+import { createFakeCwaApi } from './fake-cwa-api'
+import type { FetchOptions } from './fake-cwa-api'
 
 export const LIVE = '/_api/component/html_contents/0a4b7c1e-live'
 export const texts = createTexts([])
@@ -60,80 +63,27 @@ interface Version { html: string, version: number }
 export interface Start { live?: Version, draft?: Version & { iri: string }, state?: { html: string, htmlHash: string, version: number } }
 
 export function createWorld(start: Start = {}) {
-  let drafts = 0
-  const api = {
+  const history: string[] = []
+  const core = createFakeCwaApi({
+    iri: LIVE,
     live: start.live ?? { html: '<p>Start</p>', version: 1 },
-    draft: start.draft as undefined | { iri: string, html: string, version: number },
-    gone: new Set<string>(),
+    draft: start.draft,
     state: start.state && { state: Buffer.from(texts.seed(start.state.html)).toString('base64'), htmlHash: start.state.htmlHash, version: start.state.version },
-    history: [] as string[],
-  }
-  api.history.push(api.draft?.html ?? api.live.html)
+    draftIri: (_, made) => `/_api/component/html_contents/d${made}`,
+    saved: html => history.push(html),
+  })
+  const api = Object.assign(core.api, { history })
+  history.push(api.draft?.html ?? api.live.html)
   const calls: Call[] = []
-  const refused = (status: number, data?: unknown) => Object.assign(new Error(String(status)), { response: { status }, data })
-  const itemNow = () => api.draft ? { '@id': api.draft.iri, 'html': api.draft.html, 'publishedResource': LIVE, '_metadata': { version: api.draft.version } } : { '@id': LIVE, 'html': api.live.html, '_metadata': { version: api.live.version } }
-  const stateItem = () => api.state && { '@id': '/_api/_/collaboration_states/1', 'state': api.state.state, 'htmlHash': api.state.htmlHash, '_metadata': { version: api.state.version } }
   const current = () => api.draft ?? api.live
-
-  function writeHtml(iri: string, version: number | undefined, html: string) {
-    if (api.gone.has(iri)) {
-      throw refused(404)
-    }
-    if (iri === LIVE && !api.draft) {
-      if (version !== api.live.version) {
-        throw refused(412)
-      }
-      api.draft = { iri: `/_api/component/html_contents/d${++drafts}`, html, version: 1 }
-      api.history.push(html)
-      return itemNow()
-    }
-    const at = current()
-    if (version !== at.version) {
-      throw refused(412)
-    }
-    Object.assign(at, { html, version: at.version + 1 })
-    api.history.push(html)
-    return itemNow()
-  }
+  const labelOf = (request: string, method = 'GET') => request.includes('collaboration_states')
+    ? { GET: 'get state', PATCH: 'write state', POST: 'create state' }[method]!
+    : method === 'GET' ? 'get' : `write ${request.replace(/.*\//, '')}`
 
   function apiFor(from: number): FieldApi {
-    const queued = <T>(label: string, run: () => T) => new Promise<T>((resolve, reject) => {
-      calls.push({ from, label, run, resolve: resolve as (value: unknown) => void, reject })
-    })
-    return {
-      resource: (_cookie, iri) => queued('get', () => {
-        if (api.gone.has(iri)) {
-          throw refused(404)
-        }
-        return structuredClone(itemNow())
-      }),
-      state: () => queued('get state', () => structuredClone(stateItem())),
-      write: (_cookie, iri, version, body) => queued(iri.includes('collaboration_states') ? 'write state' : `write ${iri.replace(/.*\//, '')}`, () => {
-        if (iri.includes('collaboration_states')) {
-          const invalid = invalidState(body)
-          if (invalid) {
-            throw invalid
-          }
-          if (version !== api.state!.version) {
-            throw refused(412, stateItem())
-          }
-          api.state = { ...(body as { state: string, htmlHash: string }), version: api.state!.version + 1 }
-          return stateItem()!
-        }
-        return writeHtml(iri, version, body.html as string)
-      }),
-      createState: (_cookie, _iri, field, body) => queued('create state', () => {
-        const invalid = invalidState(body, field)
-        if (invalid) {
-          throw invalid
-        }
-        if (api.state) {
-          throw Object.assign(refused(422), { data: { violations: [{ propertyPath: 'component', message: 'exists' }] } })
-        }
-        api.state = { ...(body as { state: string, htmlHash: string }), version: 1 }
-        return stateItem()!
-      }),
-    }
+    return createFieldApi(cookie => ((request: string, options?: FetchOptions) => new Promise((resolve, reject) => {
+      calls.push({ from, label: labelOf(request, options?.method), run: () => structuredClone(core.handle(cookie, request, options)), resolve, reject })
+    })) as unknown as $Fetch)
   }
 
   const outsideWords = new Set<string>()
@@ -314,7 +264,7 @@ export function createWorld(start: Start = {}) {
       catch (error) {
         call.outcome = { error }
       }
-      trace.push(`api handles ${call.label} for server ${call.from}${call.outcome.error ? ` → ${(call.outcome.error as Error).message}` : ''}${world.verbose ? `\n      ${world.look()}` : ''}`)
+      trace.push(`api handles ${call.label} for server ${call.from}${call.outcome.error ? ` → ${statusOf(call.outcome.error) ?? (call.outcome.error as Error).message}` : ''}${world.verbose ? `\n      ${world.look()}` : ''}`)
     },
     answerCall(call: Call) {
       calls.splice(calls.indexOf(call), 1)
@@ -357,14 +307,7 @@ export function createWorld(start: Start = {}) {
       trace.push('redis restarts and drops what it had')
     },
     publish() {
-      if (!api.draft) {
-        return false
-      }
-      api.live = { html: api.draft.html, version: api.live.version + 1 }
-      api.gone.add(api.draft.iri)
-      api.draft = undefined
-      trace.push('outside: publish')
-      return true
+      return api.publish() && (trace.push('outside: publish'), true)
     },
     deleteDraft() {
       if (!api.draft) {
@@ -372,8 +315,7 @@ export function createWorld(start: Start = {}) {
       }
       const live = words(api.live.html)
       ;[...words(api.draft.html), ...servers.flatMap(server => words(texts.toHtml(server.doc)))].filter(word => !live.includes(word)).forEach(word => removed.add(word))
-      api.gone.add(api.draft.iri)
-      api.draft = undefined
+      api.discard()
       api.history.push(api.live.html)
       trace.push('outside: delete draft')
       return true

@@ -30,9 +30,11 @@ import type { CwaCollaborationRequest } from './access/site-host'
 import { readSharedTextName } from '../co-editing/shared-text'
 import { refuse } from './access/refuse'
 import { limitMessages } from './text/message-limit'
+import { coalesce } from './text/coalesce'
 
 const SAVING_MARK_MS = 30_000
 const ELSEWHERE_MS = 8_000
+const REFRESH_GAP_MS = 1000
 
 interface Person { key: string, cookie: string, host: string, iri: string, field: string }
 
@@ -53,6 +55,7 @@ export function createCollaboration() {
   const outcomes = new WeakMap<Document, { saved?: unknown, failed?: number }>()
   const busy = new WeakMap<Document, ReturnType<typeof createBusyHold<object>>>()
   const recordsOf = new WeakMap<Document, Y.Doc>()
+  const refreshes = new WeakMap<Document, (connection: Connection) => Promise<void>>()
 
   const stopping = createStopping<Document>({ name: document => document.name, unsaved: document => !!fields.get(document)?.unsaved() })
   const settings = useRuntimeConfig().cwa
@@ -342,7 +345,8 @@ export function createCollaboration() {
     async onStateless({ payload, document, connection }) {
       try {
         if (payload === 'refresh') {
-          await document.saveMutex.runExclusive(() => asThem(connection.context as Person, cookie => fields.get(document)!.refresh(cookie)))
+          refreshes.has(document) || refreshes.set(document, coalesce(asker => document.saveMutex.runExclusive(() => asThem(asker.context as Person, cookie => fields.get(document)!.refresh(cookie))).then(() => {}), REFRESH_GAP_MS))
+          await refreshes.get(document)!(connection)
         }
         else {
           const { keep, theirs, client, hold, flush } = JSON.parse(payload) as { keep?: string, theirs?: string, client?: number, hold?: unknown, flush?: unknown }

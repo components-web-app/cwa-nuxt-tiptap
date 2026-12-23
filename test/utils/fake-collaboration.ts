@@ -1,9 +1,11 @@
-// A stand-in for the site's Hocuspocus server and each tab's providers, for editor specs that need no real socket.
+// A stand-in for the site's Hocuspocus server and the providers each tab's real socket code makes, for editor specs that need no real socket.
 import * as Y from 'yjs'
 import { Awareness } from 'y-protocols/awareness'
 import { createDocument, getSchema } from '@tiptap/core'
 import { parseOptions, textExtensions } from '../../src/runtime/tiptap/extensions'
 import { FIELD, seedUpdate } from '../../src/runtime/server/text/y-document'
+import { createRecords, ledgerOf, typedOf, viewOf } from '../../src/runtime/server/text/records'
+import type { createTab } from '../../src/runtime/co-editing/socket'
 
 type Listener = (payload: any) => void
 
@@ -17,8 +19,11 @@ export interface FakeProvider {
   off: (event: string, listener: Listener) => void
   emit: (event: string, payload?: any) => void
   sendStateless: (payload: string) => void
+  attach: () => void
   destroy: () => void
 }
+
+type Tab = ReturnType<typeof createTab>
 
 const schema = getSchema(textExtensions(true))
 
@@ -28,15 +33,15 @@ export function answerFlush(provider: FakeProvider, payload: string, answer: obj
   return !!id
 }
 
-const savedAsIs = (provider: FakeProvider, payload: string) => answerFlush(provider, payload, { saved: { '@id': provider.name.replace(/#.*/, '') } })
-
 export function createFakeCollaboration() {
-  const texts = new Map<string, { doc: Y.Doc, clients: Set<FakeProvider> }>()
-  const tabs = new Map<string, Map<string, { provider: FakeProvider, holders: number }>>()
+  const texts = new Map<string, { doc: Y.Doc, records: Y.Doc, clients: Set<FakeProvider> }>()
+  const tabs = new Map<string, Tab>()
+  const alive = new Set<FakeProvider>()
   const held: string[] = []
   const seeds: Record<string, string | null> = {}
   const latency = { ms: 0 }
-  const answer = { stateless: savedAsIs }
+  const savedAsStored = (provider: FakeProvider, payload: string) => answerFlush(provider, payload, { saved: storedItem(provider.name) })
+  const answer: { stateless: (provider: FakeProvider, payload: string) => unknown } = { stateless: savedAsStored }
   let tab = 'me'
 
   function text(name: string) {
@@ -46,11 +51,28 @@ export function createFakeCollaboration() {
       const html = seeds[name] ?? null
       Y.applyUpdate(doc, seedUpdate(html, createDocument(html || '', schema, parseOptions)))
       const clients = new Set<FakeProvider>()
+      const records = createRecords()
       doc.on('update', (update: Uint8Array, origin: unknown) => clients.forEach(client => client !== origin && client.synced && Y.applyUpdate(client.document, update, client)))
-      found = { doc, clients }
+      records.on('update', () => clients.forEach(client => client.synced && tell(client)))
+      found = { doc, records, clients }
       texts.set(name, found)
     }
     return found
+  }
+
+  const publishedOf = (name: string) => name.replace(/#.*/, '')
+
+  function tell(provider: FakeProvider) {
+    provider.emit('stateless', { payload: JSON.stringify({ records: viewOf(text(provider.name).records, publishedOf(provider.name)) }) })
+  }
+
+  function storedItem(name: string) {
+    const published = publishedOf(name)
+    const { at } = ledgerOf(text(name).records)
+    if (!at) {
+      return { '@id': published, 'html': seeds[name] ?? null, '_metadata': { version: 1 } }
+    }
+    return { '@id': at.iri, 'html': at.html, '_metadata': { version: at.version } }
   }
 
   function provide(name: string): FakeProvider {
@@ -67,15 +89,19 @@ export function createFakeCollaboration() {
       emit: (event, payload) => listeners.get(event)?.forEach(listener => listener(payload)),
       sendStateless(payload) {
         provider.stateless.push(payload)
-        answer.stateless(provider, payload)
+        setTimeout(() => alive.has(provider) && answer.stateless(provider, payload), latency.ms)
       },
+      attach() {},
       destroy() {
+        alive.delete(provider)
         text(name).clients.delete(provider)
         provider.awareness.destroy()
       },
     }
     const shared = text(name)
     shared.clients.add(provider)
+    alive.add(provider)
+    held.push(name)
     document.on('update', (update: Uint8Array, origin: unknown) => origin !== provider && Y.applyUpdate(shared.doc, update, provider))
     setTimeout(() => {
       if (!shared.clients.has(provider)) {
@@ -85,40 +111,32 @@ export function createFakeCollaboration() {
       Y.applyUpdate(shared.doc, Y.encodeStateAsUpdate(document), provider)
       provider.synced = true
       provider.emit('synced', { state: true })
+      tell(provider)
     }, latency.ms)
     return provider
   }
 
-  function holdSharedText(name: string) {
-    const ofTab = tabs.get(tab) ?? new Map()
-    tabs.set(tab, ofTab)
-    let one = ofTab.get(name)
-    if (!one) {
-      one = { provider: provide(name), holders: 0 }
-      ofTab.set(name, one)
-      held.push(name)
-    }
-    one.holders++
-    const kept = one
-    let released = false
-    return {
-      provider: kept.provider,
-      release() {
-        if (released) {
-          return
-        }
-        released = true
-        if (--kept.holders === 0 && ofTab.get(name) === kept) {
-          ofTab.delete(name)
-          kept.provider.destroy()
-          kept.provider.document.destroy()
-        }
-      },
-    }
+  const tabNow = (socket: { createTab: () => Tab }) => tabs.get(tab) ?? tabs.set(tab, socket.createTab()).get(tab)!
+
+  const hocuspocus = {
+    HocuspocusProviderWebsocket: class {
+      destroy() {}
+    },
+    HocuspocusProvider: function ({ name }: { name: string }) {
+      return provide(name.replace(/^[^/]*/, ''))
+    },
   }
 
   return {
-    holdSharedText,
+    hocuspocus,
+    tabbed: <Socket extends { createTab: () => Tab }>(socket: Socket) => ({
+      ...socket,
+      holdSharedText: (name: string, baseURL: string) => tabNow(socket).holdSharedText(name, baseURL),
+      closeTabSocket: () => {
+        tabNow(socket).closeTabSocket()
+        tabs.delete(tab)
+      },
+    }),
     held,
     seeds,
     latency,
@@ -128,26 +146,23 @@ export function createFakeCollaboration() {
     },
     serverText: (name: string) => texts.get(name)?.doc.getXmlFragment(FIELD).toString(),
     serverDoc: (name: string) => text(name).doc,
+    serverRecords: (name: string) => text(name).records,
     providers: (name: string) => [...(texts.get(name)?.clients ?? [])],
     typeElsewhere(name: string, words: string) {
       const paragraph = text(name).doc.getXmlFragment(FIELD).get(0) as Y.XmlElement
       ;(paragraph.get(0) as Y.XmlText).insert(0, words)
+      const { records } = text(name)
+      records.transact(() => typedOf(records).set('elsewhere', [-1]))
     },
-    closeTab() {
-      tabs.get(tab)?.forEach(({ provider }) => {
-        provider.destroy()
-        provider.document.destroy()
-      })
-      tabs.delete(tab)
-    },
-    open: () => [...tabs.values()].flatMap(ofTab => [...ofTab.keys()]),
+    open: () => [...alive].map(provider => provider.name),
     reset() {
-      texts.clear()
+      tabs.forEach(open => open.closeTabSocket())
       tabs.clear()
+      texts.clear()
       held.length = 0
       Object.keys(seeds).forEach(key => delete seeds[key])
       latency.ms = 0
-      answer.stateless = savedAsIs
+      answer.stateless = savedAsStored
       tab = 'me'
     },
   }

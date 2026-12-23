@@ -1,11 +1,14 @@
-// @vitest-environment nuxt
-import { afterEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, describe, expect, onTestFinished, test, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, toValue, watch } from 'vue'
+import type { MaybeRefOrGetter } from 'vue'
 import type { Editor } from '@tiptap/core'
-import { TAKEN } from '../co-editing/server-maps'
+import { outsideOf } from '../server/text/records'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
+import type { useCwaFieldSaver, useCwaRealtime } from '#imports'
+import type { CwaFieldSaver, CwaFieldSaverOptions } from '#cwa/composables/cwa-field-saver'
+import type { RealtimePeer } from '#cwa/composables/cwa-realtime'
 import { useNuxtApp, useRuntimeConfig } from '#imports'
 import { BubbleMenu, FloatingMenu } from '@tiptap/vue-3/menus'
 import type { FocusedPeer } from '#cwa/composables/cwa-resource-model'
@@ -24,20 +27,22 @@ import { FIELD } from '../server/text/y-document'
 const siteConfigs = vi.hoisted(() => [] as CwaTipTapConfig[])
 vi.mock('#build/cwa-tiptap-config', () => ({ default: siteConfigs }))
 const baseURLs = vi.hoisted(() => [] as string[])
-vi.mock('../co-editing/socket', async () => {
+vi.mock('@hocuspocus/provider', async () => (await import('../../../test/utils/fake-collaboration')).fakeCollaboration.hocuspocus)
+vi.mock('../co-editing/socket', async (importOriginal) => {
   const { fakeCollaboration } = await import('../../../test/utils/fake-collaboration')
+  const socket = fakeCollaboration.tabbed(await importOriginal<typeof import('../co-editing/socket')>())
   return {
+    ...socket,
     holdSharedText: (name: string, baseURL: string) => {
       baseURLs.push(baseURL)
-      return fakeCollaboration.holdSharedText(name)
+      return socket.holdSharedText(name, baseURL)
     },
-    closeTabSocket: () => fakeCollaboration.closeTab(),
   }
 })
 const saver = vi.hoisted(() => ({ calls: [] as unknown[][], iri: undefined as undefined | (() => string | undefined), flush: undefined as undefined | (() => Promise<unknown>), retry: undefined as undefined | (() => void) }))
-mockNuxtImport('useCwaFieldSaver', () => {
-  return (iri: never, field: string, options: { flush: () => Promise<unknown> }) => {
-    saver.iri = () => typeof iri === 'function' ? (iri as () => string | undefined)() : (iri as { value?: string } | undefined)?.value
+mockNuxtImport<typeof useCwaFieldSaver>('useCwaFieldSaver', () => {
+  return (iri: MaybeRefOrGetter<string | undefined>, field: string, options: CwaFieldSaverOptions) => {
+    saver.iri = () => toValue(iri)
     saver.flush = options.flush
     return {
       pending: () => saver.calls.push(['pending', field]),
@@ -60,11 +65,11 @@ const OLD = '<p>An old version</p>'
 
 const current = vi.hoisted(() => ({ cwa: undefined as unknown }))
 mockNuxtImport('useCwa', () => () => current.cwa)
-mockNuxtImport('useCwaRealtime', () => () => ({ peers: computed(() => presence.value), send: () => true, on: () => () => {} }))
+mockNuxtImport<typeof useCwaRealtime>('useCwaRealtime', () => () => ({ peers: computed(() => presence.value), send: () => true, on: () => () => {} }))
 
 const drafted = ref<Record<string, string>>({})
-const deciding = ref<unknown>()
-const presence = ref<{ user: { id: string }, name: string, colour: string, isSelf: boolean }[]>([])
+const deciding = ref<CwaFieldSaver['remoteChange']['value']>()
+const presence = ref<RealtimePeer[]>([])
 const mounted: VueWrapper[] = []
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -147,7 +152,6 @@ afterEach(() => {
   mounted.splice(0).forEach(wrapper => wrapper.unmount())
   server.reset()
   document.body.innerHTML = ''
-  vi.restoreAllMocks()
 })
 
 describe('CwaTipTapEditor: the field on the page', () => {
@@ -206,6 +210,30 @@ describe('CwaTipTapEditor: the field on the page', () => {
     expect(shownWhenReady).toEqual([true])
   })
 
+  test('each formatting button in the menus says whether its style is on where the caret is, as a toggle a screen reader can read', async () => {
+    const { wrapper, editor } = await mountEditor('<p><strong>Hello</strong> there</p>')
+    await vi.waitFor(() => expect(isShared(editor())).toBe(true))
+
+    editor().commands.setTextSelection(3)
+    await nextTick()
+
+    const toggles = [BubbleMenu, FloatingMenu].flatMap(menu => [...(wrapper.getComponent(menu).element as HTMLElement).querySelectorAll('button:not([aria-haspopup])')])
+    const pressed = Object.fromEntries(toggles.map(button => [button.textContent!.trim(), button.getAttribute('aria-pressed')]))
+    expect(pressed).toMatchObject({ 'Bold': 'true', 'Italic': 'false', 'H1': 'false', 'Bullet List': 'false' })
+    expect(Object.values(pressed).every(value => value === 'true' || value === 'false')).toBe(true)
+  })
+
+  test('focusing, leaving and pointing at the text reach the field\'s presence, so the others see who is in this field', async () => {
+    const { wrapper, field } = await mountEditor()
+    const text = wrapper.find('[contenteditable]')
+
+    await text.trigger('pointerdown')
+    await text.trigger('focusin')
+    await text.trigger('focusout')
+
+    expect([field.focusListeners.onPointerdown, field.focusListeners.onFocusin, field.focusListeners.onFocusout].map(listener => listener.mock.calls.length)).toEqual([1, 1, 1])
+  })
+
   test('pressing a menu button never takes focus from the editor, so the field stays focused for the others', async () => {
     const { wrapper } = await mountEditor()
 
@@ -241,14 +269,13 @@ describe('CwaTipTapEditor: stored HTML as it comes and goes', () => {
     const app = useRuntimeConfig().app
     const base = app.baseURL
     app.baseURL = '/sub/'
-    try {
-      const { editor } = await mountEditor('<p>Hello</p>')
-      await vi.waitFor(() => expect(isShared(editor())).toBe(true))
-      expect(baseURLs).toEqual(['/sub/'])
-    }
-    finally {
+    onTestFinished(() => {
       app.baseURL = base
-    }
+    })
+    const { editor } = await mountEditor('<p>Hello</p>')
+    await vi.waitFor(() => expect(isShared(editor())).toBe(true))
+
+    expect(baseURLs).toEqual(['/sub/'])
   })
 
   test('typing in a shared text never writes the field\'s model, so the module never holds it as unsent', async () => {
@@ -597,7 +624,7 @@ describe('CwaTipTapEditor: another window\'s caret', () => {
     const { labels } = await withCaretOf('/users/sam')
     await vi.waitFor(() => expect(labels()).toEqual(['Someone']))
 
-    presence.value = [{ user: { id: '/users/sam' }, name: 'Sam', colour: '#c084fc', isSelf: false }]
+    presence.value = [{ clientId: 'sam', user: { id: '/users/sam' }, name: 'Sam', state: 'editing', expiresAt: Date.now() + 60_000, colour: '#c084fc', isSelf: false, idle: false }]
 
     await vi.waitFor(() => expect(labels()).toEqual(['Sam']))
   })
@@ -719,11 +746,11 @@ describe('CwaTipTapEditor: the field\'s saved state while the site\'s server sav
     expect(await saver.flush!()).toEqual({ '@id': LIVE, 'html': '<p>Hello a</p>' })
   })
 
-  test('flush asks the server even with nothing known to be waiting, so a key typed during a save is never left behind', async () => {
+  test('flush asks the server even with nothing known to be waiting, so a key typed during a save is never left behind, and answers with the item the server stored', async () => {
     await connected()
     const [provider] = server.providers(sharedTextName(LIVE, 'html'))
 
-    expect(await saver.flush!()).toEqual({ '@id': LIVE })
+    expect(await saver.flush!()).toEqual({ '@id': LIVE, 'html': '<p>Hello</p>', '_metadata': { version: 1 } })
     expect(provider!.stateless).toEqual([expect.stringMatching(/^{"flush":"[^"]+"}$/)])
   })
 
@@ -810,7 +837,7 @@ describe('CwaTipTapEditor: the field\'s saved state while the site\'s server sav
   test('while the save bar asks whether to keep a text a change from outside replaced, nobody can type into it, and it stays shared', async () => {
     const { editor } = await connected()
 
-    deciding.value = { user: { name: 'Ann' }, value: 'Restored' }
+    deciding.value = { user: { id: '/users/ann', name: 'Ann', isSelf: false }, name: 'html', value: 'Restored', accept: () => {}, keep: async () => {} }
     await vi.waitFor(() => expect([isShared(editor()), editor().isEditable, saver.iri!()]).toEqual([true, false, LIVE]))
 
     deciding.value = undefined
@@ -819,7 +846,7 @@ describe('CwaTipTapEditor: the field\'s saved state while the site\'s server sav
 
   test('while another window is asked about a change from outside, this one, never asked, cannot type and says it waits, until the question closes', async () => {
     const { editor, wrapper } = await connected()
-    const map = server.providers(sharedTextName(LIVE, 'html'))[0]!.document.getMap('cwa:outside')
+    const map = outsideOf(server.serverRecords(sharedTextName(LIVE, 'html')))
 
     map.set('replaced', { id: 'l 2', html: '<p>Mine</p>', theirs: 'Restored', asked: [1] })
     await vi.waitFor(() => expect([isShared(editor()), readOnly(editor()), wrapper.find('.cwa-tiptap-waiting').text()]).toEqual([true, true, 'Waiting for someone to choose which text to keep…']))
@@ -833,13 +860,12 @@ describe('CwaTipTapEditor: the field\'s saved state while the site\'s server sav
   test('typing the server took back out of a locked text says so in the window it came from, and only there, until it types again', async () => {
     const { editor, wrapper } = await connected()
     const provider = server.providers(sharedTextName(LIVE, 'html'))[0]!
-    const doc = provider.document
     const notice = () => wrapper.find('.cwa-tiptap-waiting').exists() && wrapper.find('.cwa-tiptap-waiting').text()
 
-    doc.transact(() => doc.getMap(TAKEN).set('windows', [doc.clientID + 1]), provider)
+    server.typeElsewhere(sharedTextName(LIVE, 'html'), 'x')
     await nextTick()
     const elsewhere = notice()
-    doc.transact(() => doc.getMap(TAKEN).set('windows', [doc.clientID]), provider)
+    provider.emit('stateless', { payload: JSON.stringify({ takenOut: true }) })
     await nextTick()
     const here = notice()
     editor().view.dispatch(editor().state.tr.insertText('typed'))
@@ -850,7 +876,7 @@ describe('CwaTipTapEditor: the field\'s saved state while the site\'s server sav
 
   test('a window that joins while someone is asked about a change from outside starts read-only', async () => {
     await connected()
-    server.providers(sharedTextName(LIVE, 'html'))[0]!.document.getMap('cwa:outside').set('replaced', { id: 'l 2', html: '<p>Mine</p>', theirs: 'Restored', asked: [1] })
+    outsideOf(server.serverRecords(sharedTextName(LIVE, 'html'))).set('replaced', { id: 'l 2', html: '<p>Mine</p>', theirs: 'Restored', asked: [1] })
     server.inTab('other')
     const other = mount(CwaTipTapEditor, { props: { model: resourceModel('<p>Hello</p>').field as any, iri: LIVE, field: 'html' }, attachTo: document.body })
     mounted.push(other)
