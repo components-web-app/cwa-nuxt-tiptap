@@ -482,6 +482,23 @@ describe('a field\'s shared text kept in a draft', () => {
     expect([texts.toHtml(doc), outside, patched(api), api.live.html]).toEqual(['<p>A B C</p>', [], [DRAFT, DRAFT], '<p>A</p>'])
   })
 
+  test.fails('a restore to the text the server last saved into the draft, published before the server reads it, is applied as a change from outside over what it erased since (fails: telling that apart from its draft being published is a design change)', async () => {
+    const { api, fields } = draftsApi({ live: { html: '<p>A</p>', version: 5 }, draft: { html: '<p>A</p>', version: 1 } })
+    const { doc, outside, field } = serverWatching(fields)
+    await field.load('cookie')
+    type(doc, ' B')
+    await field.save('cookie')
+    const text = (doc.getXmlFragment(FIELD).get(0) as Y.XmlElement).get(0) as Y.XmlText
+    text.delete(text.length - 2, 2)
+    api.draft = { iri: DRAFT, html: '<p>X</p>', version: 3 }
+    api.draft = { iri: DRAFT, html: '<p>A B</p>', version: 4 }
+    api.publish()
+
+    await field.refresh('cookie')
+
+    expect([texts.toHtml(doc), outside]).toEqual(['<p>A B</p>', ['<p>A B</p>']])
+  })
+
   test('after the draft is published, a save keeps every word typed since the draft was last saved, in a new draft', async () => {
     const { api, fields } = draftsApi({ live: { html: '<p>A</p>', version: 5 }, draft: { html: '<p>A</p>', version: 1 } })
     const { doc, outside, field } = serverWatching(fields)
