@@ -44,7 +44,7 @@ const texts = createTexts([])
 const withBusy = moduleIsAtLeastAlpha(89)
 const mounted: VueWrapper[] = []
 
-type Stored = { '@id': string, '_metadata': { version: number } } & Record<string, unknown>
+type Stored = { '@id': string, '_metadata': { version: number } & Record<string, unknown> } & Record<string, unknown>
 const live = (version = 1, html = '<p>Live</p>'): Stored => ({ '@id': LIVE, '@type': 'HtmlContent', html, '_metadata': { persisted: true, version, publishable: { published: true } } })
 const draft = (version = 1, html = '<p>Draft</p>'): Stored => ({ '@id': DRAFT, '@type': 'HtmlContent', html, 'publishedResource': LIVE, '_metadata': { persisted: true, version, publishable: { published: false } } })
 
@@ -258,7 +258,7 @@ describe('the server-save contract of @cwa/nuxt, against CwaTipTapEditor, whose 
       const whileHeld = [page.locked(), page.editor().getHTML() === before, [...page.holds], [...page.calls]]
       open()
       await publishing
-      await nextTick()
+      await settled()
 
       expect(whileHeld).toEqual([true, true, ['hold publishing'], ['flush', 'server save /component/html_contents/contract-draft <p>Draft typed</p>']])
       expect([page.locked(), page.holds, page.calls.at(-1)]).toEqual([false, ['hold publishing', 'hold false'], 'publish /component/html_contents/contract-draft If-Match "2"'])
@@ -285,7 +285,7 @@ describe('the server-save contract of @cwa/nuxt, against CwaTipTapEditor, whose 
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
 
       let answered = false
-      const publishing = page.publish().then((published) => {
+      const publishing = page.publish().then((published: unknown) => {
         answered = true
         return published
       })
@@ -326,7 +326,7 @@ describe('the server-save contract of @cwa/nuxt, against CwaTipTapEditor, whose 
       await page.type(' typed')
       const manager = page.$cwa.resourcesManager as unknown as { holdEdits: (iri: string, reason: string) => () => void, settleAll: (iri: string) => Promise<void> }
       const release = manager.holdEdits(DRAFT, 'deleting')
-      await nextTick()
+      await settled()
       const held = [page.locked(), [...page.holds]]
 
       await manager.settleAll(DRAFT)
