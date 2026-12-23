@@ -7,7 +7,8 @@ import { OUTSIDE } from '../../co-editing/replaced'
 import type { Replaced } from '../../co-editing/replaced'
 import { createTexts } from './text'
 import { FIELD } from './y-document'
-import { invalidState } from '../../../../test/utils/collaboration-state'
+import { createFakeCwaApi } from '../../../../test/utils/fake-cwa-api'
+import type { FakeCwaApi } from '../../../../test/utils/fake-cwa-api'
 import { hub } from '../../../../test/utils/catch-up-bus'
 import { createCatchUp } from '../linking/peer-catch-up'
 import { createTyping } from '../saving/typing'
@@ -16,53 +17,9 @@ const LIVE = '/_api/component/html_contents/1'
 const texts = createTexts([])
 
 function fakeApi(html: string, at = LIVE) {
-  const api = {
-    live: { html, version: 1 },
-    state: undefined as undefined | { state: string, htmlHash: string, version: number },
-    writes: [] as string[],
-    refuseNext: 0,
-  }
-  const item = () => ({ '@id': at, 'html': api.live.html, '_metadata': { version: api.live.version } })
-  const stateItem = () => api.state && { '@id': '/_api/_/collaboration_states/1', 'state': api.state.state, 'htmlHash': api.state.htmlHash, '_metadata': { version: api.state.version } }
-  const refused = (status: number, data?: unknown) => Object.assign(new Error(String(status)), { response: { status }, data })
-  const fields: FieldApi = {
-    resource: async () => item(),
-    async write(_cookie, iri, version, body) {
-      if (iri === at) {
-        if (api.refuseNext && api.refuseNext--) {
-          throw refused(412)
-        }
-        if (version !== api.live.version) {
-          throw refused(412)
-        }
-        api.live = { html: body.html as string, version: api.live.version + 1 }
-        api.writes.push(api.live.html)
-        return item()
-      }
-      const invalid = invalidState(body)
-      if (invalid) {
-        throw invalid
-      }
-      if (version !== api.state!.version) {
-        throw refused(412, stateItem())
-      }
-      api.state = { ...(body as { state: string, htmlHash: string }), version: api.state!.version + 1 }
-      return stateItem()!
-    },
-    state: async () => stateItem(),
-    async createState(_cookie, _iri, field, body) {
-      const invalid = invalidState(body, field)
-      if (invalid) {
-        throw invalid
-      }
-      if (api.state) {
-        throw refused(422)
-      }
-      api.state = { ...(body as { state: string, htmlHash: string }), version: 1 }
-      return stateItem()!
-    },
-  }
-  return { api, fields }
+  const writes: string[] = []
+  const { api, fields } = createFakeCwaApi({ iri: at, live: { html, version: 1 }, publishable: false, saved: written => writes.push(written) })
+  return { api: Object.assign(api, { writes }), fields }
 }
 
 function server(fields: FieldApi, windows: number[] = [], elsewhere: number[] = []) {
@@ -393,7 +350,7 @@ describe('a field\'s shared text on the site\'s server', () => {
     const { doc, field } = server(fields)
     await field.load('cookie')
     type(doc, ' typed')
-    api.refuseNext = 2
+    api.conflicts = 2
 
     await field.save('cookie')
 
@@ -404,59 +361,10 @@ describe('a field\'s shared text on the site\'s server', () => {
 const DRAFT = '/_api/component/html_contents/1-draft'
 
 function draftsApi({ live, draft }: { live: { html: string, version: number }, draft?: { html: string, version: number } }) {
-  const api = {
-    live,
-    draft,
-    state: undefined as undefined | { state: string, htmlHash: string, version: number },
-    patched: [] as string[],
-    publish() {
-      api.live = { html: api.draft!.html, version: api.live.version + 1 }
-      api.draft = undefined
-    },
-  }
-  const itemOf = (iri: string, at: { html: string, version: number }) => ({ '@id': iri, 'html': at.html, '_metadata': { version: at.version } })
-  const stateItem = () => api.state && { '@id': '/_api/_/collaboration_states/1', 'state': api.state.state, 'htmlHash': api.state.htmlHash, '_metadata': { version: api.state.version } }
-  const refused = (status: number, data?: unknown) => Object.assign(new Error(String(status)), { response: { status }, data })
-  const fields: FieldApi = {
-    resource: async () => api.draft ? itemOf(DRAFT, api.draft) : itemOf(LIVE, api.live),
-    async write(_cookie, iri, version, body) {
-      if (iri === DRAFT || iri === LIVE) {
-        api.patched.push(iri)
-        const at = iri === DRAFT ? api.draft : api.live
-        if (!at) {
-          throw refused(404)
-        }
-        if (version !== at.version) {
-          throw refused(412)
-        }
-        Object.assign(at, { html: body.html as string, version: at.version + 1 })
-        return itemOf(iri, at)
-      }
-      const invalid = invalidState(body)
-      if (invalid) {
-        throw invalid
-      }
-      if (version !== api.state!.version) {
-        throw refused(412, stateItem())
-      }
-      api.state = { ...(body as { state: string, htmlHash: string }), version: api.state!.version + 1 }
-      return stateItem()!
-    },
-    state: async () => stateItem(),
-    async createState(_cookie, _iri, field, body) {
-      const invalid = invalidState(body, field)
-      if (invalid) {
-        throw invalid
-      }
-      if (api.state) {
-        throw refused(422)
-      }
-      api.state = { ...(body as { state: string, htmlHash: string }), version: 1 }
-      return stateItem()!
-    },
-  }
-  return { api, fields }
+  return createFakeCwaApi({ iri: LIVE, live, draft: draft && { iri: DRAFT, ...draft } })
 }
+
+const patched = (api: FakeCwaApi['api'], from = 0) => api.requests.slice(from).filter(({ method, request }) => method === 'PATCH' && !request.includes('collaboration_states')).map(({ request }) => request)
 
 function serverWatching(fields: FieldApi) {
   const doc = new Y.Doc()
@@ -477,10 +385,10 @@ describe('a field\'s shared text kept in a draft', () => {
     type(doc, ' C')
     await field.save('cookie')
 
-    expect([texts.toHtml(doc), outside, api.patched, api.live.html]).toEqual(['<p>A B C</p>', [], [DRAFT, DRAFT], '<p>A</p>'])
+    expect([texts.toHtml(doc), outside, patched(api), api.live.html]).toEqual(['<p>A B C</p>', [], [DRAFT, DRAFT], '<p>A</p>'])
   })
 
-  test('after the draft is published, a save keeps every word typed since the draft was last saved', async () => {
+  test('after the draft is published, a save keeps every word typed since the draft was last saved, in a new draft', async () => {
     const { api, fields } = draftsApi({ live: { html: '<p>A</p>', version: 5 }, draft: { html: '<p>A</p>', version: 1 } })
     const { doc, outside, field } = serverWatching(fields)
     await field.load('cookie')
@@ -491,10 +399,10 @@ describe('a field\'s shared text kept in a draft', () => {
 
     await field.save('cookie')
 
-    expect([texts.toHtml(doc), outside, api.live.html]).toEqual(['<p>A B C</p>', [], '<p>A B C</p>'])
+    expect([texts.toHtml(doc), outside, api.live.html, api.draft?.html]).toEqual(['<p>A B C</p>', [], '<p>A B</p>', '<p>A B C</p>'])
   })
 
-  test('after the draft is published, another server that last knew the draft before it was saved keeps every word typed since', async () => {
+  test('after the draft is published, another server that last knew the draft before it was saved keeps every word typed since, in a new draft', async () => {
     const { api, fields } = draftsApi({ live: { html: '<p>A</p>', version: 5 }, draft: { html: '<p>A</p>', version: 1 } })
     const saving = serverWatching(fields)
     const other = serverWatching(fields)
@@ -508,10 +416,10 @@ describe('a field\'s shared text kept in a draft', () => {
 
     await other.field.save('cookie')
 
-    expect([texts.toHtml(other.doc), other.outside, api.live.html]).toEqual(['<p>A B C</p>', [], '<p>A B C</p>'])
+    expect([texts.toHtml(other.doc), other.outside, api.live.html, api.draft?.html]).toEqual(['<p>A B C</p>', [], '<p>A B</p>', '<p>A B C</p>'])
   })
 
-  test('a publish that copies the draft as it was a save or two before is no change from outside, also when the other server made that save, and every word typed since is kept', async () => {
+  test('a publish that copies the draft as it was a save or two before is no change from outside, also when the other server made that save, and every word typed since is kept in a new draft', async () => {
     const { api, fields } = draftsApi({ live: { html: '<p>A</p>', version: 5 }, draft: { html: '<p>A</p>', version: 1 } })
     const one = serverWatching(fields)
     const two = serverWatching(fields)
@@ -535,7 +443,7 @@ describe('a field\'s shared text kept in a draft', () => {
     await two.field.refresh('cookie')
     await one.field.save('cookie')
 
-    expect([one.outside, two.outside, texts.toHtml(one.doc), api.live.html]).toEqual([[], [], '<p>A B C D E</p>', '<p>A B C D E</p>'])
+    expect([one.outside, two.outside, texts.toHtml(one.doc), api.live.html, api.draft?.html]).toEqual([[], [], '<p>A B C D E</p>', '<p>A B</p>', '<p>A B C D E</p>'])
   })
 })
 
@@ -544,55 +452,7 @@ describe('a text two servers hold while its draft is replaced', () => {
   const NEW = '/_api/component/html_contents/6ed1f4cd'
 
   function replacedDraftApi() {
-    const api = {
-      live: { html: '<p>Start</p>', version: 16 },
-      drafts: new Map<string, { html: string, version: number }>([[GONE, { html: '<p>Start</p>', version: 46 }]]),
-      current: GONE as string | undefined,
-      state: undefined as undefined | { state: string, htmlHash: string, version: number },
-      patched: [] as string[],
-    }
-    const itemOf = (iri: string, at: { html: string, version: number }) => ({ '@id': iri, 'html': at.html, '_metadata': { version: at.version } })
-    const stateItem = () => api.state && { '@id': '/_api/_/collaboration_states/1', 'state': api.state.state, 'htmlHash': api.state.htmlHash, '_metadata': { version: api.state.version } }
-    const refused = (status: number, data?: unknown) => Object.assign(new Error(String(status)), { response: { status }, data })
-    const fields: FieldApi = {
-      resource: async () => api.current ? itemOf(api.current, api.drafts.get(api.current)!) : itemOf(LIVE, api.live),
-      async write(_cookie, iri, version, body) {
-        if (iri === LIVE || api.drafts.has(iri) || iri === GONE || iri === NEW) {
-          api.patched.push(iri)
-          const at = iri === LIVE ? api.live : api.drafts.get(iri)
-          if (!at) {
-            throw refused(404)
-          }
-          if (version !== at.version) {
-            throw refused(412)
-          }
-          Object.assign(at, { html: body.html as string, version: at.version + 1 })
-          return itemOf(iri, at)
-        }
-        const invalid = invalidState(body)
-        if (invalid) {
-          throw invalid
-        }
-        if (version !== api.state!.version) {
-          throw refused(412, stateItem())
-        }
-        api.state = { ...(body as { state: string, htmlHash: string }), version: api.state!.version + 1 }
-        return stateItem()!
-      },
-      state: async () => stateItem(),
-      async createState(_cookie, _iri, field, body) {
-        const invalid = invalidState(body, field)
-        if (invalid) {
-          throw invalid
-        }
-        if (api.state) {
-          throw refused(422)
-        }
-        api.state = { ...(body as { state: string, htmlHash: string }), version: 1 }
-        return stateItem()!
-      },
-    }
-    return { api, fields }
+    return createFakeCwaApi({ iri: LIVE, live: { html: '<p>Start</p>', version: 16 }, draft: { iri: GONE, html: '<p>Start</p>', version: 46 } })
   }
 
   function linked(...docs: Y.Doc[]) {
@@ -606,9 +466,8 @@ describe('a text two servers hold while its draft is replaced', () => {
     const one = serverWatching(fields)
     await one.field.load('cookie')
 
-    api.drafts.delete(GONE)
-    api.drafts.set(NEW, { html: '<p>Start</p>', version: 0 })
-    api.current = NEW
+    api.discard()
+    api.draft = { iri: NEW, html: '<p>Start</p>', version: 1 }
     const two = serverWatching(fields)
     linked(one.doc, two.doc)
     await two.field.load('cookie')
@@ -618,18 +477,18 @@ describe('a text two servers hold while its draft is replaced', () => {
     }
 
     api.live = { html: '<p>Fresh</p>', version: api.live.version + 1 }
-    api.drafts.set(NEW, { html: '<p>Fresh</p>', version: api.drafts.get(NEW)!.version + 1 })
+    api.draft = { iri: NEW, html: '<p>Fresh</p>', version: api.draft!.version + 1 }
     await two.field.refresh('cookie')
     const outsideFromSetup = [...one.outside, ...two.outside].length
 
     const words = ['w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7']
     words.forEach((word, index) => type(index % 2 ? one.doc : two.doc, ` ${word}`))
-    api.patched.length = 0
+    const from = api.requests.length
 
     await one.field.save('cookie')
 
     const html = texts.toHtml(one.doc)!
-    expect([outsideFromSetup, words.filter(word => !html.includes(word)), [...one.outside, ...two.outside].length, api.patched.filter(iri => iri !== GONE), api.drafts.get(NEW)!.html.includes('w7')]).toEqual([1, [], 1, [NEW], true])
+    expect([outsideFromSetup, words.filter(word => !html.includes(word)), [...one.outside, ...two.outside].length, patched(api, from).filter(iri => iri !== GONE), api.draft!.html.includes('w7')]).toEqual([1, [], 1, [NEW], true])
   })
 })
 
@@ -1016,64 +875,7 @@ describe('a text while its server applies a change from outside', () => {
 
 describe('a field\'s shared text on two servers, published while one knew only an older draft', () => {
   function publishingApi() {
-    const api = {
-      live: { html: '<p>A</p>', version: 5 },
-      draft: { iri: `${LIVE}-draft-1`, html: '<p>A</p>', version: 1 } as undefined | { iri: string, html: string, version: number },
-      servesLive: false,
-      state: undefined as undefined | { state: string, htmlHash: string, version: number },
-      drafts: 1,
-      publish() {
-        api.live = { html: api.draft!.html, version: api.live.version + 1 }
-        api.draft = undefined
-      },
-    }
-    const itemOf = (iri: string, at: { html: string, version: number }) => ({ '@id': iri, 'html': at.html, '_metadata': { version: at.version } })
-    const stateItem = () => api.state && { '@id': '/_api/_/collaboration_states/1', 'state': api.state.state, 'htmlHash': api.state.htmlHash, '_metadata': { version: api.state.version } }
-    const refused = (status: number) => Object.assign(new Error(String(status)), { response: { status } })
-    const fields: FieldApi = {
-      async resource(_cookie, iri) {
-        if (iri === LIVE) {
-          return api.draft && !api.servesLive ? itemOf(api.draft.iri, api.draft) : itemOf(LIVE, api.live)
-        }
-        if (iri === api.draft?.iri) {
-          return itemOf(iri, api.draft)
-        }
-        throw refused(404)
-      },
-      async write(_cookie, iri, version, body) {
-        if (iri === LIVE && !api.draft) {
-          if (version !== api.live.version) {
-            throw refused(412)
-          }
-          api.draft = { iri: `${LIVE}-draft-${++api.drafts}`, html: body.html as string, version: 1 }
-          return itemOf(api.draft.iri, api.draft)
-        }
-        if (iri.startsWith(`${LIVE}-draft`)) {
-          if (iri !== api.draft?.iri) {
-            throw refused(404)
-          }
-          if (version !== api.draft.version) {
-            throw refused(412)
-          }
-          Object.assign(api.draft, { html: body.html as string, version: api.draft.version + 1 })
-          return itemOf(iri, api.draft)
-        }
-        if (version !== api.state?.version) {
-          throw refused(412)
-        }
-        api.state = { ...(body as { state: string, htmlHash: string }), version: api.state!.version + 1 }
-        return stateItem()!
-      },
-      state: async () => stateItem(),
-      async createState(_cookie, _iri, _field, body) {
-        if (api.state) {
-          throw refused(422)
-        }
-        api.state = { ...(body as { state: string, htmlHash: string }), version: 1 }
-        return stateItem()!
-      },
-    }
-    return { api, fields }
+    return createFakeCwaApi({ iri: LIVE, live: { html: '<p>A</p>', version: 5 }, draft: { iri: `${LIVE}-draft-1`, html: '<p>A</p>', version: 1 }, draftIri: (published, made) => `${published}-draft-${made + 1}` })
   }
 
   function linked(fields: FieldApi) {

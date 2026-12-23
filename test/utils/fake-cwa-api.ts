@@ -1,4 +1,6 @@
 // One fake of the CWA API, with the real one's rules for versions, drafts and collaboration states, held to them by test/contract/cwa-api.contract.ts.
+import type { $Fetch } from 'ofetch'
+import { createFieldApi } from '../../src/runtime/server/saving/api'
 import { httpError } from './http-error'
 import { stateViolations } from './collaboration-state'
 
@@ -74,6 +76,7 @@ export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1
     refuse: {} as Record<string, { writes?: number, all?: number }>,
     down: false,
     servesLive: false,
+    conflicts: 0,
     racesNextState: false,
     publish() {
       const resource = mainResource()
@@ -150,6 +153,10 @@ export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1
     }
     const toDraft = !!resource.draft && draftRequest
     const current = toDraft ? resource.draft! : resource.live
+    if (api.conflicts > 0 && method === 'PATCH') {
+      api.conflicts--
+      throw refusedAs(412, request, method, itemOf(published, resource, toDraft))
+    }
     toDraft && !isDraft && ifMatch !== undefined && (() => {
       throw refusedAs(412, request, method, itemOf(published, resource, true))
     })()
@@ -279,7 +286,7 @@ export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1
 
   const fetchFor = (cookie: string) => async (request: string, options?: FetchOptions) => structuredClone(handle(cookie, request, options))
 
-  return { api, handle, fetchFor, writesBy: () => api.requests.filter(({ method }) => method !== 'GET').map(({ cookie }) => cookie) }
+  return { api, handle, fetchFor, fields: createFieldApi(fetchFor as unknown as (cookie: string) => $Fetch), writesBy: () => api.requests.filter(({ method }) => method !== 'GET').map(({ cookie }) => cookie) }
 }
 
 export type FakeCwaApi = ReturnType<typeof createFakeCwaApi>
