@@ -358,7 +358,7 @@ export function createCollaboration() {
     async onStateless({ payload, document, connection }) {
       try {
         if (payload === 'refresh') {
-          refreshes.has(document) || refreshes.set(document, coalesce(asker => document.saveMutex.runExclusive(() => asThem(asker.context as Person, cookie => fields.get(document)!.refresh(cookie))).then(() => {}), REFRESH_GAP_MS))
+          refreshes.has(document) || refreshes.set(document, coalesce(asker => document.saveMutex.runExclusive(() => asThem(asker.context as Person, cookie => fields.get(document)!.refresh(cookie))).then(() => {}), REFRESH_GAP_MS, asker => !!(asker.context as Person).cookie))
           await refreshes.get(document)!(connection)
         }
         else {

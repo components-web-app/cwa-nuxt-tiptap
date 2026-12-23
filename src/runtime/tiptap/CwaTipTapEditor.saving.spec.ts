@@ -902,7 +902,7 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
     const { busy, wrapper } = await busyOnLive()
     const [added, removed] = [vi.spyOn(window, 'addEventListener'), vi.spyOn(window, 'removeEventListener')]
     const listening = () => {
-      const keys = (spy: typeof added) => spy.mock.calls.filter(([type]) => type === 'keydown').map(([, listener]) => listener)
+      const keys = (spy: typeof added) => spy.mock.calls.filter(([type]) => String(type) === 'keydown').map(([, listener]) => listener)
       return keys(added).filter(listener => !keys(removed).includes(listener)).length
     }
     busy.value = 'publishing'
