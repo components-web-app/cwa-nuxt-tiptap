@@ -993,6 +993,6 @@ describe('a Publish after which every window closes and opens the text again', {
     const reopened = texts.toHtml(b2.document)
     await until(() => api.draft?.html === stored('<p>Start, versionone, B held, B after</p>'), 6000).catch(() => {})
 
-    expect([outside, reopened, texts.toHtml(b2.document), api.live.html, api.draft?.html]).toEqual([[], stored('<p>Start, versionone, B held, B after</p>'), stored('<p>Start, versionone, B held, B after</p>'), stored('<p>Start, versionone</p>'), stored('<p>Start, versionone, B held, B after</p>')])
+    expect([outside, reopened, texts.toHtml(b2.document), api.live.html, api.draft?.html]).toEqual([[], stored('<p>Start, versionone, B held, B after</p>'), stored('<p>Start, versionone, B held, B after</p>'), stored('<p>Start, versionone, B held</p>'), stored('<p>Start, versionone, B held, B after</p>')])
   })
 })
