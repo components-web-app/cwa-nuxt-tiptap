@@ -11,4 +11,12 @@ export default defineConfig({
   reporter: process.env.CI ? [['list'], ['html', { open: 'never', outputFolder: 'test/e2e/report' }]] : 'list',
   use: { browserName: 'chromium', trace: 'retain-on-failure' },
   outputDir: 'test/e2e/results',
+  webServer: {
+    command: 'node test/e2e/app/fake-api.mjs',
+    url: 'http://127.0.0.1:4950/control',
+    reuseExistingServer: false,
+    stdout: 'pipe',
+    stderr: 'pipe',
+    gracefulShutdown: { signal: 'SIGTERM', timeout: 2000 },
+  },
 })
