@@ -25,12 +25,18 @@ export function fakeApi(html = '<p>Start</p>', { drafts = false } = {}) {
     refuse: {} as Record<string, { writes?: number, all?: number }>,
     down: false,
     servesLive: false,
+    draftIri: DRAFT,
+    publish() {
+      api.live = { html: api.draft!.html, version: api.live.version + 1 }
+      api.draft = undefined
+      api.draftIri = `${DRAFT}-${api.live.version}`
+    },
   }
   const liveItem = () => ({ '@id': LIVE, 'html': api.live.html, '_metadata': { version: api.live.version } })
-  const item = () => api.draft ? { '@id': DRAFT, 'html': api.draft.html, 'publishedResource': LIVE, '_metadata': { version: api.draft.version } } : { '@id': LIVE, 'html': api.live.html, '_metadata': { version: api.live.version } }
+  const item = () => api.draft ? { '@id': api.draftIri, 'html': api.draft.html, 'publishedResource': LIVE, '_metadata': { version: api.draft.version } } : { '@id': LIVE, 'html': api.live.html, '_metadata': { version: api.live.version } }
   const stateItem = () => api.state && { '@id': STATE, 'state': api.state.state, 'htmlHash': api.state.htmlHash, '_metadata': { version: api.state.version } }
   const fetchFor = (cookie: string) => async (asked: string, { method = 'GET', body, headers = {} }: { method?: string, body?: Record<string, unknown>, headers?: Record<string, string> } = {}) => {
-    const request = drafts && asked === LIVE && api.draft && method !== 'GET' ? DRAFT : asked
+    const request = drafts && asked === LIVE && api.draft && method !== 'GET' ? api.draftIri : asked
     api.requests.push({ cookie, method, request: asked })
     const refused = api.refuse[cookie]
     if (api.down) {
@@ -42,11 +48,11 @@ export function fakeApi(html = '<p>Start</p>', { drafts = false } = {}) {
     if (request === LIVE && method === 'GET' && api.servesLive) {
       return liveItem()
     }
-    if ((request === LIVE || (request === DRAFT && api.draft)) && method === 'GET') {
+    if ((request === LIVE || (request === api.draftIri && api.draft)) && method === 'GET') {
       return item()
     }
-    if (request === DRAFT) {
-      if (!api.draft) {
+    if (request.startsWith(DRAFT)) {
+      if (!api.draft || request !== api.draftIri) {
         throw httpError(404, undefined, { request, method })
       }
       if (headers['if-match'] !== `"${api.draft.version}"`) {

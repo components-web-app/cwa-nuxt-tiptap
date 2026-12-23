@@ -453,6 +453,11 @@ function siteClient(site: string, named = site) {
     refused: () => refused,
     text: () => fragment.toString(),
     hold: (reason: string | false) => provider.sendStateless(JSON.stringify({ hold: reason })),
+    flush: (id: string) => new Promise<string>((resolve) => {
+      const heard = ({ payload }: { payload: string }) => payload.includes(`"flushed":"${id}"`) && resolve(payload)
+      provider.on('stateless', heard)
+      provider.sendStateless(JSON.stringify({ flush: id }))
+    }),
     type(words: string) {
       provider.document.transact(() => {
         const text = (fragment.get(0) as Y.XmlElement).get(0) as Y.XmlText
@@ -536,6 +541,32 @@ test('a text held by one window\'s Publish is read-only in every other window, s
     await expect(pages[1]!.getByTestId('remote-change-keep')).toBeVisible({ timeout: 10_000 })
     await expect(pages[0]!.locator('.cwa-tiptap-waiting')).toBeVisible()
     await control({ set: { refuse: 0 } })
+  }
+  finally {
+    publishing.close()
+  }
+})
+
+test('a Publish held and flushed by one window while two others type keeps every word either shows, published or in the next draft', async ({ browser }) => {
+  await control({ reset: { drafts: true, live: { html: '<p>First</p><p>Last</p>' } }, set: { reword: 'none' } })
+  const [a, b] = [await window(browser), await window(browser)]
+  const first = await typeWords(a, 'f', 2, 'end')
+  await expectEverywhere([a, b], first)
+  const publishing = siteClient('127.0.0.1:4961')
+  try {
+    await publishing.synced()
+    const typing = Promise.all([typeWords(a, 'a', 24, 'end', 150), typeWords(b, 'b', 24, 'start', 150)])
+    await wait(2000)
+    publishing.hold('publishing')
+    await publishing.flush('f')
+    const seen = [await text(a), await text(b)].join(' ')
+    await control({ publish: true })
+    publishing.hold(false)
+    const typed = (await typing).flat()
+    const kept = typed.filter(word => count(seen, word) === 1 || typed.indexOf(word) % 24 >= 20)
+
+    await expectEverywhere([a, b], [...first, ...kept])
+    expect((await control({})).published).toBe(1)
   }
   finally {
     publishing.close()
