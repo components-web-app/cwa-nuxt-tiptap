@@ -7,6 +7,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 ### Fixed
 
 - A text whose draft was permanently deleted becomes editable on the published version once read again, also after typing taken back out, and its "not saved" error clears
+- Once its draft is deleted, a field saves to, and is read-only for Delete on, the version the page shows
 - The first save into a published text no longer asks the server to read the text again before the page links the new draft
 
 ## [0.1.0-alpha.9] - 2026-12-23

@@ -221,7 +221,11 @@ const { shared, answering, refused, waiting, held, connect, disconnect, retry } 
   build: bindTo,
 })
 const disabled = computed(() => props.disabled || readOnly.value || signedOut.value || refused.value)
-const savesTo = computed(() => shared.value || answering.value || ((refused.value || saves.failing.value) && !alone.value) ? saves.savedTo.value ?? props.iri : undefined)
+function heldSavedTo() {
+  const to = saves.savedTo.value
+  return to && $cwa.resources.getResource(to).value?.data ? to : undefined
+}
+const savesTo = computed(() => shared.value || answering.value || ((refused.value || saves.failing.value) && !alone.value) ? heldSavedTo() ?? props.iri : undefined)
 const saver = useCwaFieldSaver(savesTo, props.field, { flush: saves.flush, label: props.label ?? 'Content' })
 const behind = useBehind({
   doc: () => shared.value?.doc,

@@ -24,11 +24,11 @@ vi.mock('../co-editing/socket', async () => {
   const { fakeCollaboration } = await import('../../../test/utils/fake-collaboration')
   return { holdSharedText: (name: string) => fakeCollaboration.holdSharedText(name), closeTabSocket: () => fakeCollaboration.closeTab() }
 })
-const savers = vi.hoisted(() => [] as { conflict: MockInstance<ConflictSaver['conflict']>, resolved: MockInstance, pending: MockInstance, failed: MockInstance, flush: () => Promise<unknown> }[])
+const savers = vi.hoisted(() => [] as { target: () => unknown, conflict: MockInstance<ConflictSaver['conflict']>, resolved: MockInstance, pending: MockInstance, failed: MockInstance, flush: () => Promise<unknown> }[])
 const alpha89 = vi.hoisted(() => ({ busy: undefined as undefined | { value: false | string } }))
 mockNuxtImport('useCwaFieldSaver', original => (...args: Parameters<typeof original>) => {
   const saver = alpha89.busy ? Object.assign(original(...args), { busy: alpha89.busy }) : original(...args)
-  savers.push({ conflict: vi.spyOn(saver, 'conflict'), resolved: vi.spyOn(saver, 'resolved'), pending: vi.spyOn(saver, 'pending'), failed: vi.spyOn(saver, 'failed'), flush: args[2].flush })
+  savers.push({ target: () => (args[0] as { value?: unknown }).value, conflict: vi.spyOn(saver, 'conflict'), resolved: vi.spyOn(saver, 'resolved'), pending: vi.spyOn(saver, 'pending'), failed: vi.spyOn(saver, 'failed'), flush: args[2].flush })
   return saver
 })
 mockNuxtImport('useCwaRealtime', () => () => ({ peers: computed(() => []), send: () => true, on: () => () => {} }))
@@ -826,6 +826,43 @@ describe('CwaTipTapEditor on a shared text still holding a draft the page delete
     finally {
       vi.useRealTimers()
     }
+  })
+
+  test('once the draft its saves went to is deleted, the field saves to, and reads Delete\'s hold from, the resource the page shows', async () => {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live() as never })
+    server.seeds[NAME] = '<p>Hello</p>'
+    const { editor, told } = await mountShared(LIVE, 'me')
+    editor().commands.insertContentAt(6, ' a')
+    told({ saving: true })
+    told({ saved: draft(1, '<p>Hello a</p>') })
+    await nextTick()
+    const before = savers.at(-1)!.target()
+
+    $cwa.resourcesManager.removeResource({ resource: DRAFT } as never)
+    await nextTick()
+
+    expect([before, savers.at(-1)!.target()]).toEqual([DRAFT, LIVE])
+  })
+
+  test('reselected while its draft is being deleted, it is read-only until Delete ends, then edits the published version once corrected, with no error', async () => {
+    const busy = ref<false | string>('deleting')
+    alpha89.busy = busy
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live() as never })
+    deletedDraftOnServer()
+    server.inTab('me')
+    const wrapper = mount(CwaTipTapEditor, { props: { model: model(() => LIVE) as never, iri: LIVE, field: 'html' }, attachTo: document.body })
+    mounted.push(wrapper)
+    await vi.waitFor(() => expect(connected()).toBe(true))
+    corrected()
+    await vi.waitFor(() => expect(isShared(editorOf(wrapper)!)).toBe(true))
+    const whileDeleting = editorOf(wrapper)!.isEditable
+
+    busy.value = false
+    await nextTick()
+
+    expect([whileDeleting, editorOf(wrapper)!.isEditable, editorOf(wrapper)!.getText(), savers.at(-1)!.failed.mock.calls.length]).toEqual([false, true, 'Hello', 0])
   })
 
   test('a draft this window never held, named by the text while the page holds the published version and nothing is saving, is treated as deleted', async () => {
