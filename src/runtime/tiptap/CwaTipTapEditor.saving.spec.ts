@@ -15,6 +15,7 @@ import { OUTSIDE } from '../co-editing/replaced'
 import { HOLD } from '../co-editing/held'
 import { BEHIND_MESSAGE } from '../co-editing/behind'
 import { STORED } from '../co-editing/stored'
+import { FLUSH_MS } from '../co-editing/server-saves'
 import { TAKEN } from '../co-editing/server-maps'
 import { createTexts } from '../server/text/text'
 import type { ConflictSaver } from '../co-editing/replaced'
@@ -458,6 +459,28 @@ describe('CwaTipTapEditor when its field goes read-only or away while the site\'
 
     await vi.waitFor(() => expect(server.providers(NAME).at(-1)?.stateless).toEqual([expect.stringMatching(/^{"flush":"[^"]+"}$/)]))
     expect([afterFailing, server.open()]).toEqual([[[], 'error'], [NAME]])
+  })
+
+  test('deselected, a save the server never answers within 10 seconds is shown failed on the field, and Retry once the API is back saves it and clears the error', async () => {
+    const { $cwa, wrapper } = await savingOnLive()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await wrapper.setProps({ disabled: true })
+      await nextTick()
+      vi.advanceTimersByTime(FLUSH_MS)
+      await new Promise(resolve => setImmediate(resolve))
+      const shown = [server.open(), savingAnywhere()[0], savers.at(-1)!.failed.mock.lastCall![0]]
+      savers.at(-1)!.failed.mock.lastCall![1]()
+      await vi.waitFor(() => expect(server.providers(NAME).at(-1)?.stateless).toEqual([expect.stringMatching(/^{"flush":"[^"]+"}$/)]))
+      const reopened = server.providers(NAME).at(-1)!
+      answerFlush(reopened, reopened.stateless[0]!, { saved: draft(1, '<p>Hello!</p>') })
+      await nextTick()
+
+      expect([shown, server.open(), $cwa.resources.getResource(DRAFT).value?.data?.html, savingAnywhere().includes('error')]).toEqual([[[], 'error', 'This text\'s save could not be confirmed.'], [], '<p>Hello!</p>', false])
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 
   test('deselected, a failed save is shown to the admin on the field, and the text is let go', async () => {

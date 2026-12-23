@@ -80,6 +80,20 @@ describe('whose cookie the site\'s server saves a text with', { timeout: 15_000 
     expect(JSON.parse(b.heard.at(-1)!)).toEqual({ saved: expect.objectContaining({ '@id': LIVE }) })
   })
 
+  test('a save whose typist\'s access cannot be checked, as the API is down, is reported failed to every window, once for each try', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { a, b, api, writesFrom, from } = await both()
+    api.down = true
+    type(a, '<p>Typed by A</p>')
+
+    await until(() => b.heard.some(message => message === JSON.stringify({ failed: 0 })))
+    await new Promise(resolve => setTimeout(resolve, 200))
+    const tries = errors.mock.calls.filter(call => String(call[0]).includes('storeDocumentHooks')).length
+    expect([a, b].map(window => window.heard.filter(message => message.includes('failed')).length)).toEqual([tries, tries])
+    expect(writesFrom(from)).toEqual([])
+  })
+
   test('typing of somebody sent away is taken out of the text, so the next save, as another, never carries it', async () => {
     const { a, b, api } = await both()
     api.refuse['session=a'] = { writes: 403 }
@@ -750,6 +764,17 @@ describe('a window asking for its text to be saved now', { timeout: 15_000 }, ()
     type(a, '<p>Typed by A</p>')
 
     expect(await answerTo(a, 'f3')).toEqual({ flushed: 'f3', failed: 500 })
+  })
+
+  test('is answered failed, after every window heard it failed, when access cannot be checked as the API is down', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { a, b, api } = await both()
+    api.down = true
+    type(a, '<p>Typed by A</p>')
+
+    expect(await answerTo(a, 'f5')).toEqual({ flushed: 'f5', failed: 0 })
+    expect([a.heard, b.heard].map(heard => heard.some(message => message === JSON.stringify({ failed: 0 })))).toEqual([true, true])
   })
 
   test('from a window that did not type, saves the typing of another window as its typist, and answers with it', async () => {

@@ -40,16 +40,20 @@ afterEach(() => {
 function connection(options: { synced?: boolean } = {}) {
   held.synced = options.synced ?? false
   const calls: unknown[][] = []
+  const retries: (() => void)[] = []
   const asked: { keepMine: () => void, loadNew: () => void }[] = []
   const saver = {
     pending: () => calls.push(['pending']),
     saving: () => calls.push(['saving']),
     saved: () => calls.push(['saved']),
-    failed: (message: string) => calls.push(['failed', message]),
+    failed: (message: string, retry?: () => void) => {
+      retry && retries.push(retry)
+      calls.push(['failed', message])
+    },
     conflict: (options: { keepMine: () => void, loadNew: () => void }) => calls.push(['conflict']) && asked.push(options),
     resolved: () => calls.push(['resolved']),
   }
-  const saves = serverSavesFor({ iri: () => '/component/1', saver: () => saver, provider: () => undefined, stored: () => undefined, store: () => {}, draftOf: () => undefined, reopen: () => {} })
+  const saves = serverSavesFor({ iri: () => '/component/1', saver: () => saver, provider: () => (connected.shared.value ?? connected.answering.value)?.provider, stored: () => undefined, store: () => {}, draftOf: () => undefined, reopen: () => connected.retry() })
   const heard = vi.spyOn(saves, 'heard')
   const stopWaiting = vi.spyOn(saves, 'stopWaiting')
   const builds: [Shared, boolean, unknown][] = []
@@ -68,7 +72,7 @@ function connection(options: { synced?: boolean } = {}) {
     },
   })
   const provider = () => held.providers.at(-1)
-  return { ...connected, calls, asked, builds, heard, stopWaiting, provider }
+  return { ...connected, saves, calls, retries, asked, builds, heard, stopWaiting, provider }
 }
 
 describe('the connection to a field\'s shared text', () => {
@@ -213,5 +217,57 @@ describe('the connection to a field\'s shared text', () => {
     vi.useRealTimers()
 
     expect([unsynced, text.provider().sent, beforeTimeout, held.released, text.builds.length]).toEqual([[], [expect.stringMatching(/^{"flush":"[^"]+"}$/)], [], ['/component/1#html'], 0])
+  })
+
+  describe('left with typing unsaved', () => {
+    function typedThenLeft() {
+      vi.useFakeTimers()
+      const text = connection({ synced: true })
+      text.connect(false)
+      text.provider().document.getMap('typed').set('a', 1)
+      text.disconnect()
+      return text
+    }
+
+    test('a failure the server reports offers Retry, the text no longer held, and the failure kept', () => {
+      const text = typedThenLeft()
+      text.provider().emit('stateless', { payload: '{"failed":0}' })
+      vi.useRealTimers()
+
+      expect([text.calls, text.retries.length, held.released, text.answering.value, text.saves.failing.value]).toEqual([[['pending'], ['failed', 'The site\'s server could not save this text (0)']], 1, ['/component/1#html'], undefined, true])
+    })
+
+    test('no answer within 10 seconds says the save could not be confirmed, offers Retry, and keeps the failure', () => {
+      const text = typedThenLeft()
+      vi.advanceTimersByTime(FLUSH_MS - 1)
+      const before = [...text.calls]
+      vi.advanceTimersByTime(1)
+      vi.useRealTimers()
+
+      expect([before, text.calls, text.retries.length, held.released, text.saves.failing.value]).toEqual([[['pending']], [['pending'], ['failed', 'This text\'s save could not be confirmed.']], 1, ['/component/1#html'], true])
+    })
+
+    test('a retry that never syncs, with nothing to save, fails nothing once 10 seconds pass', () => {
+      vi.useFakeTimers()
+      const text = connection()
+      text.retry()
+      vi.advanceTimersByTime(FLUSH_MS)
+      vi.useRealTimers()
+
+      expect([text.calls, text.saves.failing.value]).toEqual([[], false])
+    })
+
+    test('Retry once the API is back opens the text, asks for the save, and the saved answer clears the failure and lets the text go', () => {
+      const text = typedThenLeft()
+      vi.advanceTimersByTime(FLUSH_MS)
+      text.retries.at(-1)!()
+      const reopened = text.provider()
+      const asked = JSON.parse(reopened.sent.at(-1)) as { flush: string }
+      reopened.emit('stateless', { payload: JSON.stringify({ saving: true }) })
+      reopened.emit('stateless', { payload: JSON.stringify({ flushed: asked.flush, saved: { '@id': '/component/1' } }) })
+      vi.useRealTimers()
+
+      expect([held.providers.length, text.calls.slice(2), text.saves.failing.value, held.released, text.answering.value]).toEqual([2, [['saving'], ['saved']], false, ['/component/1#html', '/component/1#html'], undefined])
+    })
   })
 })
