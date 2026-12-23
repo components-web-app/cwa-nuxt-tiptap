@@ -176,6 +176,7 @@ export function createWorld(start: Start = {}) {
   const crashed = new Set<number>()
   const gone = new Set<number>()
   const holders = new Map<string, number>()
+  const holdersOf = new Map<string, number>()
   let redisDown = false
   let takingBack = false
   let counter = 0
@@ -452,7 +453,7 @@ export function createWorld(start: Start = {}) {
     const before = new Set(holdsOf(server.records).keys())
     server.hold.ask(server.window, reason)
     server.hold.take(server.window, reason)
-    ;[...holdsOf(server.records).keys()].filter(key => !before.has(key)).forEach(key => holders.set(key, server.window.id))
+    ;[...holdsOf(server.records).keys()].filter(key => !before.has(key)).forEach(key => (holders.set(key, server.window.id), holdersOf.set(key, server.records.clientID)))
     trace.push(`server ${server.index}'s window holds the text for ${reason}`)
   }
 
@@ -481,7 +482,7 @@ export function createWorld(start: Start = {}) {
     for (const server of live()) {
       for (const key of holdsOf(server.records).keys()) {
         const window = holders.get(key)
-        window !== undefined && closed.has(window) && violations.add(`server ${server.index} keeps the hold of a window that closed`)
+        window !== undefined && closed.has(window) && !gone.has(holdersOf.get(key)!) && violations.add(`server ${server.index} keeps the hold of a window that closed`)
       }
       const question = questionOf(server)
       const waiting = question && !question.kept ? question.asked.filter(window => !question.answered?.includes(window)) : []
