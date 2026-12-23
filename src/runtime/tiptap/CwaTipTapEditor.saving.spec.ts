@@ -907,12 +907,12 @@ describe('CwaTipTapEditor on a shared text still holding a draft the page delete
     await vi.waitFor(() => expect(connected()).toBe(true))
     corrected()
     await vi.waitFor(() => expect(isShared(editorOf(wrapper)!)).toBe(true))
-    const whileDeleting = editorOf(wrapper)!.isEditable
+    const whileDeleting = locked(editorOf(wrapper)!)
 
     busy.value = false
     await nextTick()
 
-    expect([whileDeleting, editorOf(wrapper)!.isEditable, editorOf(wrapper)!.getText(), savers.at(-1)!.failed.mock.calls.length]).toEqual([false, true, 'Hello', 0])
+    expect([whileDeleting, locked(editorOf(wrapper)!), editorOf(wrapper)!.isEditable, editorOf(wrapper)!.getText(), savers.at(-1)!.failed.mock.calls.length]).toEqual([true, false, true, 'Hello', 0])
   })
 
   test('a draft this window never held, named by the text while the page holds the published version and nothing is saving, is treated as deleted', async () => {
