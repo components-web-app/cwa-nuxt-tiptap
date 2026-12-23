@@ -15,7 +15,7 @@ import type { CwaTipTapConfig } from './config'
 import CwaTipTapEditor from './CwaTipTapEditor.vue'
 import { sharedTextName } from '../co-editing/shared-text'
 import { axe } from '../../../test/utils/axe'
-import { fakeCollaboration as server } from '../../../test/utils/fake-collaboration'
+import { answerFlush, fakeCollaboration as server } from '../../../test/utils/fake-collaboration'
 import * as Y from 'yjs'
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from 'y-protocols/awareness'
 import { FIELD } from '../server/text/y-document'
@@ -682,15 +682,16 @@ describe('CwaTipTapEditor: the field\'s saved state while the site\'s server sav
     expect(saver.calls).toEqual([['pending', 'html'], ['saving'], ['saved', { '@id': LIVE, 'html': '<p>Hello ab</p>' }], ['pending', 'html']])
   })
 
-  test('joining, and another person\'s typing arriving, make nothing pending here', async () => {
+  test('another window joining makes nothing pending, and typing arriving from elsewhere marks each window pending', async () => {
     const first = await connected()
     await mountEditor('<p>Hello</p>', { tab: 'other' })
     await wait(20)
+    const joined = [...saver.calls]
 
     server.typeElsewhere(sharedTextName(LIVE, 'html'), 'x')
     await vi.waitFor(() => expect(first.editor().getText()).toContain('x'))
 
-    expect(saver.calls).toEqual([])
+    expect([joined, saver.calls]).toEqual([[], [['pending', 'html'], ['pending', 'html']]])
   })
 
   test('a failure is reported with a retry that asks the server to save again', async () => {
@@ -704,12 +705,12 @@ describe('CwaTipTapEditor: the field\'s saved state while the site\'s server sav
 
     saver.retry!()
 
-    expect(provider!.stateless).toEqual(['flush'])
+    expect(provider!.stateless).toEqual([expect.stringMatching(/^{"flush":"[^"]+"}$/)])
   })
 
   test('flush asks the server to save now and resolves with the API\'s resource', async () => {
     const { editor } = await connected()
-    server.answer.stateless = (provider, payload) => payload === 'flush' && provider.emit('stateless', { payload: JSON.stringify({ saved: { '@id': LIVE, 'html': '<p>Hello a</p>' } }) })
+    server.answer.stateless = (provider, payload) => answerFlush(provider, payload, { saved: { '@id': LIVE, 'html': '<p>Hello a</p>' } })
     editor().commands.insertContentAt(6, ' a')
 
     expect(await saver.flush!()).toEqual({ '@id': LIVE, 'html': '<p>Hello a</p>' })
@@ -720,12 +721,12 @@ describe('CwaTipTapEditor: the field\'s saved state while the site\'s server sav
     const [provider] = server.providers(sharedTextName(LIVE, 'html'))
 
     expect(await saver.flush!()).toEqual({ '@id': LIVE })
-    expect(provider!.stateless).toEqual(['flush'])
+    expect(provider!.stateless).toEqual([expect.stringMatching(/^{"flush":"[^"]+"}$/)])
   })
 
   test('flush resolves false when the server cannot save', async () => {
     const { editor } = await connected()
-    server.answer.stateless = (provider, payload) => payload === 'flush' && provider.emit('stateless', { payload: JSON.stringify({ failed: 500 }) })
+    server.answer.stateless = (provider, payload) => answerFlush(provider, payload, { failed: 500 })
     editor().commands.insertContentAt(6, ' a')
 
     expect(await saver.flush!()).toBe(false)

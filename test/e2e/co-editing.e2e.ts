@@ -424,6 +424,7 @@ function siteClient(site: string, named = site) {
     synced: () => expect.poll(() => provider.isSynced, { timeout: 10_000 }).toBe(true),
     refused: () => refused,
     text: () => fragment.toString(),
+    hold: (reason: string | false) => provider.sendStateless(JSON.stringify({ hold: reason })),
     type(words: string) {
       provider.document.transact(() => {
         const text = (fragment.get(0) as Y.XmlElement).get(0) as Y.XmlText
@@ -472,4 +473,27 @@ test('the site\'s calls for a text name its site when joining, saving and checki
   const after = (await control({})).sites as string[]
 
   expect([before.some(line => line.startsWith('PATCH html')), after.slice(before.length).filter(line => line.startsWith('GET state')).length > 0, after.filter(line => !line.endsWith(' 127.0.0.1:4961'))]).toEqual([true, true, []])
+})
+
+test('a text held by one window\'s Publish is read-only in every other window, showing why, and editable again once released', async ({ browser }) => {
+  const pages = [await window(browser), await window(browser)]
+  const publishing = siteClient('127.0.0.1:4961')
+  try {
+    await publishing.synced()
+    publishing.hold('publishing')
+    for (const page of pages) {
+      await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'false', { timeout: 10_000 })
+      await expect(page.locator('.cwa-tiptap-held')).toHaveText('Publishing…')
+    }
+    publishing.hold(false)
+
+    for (const page of pages) {
+      await expect(page.locator('.ProseMirror')).toHaveAttribute('contenteditable', 'true', { timeout: 10_000 })
+      await expect(page.locator('.cwa-tiptap-held')).toHaveCount(0)
+    }
+    await expectEverywhere(pages, await typeWords(pages[1]!, 'b', 2, 'end'))
+  }
+  finally {
+    publishing.close()
+  }
 })

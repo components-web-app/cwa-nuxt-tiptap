@@ -1,4 +1,4 @@
-// Keeps what each person typed in a text since its last save: who a save may go out as, and what to take back out of the text if they are sent away or typed while it waited.
+// Keeps what each person typed in a text since its last save: who a save may go out as, and what to take back out of the text if they are sent away or typed while it was locked.
 import * as Y from 'yjs'
 
 type Origin = { source?: string, connection?: { context?: { key?: string } }, context?: { key?: string } } | null | undefined
@@ -13,7 +13,7 @@ export function createTyping<Text extends Y.Doc>() {
   let clock = 0
 
   return {
-    watch(text: Text, waiting: () => boolean = () => false) {
+    watch(text: Text, locked: () => boolean = () => false) {
       const people = new Map<string, { undo: Y.UndoManager, at: number }>()
       texts.set(text, people)
       text.on('beforeTransaction', (transaction: Y.Transaction) => {
@@ -27,7 +27,7 @@ export function createTyping<Text extends Y.Doc>() {
           if (type !== 'undo') {
             return
           }
-          if ((origin as NonNullable<Origin>)?.source === 'connection' && waiting()) {
+          if ((origin as NonNullable<Origin>)?.source === 'connection' && locked()) {
             undo.undo()
             undo.clear(false, true)
             return

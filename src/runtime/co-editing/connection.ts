@@ -1,12 +1,15 @@
-// Holds a field's shared text open while it is co-edited, until a save still in flight is answered, and for a retry asked after: hears its provider, and builds the editor once the text arrives.
+// Holds a field's shared text open while it is co-edited, until a save still in flight is answered, and for a retry asked after: hears its provider, notes typing here and in other windows, reads whether the text is held or waits, and builds the editor once the text arrives.
 import { ref, shallowRef, watch } from 'vue'
 import type { HocuspocusProvider } from '@hocuspocus/provider'
 import type * as Y from 'yjs'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
-import { askAboutReplaced } from './replaced'
+import { askAboutReplaced, OUTSIDE } from './replaced'
 import { FLUSH_MS } from './server-saves'
 import type { ConflictSaver, Writer } from './replaced'
 import { FORBIDDEN } from './shared-text'
+import { HOLD, heldFor, holdsOf } from './held'
+import { STORED } from './stored'
+import type { HoldReason } from './held'
 import { holdSharedText } from './socket'
 
 export type Shared = { doc: Y.Doc, provider: HocuspocusProvider }
@@ -15,7 +18,7 @@ export interface ConnectionDeps<Keys extends { stop: () => void }> {
   name: () => string
   baseURL: string
   saver: () => ConflictSaver & Pick<CwaFieldSaver, 'failed'>
-  saves: { heard: (payload: string) => boolean, typed: () => void, busy: () => boolean, stopWaiting: () => void }
+  saves: { heard: (payload: string) => boolean, typed: () => void, typedElsewhere: () => void, flush: (on: { sendStateless: (payload: string) => void }) => Promise<unknown>, busy: () => boolean, waiting: () => boolean, stopWaiting: () => void }
   writer: { writerOf: (id: string) => Writer | undefined, lastWrite: () => unknown }
   holdKeys: () => Keys
   bound: () => boolean
@@ -28,6 +31,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
   const answering = shallowRef<Held>()
   const refused = ref(false)
   const waiting = ref(false)
+  const held = ref<HoldReason>()
   let keys: Keys | undefined
   let answered = () => {}
 
@@ -41,6 +45,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     keys = undefined
     const current = shared.value
     shared.value = undefined
+    held.value = undefined
     if (!current || refused.value || !saves.busy()) {
       saves.stopWaiting()
       current?.release()
@@ -68,9 +73,9 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     const { provider, release } = holdSharedText(name(), baseURL)
     const flush = () => {
       provider.off('synced', flush)
-      provider.sendStateless('flush')
+      saves.flush(provider)
     }
-    const onStateless = ({ payload }: { payload: string }) => saves.heard(payload) && answering.value === current && letGo()
+    const onStateless = ({ payload }: { payload: string }) => saves.heard(payload) && answering.value === current && !saves.waiting() && letGo()
     const current: Held = {
       doc: provider.document,
       provider,
@@ -92,7 +97,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     const { provider, release } = holdSharedText(name(), baseURL)
     letGo()
     const doc = provider.document
-    const onStateless = ({ payload }: { payload: string }) => saves.heard(payload) && answering.value === current && letGo()
+    const onStateless = ({ payload }: { payload: string }) => saves.heard(payload) && answering.value === current && !saves.waiting() && letGo()
     const onFailed = () => {
       refused.value = true
       saver().failed('You can no longer edit this text. Sign in again to go on.')
@@ -101,8 +106,16 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     const answer = (id: string, keeps: boolean) => provider.sendStateless(JSON.stringify(keeps ? { keep: id } : { theirs: id, client: doc.clientID }))
     const asked = askAboutReplaced(doc, saver(), answer, writer.writerOf, on => waiting.value = on)
     const stopWriter = watch(writer.lastWrite, () => asked.check())
+    const holds = holdsOf(doc)
+    const onHold = () => {
+      shared.value === current && (held.value = heldFor(doc))
+    }
     const onUpdate = (_update: Uint8Array, origin: unknown) => {
       origin !== provider && saves.typed()
+    }
+    const serverMaps: unknown[] = [STORED, OUTSIDE, HOLD].map(map => doc.getMap(map))
+    const onTransaction = (transaction: Y.Transaction) => {
+      transaction.origin === provider && provider.synced && [...transaction.changed.keys()].some(type => !serverMaps.includes(type)) && saves.typedElsewhere()
     }
     let quiet = false
     const current: Held = {
@@ -117,6 +130,8 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
         provider.off('close', onClose)
         provider.off('synced', onSynced)
         doc.off('update', onUpdate)
+        doc.off('afterTransaction', onTransaction)
+        holds.unobserve(onHold)
         asked.stop()
         stopWriter()
       },
@@ -133,13 +148,16 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
       }
     }
     shared.value = current
+    held.value = heldFor(doc)
+    holds.observe(onHold)
     provider.on('stateless', onStateless)
     provider.on('authenticationFailed', onFailed)
     provider.on('close', onClose)
     provider.on('synced', onSynced)
     doc.on('update', onUpdate)
+    doc.on('afterTransaction', onTransaction)
     provider.synced && onSynced()
   }
 
-  return { shared, answering, refused, waiting, connect, disconnect, retry }
+  return { shared, answering, refused, waiting, held, connect, disconnect, retry }
 }

@@ -4,6 +4,7 @@ import * as Y from 'yjs'
 import { useConnection } from './connection'
 import type { Shared } from './connection'
 import { FLUSH_MS, serverSavesFor } from './server-saves'
+import { STORED } from './stored'
 
 type Listener = (payload: any) => void
 
@@ -151,12 +152,12 @@ describe('the connection to a field\'s shared text', () => {
     expect([text.builds.length, held.names]).toEqual([0, ['/component/1#html', '/component/1#html']])
   })
 
-  test('the first typing marks the text pending, once, and changes from the server do not', () => {
+  test('the first typing marks the text pending, once, and the server\'s own changes do not', () => {
     const text = connection({ synced: true })
     text.connect(false)
     const doc: Y.Doc = text.provider().document
     const remote = new Y.Doc()
-    remote.getMap('typed').set('theirs', 1)
+    remote.getMap(STORED).set('@l 2', '<p>Saved</p>')
     Y.applyUpdate(doc, Y.encodeStateAsUpdate(remote), text.provider())
     const fromServer = [...text.calls]
 
@@ -211,6 +212,6 @@ describe('the connection to a field\'s shared text', () => {
     vi.advanceTimersByTime(1)
     vi.useRealTimers()
 
-    expect([unsynced, text.provider().sent, beforeTimeout, held.released, text.builds.length]).toEqual([[], ['flush'], [], ['/component/1#html'], 0])
+    expect([unsynced, text.provider().sent, beforeTimeout, held.released, text.builds.length]).toEqual([[], [expect.stringMatching(/^{"flush":"[^"]+"}$/)], [], ['/component/1#html'], 0])
   })
 })

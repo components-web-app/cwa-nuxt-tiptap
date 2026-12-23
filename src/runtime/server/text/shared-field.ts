@@ -4,6 +4,7 @@ import type { Texts } from './text'
 import { decodeUpdate, encodeUpdate } from './encoded-update'
 import { OUTSIDE, waitsIn } from '../../co-editing/replaced'
 import type { Replaced } from '../../co-editing/replaced'
+import { STORED } from '../../co-editing/stored'
 
 type Html = string | null | undefined
 interface Item { '@id': string, '_metadata'?: { version?: number, lastWrite?: { userId?: string } }, [field: string]: any }
@@ -16,7 +17,6 @@ export interface FieldApi {
 }
 
 const TRIES = 8
-export const STORED = 'cwa:stored'
 const DRAFT_VERSIONS = 3
 export const ASKING_MS = 2 * 60_000
 
