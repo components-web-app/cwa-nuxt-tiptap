@@ -4,17 +4,31 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
+## [0.1.0-alpha.9] - 2026-12-23
+
+The last alpha before the beta.
+
 ### Fixed
 
-- A save still in flight when a text goes read-only, switches to the published version or unmounts is still heard for up to 10 seconds: the resource it saved is stored in the page unless the page holds a newer version, a failure stays shown on the field with a Retry that opens the text again, and Publish waits for it
-- While someone is asked about a change from outside, every window on the text is read-only and says it waits, the server takes out typing that arrives anyway, Keep mine stays read-only until the text is back, and the question closes after 2 minutes, so Keep mine no longer drops another window's typing
-- Every window on a text is read-only while the site's server applies a change from outside, and typing sent meanwhile is taken out, so it no longer lands inside the restored text
-- A question about a change from outside closes as soon as every window asked has answered or closed, takes Use theirs only from the window's own connection, and never asks a window whose only typing was taken out while the change was applied
-- Someone sent away while their save is going out keeps what it saved: only what they typed after it is taken back out
-- While this window's Publish, Delete or Add runs, the text is read-only in every window, showing why, and typing sent meanwhile is taken back out, until the action ends, the window closes or 30 seconds pass, also in a text edited alone during an Add (needs `@cwa/nuxt` alpha.89's `busy`; a no-op before it)
-- After "Permanently delete draft", a text still holding the deleted draft shows the page's own version read-only until the site's server reads it again, asking again after 5 seconds and showing a failure with Retry after 10
-- Publish waits for the answer to its own save of a shared text, never for an earlier save's, so the last characters typed are always in what it publishes
-- Typing in another window marks this window's text as waiting to be saved, so Publish here saves it first, as its typist
+- A save still in flight when the editor is deselected, switched or unmounted is still heard: its new draft is stored in the page, and a failure shows with a working Retry [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
+- Publish, Delete and Add make the text read-only in every window while they run, showing why (with `@cwa/nuxt` alpha.89) [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
+- Publish waits for its own save, and for unsaved typing in other windows [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
+- Every window is read-only while a change from outside is applied or someone is asked about it, and until Keep mine has landed; an unanswered question closes after 2 minutes, or as soon as the asked window closes [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
+- After "Permanently delete draft", the editor shows the live text read-only until the site's server catches up [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
+- Someone refused mid-save keeps what that save stored [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
+
+### Changed
+
+- Vue 3.5.48 [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
+
+### Known issues
+
+- Two people editing the same spot in the same instant can garble a word.
+- On a site run on several servers, a server that crashes in the instant after sending typing to the others, just as a restore lands, can lose that typing.
+- Someone refused has what they typed since the last save taken back out. With `@cwa/nuxt` alpha.89, signing out saves first.
+- Typing left unsaved by an admin who leaves while the API is down is kept for 10 minutes for them to come back, then lost with a warning.
+- A single change over 1 MB, such as a very large paste, is refused.
+- A text stays locked for at most 30 seconds if a window's Publish, Delete or Add never ends, and for at most 2 minutes if someone asked about a change from outside never answers.
 
 ## [0.1.0-alpha.8] - 2026-12-22
 
