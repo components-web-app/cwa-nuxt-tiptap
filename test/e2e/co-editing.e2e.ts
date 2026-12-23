@@ -396,3 +396,39 @@ test('a Publish held and flushed by one window while two others type keeps every
   await expectEverywhere([a, b], [...first, ...typed])
   expect((await control()).published).toBe(1)
 })
+
+async function dropFirstWordAtEnd(page: Page) {
+  await page.locator('.ProseMirror p').first().click({ position: { x: 1, y: 9 } })
+  for (let index = 0; index < 4; index++) {
+    await page.keyboard.press('Shift+ArrowRight')
+  }
+  const box = (await page.locator('.ProseMirror p').last().boundingBox())!
+  await page.evaluate((to) => {
+    const data = new DataTransfer()
+    const source = getSelection()!.anchorNode!.parentElement!
+    const from = getSelection()!.getRangeAt(0).getBoundingClientRect()
+    const target = document.elementFromPoint(to.x, to.y)!
+    const drag = (on: Element, type: string, at: { x: number, y: number }) => on.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: data, clientX: at.x, clientY: at.y }))
+    drag(source, 'dragstart', { x: from.x + from.width / 2, y: from.y + from.height / 2 })
+    drag(target, 'dragover', to)
+    drag(target, 'drop', to)
+    drag(source, 'dragend', to)
+  }, { x: box.x + box.width - 2, y: box.y + box.height / 2 })
+}
+
+test('a selection dropped elsewhere in a window whose text is held moves nothing in either window or the store, and the same drag moves it once the hold ends', async ({ site, open, siteClient }) => {
+  await control({ reset: { live: { html: '<p>Drag me here</p><p>Drop target</p>' } }, set: { reword: 'none' } })
+  const [a, b] = [await open(site), await open(site)]
+  const publishing = siteClient(`127.0.0.1:${site.port}`)
+  await publishing.synced()
+  publishing.hold('publishing')
+  await expect(field(a)).toHaveAttribute('aria-readonly', 'true', { timeout: 10_000 })
+  await dropFirstWordAtEnd(a)
+  await publishing.flush('after-drop')
+  expect([await text(a), await text(b), await stored()]).toEqual(['Drag me hereDrop target', 'Drag me hereDrop target', '<p>Drag me here</p><p>Drop target</p>'])
+  publishing.hold(false)
+  await expect(field(a)).not.toHaveAttribute('aria-readonly', 'true', { timeout: 10_000 })
+  await dropFirstWordAtEnd(a)
+
+  await expect.poll(async () => [await text(a), await text(b), await stored()].map(found => [found.includes('Drag me'), found.includes('targetDrag')]), { timeout: 20_000 }).toEqual([[false, true], [false, true], [false, true]])
+})
