@@ -1,0 +1,285 @@
+// One fake of the CWA API, with the real one's rules for versions, drafts and collaboration states, held to them by test/contract/cwa-api.contract.ts.
+import { httpError } from './http-error'
+import { stateViolations } from './collaboration-state'
+
+export const API = '/_api'
+export const UNIQUE_ENTITY = '23bd9dbf-6b9b-41cd-a99e-4844bcf3077f'
+export const UNRESOLVABLE_RELATION = '5c2e9a7d-3f1b-4e86-a0d4-8b7c6e1f2a93'
+const STATES = `${API}/_/collaboration_states`
+
+export interface Version { html: string, version: number }
+export interface Draft extends Version { iri: string }
+export interface State { state: string, htmlHash: string, version: number }
+interface StoredState extends State { iri: string, owner: Owner, of: string, field: string }
+interface Resource { live: Version, draft?: Draft, publishable: boolean, drafts: number }
+type Owner = 'component' | 'pageData'
+type Role = 'admin' | 'user' | 'anonymous'
+
+export interface Request { cookie: string, method: string, request: string }
+export interface FetchOptions { method?: string, headers?: Record<string, string>, body?: any, query?: Record<string, unknown> }
+
+export interface FakeApiOptions {
+  iri?: string
+  live?: Version
+  draft?: Draft
+  state?: State
+  field?: string
+  publishable?: boolean
+  draftIri?: (published: string, made: number) => string
+  saved?: (html: string) => void
+}
+
+const ownerOf = (iri: string): Owner => iri.includes('/page_data/') ? 'pageData' : 'component'
+const collectionOf = (iri: string) => iri.replace(/\/[^/]+$/, '')
+const canonical = (path: string) => path.startsWith(`${API}/`) ? path : `${API}${path}`
+
+export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1`, live = { html: '<p>Start</p>', version: 1 }, draft, state, field: mainField = 'html', publishable = true, draftIri = (published, made) => `${published}-draft-${made}`, saved = () => {} }: FakeApiOptions = {}) {
+  const resources = new Map<string, Resource>()
+  const drafted = new Map<string, string>()
+  const states = new Map<string, StoredState>()
+  const collections = new Map<string, boolean>([[collectionOf(main), publishable]])
+  const made = { states: 0, resources: 0 }
+
+  const keyOf = (owner: Owner, of: string, field: string) => `${owner} ${of} ${field}`
+  const mainResource = () => resources.get(main)!
+  const setDraft = (resource: Resource, published: string, next: Draft | undefined) => {
+    resource.draft && drafted.delete(resource.draft.iri)
+    resource.draft = next
+    next && drafted.set(next.iri, published)
+  }
+
+  const api = {
+    get live() {
+      return mainResource().live
+    },
+    set live(next: Version) {
+      mainResource().live = next
+    },
+    get draft() {
+      return mainResource().draft
+    },
+    set draft(next: Draft | undefined) {
+      setDraft(mainResource(), main, next)
+    },
+    get state(): StoredState | undefined {
+      return states.get(keyOf(ownerOf(main), main, mainField))
+    },
+    set state(next: State | undefined) {
+      const key = keyOf(ownerOf(main), main, mainField)
+      next ? states.set(key, { iri: states.get(key)?.iri ?? `${STATES}/${++made.states}`, owner: ownerOf(main), of: main, field: mainField, ...next }) : states.delete(key)
+    },
+    gone: new Set<string>(),
+    requests: [] as Request[],
+    roles: {} as Record<string, Role>,
+    refuse: {} as Record<string, { writes?: number, all?: number }>,
+    down: false,
+    servesLive: false,
+    racesNextState: false,
+    publish() {
+      const resource = mainResource()
+      if (!resource.draft) {
+        return false
+      }
+      publishDraft(resource, main)
+      return true
+    },
+    discard() {
+      const resource = mainResource()
+      if (!resource.draft) {
+        return false
+      }
+      api.gone.add(resource.draft.iri)
+      setDraft(resource, main, undefined)
+      return true
+    },
+    add(iri: string, html: string, { publishable: kind = false } = {}) {
+      resources.set(iri, { live: { html, version: 1 }, publishable: kind, drafts: 0 })
+      collections.set(collectionOf(iri), kind)
+      return iri
+    },
+  }
+
+  resources.set(main, { live, publishable, drafts: 0 })
+  draft && (api.draft = draft)
+  state && (api.state = state)
+
+  const roleOf = (cookie: string): Role => api.roles[cookie] ?? (cookie ? 'admin' : 'anonymous')
+  const refusedAs = (status: number, request: string, method: string, data?: unknown) => httpError(status, data, { request, method })
+
+  function locate(iri: string) {
+    const published = drafted.get(iri)
+    const resource = resources.get(published ?? iri)
+    return resource && { resource, published: published ?? iri, isDraft: !!published }
+  }
+
+  function itemOf(published: string, resource: Resource, asDraft: boolean) {
+    const at = asDraft ? resource.draft! : resource.live
+    return {
+      '@id': asDraft ? resource.draft!.iri : published,
+      [mainField]: at.html,
+      ...(asDraft && { publishedResource: published }),
+      '_metadata': { version: at.version, ...(resource.publishable && { publishable: { published: !asDraft } }) },
+    }
+  }
+
+  const stateItem = (stored: StoredState) => ({ '@id': stored.iri, [stored.owner]: stored.of, 'field': stored.field, 'state': stored.state, 'htmlHash': stored.htmlHash, '_metadata': { version: stored.version } })
+
+  function publishDraft(resource: Resource, published: string, html = resource.draft!.html) {
+    api.gone.add(resource.draft!.iri)
+    resource.live = { html, version: resource.live.version + 1 }
+    setDraft(resource, published, undefined)
+    saved(html)
+  }
+
+  function checked(ifMatch: string | undefined, version: number, refuse: () => never) {
+    ifMatch !== undefined && ifMatch !== '*' && ifMatch !== `"${version}"` && refuse()
+  }
+
+  function resourceRequest(role: Role, iri: string, method: string, ifMatch: string | undefined, query: Record<string, unknown>, body: Record<string, any> | undefined, request: string) {
+    const found = locate(iri)
+    const draftRequest = role === 'admin' && !['true', '1'].includes(String(query.published ?? ''))
+    if (!found || (found.isDraft && !draftRequest)) {
+      throw refusedAs(404, request, method)
+    }
+    const { resource, published, isDraft } = found
+    if (method === 'GET') {
+      return itemOf(published, resource, !!resource.draft && draftRequest && (isDraft || !api.servesLive))
+    }
+    if (role !== 'admin') {
+      throw refusedAs(role === 'anonymous' ? 401 : 403, request, method)
+    }
+    const toDraft = !!resource.draft && draftRequest
+    const current = toDraft ? resource.draft! : resource.live
+    toDraft && !isDraft && ifMatch !== undefined && (() => {
+      throw refusedAs(412, request, method, itemOf(published, resource, true))
+    })()
+    checked(ifMatch, current.version, () => {
+      throw refusedAs(412, request, method, itemOf(published, resource, toDraft))
+    })
+    if (method === 'DELETE') {
+      if (!toDraft) {
+        throw new Error(`The fake API does not model deleting ${iri}`)
+      }
+      api.gone.add(resource.draft!.iri)
+      setDraft(resource, published, undefined)
+      return undefined
+    }
+    if (method !== 'PATCH') {
+      throw new Error(`The fake API does not model ${method} ${iri}`)
+    }
+    const html = (body && mainField in body ? body[mainField] : current.html) as string
+    if (toDraft && body?.publishedAt === 'now') {
+      publishDraft(resource, published, html)
+      return itemOf(published, resource, false)
+    }
+    if (!toDraft && resource.publishable) {
+      setDraft(resource, published, { iri: draftIri(published, ++resource.drafts), html, version: 1 })
+    }
+    else {
+      Object.assign(current, { html, version: current.version + 1 })
+    }
+    saved(html)
+    return itemOf(published, resource, toDraft || resource.publishable)
+  }
+
+  function statesRequest(role: Role, iri: string, method: string, ifMatch: string | undefined, query: Record<string, unknown>, body: Record<string, any> | undefined, request: string) {
+    if (role !== 'admin') {
+      throw refusedAs(role === 'anonymous' ? 401 : 403, request, method)
+    }
+    if (iri === STATES && method === 'GET') {
+      const wanted = (stored: StoredState) => (['component', 'pageData'] as const).every(owner => query[owner] === undefined || (stored.owner === owner && stored.of === query[owner])) && (query.field === undefined || stored.field === query.field)
+      const member = [...states.values()].filter(wanted).map(stateItem)
+      return { member, totalItems: member.length }
+    }
+    if (iri === STATES && method === 'POST') {
+      return createState(body ?? {}, request)
+    }
+    const stored = [...states.values()].find(one => one.iri === iri)
+    if (!stored) {
+      throw refusedAs(404, request, method)
+    }
+    if (method === 'GET') {
+      return stateItem(stored)
+    }
+    if (method !== 'PATCH') {
+      throw new Error(`The fake API does not model ${method} ${iri}`)
+    }
+    checked(ifMatch, stored.version, () => {
+      throw refusedAs(412, request, method, stateItem(stored))
+    })
+    const violations = stateViolations({ ...stored, ...body })
+    if (violations.length) {
+      throw refusedAs(422, request, method, { violations })
+    }
+    Object.assign(stored, { state: body?.state ?? stored.state, htmlHash: body?.htmlHash ?? stored.htmlHash, version: stored.version + 1 })
+    return stateItem(stored)
+  }
+
+  function createState(body: Record<string, any>, request: string) {
+    const owners = (['component', 'pageData'] as const).filter(owner => body[owner] !== undefined && body[owner] !== null)
+    if (owners.length !== 1) {
+      throw refusedAs(422, request, 'POST', { violations: [{ propertyPath: '', message: 'A state belongs to either a component or a page data.' }] })
+    }
+    const owner = owners[0]!
+    const found = locate(String(body[owner]))
+    if (!found || ownerOf(found.published) !== owner) {
+      throw refusedAs(422, request, 'POST', { violations: [{ propertyPath: owner, code: UNRESOLVABLE_RELATION, message: `The item "${body[owner]}" does not exist.` }] })
+    }
+    const key = keyOf(owner, found.published, body.field)
+    const existing = states.has(key)
+    if (existing && api.racesNextState) {
+      api.racesNextState = false
+      throw refusedAs(500, request, 'POST', { detail: 'An exception occurred while executing a query: SQLSTATE[23505]: Unique violation' })
+    }
+    const violations = [
+      ...(existing ? [{ propertyPath: owner, code: UNIQUE_ENTITY, message: owner === 'component' ? 'This component already has a state for this field.' : 'This page data already has a state for this field.' }] : []),
+      ...stateViolations(body, body.field ?? ''),
+    ]
+    if (violations.length) {
+      throw refusedAs(422, request, 'POST', { violations })
+    }
+    const stored: StoredState = { iri: `${STATES}/${++made.states}`, owner, of: found.published, field: body.field, state: body.state, htmlHash: body.htmlHash, version: 1 }
+    states.set(key, stored)
+    return stateItem(stored)
+  }
+
+  function createResource(role: Role, collection: string, body: Record<string, any> | undefined, request: string) {
+    if (role !== 'admin') {
+      throw refusedAs(role === 'anonymous' ? 401 : 403, request, 'POST')
+    }
+    const kind = collections.get(collection)!
+    if (kind && body?.publishedAt !== 'now') {
+      throw new Error('The fake API models only a publishable resource created published')
+    }
+    return itemOf(api.add(`${collection}/made-${++made.resources}`, body?.[mainField] ?? null, { publishable: kind }), resources.get(`${collection}/made-${made.resources}`)!, false)
+  }
+
+  function handle(cookie: string, request: string, { method = 'GET', headers = {}, body, query = {} }: FetchOptions = {}) {
+    api.requests.push({ cookie, method, request })
+    const refused = api.refuse[cookie]
+    if (api.down) {
+      throw refusedAs(503, request, method)
+    }
+    if (refused?.all || (refused?.writes && method !== 'GET')) {
+      throw refusedAs((refused.all ?? refused.writes)!, request, method)
+    }
+    const [path, search] = request.split('?')
+    const iri = canonical(path!)
+    const asked = { ...Object.fromEntries(new URLSearchParams(search ?? '')), ...query }
+    const ifMatch = Object.entries(headers).find(([name]) => name.toLowerCase() === 'if-match')?.[1]
+    const role = roleOf(cookie)
+    if (iri.startsWith(STATES)) {
+      return statesRequest(role, iri, method, ifMatch, asked, body, request)
+    }
+    if (method === 'POST' && collections.has(iri)) {
+      return createResource(role, iri, body, request)
+    }
+    return resourceRequest(role, iri, method, ifMatch, asked, body, request)
+  }
+
+  const fetchFor = (cookie: string) => async (request: string, options?: FetchOptions) => structuredClone(handle(cookie, request, options))
+
+  return { api, handle, fetchFor, writesBy: () => api.requests.filter(({ method }) => method !== 'GET').map(({ cookie }) => cookie) }
+}
+
+export type FakeCwaApi = ReturnType<typeof createFakeCwaApi>
