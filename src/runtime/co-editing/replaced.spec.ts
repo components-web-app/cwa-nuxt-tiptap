@@ -2,6 +2,7 @@ import { describe, expect, test, vi } from 'vitest'
 import { askAboutReplaced } from './replaced'
 import type { ConflictSaver, Writer } from './replaced'
 import { createRecords, outsideOf, viewOf } from '../server/text/records'
+import { createServerStates, setMine } from '../server/text/server-state'
 import type { Replaced } from '../server/text/records'
 
 let windows = 0
@@ -9,10 +10,11 @@ let windows = 0
 function window(writers = new Map<string, Writer>()) {
   const doc = { clientID: 7 + 100 * windows++ }
   const records = createRecords()
+  const states = createServerStates(records)
   const saver = { conflict: vi.fn<ConflictSaver['conflict']>(), resolved: vi.fn() }
   const send = vi.fn()
   const waits: boolean[] = []
-  const asker = askAboutReplaced(() => viewOf(records, '/live'), doc.clientID, saver, send, id => writers.get(id), on => (waits.at(-1) ?? false) === on || waits.push(on))
+  const asker = askAboutReplaced(() => viewOf(records, states, '/live'), doc.clientID, saver, send, id => writers.get(id), on => (waits.at(-1) ?? false) === on || waits.push(on))
   const heard = (change: () => void) => {
     change()
     asker.check()
@@ -23,7 +25,7 @@ function window(writers = new Map<string, Writer>()) {
     return { calls: send.mock.calls.filter(([, keeps]) => keeps).map(([id]) => [id]) }
   } }
   const waiting = () => waits.at(-1) ?? false
-  return { doc, records, heard, saver, send, keep, waits, waiting, asker, replace, answer }
+  return { doc, records, states, heard, saver, send, keep, waits, waiting, asker, replace, answer }
 }
 
 describe('a window asked about a change from outside that replaced its typing', () => {
@@ -119,10 +121,10 @@ describe('a window asked about a change from outside that replaced its typing', 
 
 describe('a window on a text that waits on someone\'s answer', () => {
   test('is told to wait while another window is asked, and while the server applies a change from outside, also when it was never asked; and not once that is kept or gone', () => {
-    const { doc, records, heard, replace, waits } = window()
+    const { doc, states, heard, replace, waits } = window()
     const others = { asked: [doc.clientID + 1] }
-    heard(() => outsideOf(records).set('applying', true))
-    heard(() => outsideOf(records).delete('applying'))
+    heard(() => setMine(states, { applying: true }))
+    heard(() => setMine(states, { applying: false }))
     replace(others)
     replace({ ...others, kept: true })
     replace(others)
@@ -163,12 +165,12 @@ describe('a window on a text that waits on someone\'s answer', () => {
 
 describe('a window hearing the server\'s view of its text', () => {
   test('is asked only when the view names it, never about the text from before, and is asked again for a new change', () => {
-    const { doc, records, heard, saver } = window()
+    const { doc, records, states, heard, saver } = window()
     heard(() => outsideOf(records).set('replaced', { id: 'l 2', html: '<p>Mine</p>', theirs: 'Theirs', asked: [doc.clientID + 1] }))
     const unnamed = saver.conflict.mock.calls.length
     heard(() => outsideOf(records).set('replaced', { id: 'l 2', html: '<p>Mine</p>', theirs: 'Theirs', asked: [doc.clientID + 1, doc.clientID] }))
     heard(() => outsideOf(records).set('replaced', { id: 'l 3', html: '<p>Mine</p>', theirs: 'Newer', asked: [doc.clientID] }))
 
-    expect([unnamed, saver.conflict.mock.calls.map(([options]) => options.value), JSON.stringify(viewOf(records, '/live')).includes('Mine')]).toEqual([0, ['Theirs', 'Newer'], false])
+    expect([unnamed, saver.conflict.mock.calls.map(([options]) => options.value), JSON.stringify(viewOf(records, states, '/live')).includes('Mine')]).toEqual([0, ['Theirs', 'Newer'], false])
   })
 })

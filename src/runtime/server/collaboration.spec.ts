@@ -6,7 +6,10 @@ import { RECHECK_MS } from './access/access'
 import { heldFor, readRecords } from '../co-editing/records'
 import type { RecordsView } from '../co-editing/records'
 import { applyAwarenessUpdate, Awareness, encodeAwarenessUpdate, removeAwarenessStates } from 'y-protocols/awareness'
-import { holdsOf, ledgerOf, outsideOf, savingOf, setLedger, viewOf } from './text/records'
+import { ledgerOf, outsideOf, setLedger, viewOf } from './text/records'
+import { mineOf } from './text/server-state'
+import type { ServerStates } from './text/server-state'
+import { silentServer } from '../../../test/utils/linked-states'
 import * as Y from 'yjs'
 
 const site = vi.hoisted(() => ({ fake: undefined as unknown as ReturnType<typeof import('../../../test/utils/site-collaboration').fakeApi>, settings: {} as Record<string, unknown> }))
@@ -42,13 +45,25 @@ async function start({ drafts = false } = {}) {
   const writesFrom = (index: number) => site.fake.api.requests.slice(index).filter(({ method }) => method !== 'GET').map(({ cookie }) => cookie)
   const serverDoc = () => [...hocuspocus.documents.values()][0]!
   const serverRecords = () => collaboration.records(serverDoc())!
+  const serverStates = () => collaboration.states(serverDoc())!
   const handled = (...payloads: string[]) => until(() => payloads.every(payload => answered.includes(payload)))
-  return { collaboration, hocuspocus, contexts, serverDoc, serverRecords, handled, writesFrom, ...sockets, ...site.fake }
+  return { collaboration, hocuspocus, contexts, serverDoc, serverRecords, serverStates, handled, writesFrom, ...sockets, ...site.fake }
 }
 
 function changesOf<T>(map: Y.Map<T>) {
   const changes: [string, string, unknown][] = []
   map.observe(event => event.changes.keys.forEach(({ action }, key) => changes.push([action, key, map.get(key)])))
+  return changes
+}
+
+function holdChangesOf(states: ServerStates) {
+  const changes: string[] = []
+  let last = JSON.stringify(mineOf(states).holds)
+  states.on('change', () => {
+    const holds = JSON.stringify(mineOf(states).holds)
+    holds !== last && changes.push(holds)
+    last = holds
+  })
   return changes
 }
 
@@ -660,7 +675,7 @@ describe('a live text whose draft is permanently deleted', { timeout: 15_000 }, 
   })
 
   test('a refresh while the draft the text names is still there changes nothing in the text', async () => {
-    const { open, synced, api, serverDoc, serverRecords, handled } = await start({ drafts: true })
+    const { open, synced, api, serverDoc, serverRecords, serverStates, handled } = await start({ drafts: true })
     const a = open('session=a')
     await synced(a)
     type(a, '<p>Start typed</p>')
@@ -671,7 +686,7 @@ describe('a live text whose draft is permanently deleted', { timeout: 15_000 }, 
     a.sendStateless('refresh')
     await handled('refresh')
 
-    expect([heard.length, viewOf(serverRecords(), LIVE).draft?.iri]).toEqual([0, DRAFT])
+    expect([heard.length, viewOf(serverRecords(), serverStates(), LIVE).draft?.iri]).toEqual([0, DRAFT])
   })
 
   test('a window that asks for a refresh holds the live version, and is no longer behind a draft', async () => {
@@ -804,15 +819,14 @@ describe('a text held while a window\'s Publish, Delete or Add runs', { timeout:
   test('typing held back by a hold flushed on a linked server is saved, as whoever typed it, once that server releases it', async () => {
     const { b, api, writesFrom, from, hocuspocus, collaboration } = await both()
     const doc = [...hocuspocus.documents.values()][0]!
-    const records = collaboration.records(doc)!
-    const linked = { source: 'redis' }
-    records.transact(() => holdsOf(records).set('there', { reason: 'publishing', until: Date.now() + 30_000, flushed: true }), linked)
+    const there = silentServer(collaboration.states(doc)!)
+    there.set({ holds: { there: { reason: 'publishing', until: Date.now() + 30_000, flushed: true } } })
     type(b, '<p>Typed by B while held there</p>')
     await until(() => texts.toHtml(doc) === stored('<p>Typed by B while held there</p>'))
     await new Promise(resolve => setTimeout(resolve, 2500))
     const whileHeld = api.live.html
 
-    records.transact(() => holdsOf(records).delete('there'), linked)
+    there.set({ holds: {} })
 
     await until(() => api.live.html === stored('<p>Typed by B while held there</p>'))
     expect([whileHeld, [...new Set(writesFrom(from))]]).toEqual(['<p>Start</p>', ['session=b']])
@@ -928,7 +942,8 @@ describe('a text held while a window\'s Publish, Delete or Add runs', { timeout:
     await until(() => heldFor(b.records) === 'adding')
     const seen = Date.now()
     const heldUntil = b.records!.held!.until
-    const onServer = () => heldFor(viewOf(collaboration.records([...hocuspocus.documents.values()][0]!)!, LIVE))
+    const doc = [...hocuspocus.documents.values()][0]!
+    const onServer = () => heldFor(viewOf(collaboration.records(doc)!, collaboration.states(doc)!, LIVE))
     await vi.advanceTimersByTimeAsync(heldUntil - Date.now() - 1)
     const before = onServer()
     await vi.advanceTimersByTimeAsync(1)
@@ -955,8 +970,8 @@ describe('a text held while a window\'s Publish, Delete or Add runs', { timeout:
 
   test('a hold from a window whose person is signed out is ignored', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const { a, b, api, serverRecords, handled } = await both()
-    const changes = changesOf(holdsOf(serverRecords()))
+    const { a, b, api, serverStates, handled } = await both()
+    const changes = holdChangesOf(serverStates())
     api.refuse['session=a'] = { all: 401 }
     hold(a, 'publishing')
     await until(() => a.refused, 3000)
@@ -975,7 +990,7 @@ describe('a text held while a window\'s Publish, Delete or Add runs', { timeout:
       await new Promise(resolve => setTimeout(resolve, 200))
       return answer(cookie)(...asked)
     }
-    const changes = changesOf(holdsOf(world.serverRecords()))
+    const changes = holdChangesOf(world.serverStates())
     hold(world.a, 'publishing')
     await end(world)
     await world.handled(JSON.stringify({ hold: 'publishing' }))
@@ -984,8 +999,8 @@ describe('a text held while a window\'s Publish, Delete or Add runs', { timeout:
   })
 
   test('a hold with no known reason is ignored', async () => {
-    const { a, b, serverRecords, handled } = await both()
-    const changes = changesOf(holdsOf(serverRecords()))
+    const { a, b, serverStates, handled } = await both()
+    const changes = holdChangesOf(serverStates())
     hold(a, 'anything')
     await handled(JSON.stringify({ hold: 'anything' }))
 
@@ -1025,16 +1040,15 @@ describe('a window asking for its text to be saved now', { timeout: 15_000 }, ()
     const doc = [...hocuspocus.documents.values()][0]!
     const records = collaboration.records(doc)!
     const linked = { source: 'redis' }
-    records.transact(() => savingOf(records).set('other server', Date.now() + 10_000), linked)
+    const elsewhere = silentServer(collaboration.states(doc)!)
+    elsewhere.set({ saving: true })
     const asked = Date.now()
     const answered = answerTo(a, 'f-elsewhere')
     await new Promise(resolve => setTimeout(resolve, 400))
     api.draft = { iri: DRAFT, html: stored('<p>Start A, B</p>'), version: 2 }
     doc.transact(() => texts.replace(doc, '<p>Start A, B</p>'), linked)
-    records.transact(() => {
-      setLedger(records, { ...ledgerOf(records), at: { iri: DRAFT, version: 2, html: stored('<p>Start A, B</p>') } }, linked)
-      savingOf(records).delete('other server')
-    }, linked)
+    setLedger(records, { ...ledgerOf(records), at: { iri: DRAFT, version: 2, html: stored('<p>Start A, B</p>') } }, linked)
+    elsewhere.set({ saving: false })
     const flushed = await answered
 
     expect([flushed.saved?._metadata?.version, flushed.saved?.html, Date.now() - asked >= 400]).toEqual([2, stored('<p>Start A, B</p>'), true])
@@ -1270,5 +1284,41 @@ describe('a shared text whose server keeps its records apart from it', { timeout
     await until(() => !!c.records)
 
     expect([heldFor(c.views[0]), c.views[0]?.stored, c.views[0]?.waits]).toEqual(['publishing', `${LIVE} 1`, false])
+  })
+})
+
+describe('a text whose linked servers each share what they are doing with it', { timeout: 20_000 }, () => {
+  const everyClock = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'], shouldAdvanceTime: true })
+
+  test('a linked server that goes silent has its typed windows, its save, its applying and its holds dropped from every view after 30 seconds, so a Publish no longer waits for it and the text is editable', async () => {
+    everyClock()
+    const { a, serverDoc, collaboration } = await both()
+    const there = silentServer(collaboration.states(serverDoc())!)
+    there.set({ typed: [1], saving: true, applying: true, holds: { there: { reason: 'publishing', until: Date.now() + 30_000, flushed: true } } })
+    await until(() => !!a.records?.held && a.records.waits)
+    const heard = { ...a.records! }
+
+    await vi.advanceTimersByTimeAsync(31_000)
+    await until(() => !a.records?.waits)
+    const asked = Date.now()
+    a.sendStateless(JSON.stringify({ flush: 'after' }))
+    await until(() => a.heard.some(message => message.includes('"flushed":"after"')))
+
+    expect([heard.waits, heard.held?.reason, heard.typed, a.records!.waits, a.records!.held, a.records!.typed, Date.now() - asked < 4000]).toEqual([true, 'publishing', [1], false, undefined, [], true])
+  })
+
+  test('a renewal with nothing changed, and a linked server with nothing to show, send no view to any window', async () => {
+    everyClock()
+    const { a, b, serverDoc, collaboration } = await both()
+    await new Promise(resolve => setTimeout(resolve, 300))
+    const before = [a.views.length, b.views.length]
+    const there = silentServer(collaboration.states(serverDoc())!)
+
+    there.set({})
+    await vi.advanceTimersByTimeAsync(20_000)
+    there.set({})
+    await new Promise(resolve => setTimeout(resolve, 300))
+
+    expect([a.views.length, b.views.length]).toEqual(before)
   })
 })

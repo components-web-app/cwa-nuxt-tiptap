@@ -14,13 +14,21 @@ import { answerFlush, fakeCollaboration as server } from '../../../test/utils/fa
 import type { FakeProvider } from '../../../test/utils/fake-collaboration'
 import { BEHIND_MESSAGE } from '../co-editing/behind'
 import { FLUSH_MS } from '../co-editing/server-saves'
-import { holdsOf, ledgerOf, outsideOf, setLedger } from '../server/text/records'
+import { ledgerOf, outsideOf, setLedger } from '../server/text/records'
+import { mineOf, setMine } from '../server/text/server-state'
+import type { Hold } from '../server/text/server-state'
 import { createTexts } from '../server/text/text'
 import type { ConflictSaver } from '../co-editing/replaced'
 
 vi.mock('#build/cwa-tiptap-config', () => ({ default: [] }))
 const storedAt = (name: string, iri: string, version: number, html: string) => setLedger(server.serverRecords(name), { ...ledgerOf(server.serverRecords(name)), at: { iri, version, html } }, 'test')
-const holds = (name: string) => holdsOf(server.serverRecords(name))
+const holds = (name: string) => {
+  const states = server.serverStates(name)
+  return {
+    set: (key: string, hold: Hold) => setMine(states, { holds: { ...mineOf(states).holds, [key]: hold } }),
+    delete: (key: string) => setMine(states, { holds: Object.fromEntries(Object.entries(mineOf(states).holds).filter(([held]) => held !== key)) }),
+  }
+}
 
 vi.mock('@hocuspocus/provider', async () => (await import('../../../test/utils/fake-collaboration')).fakeCollaboration.hocuspocus)
 vi.mock('../co-editing/socket', async importOriginal => (await import('../../../test/utils/fake-collaboration')).fakeCollaboration.tabbed(await importOriginal<typeof import('../co-editing/socket')>()))
@@ -1004,18 +1012,15 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
     useCwa().resourcesManager.storeResource({ resource: live() as never })
     server.seeds[NAME] = '<p>Hello</p>'
     const { editor, wrapper } = await mountShared(LIVE, 'me')
-    const records = server.serverRecords(NAME)
+    const states = server.serverStates(NAME)
 
-    records.transact(() => {
-      holdsOf(records).set('elsewhere', { reason: 'deleting', until: Date.now() + 30_000 })
-      outsideOf(records).set('applying', true)
-    })
+    setMine(states, { holds: { elsewhere: { reason: 'deleting', until: Date.now() + 30_000 } }, applying: true })
     await nextTick()
     const both = [locked(editor()), wrapper.findAll('[role="status"]').map(notice => notice.text())]
-    holdsOf(records).delete('elsewhere')
+    setMine(states, { holds: {} })
     await nextTick()
     const waiting = [locked(editor()), wrapper.findAll('[role="status"]').map(notice => notice.text())]
-    outsideOf(records).delete('applying')
+    setMine(states, { applying: false })
     await nextTick()
 
     expect([both, waiting, locked(editor())]).toEqual([[true, ['Deleting…']], [true, ['Waiting for someone to choose which text to keep…']], false])
@@ -1487,8 +1492,7 @@ describe('CwaTipTapEditor while another window types in the shared text', () => 
 
     storedAt(NAME, LIVE, 2, '<p>Hello</p>')
     outsideOf(records).set('saved', new Uint8Array([0]))
-    outsideOf(records).set('applying', true)
-    holdsOf(records).set('elsewhere', { reason: 'publishing', until: Date.now() + 30_000 })
+    setMine(server.serverStates(NAME), { applying: true, holds: { elsewhere: { reason: 'publishing', until: Date.now() + 30_000 } } })
 
     expect(savers.at(-1)!.pending).not.toHaveBeenCalled()
   })

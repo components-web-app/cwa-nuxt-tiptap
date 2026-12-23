@@ -3,7 +3,9 @@ import * as Y from 'yjs'
 import { useConnection } from './connection'
 import type { Shared } from './connection'
 import { FLUSH_MS, serverSavesFor } from './server-saves'
-import { createRecords, holdsOf, outsideOf, setLedger, typedOf, viewOf } from '../server/text/records'
+import { createRecords, outsideOf, setLedger, viewOf } from '../server/text/records'
+import { createServerStates, setMine } from '../server/text/server-state'
+import type { ServerStates } from '../server/text/server-state'
 import type { Ledger } from '../server/text/records'
 
 type Listener = (payload: any) => void
@@ -42,9 +44,10 @@ const LIVE = '/component/1'
 
 function serverRecords() {
   const records = createRecords()
-  const tell = (provider: { emit: (event: string, payload: unknown) => void }, change: (records: ReturnType<typeof createRecords>) => void = () => {}) => {
-    change(records)
-    provider.emit('stateless', { payload: JSON.stringify({ records: viewOf(records, LIVE) }) })
+  const states = createServerStates(records)
+  const tell = (provider: { emit: (event: string, payload: unknown) => void }, change: (records: ReturnType<typeof createRecords>, states: ServerStates) => void = () => {}) => {
+    change(records, states)
+    provider.emit('stateless', { payload: JSON.stringify({ records: viewOf(records, states, LIVE) }) })
   }
   return { records, tell }
 }
@@ -131,7 +134,7 @@ describe('the connection to a field\'s shared text', () => {
     tell(provider())
     provider().document.getMap('cwa:hold').set('found', { reason: 'deleting', until: Date.now() + 30_000 })
     const found = lock.value
-    tell(provider(), records => holdsOf(records).set('one', { reason: 'publishing', until: Date.now() + 1000 }))
+    tell(provider(), (_, states) => setMine(states, { holds: { one: { reason: 'publishing', until: Date.now() + 1000 } } }))
     const heard = lock.value
     vi.advanceTimersByTime(1000)
     vi.useRealTimers()
@@ -143,7 +146,7 @@ describe('the connection to a field\'s shared text', () => {
     const { connect, provider, records } = connection({ synced: true })
     const { tell } = serverRecords()
     connect(false)
-    tell(provider(), records => holdsOf(records).set('one', { reason: 'publishing', until: Date.now() + 30_000 }))
+    tell(provider(), (_, states) => setMine(states, { holds: { one: { reason: 'publishing', until: Date.now() + 30_000 } } }))
     const before = records.value
 
     ;['{"records":{"waits":"yes","typed":[]}}', '{"records":{"waits":false,"typed":["a"]}}', '{"records":{"waits":false,"typed":[],"held":{"reason":"resting","until":1}}}', '{"records":', '{"records":null}'].forEach(payload => provider().emit('stateless', { payload }))
@@ -244,13 +247,13 @@ describe('the connection to a field\'s shared text', () => {
     const { tell } = serverRecords()
     text.connect(false)
     const doc: Y.Doc = text.provider().document
-    tell(text.provider(), records => typedOf(records).set('server', [doc.clientID]))
+    tell(text.provider(), (_, states) => setMine(states, { typed: [doc.clientID] }))
     const remote = new Y.Doc()
     remote.getText('t').insert(0, 'Taken back')
     Y.applyUpdate(doc, Y.encodeStateAsUpdate(remote), text.provider())
     const own = [...text.calls]
 
-    tell(text.provider(), records => typedOf(records).set('other server', [doc.clientID + 1]))
+    tell(text.provider(), (_, states) => setMine(states, { typed: [doc.clientID, doc.clientID + 1] }))
 
     expect([own, text.calls]).toEqual([[], [['pending']]])
   })
