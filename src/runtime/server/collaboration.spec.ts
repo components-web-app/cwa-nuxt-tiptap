@@ -480,7 +480,6 @@ describe('a change from outside that replaced typing', { timeout: 15_000 }, () =
 
     b.sendStateless(JSON.stringify({ keep: b.records!.question!.id }))
     await until(() => api.live.html === stored('<p>Typed</p>'))
-
   })
 
   test('a window that only erased is named among those who typed since the last save', async () => {

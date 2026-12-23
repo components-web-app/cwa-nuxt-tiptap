@@ -1320,7 +1320,7 @@ describe('a text while its server applies a change from outside', () => {
   })
 
   test('a window that leaves a linked server while another server writes a change from outside, and is open on a third, is still asked', async () => {
-    const { one, two, leave } = await leavingLinked()
+    const { two, leave } = await leavingLinked()
 
     await leave(true)
 
