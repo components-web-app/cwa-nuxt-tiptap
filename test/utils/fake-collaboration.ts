@@ -4,7 +4,7 @@ import { Awareness } from 'y-protocols/awareness'
 import { createDocument, getSchema } from '@tiptap/core'
 import { parseOptions, textExtensions } from '../../src/runtime/tiptap/extensions'
 import { FIELD, seedUpdate } from '../../src/runtime/server/text/y-document'
-import { STORED } from '../../src/runtime/co-editing/stored'
+import { createRecords, ledgerOf, typedOf, viewOf } from '../../src/runtime/server/text/records'
 import type { createTab } from '../../src/runtime/co-editing/socket'
 
 type Listener = (payload: any) => void
@@ -34,7 +34,7 @@ export function answerFlush(provider: FakeProvider, payload: string, answer: obj
 }
 
 export function createFakeCollaboration() {
-  const texts = new Map<string, { doc: Y.Doc, clients: Set<FakeProvider> }>()
+  const texts = new Map<string, { doc: Y.Doc, records: Y.Doc, clients: Set<FakeProvider> }>()
   const tabs = new Map<string, Tab>()
   const alive = new Set<FakeProvider>()
   const held: string[] = []
@@ -51,21 +51,28 @@ export function createFakeCollaboration() {
       const html = seeds[name] ?? null
       Y.applyUpdate(doc, seedUpdate(html, createDocument(html || '', schema, parseOptions)))
       const clients = new Set<FakeProvider>()
+      const records = createRecords()
       doc.on('update', (update: Uint8Array, origin: unknown) => clients.forEach(client => client !== origin && client.synced && Y.applyUpdate(client.document, update, client)))
-      found = { doc, clients }
+      records.on('update', () => clients.forEach(client => client.synced && tell(client)))
+      found = { doc, records, clients }
       texts.set(name, found)
     }
     return found
   }
 
+  const publishedOf = (name: string) => name.replace(/#.*/, '')
+
+  function tell(provider: FakeProvider) {
+    provider.emit('stateless', { payload: JSON.stringify({ records: viewOf(text(provider.name).records, publishedOf(provider.name)) }) })
+  }
+
   function storedItem(name: string) {
-    const published = name.replace(/#.*/, '')
-    const place = [...text(name).doc.getMap<string>(STORED).entries()].find(([key]) => key[0] === '@')
-    if (!place) {
+    const published = publishedOf(name)
+    const { at } = ledgerOf(text(name).records)
+    if (!at) {
       return { '@id': published, 'html': seeds[name] ?? null, '_metadata': { version: 1 } }
     }
-    const [kind, version] = place[0].slice(1).split(' ')
-    return { '@id': kind === 'l' ? published : kind, 'html': place[1], '_metadata': { version: Number(version) } }
+    return { '@id': at.iri, 'html': at.html, '_metadata': { version: at.version } }
   }
 
   function provide(name: string): FakeProvider {
@@ -104,6 +111,7 @@ export function createFakeCollaboration() {
       Y.applyUpdate(shared.doc, Y.encodeStateAsUpdate(document), provider)
       provider.synced = true
       provider.emit('synced', { state: true })
+      tell(provider)
     }, latency.ms)
     return provider
   }
@@ -138,10 +146,13 @@ export function createFakeCollaboration() {
     },
     serverText: (name: string) => texts.get(name)?.doc.getXmlFragment(FIELD).toString(),
     serverDoc: (name: string) => text(name).doc,
+    serverRecords: (name: string) => text(name).records,
     providers: (name: string) => [...(texts.get(name)?.clients ?? [])],
     typeElsewhere(name: string, words: string) {
       const paragraph = text(name).doc.getXmlFragment(FIELD).get(0) as Y.XmlElement
       ;(paragraph.get(0) as Y.XmlText).insert(0, words)
+      const { records } = text(name)
+      records.transact(() => typedOf(records).set('elsewhere', [-1]))
     },
     open: () => [...alive].map(provider => provider.name),
     reset() {

@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from 'vitest'
 import { createWorld, LIVE, texts, words } from '../../../../test/utils/shared-field-world'
-import { OUTSIDE } from '../../co-editing/replaced'
-import type { Replaced } from '../../co-editing/replaced'
+import { outsideOf } from './records'
+import type { Replaced } from './records'
 import { statusOf } from './shared-field'
 
 vi.setConfig({ testTimeout: 30_000 })
@@ -191,11 +191,51 @@ test('a server applying a change from outside first takes in typing still on its
 
   world.refresh(0)
   await world.drain(0)
-  const replaced = world.servers[0]!.doc.getMap(OUTSIDE).get('replaced') as Replaced | undefined
+  const replaced = outsideOf(world.servers[0]!.records).get('replaced') as Replaced | undefined
   world.keep(0)
   await world.settle()
   world.save(0)
   await world.settle()
 
   expect([words(replaced?.html), words(texts.toHtml(world.servers[0]!.doc)), world.problems()]).toEqual([[typed], [typed], []])
+})
+
+test('an API removal published before the server reads it is applied as a change from outside, and the removed word does not come back', async () => {
+  const world = createWorld()
+  world.start(0)
+  world.start(1)
+  await world.settle()
+  const removed = world.type(0)!
+  world.deliver()
+  world.save(0)
+  await world.settle()
+  world.type(1, 'start')
+
+  world.outsideRemoves(0)
+  world.publish()
+  await world.quiesce()
+
+  expect([world.problems(), world.servers.map(server => words(texts.toHtml(server.doc)).includes(removed)), words(world.api.live.html).includes(removed)]).toEqual([[], [false, false], false])
+})
+
+test('words that existed only in a permanently deleted draft never return, also once every server unloads and opens the text cold', async () => {
+  const world = createWorld()
+  world.start(0)
+  world.start(1)
+  await world.settle()
+  world.type(0)
+  world.deliver()
+  world.save(0)
+  await world.settle()
+  world.type(1)
+  world.deliver()
+  world.save(1)
+  await world.settle()
+
+  world.deleteDraft()
+  world.type(0)
+  await world.cold()
+  await world.quiesce()
+
+  expect([world.problems(), world.api.live.html]).toEqual([[], '<p>Start</p>'])
 })

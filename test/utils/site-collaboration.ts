@@ -3,8 +3,11 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { WebSocket, WebSocketServer } from 'ws'
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider'
+import type * as Y from 'yjs'
 import type { Collaboration } from '../../src/runtime/server/collaboration'
 import { createTexts } from '../../src/runtime/server/text/text'
+import { readRecords } from '../../src/runtime/co-editing/records'
+import type { RecordsView } from '../../src/runtime/co-editing/records'
 import { createFakeCwaApi } from './fake-cwa-api'
 
 const realTimeout = globalThis.setTimeout
@@ -32,17 +35,20 @@ export async function serve(collaboration: Collaboration) {
   const url = `ws://127.0.0.1:${(http.address() as AddressInfo).port}`
   const windows: HocuspocusProvider[] = []
 
-  function open(cookie: string) {
+  function open(cookie: string, document?: Y.Doc) {
     const Signed = class extends WebSocket {
       constructor(address: string) {
         super(address, { headers: { 'cookie': cookie, 'x-forwarded-host': HOST } })
       }
     }
     const socket = new HocuspocusProviderWebsocket({ url, WebSocketPolyfill: Signed, maxAttempts: 1 })
-    const provider = new HocuspocusProvider({ websocketProvider: socket, name: TEXT })
+    const provider = new HocuspocusProvider({ websocketProvider: socket, name: TEXT, ...document && { document } })
     provider.attach()
-    const window = Object.assign(provider, { heard: [] as string[], refused: false })
-    provider.on('stateless', ({ payload }: { payload: string }) => window.heard.push(payload))
+    const window = Object.assign(provider, { heard: [] as string[], views: [] as RecordsView[], records: undefined as RecordsView | undefined, refused: false })
+    provider.on('stateless', ({ payload }: { payload: string }) => {
+      const view = readRecords(payload)
+      view ? window.views.push(window.records = view) : window.heard.push(payload)
+    })
     provider.on('authenticationFailed', () => window.refused = true)
     windows.push(provider)
     return window

@@ -1,6 +1,5 @@
-// Keeps what each person typed in a text since its last save: who a save may go out as, and what to take back out of the text if they are sent away or typed while it was locked, naming the windows told.
+// Keeps what each person typed in a text since its last save: who a save may go out as, and what to take back out of the text if they are sent away or typed while it was locked, telling the windows it came from.
 import * as Y from 'yjs'
-import { TAKEN } from '../../co-editing/server-maps'
 
 type Origin = { source?: string, connection?: { context?: { key?: string } }, context?: { key?: string } } | null | undefined
 
@@ -9,13 +8,8 @@ function keyOf(origin: unknown) {
   return source === 'connection' ? connection?.context?.key : source === 'local' ? context?.key : undefined
 }
 
-function takeBack(text: Y.Doc, undo: Y.UndoManager, windows?: number[]) {
-  text.transact(() => {
-    undo.undo()
-    const taken = text.getMap<unknown>(TAKEN)
-    taken.set('at', (taken.get('at') as number | undefined ?? 0) + 1)
-    windows && taken.set('windows', windows)
-  }, { source: 'local' })
+function takeBack(text: Y.Doc, undo: Y.UndoManager) {
+  text.transact(() => undo.undo(), { source: 'local' })
 }
 
 export function createTyping<Text extends Y.Doc>() {
@@ -23,7 +17,7 @@ export function createTyping<Text extends Y.Doc>() {
   let clock = 0
 
   return {
-    watch(text: Text, locked: () => boolean = () => false, windowsOf: (origin: unknown) => number[] = () => []) {
+    watch(text: Text, locked: () => boolean = () => false, windowsOf: (origin: unknown) => number[] = () => [], told: (windows: number[]) => void = () => {}) {
       const people = new Map<string, { undo: Y.UndoManager, at: number }>()
       texts.set(text, people)
       text.on('beforeTransaction', (transaction: Y.Transaction) => {
@@ -38,8 +32,9 @@ export function createTyping<Text extends Y.Doc>() {
             return
           }
           if ((origin as NonNullable<Origin>)?.source === 'connection' && locked()) {
-            takeBack(text, undo, windowsOf(origin))
+            takeBack(text, undo)
             undo.clear(false, true)
+            told(windowsOf(origin))
             return
           }
           typed.at = ++clock

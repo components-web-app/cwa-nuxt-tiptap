@@ -1,4 +1,4 @@
-// Holds a field's shared text open while it is co-edited, until a save still in flight is answered or fails unanswered, and for a retry asked after, answering it with the save or false: hears its provider, notes typing here and in other windows, reads whether the text is held or waits or took this window's typing out, and builds the editor once the text arrives.
+// Holds a field's shared text open while it is co-edited, until a save still in flight is answered or fails unanswered, and for a retry asked after, answering it with the save or false: hears its provider and the server's view of the text's records, notes typing here and in other windows, reads whether the text is held or waits or took this window's typing out, and builds the editor once the text and that view arrive.
 import { ref, shallowRef, watch } from 'vue'
 import type { HocuspocusProvider } from '@hocuspocus/provider'
 import type * as Y from 'yjs'
@@ -7,13 +7,27 @@ import { askAboutReplaced } from './replaced'
 import { FLUSH_MS } from './server-saves'
 import type { ConflictSaver, Writer } from './replaced'
 import { FORBIDDEN } from './shared-text'
-import { heldFor, holdEnds, holdsOf } from './held'
-import { SERVER_MAPS, TAKEN } from './server-maps'
-import { STORED } from './stored'
-import type { HoldReason } from './held'
 import { holdSharedText } from './socket'
+import { heldFor, holdEnds, readRecords } from './records'
+import type { HoldReason, RecordsView } from './records'
 
 export type Shared = { doc: Y.Doc, provider: HocuspocusProvider }
+
+const views = new WeakMap<HocuspocusProvider, RecordsView>()
+const heard = new WeakSet<HocuspocusProvider>()
+
+function holdText(name: string, baseURL: string) {
+  const hold = holdSharedText(name, baseURL)
+  const { provider } = hold
+  if (!heard.has(provider)) {
+    heard.add(provider)
+    provider.on('stateless', ({ payload }: { payload: string }) => {
+      const view = payload.startsWith('{"records"') && readRecords(payload)
+      view && views.set(provider, view)
+    })
+  }
+  return hold
+}
 
 export interface ConnectionDeps<Keys extends { stop: () => void }> {
   name: () => string
@@ -34,6 +48,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
   const waiting = ref(false)
   const held = ref<HoldReason>()
   const takenOut = ref(false)
+  const records = shallowRef<RecordsView>()
   let keys: Keys | undefined
   let answered = () => {}
 
@@ -75,7 +90,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
 
   function retry<T>() {
     return new Promise<T | false>((resolve) => {
-      const { provider, release } = holdSharedText(name(), baseURL)
+      const { provider, release } = holdText(name(), baseURL)
       let asked = false
       const flush = () => {
         provider.off('synced', flush)
@@ -103,43 +118,54 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
   function connect(focus: boolean) {
     disconnect()
     keys = focus ? holdKeys() : undefined
-    const { provider, release } = holdSharedText(name(), baseURL)
+    const { provider, release } = holdText(name(), baseURL)
     letGo()
     const doc = provider.document
-    const onStateless = ({ payload }: { payload: string }) => saves.heard(payload) && answering.value === current && !saves.waiting() && letGo()
+    let viewed = false
+    const onStateless = ({ payload }: { payload: string }) => {
+      if (payload.startsWith('{"records"')) {
+        const view = readRecords(payload)
+        view && shared.value === current && heardView(view)
+        return
+      }
+      if (payload === '{"takenOut":true}') {
+        shared.value === current && (takenOut.value = true)
+        return
+      }
+      saves.heard(payload) && answering.value === current && !saves.waiting() && letGo()
+    }
     const onFailed = () => {
       refused.value = true
       saver().failed('You can no longer edit this text. Sign in again to go on.')
     }
     const onClose = ({ event }: { event?: { code?: number } }) => event?.code === FORBIDDEN && onFailed()
     const answer = (id: string, keeps: boolean) => provider.sendStateless(JSON.stringify(keeps ? { keep: id } : { theirs: id, client: doc.clientID }))
-    const asked = askAboutReplaced(doc, saver(), answer, writer.writerOf, on => waiting.value = on)
+    const asked = askAboutReplaced(() => viewed ? records.value : undefined, doc.clientID, saver(), answer, writer.writerOf, on => waiting.value = on)
     const stopWriter = watch(writer.lastWrite, () => asked.check())
-    const holds = holdsOf(doc)
     let holdTimer: ReturnType<typeof setTimeout> | undefined
     const onHold = () => {
       clearTimeout(holdTimer)
       if (shared.value !== current) {
         return
       }
-      held.value = heldFor(doc)
-      const ends = holdEnds(doc)
+      held.value = viewed ? heldFor(records.value) : undefined
+      const ends = viewed ? holdEnds(records.value) : Infinity
       Number.isFinite(ends) && (holdTimer = setTimeout(onHold, ends - Date.now()))
     }
-    const taken = doc.getMap<unknown>(TAKEN)
-    const onTaken = () => {
-      shared.value === current && (takenOut.value = (taken.get('windows') as number[] | undefined)?.includes(doc.clientID) ?? false)
+    function heardView(view: RecordsView) {
+      const before = records.value
+      records.value = view
+      const first = !viewed
+      viewed = true
+      onHold()
+      asked.check()
+      ;(first || view.stored !== before?.stored) && view.stored && saves.storedMoved()
+      view.typed.some(window => window !== doc.clientID) && saves.typedElsewhere()
+      first && onSynced()
     }
     const onUpdate = (_update: Uint8Array, origin: unknown) => {
       origin !== provider && (takenOut.value = false)
       origin !== provider && saves.typed()
-    }
-    const serverMaps: unknown[] = SERVER_MAPS.map(map => doc.getMap(map))
-    const stored = doc.getMap(STORED)
-    const onStored = (event: Y.YMapEvent<unknown>) => [...event.changes.keys.entries()].some(([key, { action }]) => key[0] === '@' && action !== 'delete') && saves.storedMoved()
-    const onTransaction = (transaction: Y.Transaction) => {
-      const changed = [...transaction.changed.keys()]
-      transaction.origin === provider && provider.synced && changed.length && !changed.some(type => serverMaps.includes(type)) && saves.typedElsewhere()
     }
     let quiet = false
     const current: Held = {
@@ -154,11 +180,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
         provider.off('close', onClose)
         provider.off('synced', onSynced)
         doc.off('update', onUpdate)
-        doc.off('afterTransaction', onTransaction)
-        holds.unobserve(onHold)
         clearTimeout(holdTimer)
-        stored.unobserve(onStored)
-        taken.unobserve(onTaken)
         asked.stop()
         stopWriter()
       },
@@ -169,24 +191,21 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
       },
     }
     function onSynced() {
-      if (shared.value === current && !bound()) {
+      if (shared.value === current && provider.synced && viewed && !bound()) {
         build(current, focus, keys)
         keys = undefined
       }
     }
     shared.value = current
     onHold()
-    holds.observe(onHold)
-    stored.observe(onStored)
-    taken.observe(onTaken)
     provider.on('stateless', onStateless)
     provider.on('authenticationFailed', onFailed)
     provider.on('close', onClose)
     provider.on('synced', onSynced)
     doc.on('update', onUpdate)
-    doc.on('afterTransaction', onTransaction)
-    provider.synced && onSynced()
+    const seen = views.get(provider)
+    seen ? heardView(seen) : provider.synced && onSynced()
   }
 
-  return { shared, answering, refused, waiting, held, takenOut, connect, disconnect, retry }
+  return { shared, answering, refused, waiting, held, takenOut, records, connect, disconnect, retry }
 }
