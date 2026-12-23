@@ -138,6 +138,7 @@ A restore from History, or a write to the API by anything else, replaces the sha
 - Typing is saved as the admin who typed it as they leave. If that save fails, as while the API is down, the server keeps the text for 10 minutes, holding no cookie, so it saves when that admin comes back, as their field's Retry does, or someone else types there; after that the typing is lost, and the server warns, naming the text.
 - Someone signed out or refused has what they typed since the last save taken back out of the text, so a word typed in the second before signing out can go.
 - A text is read-only in every window while it is locked; each window keeps its caret but refuses new typing. While someone who typed is asked whether to keep their text after a change from outside, until each window asked has answered or closed, for up to 2 minutes (nobody answering by then keeps the change from outside), typing that reaches the server meanwhile is taken back out, and the window it came from says so. While a Publish, Delete or Add runs, for up to 30 seconds, also when a server stopped mid-action, typing that reaches the server is kept: the action's own save carries what came before it, and what came after is saved once the action ends.
+- Permanently deleting a draft asks nobody: the text becomes the published version in every window, and typing that reached the draft after its last save goes with it.
 - With WebSocket support on, Nitro's Node server accepts a WebSocket upgrade on any path. Only `/_cwa/collaboration` does anything with it.
 
 ### Hosting

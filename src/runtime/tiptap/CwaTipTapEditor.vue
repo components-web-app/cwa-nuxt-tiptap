@@ -271,9 +271,13 @@ watch(busy, (reason) => {
     provider?.sendStateless(JSON.stringify({ hold: reason }))
     return
   }
-  holdingOn && [shared.value, answering.value].some(open => open?.provider === holdingOn) && holdingOn.sendStateless(JSON.stringify({ hold: false }))
-  holdingOn = undefined
+  releaseHold()
 }, { flush: 'sync' })
+
+function releaseHold() {
+  holdingOn?.sendStateless(JSON.stringify({ hold: false }))
+  holdingOn = undefined
+}
 
 function editable(with_: boolean) {
   return !disabled.value && (with_ || alone.value) && !(with_ && saver.remoteChange.value)
@@ -396,6 +400,7 @@ const stopHooks = [
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', notePress, true)
   stopHooks.forEach(stop => stop())
+  releaseHold()
   disconnect()
   editor.value?.destroy()
 })

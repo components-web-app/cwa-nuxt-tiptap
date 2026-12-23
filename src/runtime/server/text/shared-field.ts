@@ -19,6 +19,7 @@ export interface FieldApi {
 const TRIES = 8
 const DRAFT_VERSIONS = 3
 const PUBLISHABLE = '^'
+const ASKED = ['applying', 'replaced', 'since']
 export const ASKING_MS = 2 * 60_000
 
 export function statusOf(error: unknown) {
@@ -209,6 +210,13 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
       named && named.iri !== kindOf(place) && remember(doc, `@${place}`, html, place)
       return true
     }
+    if (gone && [`@${place}`, `${PUBLISHABLE}${place}`].some(key => known(doc).has(key))) {
+      return await writeTaken(cookie, html, (taken) => {
+        ASKED.forEach(key => outsideOf(taken).delete(key))
+        texts.replace(taken, html)
+        remember(taken, `@${place}`, html, place)
+      }) || (stored = was, false)
+    }
     doc.transact(() => outsideOf(doc).set('applying', true), origin)
     try {
       const elsewhere = await catchUp()
@@ -309,10 +317,19 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     }
   }
 
-  async function refresh(cookie: string) {
+  async function dropUnanswerable() {
+    const replaced = replacedOf(doc)
+    const elsewhere = replaced && !replaced.kept ? await catchUp() : []
+    const open = !!replaced?.asked.some(window => !replaced.answered?.includes(window) && elsewhere.includes(window))
+    const dropped = ASKED.filter(key => outsideOf(doc).has(key) && (key === 'applying' || !open))
+    dropped.length && doc.transact(() => dropped.forEach(key => outsideOf(doc).delete(key)), origin)
+  }
+
+  async function refresh(cookie: string, loading = false) {
     for (let tries = 0; tries < TRIES; tries++) {
       const { item, gone, stateItem } = await read(cookie)
       stateItem && takeState(stateItem)
+      loading && await dropUnanswerable()
       if (await takeResource(cookie, item, stateItem, gone)) {
         return { item, stateItem }
       }
@@ -321,7 +338,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   }
 
   async function load(cookie: string) {
-    const { item, stateItem } = await refresh(cookie)
+    const { item, stateItem } = await refresh(cookie, true)
     if (stateItem) {
       return
     }
