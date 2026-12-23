@@ -192,7 +192,8 @@ test('a server applying a change from outside first takes in typing still on its
   world.refresh(0)
   await world.drain(0)
   const replaced = outsideOf(world.servers[0]!.records).get('replaced') as Replaced | undefined
-  world.keep(0)
+  await world.settle()
+  world.keep(1)
   await world.settle()
   world.save(0)
   await world.settle()

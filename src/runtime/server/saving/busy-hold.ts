@@ -78,8 +78,8 @@ export function createBusyHold<Window extends object>(doc: Y.Doc, origin: unknow
       release(window)
     },
     flushed() {
-      doc.transact(() => holds.forEach((hold, key) => {
-        mine.has(key) && mine.set(key, { ...hold, flushed: true })
+      doc.transact(() => mine.forEach((hold, key) => {
+        mine.set(key, { ...hold, flushed: true })
         holds.set(key, { ...hold, flushed: true })
       }), origin)
     },

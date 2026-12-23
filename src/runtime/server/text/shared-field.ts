@@ -154,11 +154,15 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
       return () => {}
     }
     const unchanged = before && !typedSince(target, asking.get('since'), elsewhere).length
-    const replaced: Replaced = { id: `${isLive(place) ? 'l' : place.iri} ${place.version}`, html: unchanged ? before.html : texts.toHtml(target), theirs: texts.plain(place.html), asked, until: Date.now() + ASKING_MS }
+    const here = windows()
+    const html = unchanged ? before.html : texts.toHtml(target)
     const since = Y.encodeStateVector(target)
     return () => {
-      asking.set('replaced', replaced)
-      asking.set('since', since)
+      const still = asked.filter(window => !here.includes(window) || windows().includes(window))
+      if (still.length) {
+        asking.set('replaced', { id: `${isLive(place) ? 'l' : place.iri} ${place.version}`, html, theirs: texts.plain(place.html), asked: still, until: Date.now() + ASKING_MS } satisfies Replaced)
+        asking.set('since', since)
+      }
     }
   }
 

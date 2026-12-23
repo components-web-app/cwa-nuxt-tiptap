@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest'
-import { createRecordsLink } from './records-link'
+import { createRecordsLink, RECORDS } from './records-link'
 import { createCatchUp } from './peer-catch-up'
 import type { Bus } from './peer-catch-up'
 import * as Y from 'yjs'
@@ -137,6 +137,24 @@ describe('the records a text\'s servers share through Redis', () => {
     outsideOf(mine).set('applying', false)
 
     await vi.waitFor(() => expect([outsideOf(theirs).get('applying'), theirs.store.pendingStructs]).toEqual([false, null]))
+  })
+
+  test('an update built on one that no server holds any more is asked for once, and the servers do not keep asking each other for it', async () => {
+    const bus = hub()
+    const [one, two] = [createRecords(), createRecords()]
+    createRecordsLink(bus.busFor(), 'one', REDIS).link(NAME, one)
+    createRecordsLink(bus.busFor(), 'two', REDIS).link(NAME, two)
+    const gone = createRecords()
+    outsideOf(gone).set('applying', true)
+    const before = Y.encodeStateVector(gone)
+    outsideOf(gone).set('applying', false)
+    await bus.busFor().publish(RECORDS, JSON.stringify({ from: 'gone', name: NAME, update: Buffer.from(Y.encodeStateAsUpdate(gone, before)).toString('base64') }))
+    await settle(100)
+    const asked = bus.sent.length
+
+    await settle(100)
+
+    expect([asked < 10, bus.sent.length - asked, !!one.store.pendingStructs, !!two.store.pendingStructs]).toEqual([true, 0, true, true])
   })
 
   test('the record of saves from an older row that crosses from another server is replaced by the newer one, on both', async () => {

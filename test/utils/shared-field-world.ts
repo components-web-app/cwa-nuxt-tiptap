@@ -1,30 +1,49 @@
-// Several servers holding one field's shared text over the one fake API, each of its calls a step.
+// Several servers holding one field's shared text over the one fake API and one Redis, each API call, Redis message and stretch of time a step.
 import * as Y from 'yjs'
+import { vi } from 'vitest'
 import { Transform } from '@tiptap/pm/transform'
 import type { Node } from '@tiptap/pm/model'
 import { updateYFragment } from '@tiptap/y-tiptap'
-import { createSharedField, statusOf } from '../../src/runtime/server/text/shared-field'
+import { ASKING_MS, createSharedField, statusOf } from '../../src/runtime/server/text/shared-field'
 import type { FieldApi } from '../../src/runtime/server/text/shared-field'
 import { createTexts } from '../../src/runtime/server/text/text'
 import { FIELD } from '../../src/runtime/server/text/y-document'
-import { createRecords, outsideOf } from '../../src/runtime/server/text/records'
+import { createRecords, holdsOf, outsideOf, savingOf, viewOf } from '../../src/runtime/server/text/records'
 import type { Replaced } from '../../src/runtime/server/text/records'
+import { createBusyHold, HOLD_MS } from '../../src/runtime/server/saving/busy-hold'
+import { createTyping } from '../../src/runtime/server/saving/typing'
+import { createCatchUp, REQUESTS } from '../../src/runtime/server/linking/peer-catch-up'
+import type { Bus } from '../../src/runtime/server/linking/peer-catch-up'
+import { createRecordsLink } from '../../src/runtime/server/linking/records-link'
+import type { HoldReason } from '../../src/runtime/co-editing/records'
 import type { $Fetch } from 'ofetch'
 import { createFieldApi } from '../../src/runtime/server/saving/api'
 import { createFakeCwaApi } from './fake-cwa-api'
 import type { FetchOptions } from './fake-cwa-api'
+import { httpError } from './http-error'
 
 export const LIVE = '/_api/component/html_contents/0a4b7c1e-live'
 export const texts = createTexts([])
 
 export type Kind = 'type' | 'paragraph' | 'erase' | 'retype' | 'mark' | 'save' | 'refresh' | 'deliver' | 'apply' | 'answer' | 'publish' | 'deleteDraft' | 'edit' | 'remove' | 'cut' | 'bold' | 'restore' | 'reload' | 'cold' | 'keep'
+  | 'theirs' | 'close' | 'hold' | 'release' | 'flush' | 'fail' | 'crash' | 'redisDown' | 'redisUp' | 'lose' | 'wait'
 export const NESTED = '<h2>Start</h2><p>Start</p><ul><li><p>Start</p></li><li><p>Start</p></li></ul><blockquote><p>Start</p><p>Start</p></blockquote>'
 export interface Op { kind: Kind, at: number, pick: number }
 
-export const words = (html: string | null | undefined): string[] => (html ?? '').match(/\b[tox]\d+\b/g) ?? []
-const leftovers = (html: string | null) => (html ?? '').replace(/<[^>]+>/g, ' ').split(/\s+/).filter(token => token && !/^(Start|[tox]\d+)$/.test(token)).join('')
+export const EPOCH = Date.UTC(2026, 11, 23)
+const NAME = 'text'
+const SAVING_MARK_MS = 30_000
+const ELSEWHERE_MS = 8_000
+const WAITS = [300, 2_100, HOLD_MS + 100, ASKING_MS + 100]
+const FAULTS = [503, undefined, 403, 'lost'] as const
+const QUIET_ROUNDS = 4
+
+export const words = (html: string | null | undefined): string[] => (html ?? '').replace(/<\/?strong>/g, '').match(/\b[tox]\d+\b/g) ?? []
 const within = (word: string, letters: string) => [...word].every(letter => letters.includes(letter) && ((letters = letters.replace(letter, '')), true))
-export const tick = () => new Promise(resolve => setImmediate(resolve))
+export const tick = async () => {
+  await new Promise(resolve => setImmediate(resolve))
+  vi.advanceTimersByTime(0)
+}
 
 function textblocks(node: Node) {
   const found: { node: Node, pos: number }[] = []
@@ -56,21 +75,57 @@ function withoutBlock(tr: Transform, pos: number) {
   return true
 }
 
-interface Call { from: number, label: string, run: () => unknown, outcome?: { value?: unknown, error?: unknown }, resolve: (value: unknown) => void, reject: (error: unknown) => void }
-interface Server { doc: Y.Doc, records: Y.Doc, field: ReturnType<typeof createSharedField>, chain: Promise<unknown>, busy: number, failures: string[], outside: number, words: string[] }
+interface Call { from: number, server: Server, label: string, run: () => unknown, outcome?: { value?: unknown, error?: unknown }, resolve: (value: unknown) => void, reject: (error: unknown) => void }
+interface Process { id: string, redis: { source: 'redis' }, dead: boolean, docs: Map<string, Y.Doc>, catchUp: ReturnType<typeof createCatchUp>, link: ReturnType<typeof createRecordsLink> }
+interface Window { id: number, doc: Y.Doc }
+interface Server {
+  index: number
+  process: Process
+  doc: Y.Doc
+  records: Y.Doc
+  field: ReturnType<typeof createSharedField>
+  hold: ReturnType<typeof createBusyHold<Window>>
+  typing: ReturnType<typeof createTyping<Y.Doc>>
+  person: { key: string }
+  window: Window
+  connection: { source: 'connection', connection: { context: { key: string } } }
+  keeping: { source: 'local', context: { key: string }, keep: true }
+  unlink: () => void
+  chain: Promise<unknown>
+  pending: number
+  unsure: boolean
+  lastSaved?: string
+  loaded: boolean
+  stateAhead: boolean
+  reachedAll: boolean
+  dead: boolean
+  failures: string[]
+  outside: number
+  words: string[]
+}
 interface Version { html: string, version: number }
+type Delivery = { kind: 'text', from?: Server, to: Server, update: Uint8Array, replacing?: boolean, takingBack?: boolean } | { kind: 'bus', from: Process, to: Process, channel: string, message: string, handler: (channel: string, message: string) => unknown }
 
 export interface Start { live?: Version, draft?: Version & { iri: string }, state?: { html: string, htmlHash: string, version: number } }
 
+const REDIS = { source: 'redis' }
+const REPLACING = { source: 'redis', replacing: true }
+const isRedis = (origin: unknown) => (origin as { source?: string } | null)?.source === 'redis'
+
 export function createWorld(start: Start = {}) {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'], now: EPOCH })
   const history: string[] = []
+  let running: Server | undefined
   const core = createFakeCwaApi({
     iri: LIVE,
     live: start.live ?? { html: '<p>Start</p>', version: 1 },
     draft: start.draft,
     state: start.state && { state: Buffer.from(texts.seed(start.state.html)).toString('base64'), htmlHash: start.state.htmlHash, version: start.state.version },
     draftIri: (_, made) => `/_api/component/html_contents/d${made}`,
-    saved: html => history.push(html),
+    saved: (html) => {
+      history.push(html)
+      running && (running.lastSaved = texts.hash(html))
+    },
   })
   const api = Object.assign(core.api, { history })
   history.push(api.draft?.html ?? api.live.html)
@@ -80,9 +135,12 @@ export function createWorld(start: Start = {}) {
     ? { GET: 'get state', PATCH: 'write state', POST: 'create state' }[method]!
     : method === 'GET' ? 'get' : `write ${request.replace(/.*\//, '')}`
 
-  function apiFor(from: number): FieldApi {
+  const injected = new WeakSet<object>()
+  let fault: { status: typeof FAULTS[number], left: number } | undefined
+
+  function apiFor(server: Server): FieldApi {
     return createFieldApi(cookie => ((request: string, options?: FetchOptions) => new Promise((resolve, reject) => {
-      calls.push({ from, label: labelOf(request, options?.method), run: () => structuredClone(core.handle(cookie, request, options)), resolve, reject })
+      calls.push({ from: server.index, server, label: labelOf(request, options?.method), run: () => structuredClone(core.handle(cookie, request, options)), resolve, reject })
     })) as unknown as $Fetch)
   }
 
@@ -95,58 +153,222 @@ export function createWorld(start: Start = {}) {
   const excused = new Set<string>()
   const unheard = new Set<string>()
   const onlyInFlight = new Set<string>()
+  const unrelayed = new Set<string>()
+  const halfSaved = new Set<string>()
+  const violations = new Set<string>()
   const retypes: { client: number, clock: number }[] = []
-  const missesRetype = (doc: Y.Doc) => retypes.some(({ client, clock }) => client !== doc.clientID && (Y.decodeStateVector(Y.encodeStateVector(doc)).get(client) ?? 0) < clock)
+  const missesRetype = (server: Server) => retypes.some(({ client, clock }) => client !== server.window.id && (Y.decodeStateVector(Y.encodeStateVector(server.doc)).get(client) ?? 0) < clock)
+  const leftovers = (html: string | null, erased = true) => (html ?? '').replace(/<\/?strong>/g, '').replace(/<[^>]+>/g, ' ').split(/\s+/).filter(token => token && token !== 'Start' && ((!typed.includes(token) && !outsideWords.has(token)) || (erased && removed.has(token)))).join('')
   const noteExcused = (doc: Y.Doc) => {
     const html = texts.toHtml(doc)
     const seen = words(html)
-    for (const word of typed.filter(word => !seen.includes(word) && !removed.has(word) && !excused.has(word) && !unheard.has(word) && within(word, leftovers(html)))) {
+    for (const word of typed.filter(word => !seen.includes(word) && !removed.has(word) && !excused.has(word) && !unheard.has(word) && within(word.slice(1), leftovers(html)))) {
       excused.add(word)
       trace.push(`${word} is garbled: a text diff handed letters between it and a word erased beside it at the same time`)
     }
   }
-  let deliveries: { from?: Server, to: Server, update: Uint8Array, replacing?: boolean }[] = []
+  let deliveries: Delivery[] = []
   const servers: Server[] = []
+  const processes: Process[] = []
+  const subscribed = new Map<string, { process: Process, handler: (channel: string, message: string) => unknown }[]>()
+  const readies: { process: Process, listener: () => void }[] = []
+  const closed = new Set<number>()
+  const crashed = new Set<number>()
+  const gone = new Set<number>()
+  const holders = new Map<string, number>()
+  const holdersOf = new Map<string, number>()
+  let redisDown = false
+  let takingBack = false
+  const takeBacks: Uint8Array[] = []
   let counter = 0
+  let generation = 0
 
-  function queue(server: Server, label: string, work: () => Promise<unknown>) {
-    server.busy++
-    server.chain = server.chain.then(work).catch(error => server.failures.push(`${label}: ${(error as Error).message}`)).finally(() => server.busy--)
+  const live = () => servers.filter(server => !server.dead)
+  const now = () => Date.now()
+
+  function busFor(process: Process): Bus {
+    return {
+      async publish(channel, message) {
+        if (redisDown) {
+          throw new Error('Connection is closed.')
+        }
+        subscribed.get(channel)?.filter(({ process: to }) => !to.dead).forEach(({ process: to, handler }) => deliveries.push({ kind: 'bus', from: process, to, channel, message, handler }))
+      },
+      async listen(handler, channels) {
+        channels.forEach(channel => subscribed.set(channel, [...subscribed.get(channel) ?? [], { process, handler }]))
+      },
+      async subscribers(channel) {
+        if (redisDown) {
+          throw new Error('Connection is closed.')
+        }
+        return subscribed.get(channel)?.filter(({ process: to }) => !to.dead).length ?? 0
+      },
+      ready: listener => readies.push({ process, listener }),
+    }
   }
 
-  function startServer(index: number) {
+  function startProcess() {
+    const id = `process ${++generation}`
+    const process = { id, redis: { source: 'redis' as const }, dead: false, docs: new Map<string, Y.Doc>() } as Process
+    const bus = busFor(process)
+    process.catchUp = createCatchUp(bus, id, name => process.docs.get(name) as never, process.redis)
+    process.link = createRecordsLink(bus, id, process.redis)
+    processes.push(process)
+    return process
+  }
+
+  function queue(server: Server, label: string, work: () => Promise<unknown>) {
+    server.pending++
+    server.chain = server.chain.then(work).catch((error) => {
+      if (server.dead) {
+        return
+      }
+      if (injected.has(error as object)) {
+        trace.push(`server ${server.index}'s ${label} fails on the API fault`)
+        statusOf(error) === 403 && sendAway(server)
+        return
+      }
+      server.failures.push(`${label}: ${(error as Error).message}`)
+    }).finally(() => server.pending--)
+  }
+
+  function openWindow(server: Server, window?: Window) {
+    const doc = window?.doc ?? new Y.Doc()
+    server.window = window ?? { id: doc.clientID, doc }
+  }
+
+  function synced(window: Window, server: Server) {
+    Y.applyUpdate(window.doc, Y.encodeStateAsUpdate(server.doc, Y.encodeStateVector(window.doc)))
+    return window.doc
+  }
+
+  function closeWindow(server: Server, why: string) {
+    const window = server.window
+    closed.add(window.id)
+    server.hold.close(window)
+    server.field.left([window.id])
+    server.typing.typed(server.doc).length && world.save(server.index, 'leaving')
+    trace.push(`server ${server.index}'s window ${why}`)
+    openWindow(server)
+  }
+
+  function sendAway(server: Server) {
+    const before = words(texts.toHtml(server.doc))
+    takingBack = true
+    const took = (update: Uint8Array) => takeBacks.push(update)
+    server.doc.on('update', took)
+    server.typing.drop(server.person.key, server.doc)
+    server.doc.off('update', took)
+    takingBack = false
+    const after = words(texts.toHtml(server.doc))
+    const elsewhere = (word: string) => live().some(other => other !== server && other.words.includes(word))
+    const unseen = live().filter(other => other !== server).flatMap(other => other.words).filter(word => !before.includes(word) && !excused.has(word))
+    unseen.forEach(word => excused.add(word))
+    unseen.length && trace.push(`${unseen.join(' ')} may go with the typing taken back out: typed beside it before the take-back reached their servers`)
+    before.filter(word => !after.includes(word)).forEach(word => (removed.add(word), (server.stateAhead || elsewhere(word)) && (halfSaved.add(word), excused.add(word))))
+    closeWindow(server, 'is sent away, its unsaved typing taken back out')
+  }
+
+  function startServer(index: number, process = startProcess(), window?: Window, loaded: (server: Server) => void = () => {}) {
     const doc = new Y.Doc()
-    doc.on('afterTransaction', (transaction: Y.Transaction) => transaction.origin === 'redis' && noteExcused(doc))
-    const server: Server = { doc, records: createRecords(), field: undefined as never, chain: Promise.resolve(), busy: 0, failures: [], outside: 0, words: [] }
+    doc.on('afterTransaction', (transaction: Y.Transaction) => transaction.origin !== servers[index]?.connection && noteExcused(doc))
+    const records = createRecords()
+    const person = { key: `person ${index}` }
+    const server = {
+      index,
+      process,
+      doc,
+      records,
+      person,
+      connection: { source: 'connection', connection: { context: person } },
+      keeping: { source: 'local', context: person, keep: true },
+      chain: Promise.resolve(),
+      pending: 0,
+      unsure: false,
+      loaded: false,
+      dead: false,
+      failures: [],
+      outside: 0,
+      words: [],
+    } as unknown as Server
+    openWindow(server, window)
+    Object.assign(doc, { awareness: { getStates: () => new Map(server.dead ? [] : [[server.window.id, {}]]) } })
     const outsideTaken = (html: string | null | undefined) => {
       server.outside++
-      for (const word of [...onlyInFlight].filter(word => !servers.some(other => other.words.includes(word)))) {
+      const question = outsideOf(records).get('replaced') as Replaced | undefined
+      trace.push(`server ${index} applies a change from outside${question && !question.kept ? `, asking ${question.asked.join(' ')} about ${question.id}` : ''}`)
+      for (const word of [...unrelayed].filter(word => !server.reachedAll && !server.words.includes(word) && !excused.has(word))) {
+        excused.add(word)
+        trace.push(`${word} may be lost: Redis dropped it on its way, so the server applying a change from outside could not ask for it`)
+      }
+      for (const word of [...onlyInFlight].filter(word => !live().some(other => other.words.includes(word)))) {
         excused.add(word)
         trace.push(`${word} may be lost: its server restarted before any other held it, so it was still crossing Redis when a change from outside was applied`)
       }
-      servers.filter(other => other !== server).flatMap(other => other.words).filter(word => !server.words.includes(word) && !replacedWords.has(word)).forEach(word => unheard.add(word))
+      live().filter(other => other !== server).flatMap(other => other.words).filter(word => !server.words.includes(word) && !replacedWords.has(word)).forEach(word => unheard.add(word))
       fromOutside.has(texts.hash(html)) || server.failures.push(`took ${html}, which nothing outside stored, for a change from outside`)
       words(html).forEach(word => removed.delete(word))
     }
-    const windows = () => servers.map(other => other.doc.clientID)
-    const catchUp = async () => {
-      servers.filter(other => other !== server).forEach(other => Y.applyUpdate(doc, Y.encodeStateAsUpdate(other.doc, Y.encodeStateVector(doc)), 'redis'))
-      trace.push(`server ${index} takes in what the others hold`)
-      return servers.filter(other => other !== server).map(other => other.doc.clientID)
-    }
-    server.field = createSharedField(doc, LIVE, 'html', apiFor(index), texts, 'server', { outside: outsideTaken, windows, catchUp, records: server.records })
+    server.field = createSharedField(doc, LIVE, 'html', apiFor(server), texts, 'server', {
+      outside: outsideTaken,
+      windows: () => [server.window.id],
+      catchUp: async () => {
+        const windows = await process.catchUp(NAME, doc)
+        server.reachedAll = holdsAll(server)
+        return windows
+      },
+      records,
+    })
+    server.hold = createBusyHold<Window>(records, 'server', { free: () => server.typing.typed(doc).length && world.save(index) })
+    server.typing = createTyping<Y.Doc>()
+    server.typing.watch(doc, () => server.field.waiting(), () => [server.window.id], ids => trace.push(`server ${index} tells window ${ids.join(' ')} its typing was taken out`))
+    process.docs.set(NAME, doc)
+    server.unlink = process.link.link(NAME, records)
     servers[index] = server
     doc.on('update', (update: Uint8Array, origin: unknown) => {
       const [before, after] = [server.words, words(texts.toHtml(doc))]
       server.words = after
       after.forEach(word => onlyInFlight.delete(word))
-      ;(origin === 'server' || origin === 'redis replacing') && before.filter(word => !after.includes(word)).forEach(word => replacedWords.add(word))
-      const replacing = origin === 'server' && before.join() !== after.join()
-      !String(origin).startsWith('redis') && servers.filter(other => other !== server).forEach(other => deliveries.push({ from: server, to: other, update, replacing }))
+      ;[...unrelayed].filter(word => live().every(other => other.words.includes(word))).forEach(word => unrelayed.delete(word))
+      const replacing = origin === 'server' || origin === server.keeping || origin === REPLACING
+      replacing && before.filter(word => !after.includes(word)).forEach(word => replacedWords.add(word))
+      if (!isRedis(origin) && !redisDown) {
+        const changed = replacing && before.join() !== after.join()
+        live().filter(other => other !== server).forEach(other => deliveries.push({ kind: 'text', from: server, to: other, update, replacing: changed, takingBack }))
+      }
     })
-    servers.filter(other => other !== server).forEach(other => deliveries.push({ to: server, update: Y.encodeStateAsUpdate(other.doc) }))
-    queue(server, 'load', () => server.field.load('cookie'))
+    redisDown || live().filter(other => other !== server).forEach(other => deliveries.push({ kind: 'text', to: server, update: Y.encodeStateAsUpdate(other.doc) }))
+    const load = () => queue(server, 'load', async () => {
+      try {
+        await process.link.catchUp(NAME, records)
+        await server.field.load('cookie')
+        server.loaded = true
+        trace.push(`server ${index} has loaded`)
+        loaded(server)
+      }
+      catch (error) {
+        if (!injected.has(error as object) || server.dead) {
+          throw error
+        }
+        trace.push(`server ${index}'s load fails on the API fault, and its window connects again`)
+        load()
+      }
+    })
+    load()
     trace.push(`server ${index} loads`)
+    return server
+  }
+
+  function stopServer(server: Server) {
+    server.dead = true
+    gone.add(server.records.clientID)
+    server.unlink()
+    server.hold.stop()
+    server.process.docs.get(NAME) === server.doc && server.process.docs.delete(NAME)
+    calls.filter(call => call.server === server).forEach(call => calls.splice(calls.indexOf(call), 1))
+    deliveries = deliveries.filter(delivery => delivery.kind !== 'text' || delivery.to !== server)
+    server.doc.destroy()
+    server.records.destroy()
   }
 
   function outside(html: string, label: string) {
@@ -161,11 +383,16 @@ export function createWorld(start: Start = {}) {
   }
 
   function userEdit(server: Server, change: (tr: Transform) => unknown, label: string) {
-    const tr = new Transform(texts.read(server.doc))
-    if (!server.doc.getXmlFragment(FIELD).length || change(tr) === false || !tr.docChanged) {
+    if (!server.loaded) {
       return false
     }
-    server.doc.transact(() => updateYFragment(server.doc, server.doc.getXmlFragment(FIELD), tr.doc, { mapping: new Map(), isOMark: new Map() }), 'user')
+    const window = synced(server.window, server)
+    const tr = new Transform(texts.read(window))
+    if (!window.getXmlFragment(FIELD).length || change(tr) === false || !tr.docChanged) {
+      return false
+    }
+    window.transact(() => updateYFragment(window, window.getXmlFragment(FIELD), tr.doc, { mapping: new Map(), isOMark: new Map() }))
+    Y.applyUpdate(server.doc, Y.encodeStateAsUpdate(window, Y.encodeStateVector(server.doc)), server.connection)
     trace.push(label)
     return true
   }
@@ -179,17 +406,106 @@ export function createWorld(start: Start = {}) {
     return true
   }
 
-  const synced = (server: Server) => !deliveries.some(delivery => delivery.to === server || delivery.from === server)
+  const holdsAll = (server: Server) => {
+    const held = Y.decodeStateVector(Y.encodeStateVector(server.doc))
+    return live().every(other => [...Y.decodeStateVector(Y.encodeStateVector(other.doc))].every(([client, clock]) => (held.get(client) ?? 0) >= clock))
+  }
+  const settled = (server: Server) => holdsAll(server) && !deliveries.some(delivery => delivery.kind === 'text' && (delivery.to === server || delivery.from === server))
+
+  function deliverOne(delivery: Delivery) {
+    if (delivery.kind === 'text') {
+      servers.includes(delivery.to) && !delivery.to.dead && Y.applyUpdate(delivery.to.doc, delivery.update, delivery.replacing ? REPLACING : REDIS)
+      return
+    }
+    delivery.to.dead || delivery.handler(delivery.channel, delivery.message)
+  }
+
+  function savedElsewhere(server: Server) {
+    const marks = savingOf(server.records)
+    const busy = () => [...marks.entries()].some(([id, until]) => id !== server.process.id && until > now())
+    return new Promise<void>((resolve) => {
+      const done = () => {
+        if (!busy()) {
+          clearTimeout(timer)
+          marks.unobserve(done)
+          resolve()
+        }
+      }
+      const timer = setTimeout(() => {
+        marks.unobserve(done)
+        resolve()
+      }, ELSEWHERE_MS)
+      marks.observe(done)
+      done()
+    })
+  }
+
+  async function saveOn(server: Server) {
+    const saved = server.typing.saving(server.doc)
+    const marks = savingOf(server.records)
+    server.records.transact(() => marks.set(server.process.id, now() + SAVING_MARK_MS), 'server')
+    try {
+      await server.field.save('cookie')
+      saved()
+    }
+    finally {
+      server.dead || server.records.transact(() => marks.delete(server.process.id), 'server')
+    }
+  }
+
+  function take(server: Server, reason: HoldReason) {
+    const before = new Set(holdsOf(server.records).keys())
+    server.hold.ask(server.window, reason)
+    server.hold.take(server.window, reason)
+    ;[...holdsOf(server.records).keys()].filter(key => !before.has(key)).forEach(key => (holders.set(key, server.window.id), holdersOf.set(key, server.records.clientID)))
+    trace.push(`server ${server.index}'s window holds the text for ${reason}`)
+  }
+
+  const holding = (server: Server) => [...holders].some(([key, window]) => window === server.window.id && holdsOf(server.records).has(key))
+  const questionOf = (server: Server) => outsideOf(server.records).get('replaced') as Replaced | undefined
+  const askedHere = (server: Server) => {
+    const question = questionOf(server)
+    return question && !question.kept && question.asked.includes(server.window.id) && !question.answered?.includes(server.window.id) ? question : undefined
+  }
+
+  function check() {
+    for (const server of live()) {
+      const at = now()
+      for (const { until } of holdsOf(server.records).values()) {
+        until <= at && violations.add(`server ${server.index} keeps a hold past its 30 seconds`)
+        until > at + HOLD_MS && violations.add(`server ${server.index} keeps a hold longer than 30 seconds`)
+      }
+      const question = questionOf(server)
+      question && !question.kept && (question.until ?? Infinity) <= at && violations.add(`server ${server.index} keeps a question past its 2 minutes`)
+      question && !question.kept && (question.until ?? Infinity) > at + ASKING_MS && violations.add(`server ${server.index} keeps a question longer than 2 minutes`)
+    }
+  }
+
+  function checkWindows() {
+    const open = new Set(live().map(server => server.window.id))
+    for (const server of live()) {
+      for (const key of holdsOf(server.records).keys()) {
+        const window = holders.get(key)
+        window !== undefined && closed.has(window) && !gone.has(holdersOf.get(key)!) && violations.add(`server ${server.index} keeps the hold of a window that closed`)
+      }
+      const question = questionOf(server)
+      const waiting = question && !question.kept ? question.asked.filter(window => !question.answered?.includes(window)) : []
+      waiting.length && !waiting.some(window => open.has(window) || crashed.has(window)) && violations.add(`server ${server.index} keeps a question whose every window asked closed`)
+    }
+  }
 
   const world = {
     verbose: false,
     api,
     servers,
     trace,
-    start: startServer,
+    start: (index: number) => {
+      startServer(index)
+    },
     type(at: number, where: 'start' | 'end' = 'end', pick = -1) {
       const word = `t${counter + 1}`
-      const done = userEdit(servers[at]!, (tr) => {
+      const server = servers[at]!
+      const done = userEdit(server, (tr) => {
         const block = textblocks(tr.doc).at(pick % (textblocks(tr.doc).length || 1))
         if (!block) {
           return false
@@ -197,23 +513,46 @@ export function createWorld(start: Start = {}) {
         const empty = !block.node.content.size
         tr.insert(where === 'end' ? block.pos + 1 + block.node.content.size : block.pos + 1, texts.schema.text(empty ? word : where === 'end' ? ` ${word}` : `${word} `))
       }, `server ${at} types ${word}`)
-      if (done && missesRetype(servers[at]!.doc)) {
+      if (done && missesRetype(server)) {
         excused.add(word)
         trace.push(`${word} may be lost: it went into a block whose type another server changed at the same time, and the type change replaces the block`)
       }
+      done && world.takenOut(server, word)
+      done && redisDown && unrelayed.add(word)
+      done && world.besideTakeBack(server, word)
       return done ? (typed.push(word), counter++, word) : undefined
+    },
+    besideTakeBack(server: Server, word: string) {
+      const reached = (update: Uint8Array) => live().every(other => Y.snapshotContainsUpdate(Y.snapshot(other.doc), update))
+      takeBacks.splice(0, takeBacks.length, ...takeBacks.filter(update => !reached(update)))
+      const snapshot = Y.snapshot(server.doc)
+      if (takeBacks.some(update => !Y.snapshotContainsUpdate(snapshot, update))) {
+        excused.add(word)
+        trace.push(`${word} may be lost: it went into the text while a refused person's typing was being taken back out of it, and can go with it`)
+      }
+    },
+    takenOut(server: Server, word: string) {
+      if (!server.words.includes(word)) {
+        removed.add(word)
+        trace.push(`${word} is taken out: it was typed while the text waits`)
+      }
     },
     newParagraph(at: number, pick?: number) {
       const word = `t${counter + 1}`
-      const done = userEdit(servers[at]!, (tr) => {
+      const server = servers[at]!
+      const done = userEdit(server, (tr) => {
         const block = pick === undefined ? undefined : textblocks(tr.doc).at(pick % textblocks(tr.doc).length)
         tr.insert(block ? block.pos + block.node.nodeSize : tr.doc.content.size, texts.schema.nodes.paragraph!.create(null, texts.schema.text(word)))
       }, `server ${at} types ${word} in a new paragraph`)
+      done && world.takenOut(server, word)
+      done && redisDown && unrelayed.add(word)
+      done && world.besideTakeBack(server, word)
       return done ? (typed.push(word), counter++, word) : undefined
     },
     erase(at: number, pick: number) {
       let word = ''
-      return userEdit(servers[at]!, (tr) => {
+      const server = servers[at]!
+      const done = userEdit(server, (tr) => {
         const all = wordsIn(tr.doc)
         const found = all[pick % (all.length || 1)]
         if (!found) {
@@ -222,15 +561,20 @@ export function createWorld(start: Start = {}) {
         word = found.word
         const text = tr.doc.textBetween(found.from - 1, Math.min(found.to + 1, tr.doc.content.size), '\n', '\n')
         tr.delete(text.startsWith(' ') ? found.from - 1 : found.from, !text.startsWith(' ') && text.endsWith(' ') ? found.to + 1 : found.to)
-        removed.add(word)
-      }, `server ${at} erases a word`) && (trace[trace.length - 1] += ` ${word}`, true)
+      }, `server ${at} erases a word`)
+      if (done) {
+        trace[trace.length - 1] += ` ${word}`
+        server.words.includes(word) ? trace.push(`the erasing of ${word} is taken out: the text waits`) : removed.add(word)
+      }
+      return done
     },
     retype(at: number, pick: number) {
-      return synced(servers[at]!) && userEdit(servers[at]!, (tr) => {
+      const server = servers[at]!
+      return settled(server) && !server.field.waiting() && userEdit(server, (tr) => {
         const block = textblocks(tr.doc)[pick % textblocks(tr.doc).length]!
         const heading = block.node.type.name === 'heading'
         tr.setBlockType(block.pos + 1, block.pos + 1, heading ? texts.schema.nodes.paragraph! : texts.schema.nodes.heading!, heading ? null : { level: 2 })
-      }, `server ${at} changes a block's type`) && (retypes.push({ client: servers[at]!.doc.clientID, clock: Y.decodeStateVector(Y.encodeStateVector(servers[at]!.doc)).get(servers[at]!.doc.clientID) ?? 0 }), true)
+      }, `server ${at} changes a block's type`) && (retypes.push({ client: server.window.id, clock: Y.decodeStateVector(Y.encodeStateVector(server.doc)).get(server.window.id) ?? 0 }), true)
     },
     mark(at: number, pick: number) {
       return userEdit(servers[at]!, (tr) => {
@@ -239,32 +583,167 @@ export function createWorld(start: Start = {}) {
         return !!found && tr.addMark(found.from, found.to, texts.schema.marks.bold!.create())
       }, `server ${at} bolds a word`)
     },
-    save(at: number) {
-      queue(servers[at]!, 'save', () => servers[at]!.field.save('cookie'))
-      trace.push(`server ${at} saves`)
+    save(at: number, how: 'store' | 'flush' | 'leaving' = 'store') {
+      const server = servers[at]!
+      queue(server, 'save', async () => {
+        if (how === 'store' && !server.hold.saves()) {
+          trace.push(`server ${at}'s save waits for the hold`)
+          return
+        }
+        server.loaded && await saveOn(server)
+      })
+      trace.push(`server ${at} saves${how === 'store' ? '' : ` as its ${how}`}`)
     },
     keep(at: number) {
-      const replaced = outsideOf(servers[at]!.records).get('replaced') as Replaced | undefined
+      const server = servers[at]!
+      const replaced = askedHere(server) ?? questionOf(server)
       if (!replaced || replaced.kept) {
         return false
       }
-      queue(servers[at]!, 'keep', async () => (await servers[at]!.field.keepMine('cookie', replaced.id, replaced.asked)) && words(replaced.html).forEach(word => (replacedWords.delete(word), removed.delete(word))))
-      trace.push(`server ${at} is told to keep what ${replaced.id} replaced`)
+      queue(server, 'keep', async () => (await server.field.keepMine('cookie', replaced.id, [server.window.id], server.keeping)) && words(replaced.html).forEach(word => (replacedWords.delete(word), removed.delete(word))))
+      trace.push(`server ${at}'s window keeps what ${replaced.id} replaced`)
+      return true
+    },
+    theirs(at: number) {
+      const server = servers[at]!
+      const replaced = askedHere(server)
+      return !!replaced && server.field.useTheirs(replaced.id, server.window.id) && (trace.push(`server ${at}'s window uses theirs for ${replaced.id}`), true)
+    },
+    close(at: number) {
+      const server = servers[at]!
+      return server.loaded && (closeWindow(server, `closes${askedHere(server) ? ' unanswered' : ''}, and another opens`), true)
+    },
+    hold(at: number, pick: number) {
+      const server = servers[at]!
+      if (!server.loaded || holding(server)) {
+        return false
+      }
+      const reason = (['publishing', 'deleting', 'adding'] as const)[pick % 3]!
+      take(server, reason)
+      reason === 'publishing' && world.flush(at)
+      return true
+    },
+    release(at: number) {
+      const server = servers[at]!
+      const held = holding(server)
+      held && server.hold.ask(server.window, false)
+      held && [...holders.entries()].filter(([, window]) => window === server.window.id).forEach(([key]) => holders.delete(key))
+      return held && (trace.push(`server ${at}'s window releases its hold`), true)
+    },
+    flush(at: number) {
+      const server = servers[at]!
+      const window = server.window
+      trace.push(`server ${at} flushes for a Publish`)
+      queue(server, 'flush', async () => {
+        server.hold.flushed()
+        let saved = true
+        await saveOn(server).catch((error) => {
+          saved = false
+          if (!injected.has(error)) {
+            throw error
+          }
+        })
+        await savedElsewhere(server)
+        server.field.newer() && await server.field.refresh('cookie')
+        if (!saved || server.field.unsaved()) {
+          trace.push(`server ${at}'s flush leaves typing unsaved, so its window does not publish`)
+        }
+        else {
+          await new Promise((resolve, reject) => calls.push({ from: at, server, label: 'publish', run: () => api.publish(), resolve, reject }))
+        }
+        server.window === window && world.release(at)
+      })
+    },
+    fail(pick: number) {
+      fault = { status: FAULTS[pick % FAULTS.length], left: 1 + (Math.floor(pick / FAULTS.length) % 6) }
+      trace.push(`the API ${fault.status === 'lost' ? 'loses the answers' : `fails ${fault.status ?? 'to answer'}`} for the next ${fault.left} requests`)
+      return true
+    },
+    crash(at: number) {
+      const old = servers[at]!
+      if (!old.loaded) {
+        return false
+      }
+      const window = old.window
+      const held = words(texts.toHtml(synced(window, old)))
+      crashed.add(window.id)
+      old.process.dead = true
+      stopServer(old)
+      trace.push(`server ${at} crashes with ${calls.length} requests in flight, and loads cold again; its window comes back`)
+      startServer(at, startProcess(), window, (server) => {
+        const before = server.words
+        Y.applyUpdate(server.doc, Y.encodeStateAsUpdate(window.doc, Y.encodeStateVector(server.doc)), server.connection)
+        trace.push(`server ${at}'s window syncs what it holds`)
+        held.filter(word => !before.includes(word) && !server.words.includes(word)).forEach(word => world.takenOut(server, word))
+        const erased = before.filter(word => !held.includes(word) && !server.words.includes(word))
+        erased.forEach(word => removed.add(word))
+        erased.length && trace.push(`${erased.join(' ')} erased again: the window had erased them before its server crashed`)
+      })
+      return true
+    },
+    redisDown() {
+      if (redisDown) {
+        return false
+      }
+      redisDown = true
+      world.dropRedis()
+      trace.push('redis goes away and drops what it had')
+      return true
+    },
+    redisUp() {
+      if (!redisDown) {
+        return false
+      }
+      redisDown = false
+      trace.push('redis is back')
+      readies.filter(({ process }) => !process.dead).forEach(({ listener }) => listener())
+      return true
+    },
+    lose(pick: number) {
+      const catchUps = deliveries.filter((delivery): delivery is Extract<Delivery, { kind: 'bus' }> => delivery.kind === 'bus' && (delivery.channel.startsWith(REQUESTS) || delivery.message.includes('"nonce"')))
+      const lost = catchUps[pick % (catchUps.length || 1)]
+      return !!lost && (deliveries.splice(deliveries.indexOf(lost), 1), trace.push(`redis loses a catch-up message to ${lost.to.id}`), true)
+    },
+    wait(pick: number) {
+      const ms = WAITS[pick % WAITS.length]!
+      vi.advanceTimersByTime(ms)
+      trace.push(`${ms} ms pass`)
       return true
     },
     refresh(at: number) {
-      queue(servers[at]!, 'refresh', () => servers[at]!.field.refresh('cookie'))
+      const server = servers[at]!
+      queue(server, 'refresh', async () => server.loaded && await server.field.refresh('cookie'))
       trace.push(`server ${at} refreshes`)
     },
     pending: (from?: number) => calls.filter(call => from === undefined || call.from === from),
     applyCall(call: Call) {
+      const faulty = fault && fault.left > 0 && call.label !== 'publish' ? fault : undefined
+      faulty && faulty.left--
       try {
+        if (faulty && faulty.status !== 'lost') {
+          throw httpError(faulty.status, undefined, { request: call.label })
+        }
+        running = call.server
         call.outcome = { value: call.run() }
+        running = undefined
+        call.label === 'get' && (call.server.lastSaved = texts.hash(current().html))
+        if (call.label === 'write state') {
+          call.server.stateAhead = true
+        }
+        else if (call.label.startsWith('write ')) {
+          call.server.stateAhead = false
+          call.server.unsure = !!faulty
+        }
+        if (faulty) {
+          throw httpError(undefined, undefined, { request: call.label })
+        }
       }
       catch (error) {
+        running = undefined
         call.outcome = { error }
+        faulty && injected.add(error as object)
       }
-      trace.push(`api handles ${call.label} for server ${call.from}${call.outcome.error ? ` → ${statusOf(call.outcome.error) ?? (call.outcome.error as Error).message}` : ''}${world.verbose ? `\n      ${world.look()}` : ''}`)
+      trace.push(`api handles ${call.label} for server ${call.from}${call.outcome.error ? ` → ${statusOf(call.outcome.error) ?? (call.outcome.error as Error).message}` : ''}${faulty?.status === 'lost' ? ', and the answer is lost' : ''}${world.verbose ? `\n      ${world.look()}` : ''}`)
     },
     answerCall(call: Call) {
       calls.splice(calls.indexOf(call), 1)
@@ -282,28 +761,41 @@ export function createWorld(start: Start = {}) {
       return call.outcome
     },
     async drain(from: number) {
-      for (let rounds = 0; rounds < 200; rounds++) {
+      for (let rounds = 0; rounds < 400; rounds++) {
         await tick()
         const call = calls.find(call => call.from === from)
-        if (!call) {
-          if (!servers[from]!.busy) {
-            return
-          }
-          continue
+        const message = deliveries.find(delivery => delivery.kind === 'bus')
+        if (call) {
+          call.outcome ?? world.applyCall(call)
+          world.answerCall(call)
         }
-        call.outcome ?? world.applyCall(call)
-        world.answerCall(call)
+        else if (message) {
+          deliveries.splice(deliveries.indexOf(message), 1)
+          deliverOne(message)
+        }
+        else if (!servers[from]!.pending) {
+          return
+        }
+        else {
+          world.passTime()
+        }
       }
       throw new Error(`server ${from} never settled`)
     },
+    passTime() {
+      const before = now()
+      vi.advanceTimersToNextTimer()
+      now() > before && trace.push(`${now() - before} ms pass while servers wait`)
+    },
     deliver(to?: number) {
-      const due = deliveries.filter(delivery => to === undefined || delivery.to === servers[to])
+      const due = deliveries.filter(delivery => to === undefined || (delivery.kind === 'text' && delivery.to === servers[to]))
       deliveries = deliveries.filter(delivery => !due.includes(delivery))
-      due.forEach(({ to: server, update, replacing }) => servers.includes(server) && Y.applyUpdate(server.doc, update, replacing ? 'redis replacing' : 'redis'))
+      due.forEach(deliverOne)
       trace.push(`redis delivers${to === undefined ? '' : ` to server ${to}`}`)
     },
     dropRedis() {
       deliveries = []
+      live().flatMap(server => server.words).filter(word => !live().every(other => other.words.includes(word))).forEach(word => unrelayed.add(word))
       trace.push('redis restarts and drops what it had')
     },
     publish() {
@@ -313,15 +805,18 @@ export function createWorld(start: Start = {}) {
       if (!api.draft) {
         return false
       }
-      const live = words(api.live.html)
-      ;[...words(api.draft.html), ...servers.flatMap(server => words(texts.toHtml(server.doc)))].filter(word => !live.includes(word)).forEach(word => removed.add(word))
+      const liveWords = words(api.live.html)
+      ;[...words(api.draft.html), ...live().flatMap(server => words(texts.toHtml(server.doc)))].filter(word => !liveWords.includes(word)).forEach(word => removed.add(word))
+      const unsure = live().filter(server => server.unsure || calls.some(call => call.server === server))
+      unsure.flatMap(server => [...server.words, ...words(texts.toHtml(server.window.doc))]).forEach(word => halfSaved.add(word))
+      unsure.length && trace.push(`servers ${unsure.map(server => server.index).join(', ')} may save their words again: their save into the draft was on its way, or its answer lost`)
       api.discard()
       api.history.push(api.live.html)
       trace.push('outside: delete draft')
       return true
     },
     async cold() {
-      if (servers.some(server => server.busy)) {
+      if (servers.some(server => server.pending) || fault?.left) {
         return false
       }
       const count = servers.length
@@ -330,10 +825,10 @@ export function createWorld(start: Start = {}) {
         await world.settle()
       }
       world.dropRedis()
-      servers.forEach(server => server.doc.destroy())
-      servers.length = 0
+      takeBacks.splice(0)
+      servers.forEach(stopServer)
       for (let index = 0; index < count; index++) {
-        startServer(index)
+        startServer(index, servers[index]!.process)
         await world.settle()
       }
       trace.push('every server unloads, then opens the text cold')
@@ -370,16 +865,25 @@ export function createWorld(start: Start = {}) {
       }, 'edit bolds a word')
     },
     restore(pick: number) {
-      outside(api.history[pick % api.history.length]!, 'restore')
+      const html = api.history[pick % api.history.length]!
+      if (live().some(server => server.lastSaved === texts.hash(html))) {
+        words(html).filter(word => !excused.has(word)).forEach(word => excused.add(word))
+        live().flatMap(server => server.words).forEach(word => halfSaved.add(word))
+        trace.push('the words of this restore may be lost: it puts back the text a server last knew as stored, which that server can take for its own draft being published')
+      }
+      outside(html, 'restore')
     },
     reload(at: number) {
-      if (servers[at]!.busy) {
+      const server = servers[at]!
+      if (server.pending || server.typing.typed(server.doc).length) {
         return false
       }
-      const others = servers.filter(other => other !== servers[at]).flatMap(other => other.words)
-      servers[at]!.words.filter(word => !others.includes(word)).forEach(word => onlyInFlight.add(word))
-      servers[at]!.doc.destroy()
-      startServer(at)
+      const others = live().filter(other => other !== server).flatMap(other => other.words)
+      server.words.filter(word => !others.includes(word)).forEach(word => onlyInFlight.add(word))
+      closed.add(server.window.id)
+      server.hold.close(server.window)
+      stopServer(server)
+      startServer(at, server.process)
       trace.push(`server ${at} unloads and loads again`)
       return true
     },
@@ -408,13 +912,28 @@ export function createWorld(start: Start = {}) {
           if (!deliveries.length) {
             return false
           }
-          const { to, update, replacing } = deliveries.splice(pick % deliveries.length, 1)[0]!
-          servers.includes(to) && Y.applyUpdate(to.doc, update, replacing ? 'redis replacing' : 'redis')
-          trace.push(`redis delivers to server ${servers.indexOf(to)}`)
+          const messages = deliveries.filter(delivery => delivery.kind === 'bus')
+          if (pick % 2 && messages.length) {
+            deliveries = deliveries.filter(delivery => delivery.kind !== 'bus')
+            messages.forEach(deliverOne)
+            trace.push(`redis delivers ${messages.length} messages between the servers`)
+            return true
+          }
+          const picked = deliveries[pick % deliveries.length]!
+          const delivery = deliveries.splice(deliveries.findIndex(other => other.kind === picked.kind && other.from === picked.from && other.to === picked.to), 1)[0]!
+          deliverOne(delivery)
+          trace.push(delivery.kind === 'text' ? `redis delivers to server ${servers.indexOf(delivery.to)}` : `redis delivers ${delivery.channel} to ${delivery.to.id}`)
           return true
         }
-        case 'apply':
-          return !!unapplied.length && (world.applyCall(unapplied[pick % unapplied.length]!), true)
+        case 'apply': {
+          const call = unapplied[pick % (unapplied.length || 1)]
+          if (!call) {
+            return false
+          }
+          world.applyCall(call)
+          pick % 2 && world.answerCall(call)
+          return true
+        }
         case 'answer': {
           const call = applied[pick % (applied.length || 1)]
           if (!call) {
@@ -446,11 +965,35 @@ export function createWorld(start: Start = {}) {
           return await world.cold()
         case 'keep':
           return world.keep(index)
+        case 'theirs':
+          return world.theirs(index)
+        case 'close':
+          return world.close(index)
+        case 'hold':
+          return world.hold(index, pick)
+        case 'release':
+          return world.release(index)
+        case 'flush':
+          return world.hold(index, 0)
+        case 'fail':
+          return world.fail(pick)
+        case 'crash':
+          return world.crash(index)
+        case 'redisDown':
+          return world.redisDown()
+        case 'redisUp':
+          return world.redisUp()
+        case 'lose':
+          return world.lose(pick)
+        case 'wait':
+          return world.wait(pick)
       }
     },
+    check,
+    asking: () => live().some(server => askedHere(server)),
     look: () => `${servers.map(server => texts.toHtml(server.doc)).join(' | ')} || ${api.draft ? `draft ${api.draft.iri.replace(/.*\//, '')} v${api.draft.version}` : `live v${api.live.version}`} ${current().html} || state v${api.state?.version}`,
     async settle() {
-      for (let rounds = 0; rounds < 600; rounds++) {
+      for (let rounds = 0; rounds < 1200; rounds++) {
         await tick()
         if (calls.length) {
           const call = calls[0]!
@@ -459,43 +1002,60 @@ export function createWorld(start: Start = {}) {
           continue
         }
         if (deliveries.length) {
-          world.deliver()
+          deliverOne(deliveries.shift()!)
           continue
         }
-        if (servers.every(server => !server.busy)) {
+        if (live().every(server => !server.pending)) {
           return
         }
+        world.passTime()
       }
-      throw new Error('never settled')
+      throw new Error(`never settled: ${live().filter(server => server.pending).map(server => `server ${server.index} waits`).join(', ')}, ${vi.getTimerCount()} timers`)
     },
     async quiesce() {
+      fault = undefined
+      world.redisUp()
       await world.settle()
-      for (let round = 0; round < 4; round++) {
+      check()
+      checkWindows()
+      vi.advanceTimersByTime(ASKING_MS + 100)
+      await world.settle()
+      for (let round = 0; round < QUIET_ROUNDS; round++) {
         for (const [index, server] of servers.entries()) {
-          queue(server, 'refresh', () => server.field.refresh('cookie'))
+          world.refresh(index)
           await world.settle()
-          queue(server, 'save', () => server.field.save('cookie'))
+          queue(server, 'save', () => saveOn(server))
           await world.settle()
           trace.push(`  settled save of server ${index}: ${world.look()}`)
         }
       }
+      vi.advanceTimersByTime(ASKING_MS + 100)
+      await world.settle()
+      check()
     },
     problems() {
-      const htmls = servers.map(server => texts.toHtml(server.doc))
+      const htmls = live().map(server => texts.toHtml(server.doc))
       const stored = current().html
-      const found: string[] = []
+      const found: string[] = [...violations]
       htmls.some(html => html !== htmls[0]) && found.push(`servers differ: ${JSON.stringify(htmls)}`)
-      servers.some(server => !texts.shows(server.doc, stored)) && found.push(`stored differs: ${stored} vs ${htmls[0]}`)
-      for (const [where, html] of [...htmls.map((html, index) => [`server ${index}`, html] as const), ['stored', stored] as const]) {
+      live().some(server => !texts.shows(server.doc, stored)) && found.push(`stored differs: ${stored} vs ${htmls[0]}`)
+      for (const [where, html] of [...live().map(server => [`server ${server.index}`, texts.toHtml(server.doc)] as const), ['stored', stored] as const]) {
         const seen = words(html)
         const lost = [...typed, ...outsideWords].filter(word => !removed.has(word) && !replacedWords.has(word) && !excused.has(word) && !seen.includes(word))
         const twice = [...new Set(seen)].filter(word => seen.filter(other => other === word).length > 1)
-        const back = [...new Set(seen)].filter(word => removed.has(word))
+        const back = [...new Set(seen)].filter(word => removed.has(word) && !halfSaved.has(word) && !leftovers(html, false))
         lost.length && found.push(`${where} lost ${lost.join(' ')}`)
         twice.length && found.push(`${where} repeats ${twice.join(' ')}`)
         back.length && found.push(`${where} brings back ${back.join(' ')}`)
       }
-      found.push(...servers.flatMap(server => server.failures.filter(failure => !failure.includes('Others kept saving first'))))
+      for (const server of live()) {
+        const view = viewOf(server.records, LIVE)
+        ;(view.waits || view.held) && found.push(`server ${server.index} leaves its windows read-only`)
+        server.doc.store.pendingStructs && found.push(`server ${server.index} holds text it cannot apply`)
+        const missing = [...server.records.store.pendingStructs?.missing.keys() ?? []]
+        missing.some(client => !gone.has(client)) && found.push(`server ${server.index} holds records it cannot apply`)
+      }
+      found.push(...live().flatMap(server => server.failures.filter(failure => !failure.includes('Others kept saving first'))))
       return found
     },
   }

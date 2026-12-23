@@ -164,6 +164,29 @@ describe('whose cookie the site\'s server saves a text with', { timeout: 15_000 
     expect([texts.toHtml(b.document), api.live.html]).toEqual([stored('<p>Saved by A</p>'), stored('<p>Saved by A</p>')])
   })
 
+  test.fails('typing of somebody refused after their save stored the text\'s state, but before its HTML, does not come back once the text unloads and opens again (fails: who stores the text once their typing is taken back out is a design change)', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const world = await start()
+    const answer = site.fake.fetchFor
+    site.fake.fetchFor = cookie => async (request, options = {}) => {
+      if (cookie === 'session=a' && request === LIVE && options.method === 'PATCH') {
+        throw httpError(403, undefined, { request, method: 'PATCH' })
+      }
+      return answer(cookie)(request, options)
+    }
+    const a = world.open('session=a')
+    await world.synced(a)
+    type(a, '<p>Typed by A</p>')
+    await until(() => a.refused)
+    await until(() => !world.hocuspocus.documents.size, 8000)
+
+    const b = world.open('session=b')
+    await world.synced(b)
+
+    expect(texts.toHtml(b.document)).toBe(stored('<p>Start</p>'))
+  })
+
   test('leaving with typing unsaved saves it at once, as the one who leaves, never as who stays', async () => {
     const { a, b, api, writesFrom, from, close } = await both()
     stopped()

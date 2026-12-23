@@ -482,6 +482,23 @@ describe('a field\'s shared text kept in a draft', () => {
     expect([texts.toHtml(doc), outside, patched(api), api.live.html]).toEqual(['<p>A B C</p>', [], [DRAFT, DRAFT], '<p>A</p>'])
   })
 
+  test.fails('a restore to the text the server last saved into the draft, published before the server reads it, is applied as a change from outside over what it erased since (fails: telling that apart from its draft being published is a design change)', async () => {
+    const { api, fields } = draftsApi({ live: { html: '<p>A</p>', version: 5 }, draft: { html: '<p>A</p>', version: 1 } })
+    const { doc, outside, field } = serverWatching(fields)
+    await field.load('cookie')
+    type(doc, ' B')
+    await field.save('cookie')
+    const text = (doc.getXmlFragment(FIELD).get(0) as Y.XmlElement).get(0) as Y.XmlText
+    text.delete(text.length - 2, 2)
+    api.draft = { iri: DRAFT, html: '<p>X</p>', version: 3 }
+    api.draft = { iri: DRAFT, html: '<p>A B</p>', version: 4 }
+    api.publish()
+
+    await field.refresh('cookie')
+
+    expect([texts.toHtml(doc), outside]).toEqual(['<p>A B</p>', ['<p>A B</p>']])
+  })
+
   test('after the draft is published, a save keeps every word typed since the draft was last saved, in a new draft', async () => {
     const { api, fields } = draftsApi({ live: { html: '<p>A</p>', version: 5 }, draft: { html: '<p>A</p>', version: 1 } })
     const { doc, outside, field } = serverWatching(fields)
@@ -691,6 +708,25 @@ describe('what a change from outside replaced', () => {
       '<p>Restored</p>',
       { id: 'l 3', html: '<p>Start saved one two</p>', theirs: 'Restored', asked: [1, 2], until: expect.any(Number) },
     ])
+  })
+
+  test.fails('is kept for a window whose server Redis could not reach while another server applied the change, once that server reads it (fails: asking a window the applying server could not reach is a design change)', async () => {
+    const { api, fields } = fakeApi('<p>Start</p><p>Two</p>')
+    const [one, two] = [server(fields, [1]), server(fields, [2])]
+    await one.field.load('cookie')
+    await two.field.load('cookie')
+    const window = new Y.Doc()
+    window.clientID = 2
+    Y.applyUpdate(window, Y.encodeStateAsUpdate(two.doc))
+    const text = (window.getXmlFragment(FIELD).get(1) as Y.XmlElement).get(0) as Y.XmlText
+    text.insert(text.length, ' mine')
+    Y.applyUpdate(two.doc, Y.encodeStateAsUpdate(window, Y.encodeStateVector(two.doc)))
+    api.live = { html: '<p>Start</p>', version: api.live.version + 1 }
+    await one.field.refresh('cookie')
+
+    await two.field.save('cookie')
+
+    expect([texts.toHtml(two.doc), replacedIn(two.doc)]).toEqual(['<p>Start</p>', { id: 'l 2', html: '<p>Start</p><p>Two mine</p>', theirs: 'Start', asked: [2], until: expect.any(Number) }])
   })
 
   test('is not kept when nobody typed since the last save', async () => {
@@ -979,6 +1015,34 @@ describe('a text while its server applies a change from outside', () => {
     type(window, ' typed')
     Y.applyUpdate(doc, Y.encodeStateAsUpdate(window, Y.encodeStateVector(doc)), { source: 'connection', connection: { context: { key: 'b' } } })
     caughtUp()
+    await refreshed
+
+    expect([replacedIn(doc), field.waiting(), texts.toHtml(doc)]).toEqual([undefined, false, '<p>Restored</p>'])
+  })
+
+  test('a window that leaves while a change from outside is being written is not asked, so the text stops waiting once the change is applied', async () => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    let written = () => {}
+    let writing = false
+    const gated = { ...fields, write: async (...args: Parameters<FieldApi['write']>) => {
+      if ('state' in args[3] && api.live.html === '<p>Restored</p>') {
+        writing = true
+        await new Promise<void>(resolve => written = resolve)
+      }
+      return fields.write(...args)
+    } }
+    const doc = new Y.Doc()
+    const windows = [7]
+    const field = sharedOn(doc, LIVE, 'html', gated, texts, 'server', { windows: () => [...windows], catchUp: async () => [] })
+    await field.load('cookie')
+    typeAs(doc, 7, ' typed')
+    api.live = { html: '<p>Restored</p>', version: api.live.version + 1 }
+
+    const refreshed = field.refresh('cookie')
+    await vi.waitFor(() => expect(writing).toBe(true))
+    windows.splice(0)
+    field.left([7])
+    written()
     await refreshed
 
     expect([replacedIn(doc), field.waiting(), texts.toHtml(doc)]).toEqual([undefined, false, '<p>Restored</p>'])

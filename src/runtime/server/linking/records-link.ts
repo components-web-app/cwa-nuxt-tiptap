@@ -27,13 +27,13 @@ export function createRecordsLink(bus: Bus, id: string, origin: unknown, wait = 
     const records = linked.get(data.name)
     if (data.vector === undefined) {
       data.update && records && Y.applyUpdate(records, decoded(data.update), origin)
-      records?.store.pendingStructs && ask(data.name, records, { back: true })
+      records?.store.pendingStructs && !data.back && ask(data.name, records, { back: true })
       const question = data.nonce ? waiting.get(data.nonce) : undefined
       question && !--question.left && question.done()
       return
     }
     if (records || data.nonce) {
-      send({ name: data.name, update: records ? encoded(Y.encodeStateAsUpdate(records, decoded(data.vector))) : '', nonce: data.nonce })
+      send({ name: data.name, update: records ? encoded(Y.encodeStateAsUpdate(records, decoded(data.vector))) : '', nonce: data.nonce, back: true })
     }
     records && !data.back && !data.nonce && ask(data.name, records, { back: true })
   }
