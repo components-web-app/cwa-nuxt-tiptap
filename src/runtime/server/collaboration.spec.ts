@@ -3,7 +3,7 @@ import type { Extension } from '@hocuspocus/server'
 import { DRAFT, fakeApi, LIVE, reaches, serve, texts, type, until } from '../../../test/utils/site-collaboration'
 import { httpError } from '../../../test/utils/http-error'
 import { RECHECK_MS } from './access/access'
-import { heldFor } from '../co-editing/records'
+import { heldFor, readRecords } from '../co-editing/records'
 import type { RecordsView } from '../co-editing/records'
 import { applyAwarenessUpdate, Awareness, encodeAwarenessUpdate, removeAwarenessStates } from 'y-protocols/awareness'
 import { holdsOf, ledgerOf, outsideOf, savingOf, setLedger, viewOf } from './text/records'
@@ -273,6 +273,25 @@ describe('whose cookie the site\'s server saves a text with', { timeout: 15_000 
 })
 
 describe('a change from outside that replaced typing', { timeout: 15_000 }, () => {
+  test('every window hears it must wait before a change from outside reaches it, and is free again only once it has', async () => {
+    const { a, b, api } = await both()
+    const before = texts.toHtml(a.document)
+    const heard: Record<string, string[]> = { a: [], b: [] }
+    for (const [name, window] of [['a', a], ['b', b]] as const) {
+      window.on('stateless', ({ payload }: { payload: string }) => {
+        const view = readRecords(payload)
+        view && heard[name]!.push(`${view.waits ? 'waits' : 'free'} ${texts.toHtml(window.document)}`)
+      })
+    }
+    api.live = { html: stored('<p>Restored</p>'), version: api.live.version + 1 }
+
+    a.sendStateless('refresh')
+    await until(() => [a, b].every(window => texts.toHtml(window.document) === stored('<p>Restored</p>') && window.records?.waits === false))
+
+    const steps = (name: string) => [...new Set(heard[name])]
+    expect([steps('a'), steps('b')]).toEqual([[`waits ${before}`, `free ${stored('<p>Restored</p>')}`], [`waits ${before}`, `free ${stored('<p>Restored</p>')}`]])
+  })
+
   async function restored() {
     const world = await both()
     world.a.awareness!.setLocalStateField('user', { name: 'A' })

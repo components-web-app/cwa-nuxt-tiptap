@@ -194,7 +194,7 @@ export function createCollaboration() {
   }
 
   function tell(document: Document, windows: number[]) {
-    document.getConnections().filter(connection => windows.some(window => document.getClients(connection).has(window))).forEach(connection => connection.sendStateless(JSON.stringify({ takenOut: true })))
+    document.flush().getConnections().filter(connection => windows.some(window => document.getClients(connection).has(window))).forEach(connection => connection.sendStateless(JSON.stringify({ takenOut: true })))
   }
 
   function keepRecordsApart(document: Document, records: Y.Doc) {
@@ -203,7 +203,7 @@ export function createCollaboration() {
       viewing || queueMicrotask(() => {
         viewing = false
         const view = viewFor(document)
-        document.getConnections().forEach(connection => connection.sendStateless(view))
+        document.flush().getConnections().forEach(connection => connection.sendStateless(view))
       })
       viewing = true
     })
