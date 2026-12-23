@@ -1,4 +1,4 @@
-// Holds a field's shared text open while it is co-edited, and until a save still in flight is answered: hears its provider, and builds the editor once the text arrives.
+// Holds a field's shared text open while it is co-edited, until a save still in flight is answered, and for a retry asked after: hears its provider, and builds the editor once the text arrives.
 import { ref, shallowRef, watch } from 'vue'
 import type { HocuspocusProvider } from '@hocuspocus/provider'
 import type * as Y from 'yjs'
@@ -45,8 +45,12 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
       current?.release()
       return
     }
-    letGo()
     current.quiet()
+    waitOn(current)
+  }
+
+  function waitOn(current: Held) {
+    letGo()
     answering.value = current
     const timer = setTimeout(() => {
       saves.stopWaiting()
@@ -57,6 +61,28 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
       answering.value === current && (answering.value = undefined)
       current.release()
     }
+  }
+
+  function retry() {
+    const { provider, release } = holdSharedText(name(), baseURL)
+    const flush = () => {
+      provider.off('synced', flush)
+      provider.sendStateless('flush')
+    }
+    const onStateless = ({ payload }: { payload: string }) => saves.heard(payload) && answering.value === current && letGo()
+    const current: Held = {
+      doc: provider.document,
+      provider,
+      quiet: () => {},
+      release() {
+        provider.off('synced', flush)
+        provider.off('stateless', onStateless)
+        release()
+      },
+    }
+    provider.on('stateless', onStateless)
+    waitOn(current)
+    provider.synced ? flush() : provider.on('synced', flush)
   }
 
   function connect(focus: boolean) {
@@ -113,5 +139,5 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     provider.synced && onSynced()
   }
 
-  return { shared, answering, refused, connect, disconnect }
+  return { shared, answering, refused, connect, disconnect, retry }
 }

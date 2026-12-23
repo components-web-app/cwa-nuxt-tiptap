@@ -1,4 +1,4 @@
-// Hears the site's server report each save of a shared text, stores each saved resource in the page unless the page holds a newer version or a draft of it, and asks it to save.
+// Hears the site's server report each save of a shared text, stores each saved resource in the page unless the page holds a newer version or a draft of it, and asks it to save, opening the text again when this tab no longer holds it.
 import { ref } from 'vue'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
 
@@ -13,11 +13,12 @@ export interface ServerSavesDeps {
   stored: (iri: string) => CwaResource | undefined
   store: (resource: CwaResource) => void
   draftOf: (iri: string) => string | undefined
+  reopen: () => void
 }
 
 const versionOf = (resource: CwaResource | undefined) => (resource?._metadata as { version?: number } | undefined)?.version ?? -1
 
-export function serverSavesFor({ iri, saver, provider, stored, store, draftOf }: ServerSavesDeps) {
+export function serverSavesFor({ iri, saver, provider, stored, store, draftOf, reopen }: ServerSavesDeps) {
   const savedTo = ref<string>()
   let unsaved = false
   let flying = false
@@ -25,7 +26,8 @@ export function serverSavesFor({ iri, saver, provider, stored, store, draftOf }:
   let flushed: ((resource: CwaResource | false) => void) | undefined
 
   function askToSave() {
-    provider()?.sendStateless('flush')
+    const held = provider()
+    held ? held.sendStateless('flush') : reopen()
   }
 
   function pageCopyOver(answer: CwaResource) {
