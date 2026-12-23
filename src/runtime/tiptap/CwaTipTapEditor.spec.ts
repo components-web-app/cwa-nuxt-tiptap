@@ -206,6 +206,19 @@ describe('CwaTipTapEditor: the field on the page', () => {
     expect(shownWhenReady).toEqual([true])
   })
 
+  test('each formatting button in the menus says whether its style is on where the caret is, as a toggle a screen reader can read', async () => {
+    const { wrapper, editor } = await mountEditor('<p><strong>Hello</strong> there</p>')
+    await vi.waitFor(() => expect(isShared(editor())).toBe(true))
+
+    editor().commands.setTextSelection(3)
+    await nextTick()
+
+    const toggles = [BubbleMenu, FloatingMenu].flatMap(menu => [...(wrapper.getComponent(menu).element as HTMLElement).querySelectorAll('button:not([aria-haspopup])')])
+    const pressed = Object.fromEntries(toggles.map(button => [button.textContent!.trim(), button.getAttribute('aria-pressed')]))
+    expect(pressed).toMatchObject({ 'Bold': 'true', 'Italic': 'false', 'H1': 'false', 'Bullet List': 'false' })
+    expect(Object.values(pressed).every(value => value === 'true' || value === 'false')).toBe(true)
+  })
+
   test('pressing a menu button never takes focus from the editor, so the field stays focused for the others', async () => {
     const { wrapper } = await mountEditor()
 
