@@ -757,6 +757,43 @@ describe('CwaTipTapEditor on a shared text still holding a draft the page delete
     expect([editor() === first, editor().isEditable]).toEqual([true, true])
   })
 
+  test('after a Publish of an earlier save of the draft, a text naming the draft, with that save among its versions, stays editable', async () => {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live('<p>Earlier</p>') as never })
+    $cwa.resourcesManager.storeResource({ resource: draft(3, '<p>Later</p>') as never })
+    server.seeds[NAME] = '<p>Later</p>'
+    server.serverDoc(NAME).transact(() => {
+      server.serverDoc(NAME).getMap(STORED).set(`@${DRAFT} 2`, '<p>Earlier</p>')
+      server.serverDoc(NAME).getMap(STORED).set(`@${DRAFT} 3`, '<p>Later</p>')
+    })
+    const { editor, moveTo } = await mountShared(DRAFT, 'me')
+    const first = editor()
+
+    $cwa.resourcesManager.removeResource({ resource: DRAFT } as never)
+    await moveTo(LIVE)
+    await nextTick()
+
+    expect([editor() === first, editor().isEditable]).toEqual([true, true])
+  })
+
+  test('a window typing in the text keeps its editor, focus and typing while the page moves off a draft the text still names', async () => {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live() as never })
+    $cwa.resourcesManager.storeResource({ resource: draft(2, '<p>Deleted draft</p>') as never })
+    deletedDraftOnServer()
+    const { editor, moveTo } = await mountShared(DRAFT, 'me')
+    const first = editor()
+    editor().commands.focus('end')
+    await vi.waitFor(() => expect(editor().isFocused).toBe(true))
+
+    $cwa.resourcesManager.removeResource({ resource: DRAFT } as never)
+    await moveTo(LIVE)
+    await nextTick()
+    editor().commands.insertContent(' typed')
+
+    expect([editor() === first, editor().isFocused, editor().getText()]).toEqual([true, true, 'Deleted draft typed'])
+  })
+
   test('a text naming the page\'s own draft at an older version than the page holds stays editable', async () => {
     const $cwa = useCwa()
     $cwa.resourcesManager.storeResource({ resource: live() as never })

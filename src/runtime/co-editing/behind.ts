@@ -39,7 +39,7 @@ export function useBehind({ doc, published, draftOf, pageHtml, holdsCurrent, sav
 
   const behind = computed(() => {
     const draft = named.value
-    if (!draft || draft.iri === draftOf() || draft.html === (pageHtml() ?? '')) {
+    if (!draft || draft.iri === draftOf() || draft.htmls.includes(pageHtml() ?? '')) {
       return false
     }
     return held.has(`${published()} ${draft.iri}`) || (holdsCurrent() && !saving())

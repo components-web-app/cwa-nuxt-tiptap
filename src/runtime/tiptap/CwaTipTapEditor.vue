@@ -227,7 +227,7 @@ const behind = useBehind({
 })
 watch(behind, (on) => {
   const current = shared.value
-  if (on && bound) {
+  if (on && bound && !editor.value?.isFocused) {
     build()
   }
   else if (!on && current && !bound && current.provider.synced) {
