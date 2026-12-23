@@ -224,6 +224,30 @@ describe('a field\'s shared text on the site\'s server', () => {
     expect([texts.toHtml(two.doc), api.writes.length]).toEqual(['<p>Start one</p>', 1])
   })
 
+  test('two servers creating the text\'s state at once both load the one state, though the API refuses the second with a 500 from its database', async () => {
+    const { fields } = fakeApi('<p>Start</p>')
+    const one = server(fields)
+    await one.field.load('cookie')
+    let created = false
+    const two = server({ ...fields, state: async (...args) => created ? fields.state(...args) : undefined, createState: async () => {
+      created = true
+      throw Object.assign(new Error('500'), { response: { status: 500 } })
+    } })
+
+    await two.field.load('cookie')
+    type(one.doc, ' one')
+    await one.field.save('cookie')
+
+    expect(texts.toHtml(two.doc)).toBe('<p>Start</p>')
+  })
+
+  test('a 500 from creating the text\'s state, with no state stored after it, fails the load', async () => {
+    const { fields } = fakeApi('<p>Start</p>')
+    const failing = server({ ...fields, createState: async () => Promise.reject(Object.assign(new Error('500'), { response: { status: 500 } })) })
+
+    await expect(failing.field.load('cookie')).rejects.toThrow('500')
+  })
+
   test('two servers saving at the same time merge their typing on the refusal and both words are kept once', async () => {
     const { api, fields } = fakeApi('<p>Start</p>')
     const one = server(fields)
