@@ -190,7 +190,7 @@ describe('a field\'s shared text on the site\'s server', () => {
     expect([loaded.map(({ status }) => status), api.requests.filter(({ method }) => method === 'POST').length, texts.toHtml(one.doc), texts.toHtml(two.doc)]).toEqual([['fulfilled', 'fulfilled'], 2, '<p>Start</p>', '<p>Start</p>'])
   })
 
-  test.fails('src bug: two servers creating a never-edited text\'s state at the same moment both load it, though the API answers the second 500 from its unique constraint, as ResourceVersionConflictStateProcessor rethrows it', async () => {
+  test('two servers creating a never-edited text\'s state at the same moment both load it, though the API answers the second 500 from its unique constraint, as ResourceVersionConflictStateProcessor rethrows it', async () => {
     const { api, fields } = fakeApi('<p>Start</p>')
     const [one, two] = [server(fields), server(fields)]
     api.racesNextState = true
@@ -200,7 +200,7 @@ describe('a field\'s shared text on the site\'s server', () => {
     expect([loaded.map(({ status }) => status), api.requests.filter(({ method }) => method === 'POST').length, texts.toHtml(one.doc), texts.toHtml(two.doc)]).toEqual([['fulfilled', 'fulfilled'], 2, '<p>Start</p>', '<p>Start</p>'])
   })
 
-  test.fails('src bug: a resource read without a version is never written without If-Match, which the API takes as unchecked, so a newer save by someone else is not overwritten', async () => {
+  test('a resource read without a version is never written without If-Match, which the API takes as unchecked, so a newer save by someone else is not overwritten', async () => {
     const { api, fields } = fakeApi('<p>Start</p>')
     const resource = fields.resource
     fields.resource = async (...args) => ({ ...await resource(...args), _metadata: {} })
