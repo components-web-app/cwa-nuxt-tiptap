@@ -4,10 +4,6 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
-### Fixed
-
-- After "Permanently delete draft", the first click into the text places the caret: the editor asks the server to catch up as the selection moves to the published version, and keeps a click that landed while it caught up
-
 ## [0.1.0-alpha.9] - 2026-12-23
 
 The last alpha before the beta.
@@ -18,7 +14,7 @@ The last alpha before the beta.
 - Publish, Delete and Add make the text read-only in every window while they run, showing why, keeping the caret and every word typed (with `@cwa/nuxt` alpha.89) [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
 - Publish waits for its own save, and for unsaved typing in other windows [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
 - Every window is read-only while a change from outside is applied or someone is asked about it, and until Keep mine has landed; an unanswered question closes after 2 minutes, or as soon as the asked window closes [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
-- After "Permanently delete draft", the editor shows the live text read-only until the site's server catches up, then is editable again with no false error [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
+- After "Permanently delete draft", the editor shows the live text read-only until the site's server catches up, then is editable again with no false error, and the first click into it places the caret [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
 - A save that fails while the API is down, or goes unanswered for 10 seconds after deselecting, shows as failed with a Retry that saves it once the API is back [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
 - Someone refused mid-save keeps what that save stored [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
 - Typing after a Publish is never wiped by the published text: the site's server always knows its own published save, also when linked servers saved the next draft, and the editor no longer asks it to read the text again just because the page moved between draft and live [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
