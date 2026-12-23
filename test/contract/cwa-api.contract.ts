@@ -185,7 +185,7 @@ export function cwaApiContract(name: string, subject: () => Promise<ContractApi>
         const { api, fields, withDraft } = await arrange()
         const { live, draft } = await withDraft()
 
-        const item = await fields.resource(api.admin, live)
+        const item: Record<string, any> = await fields.resource(api.admin, live)
 
         expect([item['@id'], item.publishedResource, item._metadata?.publishable?.published, item.html]).toEqual([draft, live, false, '<p>Draft</p>'])
       })
