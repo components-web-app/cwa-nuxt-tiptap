@@ -4,6 +4,16 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
+## [0.1.0-alpha.11] - 2026-12-23
+
+### Fixed
+
+- A Publish, Delete or Add whose editor is let go of the text, or unmounted, while it runs still releases the text when it ends [#17](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/17)
+- A text opened again after it unloaded is never held read-only by a hold saved in its state [#17](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/17)
+- A hold past its 30 seconds never makes a window read-only, even if no server took it out [#17](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/17)
+- Permanently deleting a draft asks nobody whether to keep its text, so every window can edit the published version at once [#17](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/17)
+- A text opened again is never read-only from a question saved in its state that no open window can answer [#17](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/17)
+
 ## [0.1.0-alpha.10] - 2026-12-23
 
 ### Fixed

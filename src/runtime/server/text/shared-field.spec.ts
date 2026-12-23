@@ -65,9 +65,9 @@ function fakeApi(html: string, at = LIVE) {
   return { api, fields }
 }
 
-function server(fields: FieldApi, windows: number[] = []) {
+function server(fields: FieldApi, windows: number[] = [], elsewhere: number[] = []) {
   const doc = new Y.Doc()
-  return { doc, field: createSharedField(doc, LIVE, 'html', fields, texts, 'server', { windows: () => windows }) }
+  return { doc, field: createSharedField(doc, LIVE, 'html', fields, texts, 'server', { windows: () => windows, catchUp: async () => elsewhere }) }
 }
 
 const REDIS = { source: 'redis' }
@@ -847,7 +847,22 @@ describe('what a change from outside replaced', () => {
     ])
   })
 
-  test('crosses to a linked server and survives a restart, where keeping theirs puts it back too', async () => {
+  test('is dropped by a server that loads it while no window asked is open on any server', async () => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    const one = server(fields, [1])
+    await one.field.load('cookie')
+    typeAs(one.doc, 1, ' typed')
+    api.live = { html: '<p>Restored</p>', version: api.live.version + 1 }
+    await one.field.refresh('cookie')
+    await one.field.save('cookie')
+    const restarted = server(fields)
+
+    await restarted.field.load('cookie')
+
+    expect([replacedIn(one.doc)?.asked, restarted.field.waiting(), replacedIn(restarted.doc), texts.toHtml(restarted.doc)]).toEqual([[1], false, undefined, '<p>Restored</p>'])
+  })
+
+  test('crosses to a linked server, and to a server that loads it while the window asked is open on another, where keeping theirs puts it back too', async () => {
     const { api, fields } = fakeApi('<p>Start</p>')
     const one = server(fields, [1])
     const linked = server(fields)
@@ -857,7 +872,7 @@ describe('what a change from outside replaced', () => {
     typeAs(one.doc, 1, ' typed')
     api.live = { html: '<p>Restored</p>', version: api.live.version + 1 }
     await one.field.refresh('cookie')
-    const restarted = server(fields)
+    const restarted = server(fields, [], [1])
 
     await restarted.field.load('cookie')
     const kept = await restarted.field.keepMine('cookie', 'l 2')
@@ -901,12 +916,12 @@ describe('the question a change from outside asks', () => {
     expect([before, field.waiting(), replacedIn(doc), texts.toHtml(doc), await field.keepMine('cookie', 'l 2')]).toEqual([true, false, undefined, '<p>Restored</p>', false])
   })
 
-  test('a server that loads it after its 2 minutes closes it at once, and one that loads it sooner closes it on time', async () => {
+  test('a server that loads it after its 2 minutes closes it at once, and one that loads it sooner while the window asked is open on another closes it on time', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     const { fields, field } = await asked()
     await field.save('cookie')
     vi.advanceTimersByTime(ASKING_MS / 2)
-    const sooner = server(fields)
+    const sooner = server(fields, [], [1])
     await sooner.field.load('cookie')
     const soonerWaits = sooner.field.waiting()
     vi.advanceTimersByTime(ASKING_MS / 2)

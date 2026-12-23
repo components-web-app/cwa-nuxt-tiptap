@@ -9,6 +9,8 @@ import { removeAwarenessStates } from 'y-protocols/awareness'
 import { STORED, storedDraft } from '../co-editing/stored'
 import { SAVING } from '../co-editing/server-maps'
 import { OUTSIDE } from '../co-editing/replaced'
+import * as Y from 'yjs'
+import { decodeUpdate, encodeUpdate } from './text/encoded-update'
 
 const site = vi.hoisted(() => ({ fake: undefined as unknown as ReturnType<typeof import('../../../test/utils/site-collaboration').fakeApi>, settings: {} as Record<string, unknown> }))
 
@@ -448,6 +450,42 @@ describe('a live text whose draft is permanently deleted', { timeout: 15_000 }, 
     return { ...world, a }
   }
 
+  test('a draft deleted while its window has typing in it not yet saved asks nobody, and the window holds the live version, editable at once', async () => {
+    const { a, api } = await typedIntoDraftAfterAPublish()
+    a.awareness!.setLocalStateField('user', { name: 'A' })
+    await new Promise(resolve => setTimeout(resolve, 100))
+    api.draft = { html: stored('<p>Start, published, DD0822</p>'), version: 1 }
+    type(a, '<p>Start, published, DD0822 unsaved</p>')
+    api.draft = undefined
+    a.sendStateless('refresh')
+    await until(() => texts.toHtml(a.document) === stored('<p>Start, published</p>')).catch(() => {})
+    await new Promise(resolve => setTimeout(resolve, 900))
+
+    expect([texts.toHtml(a.document), [...a.document.getMap(OUTSIDE).keys()].filter(key => key !== 'saved'), api.draft]).toEqual([stored('<p>Start, published</p>'), [], undefined])
+  })
+
+  test('a text whose saved state asks a question nobody connected can answer is opened again with no question', async () => {
+    const { open, synced, close, hocuspocus, api } = await start()
+    const a = open('session=a')
+    await synced(a)
+    type(a, '<p>Typed by A</p>')
+    await until(() => api.live.html === stored('<p>Typed by A</p>'))
+    await new Promise(resolve => setTimeout(resolve, 600))
+    await close(a)
+    await until(() => !hocuspocus.documents.size)
+    const saved = new Y.Doc()
+    Y.applyUpdate(saved, decodeUpdate(api.state!.state))
+    saved.transact(() => {
+      saved.getMap(OUTSIDE).set('replaced', { id: 'l 2', html: '<p>Mine</p>', theirs: 'Start', asked: [12345], until: Date.now() + 120_000 })
+      saved.getMap(OUTSIDE).set('applying', true)
+    })
+    api.state!.state = encodeUpdate(Y.encodeStateAsUpdate(saved))
+    const again = open('session=b')
+    await synced(again)
+
+    expect([...again.document.getMap(OUTSIDE).keys()].filter(key => key !== 'saved')).toEqual([])
+  })
+
   test('a refresh after the draft that followed a Publish is deleted holds the live version, and the state saved says so', async () => {
     const { a, api } = await typedIntoDraftAfterAPublish()
     a.sendStateless('refresh')
@@ -744,6 +782,33 @@ describe('a text held while a window\'s Publish, Delete or Add runs', { timeout:
     await close(a)
 
     await until(() => heldFor(b.document) === undefined)
+  })
+
+  test('the text is released at once when the window that held it lets its text go but keeps the tab\'s socket open', async () => {
+    const { a, b } = await both()
+    hold(a, 'deleting')
+    await until(() => heldFor(b.document) === 'deleting')
+    a.destroy()
+
+    await until(() => heldFor(b.document) === undefined, 1000)
+  })
+
+  test('a text opened again after it unloaded is never held by a hold saved in its state while the text was flushed', async () => {
+    const { open, synced, close, hocuspocus, api } = await start()
+    const a = open('session=a')
+    await synced(a)
+    type(a, '<p>Typed by A</p>')
+    hold(a, 'deleting')
+    await until(() => heldFor(a.document) === 'deleting')
+    a.sendStateless(JSON.stringify({ flush: 'f' }))
+    await until(() => a.heard.some(message => message.includes('"flushed":"f"')))
+    const saved = api.state!.state
+    await close(a)
+    await until(() => !hocuspocus.documents.size)
+    const again = open('session=b')
+    await synced(again)
+
+    expect([saved === api.state!.state, heldFor(again.document), holdsOf(again.document).size]).toEqual([true, undefined, 0])
   })
 
   test('the text is released 30 seconds after it was held when its window never says or closes', async () => {
