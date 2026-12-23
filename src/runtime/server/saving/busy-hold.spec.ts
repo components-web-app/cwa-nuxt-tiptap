@@ -29,7 +29,9 @@ describe('a text held on one of the linked servers', () => {
   test('takes back typing from a window on another server, and saves none of it', async () => {
     const { docs: [here, there], holds: [hold], typing } = linkedServers()
     there.getText('t').insert(0, 'Start')
-    hold!.take({}, 'publishing')
+    const window = {}
+    hold!.ask(window, 'publishing')
+    hold!.take(window, 'publishing')
 
     there.transact(() => there.getText('t').insert(5, ' typed'), by('b'))
     await new Promise(resolve => setTimeout(resolve))
@@ -40,7 +42,10 @@ describe('a text held on one of the linked servers', () => {
   test('left behind by a server that stopped, is released on another once its 30 seconds pass', async () => {
     vi.useFakeTimers()
     const stopped = new Y.Doc()
-    createBusyHold<object>(stopped, SERVER).take({}, 'deleting')
+    const window = {}
+    const left = createBusyHold<object>(stopped, SERVER)
+    left.ask(window, 'deleting')
+    left.take(window, 'deleting')
     const loaded = new Y.Doc()
     Y.applyUpdate(loaded, Y.encodeStateAsUpdate(stopped))
     createBusyHold<object>(loaded, SERVER)

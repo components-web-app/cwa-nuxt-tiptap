@@ -172,7 +172,7 @@ export function createCollaboration() {
     },
     async onDisconnect({ document, documentName, context }) {
       const person = context as Person
-      busy.get(document)?.release(person)
+      busy.get(document)?.close(person)
       !connectionsOf(document, person.key).length && typing.typed(document).includes(person.key) && await storeAs(document, person)
       connected().some(other => other.key === person.key) || access.forget(person.key)
       person.cookie = ''
@@ -255,11 +255,9 @@ export function createCollaboration() {
           if (typeof flush === 'string') {
             await flushFor(document, connection, flush)
           }
-          else if (hold === false) {
-            busy.get(document)?.release(connection.context)
-          }
-          else if (HOLD_REASONS.includes(hold as HoldReason) && await access.confirm(connection.context as Person, true)) {
-            busy.get(document)?.take(connection.context, hold as HoldReason)
+          else if (hold === false || HOLD_REASONS.includes(hold as HoldReason)) {
+            busy.get(document)?.ask(connection.context, hold as HoldReason | false)
+            hold && await access.confirm(connection.context as Person, true) && busy.get(document)?.take(connection.context, hold as HoldReason)
           }
           const kept = keep && await document.saveMutex.runExclusive(() => asThem(connection.context as Person, cookie => fields.get(document)!.keepMine(cookie, keep, { source: 'local', context: connection.context })))
           kept && log('outside-kept', { document: document.name })

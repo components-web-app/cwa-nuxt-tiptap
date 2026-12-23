@@ -5,6 +5,7 @@ import { fakeApi, LIVE, reaches, serve, texts, type, until } from '../../../test
 import { httpError } from '../../../test/utils/http-error'
 import { RECHECK_MS } from './access/access'
 import { heldFor, holdsOf } from '../co-editing/held'
+import { removeAwarenessStates } from 'y-protocols/awareness'
 
 const site = vi.hoisted(() => ({ fake: undefined as unknown as ReturnType<typeof import('../../../test/utils/site-collaboration').fakeApi>, settings: {} as Record<string, unknown> }))
 
@@ -505,6 +506,23 @@ describe('a text held while a window\'s Publish, Delete or Add runs', { timeout:
     await new Promise(resolve => setTimeout(resolve, 200))
 
     expect(heldFor(b.document)).toBeUndefined()
+  })
+
+  test.each([
+    ['released', (world: Awaited<ReturnType<typeof both>>) => hold(world.a, false)],
+    ['closed', (world: Awaited<ReturnType<typeof both>>) => world.close(world.a)],
+  ])('a hold its window %s while its access was still being checked is never taken', async (_, end) => {
+    const world = await both()
+    const answer = site.fake.fetchFor
+    site.fake.fetchFor = cookie => async (...asked) => {
+      await new Promise(resolve => setTimeout(resolve, 200))
+      return answer(cookie)(...asked)
+    }
+    hold(world.a, 'publishing')
+    await end(world)
+    await new Promise(resolve => setTimeout(resolve, 600))
+
+    expect([heldFor(world.b.document), heldFor([...world.hocuspocus.documents.values()][0]!)]).toEqual([undefined, undefined])
   })
 
   test('a hold with no known reason is ignored', async () => {
