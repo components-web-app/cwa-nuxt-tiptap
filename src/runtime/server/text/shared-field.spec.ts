@@ -181,6 +181,39 @@ describe('a field\'s shared text on the site\'s server', () => {
     expect([texts.toHtml(two.doc), api.writes.length]).toEqual(['<p>Start one</p>', 1])
   })
 
+  test('two servers loading a never-edited text at the same moment both load it, though one saw the state the other made', async () => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    const [one, two] = [server(fields), server(fields)]
+
+    const loaded = await Promise.allSettled([one.field.load('cookie'), two.field.load('cookie')])
+
+    expect([loaded.map(({ status }) => status), api.requests.filter(({ method }) => method === 'POST').length, texts.toHtml(one.doc), texts.toHtml(two.doc)]).toEqual([['fulfilled', 'fulfilled'], 2, '<p>Start</p>', '<p>Start</p>'])
+  })
+
+  test.fails('src bug: two servers creating a never-edited text\'s state at the same moment both load it, though the API answers the second 500 from its unique constraint, as ResourceVersionConflictStateProcessor rethrows it', async () => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    const [one, two] = [server(fields), server(fields)]
+    api.racesNextState = true
+
+    const loaded = await Promise.allSettled([one.field.load('cookie'), two.field.load('cookie')])
+
+    expect([loaded.map(({ status }) => status), api.requests.filter(({ method }) => method === 'POST').length, texts.toHtml(one.doc), texts.toHtml(two.doc)]).toEqual([['fulfilled', 'fulfilled'], 2, '<p>Start</p>', '<p>Start</p>'])
+  })
+
+  test.fails('src bug: a resource read without a version is never written without If-Match, which the API takes as unchecked, so a newer save by someone else is not overwritten', async () => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    const resource = fields.resource
+    fields.resource = async (...args) => ({ ...await resource(...args), _metadata: {} })
+    const { doc, field } = server(fields)
+    await field.load('cookie')
+    type(doc, ' mine')
+    api.live = { html: '<p>Theirs</p>', version: 2 }
+
+    await field.save('cookie').catch(() => {})
+
+    expect(api.live.html).toBe('<p>Theirs</p>')
+  })
+
   test('two servers saving at the same time merge their typing on the refusal and both words are kept once', async () => {
     const { api, fields } = fakeApi('<p>Start</p>')
     const one = server(fields)
