@@ -745,6 +745,35 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
     expect([editor().getHTML(), editor().isEditable, editor().view.hasFocus(), editor().state.selection.from, locked(editor())]).toEqual(['<p>Hello</p>', true, true, 4, true])
   })
 
+  test.each([['z', { ctrlKey: true }], ['y', { ctrlKey: true }], ['Z', { ctrlKey: true, shiftKey: true }]])('another window\'s hold refuses an undo or redo key (%s), which would write the shared text straight past the lock %o', async (key, modifiers) => {
+    const { editor, release } = await heldElsewhere()
+    release()
+    await nextTick()
+    type(editor(), '!')
+    key.toLowerCase() === 'y' || key === 'Z' ? editor().view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true })) : undefined
+    await nextTick()
+    const before = editor().getHTML()
+    server.serverDoc(NAME).getMap(HOLD).set('elsewhere', { reason: 'publishing', until: Date.now() + 30_000 })
+    await nextTick()
+
+    editor().view.dom.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...modifiers }))
+    await nextTick()
+
+    expect([editor().getHTML(), locked(editor())]).toEqual([before, true])
+  })
+
+  test('the undo key a hold refuses works again once the hold is released', async () => {
+    const { editor, release } = await heldElsewhere()
+    release()
+    await nextTick()
+    type(editor(), '!')
+
+    editor().view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }))
+    await nextTick()
+
+    expect(editor().getHTML()).toBe('<p>Hello</p>')
+  })
+
   test('a held text still reads as read-only once the page takes off the read-only mark it gave the editor while it could not be edited', async () => {
     const { editor } = await heldElsewhere()
 
