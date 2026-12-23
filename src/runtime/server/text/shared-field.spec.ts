@@ -971,4 +971,3 @@ describe('a text while its server applies a change from outside', () => {
     expect(field.waiting()).toBe(false)
   })
 })
-
