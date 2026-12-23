@@ -29,8 +29,11 @@ async function start({ drafts = false } = {}) {
   const collaboration = createCollaboration()
   await collaboration.linked
   const contexts: { key: string, cookie?: string }[] = []
+  const answered: string[] = []
   collaboration.hocuspocus.configuration.extensions.push({ async connected({ context }) {
     contexts.push(context)
+  }, async onStateless({ payload }) {
+    answered.push(payload)
   } } as Extension)
   const sockets = await serve(collaboration)
   running.push(async () => {
@@ -39,7 +42,15 @@ async function start({ drafts = false } = {}) {
   })
   const hocuspocus = collaboration.hocuspocus
   const writesFrom = (index: number) => site.fake.api.requests.slice(index).filter(({ method }) => method !== 'GET').map(({ cookie }) => cookie)
-  return { collaboration, hocuspocus, contexts, writesFrom, ...sockets, ...site.fake }
+  const serverDoc = () => [...hocuspocus.documents.values()][0]!
+  const handled = (...payloads: string[]) => until(() => payloads.every(payload => answered.includes(payload)))
+  return { collaboration, hocuspocus, contexts, serverDoc, handled, writesFrom, ...sockets, ...site.fake }
+}
+
+function changesOf(map: Y.Map<unknown>) {
+  const changes: [string, string, unknown][] = []
+  map.observe(event => event.changes.keys.forEach(({ action }, key) => changes.push([action, key, map.get(key)])))
+  return changes
 }
 
 async function both({ drafts = false } = {}) {
@@ -300,12 +311,14 @@ describe('a change from outside that replaced typing', { timeout: 15_000 }, () =
   })
 
   test('a window answering for another window is ignored, and the question stays open', async () => {
-    const { a, b, replaced } = await restored()
+    const { a, b, replaced, serverDoc, handled } = await restored()
+    const changes = changesOf(serverDoc().getMap(OUTSIDE))
+    const answer = JSON.stringify({ theirs: replaced()!.id, client: b.document.clientID })
 
-    a.sendStateless(JSON.stringify({ theirs: replaced()!.id, client: b.document.clientID }))
-    await new Promise(resolve => setTimeout(resolve, 500))
+    a.sendStateless(answer)
+    await handled(answer)
 
-    expect(replaced()).toEqual(expect.objectContaining({ asked: [b.document.clientID] }))
+    expect([changes, replaced()]).toEqual([[], expect.objectContaining({ asked: [b.document.clientID] })])
     expect(replaced()!.answered).toBeUndefined()
   })
 
@@ -558,18 +571,18 @@ describe('a live text whose draft is permanently deleted', { timeout: 15_000 }, 
   })
 
   test('a refresh while the draft the text names is still there changes nothing in the text', async () => {
-    const { open, synced, api } = await start({ drafts: true })
+    const { open, synced, api, serverDoc, handled } = await start({ drafts: true })
     const a = open('session=a')
     await synced(a)
     type(a, '<p>Start typed</p>')
     await until(() => api.draft?.html === stored('<p>Start typed</p>') && !!storedDraft(a.document))
     await new Promise(resolve => setTimeout(resolve, 600))
     const heard: unknown[] = []
-    a.document.on('update', update => heard.push(update))
+    serverDoc().on('update', update => heard.push(update))
     a.sendStateless('refresh')
-    await new Promise(resolve => setTimeout(resolve, 600))
+    await handled('refresh')
 
-    expect([heard.length, storedDraft(a.document)?.iri]).toEqual([0, DRAFT])
+    expect([heard.length, storedDraft(serverDoc())?.iri]).toEqual([0, DRAFT])
   })
 
   test('a window that asks for a refresh holds the live version, and is no longer behind a draft', async () => {
@@ -851,13 +864,14 @@ describe('a text held while a window\'s Publish, Delete or Add runs', { timeout:
 
   test('a hold from a window whose person is signed out is ignored', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const { a, b, api } = await both()
+    const { a, b, api, serverDoc, handled } = await both()
+    const changes = changesOf(holdsOf(serverDoc()))
     api.refuse['session=a'] = { all: 401 }
     hold(a, 'publishing')
     await until(() => a.refused, 3000)
-    await new Promise(resolve => setTimeout(resolve, 200))
+    await handled(JSON.stringify({ hold: 'publishing' }))
 
-    expect(heldFor(b.document)).toBeUndefined()
+    expect([changes, heldFor(b.document)]).toEqual([[], undefined])
   })
 
   test.each([
@@ -870,19 +884,21 @@ describe('a text held while a window\'s Publish, Delete or Add runs', { timeout:
       await new Promise(resolve => setTimeout(resolve, 200))
       return answer(cookie)(...asked)
     }
+    const changes = changesOf(holdsOf(world.serverDoc()))
     hold(world.a, 'publishing')
     await end(world)
-    await new Promise(resolve => setTimeout(resolve, 600))
+    await world.handled(JSON.stringify({ hold: 'publishing' }))
 
-    expect([heldFor(world.b.document), heldFor([...world.hocuspocus.documents.values()][0]!)]).toEqual([undefined, undefined])
+    expect([changes, heldFor(world.b.document)]).toEqual([[], undefined])
   })
 
   test('a hold with no known reason is ignored', async () => {
-    const { a, b } = await both()
+    const { a, b, serverDoc, handled } = await both()
+    const changes = changesOf(holdsOf(serverDoc()))
     hold(a, 'anything')
-    await new Promise(resolve => setTimeout(resolve, 300))
+    await handled(JSON.stringify({ hold: 'anything' }))
 
-    expect(heldFor(b.document)).toBeUndefined()
+    expect([changes, heldFor(b.document)]).toEqual([[], undefined])
   })
 })
 
