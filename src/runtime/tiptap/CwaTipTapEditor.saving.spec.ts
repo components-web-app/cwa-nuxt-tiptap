@@ -19,10 +19,10 @@ vi.mock('../co-editing/socket', async () => {
   const { fakeCollaboration } = await import('../../../test/utils/fake-collaboration')
   return { holdSharedText: (name: string) => fakeCollaboration.holdSharedText(name), closeTabSocket: () => fakeCollaboration.closeTab() }
 })
-const savers = vi.hoisted(() => [] as { conflict: MockInstance<ConflictSaver['conflict']>, resolved: MockInstance, pending: MockInstance }[])
+const savers = vi.hoisted(() => [] as { conflict: MockInstance<ConflictSaver['conflict']>, resolved: MockInstance, pending: MockInstance, failed: MockInstance }[])
 mockNuxtImport('useCwaFieldSaver', original => (...args: Parameters<typeof original>) => {
   const saver = original(...args)
-  savers.push({ conflict: vi.spyOn(saver, 'conflict'), resolved: vi.spyOn(saver, 'resolved'), pending: vi.spyOn(saver, 'pending') })
+  savers.push({ conflict: vi.spyOn(saver, 'conflict'), resolved: vi.spyOn(saver, 'resolved'), pending: vi.spyOn(saver, 'pending'), failed: vi.spyOn(saver, 'failed') })
   return saver
 })
 mockNuxtImport('useCwaRealtime', () => () => ({ peers: computed(() => []), send: () => true, on: () => () => {} }))
@@ -62,6 +62,7 @@ afterEach(() => {
   writes.length = 0
   savers.length = 0
   useCwa().admin.resourceStackManager.forcePublishedVersion.value = undefined
+  useCwa().resourcesManager.removeResource({ resource: DRAFT } as never)
   mounted.splice(0).forEach(wrapper => wrapper.unmount())
   server.reset()
   document.body.innerHTML = ''
@@ -335,17 +336,50 @@ describe('CwaTipTapEditor when its field goes read-only or away while the site\'
     expect([openBefore, server.open(), $cwa.resources.getResource(DRAFT).value?.data?.html]).toEqual([[NAME], [], '<p>Hello!</p>'])
   })
 
-  test('unmounted and mounted again before the server answers, the new editor hears the answer on the same text and stores the draft', async () => {
+  test('unmounted, with no editor mounted when the server answers, the draft its save made is still stored in the page', async () => {
     const { $cwa, wrapper, told } = await savingOnLive()
 
     wrapper.unmount()
-    const again = mount(CwaTipTapEditor, { props: { model: model(() => LIVE) as never, iri: LIVE, field: 'html' }, attachTo: document.body })
-    mounted.push(again)
-    await vi.waitFor(() => expect(editorOf(again) && isShared(editorOf(again)!)).toBe(true), { timeout: 4000 })
     told({ saved: draft(1, '<p>Hello!</p>') })
     await nextTick()
 
-    expect([$cwa.resources.getResource(DRAFT).value?.data?.html, server.providers(NAME).length, editorOf(again)!.getText()]).toEqual(['<p>Hello!</p>', 1, 'Hello!'])
+    expect([$cwa.resources.getResource(DRAFT).value?.data?.html, $cwa.resources.findDraftComponentIri(LIVE).value, server.open()]).toEqual(['<p>Hello!</p>', DRAFT, []])
+  })
+
+  test.each([
+    ['a late answer never replaces the newer version the page already holds', 3, '<p>Newer</p>'],
+    ['a newer answer replaces the older version the page holds', 1, '<p>Hello!</p>'],
+  ])('%s', async (_, held, kept) => {
+    const { $cwa, told } = await savingOnLive()
+    $cwa.resourcesManager.storeResource({ resource: draft(held, held > 2 ? '<p>Newer</p>' : '<p>Older</p>') as never })
+    await nextTick()
+
+    told({ saved: draft(2, '<p>Hello!</p>') })
+    await nextTick()
+
+    expect($cwa.resources.getResource(DRAFT).value?.data?.html).toBe(kept)
+  })
+
+  test('a late answer with the published copy and no draft link keeps the draft the page holds, and the page still maps the published version to it', async () => {
+    const { $cwa, told } = await savingOnLive()
+    $cwa.resourcesManager.storeResource({ resource: draft(1, '<p>Hello!</p>') as never })
+    await nextTick()
+
+    told({ saved: { ...live('<p>Hello</p>'), _metadata: { persisted: true, version: 2, publishable: { published: true } } } })
+    await nextTick()
+
+    expect([$cwa.resources.findDraftComponentIri(LIVE).value, $cwa.resources.getResource(DRAFT).value?.data?.html]).toEqual([DRAFT, '<p>Hello!</p>'])
+  })
+
+  test('an answer with the published copy that links its draft is stored, and the page still maps the published version to the draft', async () => {
+    const { $cwa, told } = await savingOnLive()
+    $cwa.resourcesManager.storeResource({ resource: draft(1, '<p>Hello!</p>') as never })
+    await nextTick()
+
+    told({ saved: { ...live('<p>Live again</p>'), draftResource: DRAFT, _metadata: { persisted: true, version: 2, publishable: { published: true } } } })
+    await nextTick()
+
+    expect([$cwa.resources.findDraftComponentIri(LIVE).value, $cwa.resources.getResource(LIVE).value?.data?.html]).toEqual([DRAFT, '<p>Live again</p>'])
   })
 
   test('deselected, the draft its save made is stored and the save bar is not left saving', async () => {
@@ -374,7 +408,7 @@ describe('CwaTipTapEditor when its field goes read-only or away while the site\'
     expect([settledBefore, settled, server.open()]).toEqual([false, true, []])
   })
 
-  test('deselected, a failed save lets the text go and leaves the save bar not saving', async () => {
+  test('deselected, a failed save is shown to the admin on the field, and the text is let go', async () => {
     const { wrapper, told } = await savingOnLive()
 
     await wrapper.setProps({ disabled: true })
@@ -383,12 +417,12 @@ describe('CwaTipTapEditor when its field goes read-only or away while the site\'
     told({ failed: 500 })
     await nextTick()
 
-    expect([openBefore, server.open(), savingAnywhere().includes('saving')]).toEqual([[NAME], [], false])
+    expect([openBefore, server.open(), savers.at(-1)!.failed.mock.calls.length, savingAnywhere()[0]]).toEqual([[NAME], [], 1, 'error'])
   })
 })
 
 describe('CwaHtmlField while the site\'s server saves a published text with no draft', () => {
-  test.each([['', false], [', also when the draft arrives over Mercure first', true]])('the draft the first save made is stored, through the field in edit mode, after the server\'s updates to the shared text%s', async (_, mercure) => {
+  test.each([['', false], [', also when the draft arrives over Mercure first', true]])('the draft the first save made is stored and the editor kept, through the field in edit mode, after the server\'s updates to the shared text%s', async (_, mercure) => {
     const NAME = sharedTextName(LIVE, 'html')
     const $cwa = useCwa()
     $cwa.resourcesManager.storeResource({ resource: live() as never })
@@ -431,6 +465,45 @@ describe('CwaHtmlField while the site\'s server saves a published text with no d
     ignoreSignOut.mockRestore()
     $cwa.admin.toggleEdit(false)
 
-    expect([editable, stored.mock.calls.map(([{ resource }]) => resource['@id']).filter(iri => iri === DRAFT).length, editor() && editor().editor === first]).toEqual([true, mercure ? 3 : 2, true])
+    expect([editable, stored.mock.calls.some(([{ resource }]) => resource['@id'] === DRAFT), $cwa.resources.getResource(DRAFT).value?.data?.html, editor() && editor().editor === first]).toEqual([true, true, '<p>Hello!</p>', true])
+  })
+
+  test('the draft is stored, and shown, when the field\'s component is unmounted between the server\'s updates and its answer, and mounted again after', async () => {
+    const NAME = sharedTextName(LIVE, 'html')
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live() as never })
+    server.seeds[NAME] = '<p>Hello</p>'
+    server.answer.stateless = () => {}
+    $cwa.admin.toggleEdit(true)
+    const ignoreSignOut = vi.spyOn($cwa.admin, 'toggleEdit').mockImplementation(() => {})
+    $cwa.admin.resourceStackManager.selectStack([{ iri: LIVE, domElements: ref([]), displayName: 'Text', clickTarget: document.body }] as never, 'page')
+    const loading = ref(false)
+    const Position = defineComponent(() => () => {
+      const current = $cwa.admin.resourceStackManager.currentIri.value
+      const draftIri = $cwa.resources.findDraftComponentIri(LIVE).value
+      const iri = current && [draftIri, LIVE].includes(current) ? current : draftIri || LIVE
+      return loading.value ? h('div', 'Loading') : h(CwaHtmlField, { iri })
+    })
+    const wrapper = mount(Position, { attachTo: document.body })
+    mounted.push(wrapper)
+    const editor = () => wrapper.findComponent(CwaTipTapEditor).vm as unknown as { editor?: Editor }
+    await vi.waitFor(() => expect(editor()?.editor && isShared(editor().editor!)).toBe(true), { timeout: 4000 })
+    const provider = server.providers(NAME).at(-1)!
+    const told = (message: object) => provider.emit('stateless', { payload: JSON.stringify(message) })
+
+    editor().editor!.commands.insertContentAt(6, '!')
+    await nextTick()
+    told({ saving: true })
+    server.serverDoc(NAME).getMap('cwa:stored').set('>l 1 hash', '<p>Hello!</p>')
+    loading.value = true
+    await nextTick()
+    told({ saved: draft(1, '<p>Hello!</p>') })
+    await nextTick()
+    loading.value = false
+    await vi.waitFor(() => expect(wrapper.findComponent(CwaTipTapEditor).exists() && editor().editor && isShared(editor().editor!)).toBe(true), { timeout: 4000 })
+    ignoreSignOut.mockRestore()
+    $cwa.admin.toggleEdit(false)
+
+    expect([$cwa.resources.getResource(DRAFT).value?.data?.html, wrapper.findComponent(CwaTipTapEditor).props('iri')]).toEqual(['<p>Hello!</p>', DRAFT])
   })
 })

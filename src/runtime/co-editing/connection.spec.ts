@@ -47,7 +47,7 @@ function connection(options: { synced?: boolean } = {}) {
     conflict: () => calls.push(['conflict']),
     resolved: () => calls.push(['resolved']),
   }
-  const saves = serverSavesFor({ iri: () => '/component/1', saver: () => saver, provider: () => undefined, stored: () => undefined })
+  const saves = serverSavesFor({ iri: () => '/component/1', saver: () => saver, provider: () => undefined, stored: () => undefined, store: () => {}, draftOf: () => undefined })
   const heard = vi.spyOn(saves, 'heard')
   const stopWaiting = vi.spyOn(saves, 'stopWaiting')
   const builds: [Shared, boolean, unknown][] = []

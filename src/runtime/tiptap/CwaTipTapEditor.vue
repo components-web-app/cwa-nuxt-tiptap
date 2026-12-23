@@ -186,7 +186,9 @@ const saves = serverSavesFor({
   iri: () => props.iri,
   saver: () => saver,
   provider: () => (shared.value ?? answering.value)?.provider,
-  stored: () => $cwa.resources.getResource(props.iri).value?.data as CwaResource | undefined,
+  stored: iri => $cwa.resources.getResource(iri).value?.data as CwaResource | undefined,
+  store: resource => $cwa.resourcesManager.storeResource({ resource }),
+  draftOf: iri => $cwa.resources.findDraftComponentIri(iri).value,
 })
 const { shared, answering, refused, connect, disconnect } = useConnection({
   name: () => name.value,
@@ -199,7 +201,7 @@ const { shared, answering, refused, connect, disconnect } = useConnection({
   build,
 })
 const disabled = computed(() => props.disabled || readOnly.value || signedOut.value || refused.value)
-const savesTo = computed(() => shared.value || answering.value || (refused.value && !alone.value) ? saves.savedTo.value ?? props.iri : undefined)
+const savesTo = computed(() => shared.value || answering.value || ((refused.value || saves.failing.value) && !alone.value) ? saves.savedTo.value ?? props.iri : undefined)
 const saver = useCwaFieldSaver(savesTo, props.field, { flush: saves.flush, label: props.label ?? 'Content' })
 const shownChange = computed(() => saver.remoteChange.value ?? remoteChange.value)
 watch(name, () => saves.savedTo.value = undefined)

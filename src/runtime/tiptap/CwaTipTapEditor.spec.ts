@@ -97,7 +97,7 @@ function cwaFor(html: (iri: string) => string | null | undefined, versions: { pu
   return {
     services: new CwaServices(),
     auth: { user: { '@id': '/users/me' } },
-    resourcesManager: { registerPendingUpdate: vi.fn(() => () => {}) },
+    resourcesManager: { registerPendingUpdate: vi.fn(() => () => {}), storeResource: vi.fn() },
     resources: {
       isNewResource: (iri: string) => iri === NEW_RESOURCE_IRI,
       getResource: (iri: string) => computed(() => ({ data: { '@id': iri, 'html': html(iri), '_metadata': {} } })),
