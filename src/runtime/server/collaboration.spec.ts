@@ -432,6 +432,18 @@ describe('a live text whose draft is permanently deleted', { timeout: 15_000 }, 
     return { ...world, a }
   }
 
+  test('the first save into a published text reads nothing from the API after its HTML is written', async () => {
+    const { open, synced, api } = await start({ drafts: true })
+    const a = open('session=a')
+    await synced(a)
+    type(a, '<p>Start!</p>')
+    await until(() => api.draft?.html === stored('<p>Start!</p>'))
+    await new Promise(resolve => setTimeout(resolve, 1500))
+    const written = api.requests.findIndex(({ method, request }) => method === 'PATCH' && request === LIVE)
+
+    expect(api.requests.slice(written).filter(({ method }) => method === 'GET')).toEqual([])
+  })
+
   test('a refresh whose read of the published address answers the live version while the draft is still there keeps the draft and the typing', async () => {
     const { open, synced, api } = await start({ drafts: true })
     const a = open('session=a')
