@@ -362,7 +362,7 @@ describe('a change from outside that replaced typing', { timeout: 15_000 }, () =
   })
 
   test('another person closing their window leaves the question open for the window asked', async () => {
-    const { a, b, replaced, close } = await restored()
+    const { a, b, close } = await restored()
     alsoShows(a, b.document.clientID)
     await new Promise(resolve => setTimeout(resolve, 100))
 
