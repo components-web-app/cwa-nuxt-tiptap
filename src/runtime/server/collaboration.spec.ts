@@ -455,4 +455,13 @@ describe('a window asking for its text to be saved now', { timeout: 15_000 }, ()
 
     expect(await answerTo(a, 'f3')).toEqual({ flushed: 'f3', failed: 500 })
   })
+
+  test('from a window that did not type, saves the typing of another window as its typist, and answers with it', async () => {
+    const { a, b, writesFrom, from } = await both()
+    type(b, '<p>Typed by B</p>')
+    await until(() => texts.toHtml(a.document) === stored('<p>Typed by B</p>'))
+
+    const flushed = await answerTo(a, 'f4')
+    expect([flushed.saved?.html, new Set(writesFrom(from))]).toEqual([stored('<p>Typed by B</p>'), new Set(['session=b'])])
+  })
 })

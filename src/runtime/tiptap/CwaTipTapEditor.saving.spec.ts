@@ -768,3 +768,35 @@ describe('CwaTipTapEditor on a shared text still holding a draft the page delete
     expect([isShared(editor()), editor().isEditable]).toEqual([true, true])
   })
 })
+
+describe('CwaTipTapEditor while another window types in the shared text', () => {
+  const NAME = sharedTextName(LIVE, 'html')
+
+  test('marks this window\'s saver pending once until the next save, so a Publish here waits for that typing to be saved', async () => {
+    useCwa().resourcesManager.storeResource({ resource: live() as never })
+    server.seeds[NAME] = '<p>Hello</p>'
+    const { told } = await mountShared(LIVE, 'me')
+    const { pending } = savers.at(-1)!
+
+    server.typeElsewhere(NAME, 'B ')
+    server.typeElsewhere(NAME, 'B ')
+    const once = pending.mock.calls.length
+    told({ saved: live('<p>B B Hello</p>') })
+    server.typeElsewhere(NAME, 'B ')
+
+    expect([once, pending.mock.calls.length]).toEqual([1, 2])
+  })
+
+  test('the server\'s own changes, to the stored marker, a change from outside or a hold, mark nothing pending', async () => {
+    useCwa().resourcesManager.storeResource({ resource: live() as never })
+    server.seeds[NAME] = '<p>Hello</p>'
+    await mountShared(LIVE, 'me')
+    const doc = server.serverDoc(NAME)
+
+    doc.getMap(STORED).set('@l 2', '<p>Hello</p>')
+    doc.getMap(OUTSIDE).set('saved', new Uint8Array([0]))
+    doc.getMap(HOLD).set('elsewhere', { reason: 'publishing', until: Date.now() + 30_000 })
+
+    expect(savers.at(-1)!.pending).not.toHaveBeenCalled()
+  })
+})

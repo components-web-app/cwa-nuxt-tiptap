@@ -682,15 +682,16 @@ describe('CwaTipTapEditor: the field\'s saved state while the site\'s server sav
     expect(saver.calls).toEqual([['pending', 'html'], ['saving'], ['saved', { '@id': LIVE, 'html': '<p>Hello ab</p>' }], ['pending', 'html']])
   })
 
-  test('joining, and another person\'s typing arriving, make nothing pending here', async () => {
+  test('another window joining makes nothing pending, and typing arriving from elsewhere marks each window pending', async () => {
     const first = await connected()
     await mountEditor('<p>Hello</p>', { tab: 'other' })
     await wait(20)
+    const joined = [...saver.calls]
 
     server.typeElsewhere(sharedTextName(LIVE, 'html'), 'x')
     await vi.waitFor(() => expect(first.editor().getText()).toContain('x'))
 
-    expect(saver.calls).toEqual([])
+    expect([joined, saver.calls]).toEqual([[], [['pending', 'html'], ['pending', 'html']]])
   })
 
   test('a failure is reported with a retry that asks the server to save again', async () => {

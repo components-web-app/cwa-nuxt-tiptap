@@ -20,6 +20,7 @@ const versionOf = (resource: CwaResource | undefined) => (resource?._metadata as
 export function serverSavesFor({ iri, saver, provider, stored, store, draftOf }: ServerSavesDeps) {
   const savedTo = ref<string>()
   let unsaved = false
+  let othersUnsaved = false
   const flying = ref(false)
   const failing = ref(false)
   const flushes = new Map<string, (resource: CwaResource | false) => void>()
@@ -40,7 +41,7 @@ export function serverSavesFor({ iri, saver, provider, stored, store, draftOf }:
   }
 
   function took(saved: CwaResource) {
-    flying.value = unsaved = failing.value = false
+    flying.value = unsaved = othersUnsaved = failing.value = false
     const held = pageCopyOver(saved)
     const resource = held ?? saved
     held || store(resource)
@@ -80,6 +81,13 @@ export function serverSavesFor({ iri, saver, provider, stored, store, draftOf }:
     }
   }
 
+  function typedElsewhere() {
+    if (!unsaved && !othersUnsaved) {
+      othersUnsaved = true
+      saver().pending()
+    }
+  }
+
   function flush(): Promise<CwaResource | false> {
     if (!provider()) {
       return Promise.resolve(stored(iri()) ?? false)
@@ -102,6 +110,7 @@ export function serverSavesFor({ iri, saver, provider, stored, store, draftOf }:
     failing,
     heard,
     typed,
+    typedElsewhere,
     flush,
     busy: () => unsaved || flying.value || !!flushes.size,
     saving: () => flying.value,

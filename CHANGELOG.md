@@ -10,6 +10,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 - While this window's Publish, Delete or Add runs, the text is read-only in every window, showing why, and typing sent meanwhile is taken back out, until the action ends, the window closes or 30 seconds pass (needs `@cwa/nuxt` alpha.89's `busy`; a no-op before it)
 - After "Permanently delete draft", a text still holding the deleted draft shows the page's own version read-only until the site's server reads it again, asking again after 5 seconds and showing a failure with Retry after 10
 - Publish waits for the answer to its own save of a shared text, never for an earlier save's, so the last characters typed are always in what it publishes
+- Typing in another window marks this window's text as waiting to be saved, so Publish here saves it first, as its typist
 
 ## [0.1.0-alpha.8] - 2026-12-22
 

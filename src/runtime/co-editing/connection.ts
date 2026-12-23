@@ -1,13 +1,14 @@
-// Holds a field's shared text open while it is co-edited, and until a save still in flight is answered: hears its provider, reads whether the text is held, and builds the editor once the text arrives.
+// Holds a field's shared text open while it is co-edited, and until a save still in flight is answered: hears its provider, notes typing here and in other windows, reads whether the text is held, and builds the editor once the text arrives.
 import { ref, shallowRef, watch } from 'vue'
 import type { HocuspocusProvider } from '@hocuspocus/provider'
 import type * as Y from 'yjs'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
-import { askAboutReplaced } from './replaced'
+import { askAboutReplaced, OUTSIDE } from './replaced'
 import { FLUSH_MS } from './server-saves'
 import type { ConflictSaver, Writer } from './replaced'
 import { FORBIDDEN } from './shared-text'
-import { heldFor, holdsOf } from './held'
+import { HOLD, heldFor, holdsOf } from './held'
+import { STORED } from './stored'
 import type { HoldReason } from './held'
 import { holdSharedText } from './socket'
 
@@ -17,7 +18,7 @@ export interface ConnectionDeps<Keys extends { stop: () => void }> {
   name: () => string
   baseURL: string
   saver: () => ConflictSaver & Pick<CwaFieldSaver, 'failed'>
-  saves: { heard: (payload: string) => boolean, typed: () => void, busy: () => boolean, waiting: () => boolean, stopWaiting: () => void }
+  saves: { heard: (payload: string) => boolean, typed: () => void, typedElsewhere: () => void, busy: () => boolean, waiting: () => boolean, stopWaiting: () => void }
   writer: { writerOf: (id: string) => Writer | undefined, lastWrite: () => unknown }
   holdKeys: () => Keys
   bound: () => boolean
@@ -84,6 +85,10 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     const onUpdate = (_update: Uint8Array, origin: unknown) => {
       origin !== provider && saves.typed()
     }
+    const serverMaps: unknown[] = [STORED, OUTSIDE, HOLD].map(map => doc.getMap(map))
+    const onTransaction = (transaction: Y.Transaction) => {
+      transaction.origin === provider && provider.synced && [...transaction.changed.keys()].some(type => !serverMaps.includes(type)) && saves.typedElsewhere()
+    }
     let quiet = false
     const current: Held = {
       doc,
@@ -97,6 +102,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
         provider.off('close', onClose)
         provider.off('synced', onSynced)
         doc.off('update', onUpdate)
+        doc.off('afterTransaction', onTransaction)
         holds.unobserve(onHold)
         asked.stop()
         stopWriter()
@@ -121,6 +127,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     provider.on('close', onClose)
     provider.on('synced', onSynced)
     doc.on('update', onUpdate)
+    doc.on('afterTransaction', onTransaction)
     provider.synced && onSynced()
   }
 
