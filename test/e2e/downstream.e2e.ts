@@ -175,28 +175,31 @@ function placed(found: string, inner: Typed[], outer: Typed[]) {
   let from = 0
   let following = false
   for (const typed of inner) {
-    const at = found.indexOf(typed.word, from)
-    if (at < 0 || found.split(typed.word).length !== 2) {
-      wrong.push(`${typed.word.trim()} ${found.split(typed.word).length - 1} times or out of order`)
+    const word = typed.word.trim()
+    const at = found.indexOf(word, from)
+    if (at < 0 || found.split(word).length !== 2) {
+      wrong.push(`${word} ${found.split(word).length - 1} times or out of order`)
       following = false
       continue
     }
-    if (at !== from || !following) {
-      cuts.push({ at: rest.length + at - from, first: typed })
+    const start = found[at - 1] === ' ' && at - 1 >= from ? at - 1 : at
+    if (start !== from || !following) {
+      cuts.push({ at: rest.length + start - from, first: typed })
     }
     following = true
-    rest += found.slice(from, at)
-    from = at + typed.word.length
+    rest += found.slice(from, start)
+    from = at + word.length
   }
   rest += found.slice(from)
   from = 0
   for (const typed of outer) {
-    const at = rest.indexOf(typed.word, from)
-    if (at < 0 || rest.split(typed.word).length !== 2) {
-      wrong.push(`${typed.word.trim()} ${rest.split(typed.word).length - 1} times or out of order`)
+    const word = typed.word.trim()
+    const at = rest.indexOf(word, from)
+    if (at < 0 || rest.split(word).length !== 2) {
+      wrong.push(`${word} ${rest.split(word).length - 1} times or out of order`)
       continue
     }
-    const end = at + typed.word.length
+    const end = at + word.length
     cuts.filter(cut => cut.at > at && cut.at < end && !(typed.from <= cut.first.to && cut.first.from <= typed.to)).forEach(cut => wrong.push(`${typed.word.trim()} split by ${cut.first.word.trim()}, not typed at once`))
     from = end
   }
