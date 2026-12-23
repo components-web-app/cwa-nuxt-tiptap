@@ -9,6 +9,7 @@ export interface Bus {
   publish: (channel: string, message: string) => Promise<unknown>
   listen: (handler: (channel: string, message: string) => void, channels: string[]) => Promise<unknown>
   subscribers: (channel: string) => Promise<number>
+  ready?: (listener: () => void) => void
 }
 
 const repliesTo = (id: string) => `${REQUESTS}:${id}`

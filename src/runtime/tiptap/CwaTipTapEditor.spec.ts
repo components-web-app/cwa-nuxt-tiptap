@@ -4,7 +4,7 @@ import type { VueWrapper } from '@vue/test-utils'
 import { computed, nextTick, reactive, ref, toValue, watch } from 'vue'
 import type { MaybeRefOrGetter } from 'vue'
 import type { Editor } from '@tiptap/core'
-import { TAKEN } from '../co-editing/server-maps'
+import { outsideOf } from '../server/text/records'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 import type { useCwaFieldSaver, useCwaRealtime } from '#imports'
 import type { CwaFieldSaver, CwaFieldSaverOptions } from '#cwa/composables/cwa-field-saver'
@@ -846,7 +846,7 @@ describe('CwaTipTapEditor: the field\'s saved state while the site\'s server sav
 
   test('while another window is asked about a change from outside, this one, never asked, cannot type and says it waits, until the question closes', async () => {
     const { editor, wrapper } = await connected()
-    const map = server.providers(sharedTextName(LIVE, 'html'))[0]!.document.getMap('cwa:outside')
+    const map = outsideOf(server.serverRecords(sharedTextName(LIVE, 'html')))
 
     map.set('replaced', { id: 'l 2', html: '<p>Mine</p>', theirs: 'Restored', asked: [1] })
     await vi.waitFor(() => expect([isShared(editor()), readOnly(editor()), wrapper.find('.cwa-tiptap-waiting').text()]).toEqual([true, true, 'Waiting for someone to choose which text to keep…']))
@@ -860,13 +860,12 @@ describe('CwaTipTapEditor: the field\'s saved state while the site\'s server sav
   test('typing the server took back out of a locked text says so in the window it came from, and only there, until it types again', async () => {
     const { editor, wrapper } = await connected()
     const provider = server.providers(sharedTextName(LIVE, 'html'))[0]!
-    const doc = provider.document
     const notice = () => wrapper.find('.cwa-tiptap-waiting').exists() && wrapper.find('.cwa-tiptap-waiting').text()
 
-    doc.transact(() => doc.getMap(TAKEN).set('windows', [doc.clientID + 1]), provider)
+    server.typeElsewhere(sharedTextName(LIVE, 'html'), 'x')
     await nextTick()
     const elsewhere = notice()
-    doc.transact(() => doc.getMap(TAKEN).set('windows', [doc.clientID]), provider)
+    provider.emit('stateless', { payload: JSON.stringify({ takenOut: true }) })
     await nextTick()
     const here = notice()
     editor().view.dispatch(editor().state.tr.insertText('typed'))
@@ -877,7 +876,7 @@ describe('CwaTipTapEditor: the field\'s saved state while the site\'s server sav
 
   test('a window that joins while someone is asked about a change from outside starts read-only', async () => {
     await connected()
-    server.providers(sharedTextName(LIVE, 'html'))[0]!.document.getMap('cwa:outside').set('replaced', { id: 'l 2', html: '<p>Mine</p>', theirs: 'Restored', asked: [1] })
+    outsideOf(server.serverRecords(sharedTextName(LIVE, 'html'))).set('replaced', { id: 'l 2', html: '<p>Mine</p>', theirs: 'Restored', asked: [1] })
     server.inTab('other')
     const other = mount(CwaTipTapEditor, { props: { model: resourceModel('<p>Hello</p>').field as any, iri: LIVE, field: 'html' }, attachTo: document.body })
     mounted.push(other)

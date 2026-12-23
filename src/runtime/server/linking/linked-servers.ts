@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Extension, Hocuspocus } from '@hocuspocus/server'
 import { createCatchUp } from './peer-catch-up'
+import { createRecordsLink } from './records-link'
 import type { Bus } from './peer-catch-up'
 
 export interface RedisSetting {
@@ -43,6 +44,7 @@ export function busOf(client: RedisClient): Bus {
       await sub.subscribe(...channels).catch(() => {})
     },
     subscribers: async channel => Number(((await out.pubsub('NUMSUB', channel)) as [string, number])[1]),
+    ready: listener => sub.on('ready', listener),
   }
 }
 
@@ -157,5 +159,7 @@ export async function linkServers(collaboration: Hocuspocus, setting: RedisSetti
   const extensions: Extension[] = collaboration.configuration.extensions
   extensions.unshift(redis as unknown as Extension)
   await redis.onConfigure({ instance: collaboration } as never)
-  return createCatchUp(busOf((redis as unknown as { pub: RedisClient }).pub), randomUUID(), name => collaboration.documents.get(name), { source: 'redis' })
+  const bus = busOf((redis as unknown as { pub: RedisClient }).pub)
+  const [id, origin] = [randomUUID(), { source: 'redis' }]
+  return { catchUp: createCatchUp(bus, id, name => collaboration.documents.get(name), origin), records: createRecordsLink(bus, id, origin) }
 }

@@ -7,8 +7,8 @@ import { createSharedField, statusOf } from '../../src/runtime/server/text/share
 import type { FieldApi } from '../../src/runtime/server/text/shared-field'
 import { createTexts } from '../../src/runtime/server/text/text'
 import { FIELD } from '../../src/runtime/server/text/y-document'
-import { OUTSIDE } from '../../src/runtime/co-editing/replaced'
-import type { Replaced } from '../../src/runtime/co-editing/replaced'
+import { createRecords, outsideOf } from '../../src/runtime/server/text/records'
+import type { Replaced } from '../../src/runtime/server/text/records'
 import type { $Fetch } from 'ofetch'
 import { createFieldApi } from '../../src/runtime/server/saving/api'
 import { createFakeCwaApi } from './fake-cwa-api'
@@ -17,7 +17,7 @@ import type { FetchOptions } from './fake-cwa-api'
 export const LIVE = '/_api/component/html_contents/0a4b7c1e-live'
 export const texts = createTexts([])
 
-export type Kind = 'type' | 'paragraph' | 'erase' | 'retype' | 'mark' | 'save' | 'refresh' | 'deliver' | 'apply' | 'answer' | 'publish' | 'edit' | 'remove' | 'cut' | 'bold' | 'restore' | 'reload' | 'keep'
+export type Kind = 'type' | 'paragraph' | 'erase' | 'retype' | 'mark' | 'save' | 'refresh' | 'deliver' | 'apply' | 'answer' | 'publish' | 'deleteDraft' | 'edit' | 'remove' | 'cut' | 'bold' | 'restore' | 'reload' | 'cold' | 'keep'
 export const NESTED = '<h2>Start</h2><p>Start</p><ul><li><p>Start</p></li><li><p>Start</p></li></ul><blockquote><p>Start</p><p>Start</p></blockquote>'
 export interface Op { kind: Kind, at: number, pick: number }
 
@@ -57,7 +57,7 @@ function withoutBlock(tr: Transform, pos: number) {
 }
 
 interface Call { from: number, label: string, run: () => unknown, outcome?: { value?: unknown, error?: unknown }, resolve: (value: unknown) => void, reject: (error: unknown) => void }
-interface Server { doc: Y.Doc, field: ReturnType<typeof createSharedField>, chain: Promise<unknown>, busy: number, failures: string[], outside: number, words: string[] }
+interface Server { doc: Y.Doc, records: Y.Doc, field: ReturnType<typeof createSharedField>, chain: Promise<unknown>, busy: number, failures: string[], outside: number, words: string[] }
 interface Version { html: string, version: number }
 
 export interface Start { live?: Version, draft?: Version & { iri: string }, state?: { html: string, htmlHash: string, version: number } }
@@ -117,7 +117,7 @@ export function createWorld(start: Start = {}) {
   function startServer(index: number) {
     const doc = new Y.Doc()
     doc.on('afterTransaction', (transaction: Y.Transaction) => transaction.origin === 'redis' && noteExcused(doc))
-    const server: Server = { doc, field: undefined as never, chain: Promise.resolve(), busy: 0, failures: [], outside: 0, words: [] }
+    const server: Server = { doc, records: createRecords(), field: undefined as never, chain: Promise.resolve(), busy: 0, failures: [], outside: 0, words: [] }
     const outsideTaken = (html: string | null | undefined) => {
       server.outside++
       for (const word of [...onlyInFlight].filter(word => !servers.some(other => other.words.includes(word)))) {
@@ -134,7 +134,7 @@ export function createWorld(start: Start = {}) {
       trace.push(`server ${index} takes in what the others hold`)
       return servers.filter(other => other !== server).map(other => other.doc.clientID)
     }
-    server.field = createSharedField(doc, LIVE, 'html', apiFor(index), texts, 'server', { outside: outsideTaken, windows, catchUp })
+    server.field = createSharedField(doc, LIVE, 'html', apiFor(index), texts, 'server', { outside: outsideTaken, windows, catchUp, records: server.records })
     servers[index] = server
     doc.on('update', (update: Uint8Array, origin: unknown) => {
       const [before, after] = [server.words, words(texts.toHtml(doc))]
@@ -244,11 +244,11 @@ export function createWorld(start: Start = {}) {
       trace.push(`server ${at} saves`)
     },
     keep(at: number) {
-      const replaced = servers[at]!.doc.getMap(OUTSIDE).get('replaced') as Replaced | undefined
+      const replaced = outsideOf(servers[at]!.records).get('replaced') as Replaced | undefined
       if (!replaced || replaced.kept) {
         return false
       }
-      queue(servers[at]!, 'keep', async () => (await servers[at]!.field.keepMine('cookie', replaced.id)) && words(replaced.html).forEach(word => (replacedWords.delete(word), removed.delete(word))))
+      queue(servers[at]!, 'keep', async () => (await servers[at]!.field.keepMine('cookie', replaced.id, replaced.asked)) && words(replaced.html).forEach(word => (replacedWords.delete(word), removed.delete(word))))
       trace.push(`server ${at} is told to keep what ${replaced.id} replaced`)
       return true
     },
@@ -308,6 +308,36 @@ export function createWorld(start: Start = {}) {
     },
     publish() {
       return api.publish() && (trace.push('outside: publish'), true)
+    },
+    deleteDraft() {
+      if (!api.draft) {
+        return false
+      }
+      const live = words(api.live.html)
+      ;[...words(api.draft.html), ...servers.flatMap(server => words(texts.toHtml(server.doc)))].filter(word => !live.includes(word)).forEach(word => removed.add(word))
+      api.discard()
+      api.history.push(api.live.html)
+      trace.push('outside: delete draft')
+      return true
+    },
+    async cold() {
+      if (servers.some(server => server.busy)) {
+        return false
+      }
+      const count = servers.length
+      for (let index = 0; index < count; index++) {
+        world.save(index)
+        await world.settle()
+      }
+      world.dropRedis()
+      servers.forEach(server => server.doc.destroy())
+      servers.length = 0
+      for (let index = 0; index < count; index++) {
+        startServer(index)
+        await world.settle()
+      }
+      trace.push('every server unloads, then opens the text cold')
+      return true
     },
     outsideAdds(pick = -1) {
       const word = `o${++counter}`
@@ -396,6 +426,8 @@ export function createWorld(start: Start = {}) {
         }
         case 'publish':
           return world.publish()
+        case 'deleteDraft':
+          return world.deleteDraft()
         case 'edit':
           world.outsideAdds(pick)
           return true
@@ -410,6 +442,8 @@ export function createWorld(start: Start = {}) {
           return true
         case 'reload':
           return world.reload(index)
+        case 'cold':
+          return await world.cold()
         case 'keep':
           return world.keep(index)
       }

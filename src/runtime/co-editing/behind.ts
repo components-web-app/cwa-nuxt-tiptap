@@ -1,7 +1,6 @@
-// Tells when a shared text still holds a draft the page no longer has, as just after "Permanently delete draft", asks the site's server to read it again until it does not, and clears the failure it showed meanwhile.
-import { computed, onScopeDispose, shallowRef, watch } from 'vue'
-import type * as Y from 'yjs'
-import { STORED, storedDraft } from './stored'
+// Tells when a shared text still holds a draft the page no longer has, as the server's view of it names, as just after "Permanently delete draft", asks the site's server to read it again until it does not, and clears the failure it showed meanwhile.
+import { computed, onScopeDispose, watch } from 'vue'
+import type { RecordsView } from './records'
 
 export const BEHIND_MS = 5_000
 export const BEHIND_MESSAGE = 'This text couldn\'t be brought up to date.'
@@ -9,7 +8,7 @@ export const BEHIND_MESSAGE = 'This text couldn\'t be brought up to date.'
 type Html = string | null | undefined
 
 export interface BehindDeps {
-  doc: () => Y.Doc | undefined
+  draft: () => RecordsView['draft']
   published: () => string
   draftOf: () => string | undefined
   pageHtml: () => Html
@@ -21,26 +20,15 @@ export interface BehindDeps {
   recovered: () => void
 }
 
-export function useBehind({ doc, published, draftOf, pageHtml, holds, holdsCurrent, saving, refresh, failed, recovered }: BehindDeps) {
-  const named = shallowRef<ReturnType<typeof storedDraft>>()
+export function useBehind({ draft: named, published, draftOf, pageHtml, holds, holdsCurrent, saving, refresh, failed, recovered }: BehindDeps) {
   const held = new Set<string>()
-  const seen = () => {
-    const current = doc()
-    named.value = current && storedDraft(current)
-  }
 
   watch(() => [published(), draftOf()] as const, ([of, draft]) => {
     draft && draft !== of && held.add(`${of} ${draft}`)
   }, { immediate: true })
 
-  watch(doc, (now, before) => {
-    before?.getMap(STORED).unobserve(seen)
-    now?.getMap(STORED).observe(seen)
-    seen()
-  }, { immediate: true })
-
   const behind = computed(() => {
-    const draft = named.value
+    const draft = named()
     if (!draft || holds(draft.iri) || draft.htmls.includes(pageHtml() ?? '')) {
       return false
     }
@@ -79,10 +67,7 @@ export function useBehind({ doc, published, draftOf, pageHtml, holds, holdsCurre
     }
   }, { immediate: true })
 
-  onScopeDispose(() => {
-    stop()
-    doc()?.getMap(STORED).unobserve(seen)
-  })
+  onScopeDispose(stop)
 
   return behind
 }

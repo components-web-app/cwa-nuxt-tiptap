@@ -2,24 +2,33 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { createBusyHold } from './busy-hold'
 import { createTyping } from './typing'
-import { heldFor } from '../../co-editing/held'
+import { heldFor } from '../../co-editing/records'
+import { createRecords, viewOf } from '../text/records'
 
 const SERVER = { source: 'local' }
 const by = (key: string) => ({ source: 'connection', connection: { context: { key } } })
 
-function linkedServers() {
-  const docs = [new Y.Doc(), new Y.Doc()] as const
+const heldIn = (records: Y.Doc) => heldFor(viewOf(records, '/live'))
+
+function linked(docs: readonly [Y.Doc, Y.Doc]) {
   docs.forEach((doc, at) => doc.on('update', (update: Uint8Array, origin: unknown) => {
     (origin as { source?: string })?.source !== 'redis' && Y.applyUpdate(docs[1 - at]!, update, { source: 'redis' })
   }))
+}
+
+function linkedServers() {
+  const docs = [new Y.Doc(), new Y.Doc()] as const
+  const records = [createRecords(), createRecords()] as const
+  linked(docs)
+  linked(records)
   const typing = createTyping<Y.Doc>()
   const freed = [0, 0]
-  const holds = docs.map((doc, at) => {
-    const hold = createBusyHold<object>(doc, SERVER, { free: () => freed[at]!++ })
-    typing.watch(doc)
+  const holds = records.map((ofText, at) => {
+    const hold = createBusyHold<object>(ofText, SERVER, { free: () => freed[at]!++ })
+    typing.watch(docs[at]!)
     return hold
   })
-  return { docs, holds, typing, freed }
+  return { docs, records, holds, typing, freed }
 }
 
 afterEach(() => {
@@ -28,7 +37,7 @@ afterEach(() => {
 
 describe('a text held on one of the linked servers', () => {
   test('keeps typing from a window on another server', async () => {
-    const { docs: [here, there], holds: [hold], typing } = linkedServers()
+    const { docs: [here, there], records: [, recordsThere], holds: [hold], typing } = linkedServers()
     there.getText('t').insert(0, 'Start')
     const window = {}
     hold!.ask(window, 'publishing')
@@ -37,7 +46,7 @@ describe('a text held on one of the linked servers', () => {
     there.transact(() => there.getText('t').insert(5, ' typed'), by('b'))
     await new Promise(resolve => setTimeout(resolve))
 
-    expect([heldFor(there), here.getText('t').toString(), there.getText('t').toString(), typing.typed(there)]).toEqual(['publishing', 'Start typed', 'Start typed', ['b']])
+    expect([heldIn(recordsThere), here.getText('t').toString(), there.getText('t').toString(), typing.typed(there)]).toEqual(['publishing', 'Start typed', 'Start typed', ['b']])
   })
 
   test('once flushed on one server, saves on none until the hold ends, then frees each to save', () => {
@@ -54,33 +63,18 @@ describe('a text held on one of the linked servers', () => {
     expect([before, flushed, [hold!.saves(), other!.saves()], freed]).toEqual([[true, true], [false, false, [0, 0]], [true, true], [1, 1]])
   })
 
-  test('left behind by a server that stopped, is released at once by the server that loads the text again', () => {
-    const stopped = new Y.Doc()
-    const window = {}
-    const left = createBusyHold<object>(stopped, SERVER)
-    left.ask(window, 'deleting')
-    left.take(window, 'deleting')
-    const loaded = new Y.Doc()
-    Y.applyUpdate(loaded, Y.encodeStateAsUpdate(stopped))
-    const before = heldFor(loaded)
-
-    createBusyHold<object>(loaded, SERVER)
-
-    expect([before, heldFor(loaded)]).toEqual(['deleting', undefined])
-  })
-
-  test('still taken on a linked server, is kept there and everywhere, though another server loads the text with it and releases what it loaded', async () => {
-    const { docs: [here, there], holds: [hold] } = linkedServers()
+  test('still taken on a linked server, is kept there and everywhere, also by a server that loads the text with it', async () => {
+    const { records: [here, there], holds: [hold] } = linkedServers()
     const window = {}
     hold!.ask(window, 'publishing')
     hold!.take(window, 'publishing')
-    const loaded = new Y.Doc()
+    const loaded = createRecords()
     Y.applyUpdate(loaded, Y.encodeStateAsUpdate(here))
     loaded.on('update', (update: Uint8Array, origin: unknown) => origin !== 'linked' && Y.applyUpdate(here, update, { source: 'redis' }))
     here.on('update', (update: Uint8Array, origin: unknown) => (origin as { source?: string })?.source !== 'redis' && Y.applyUpdate(loaded, update, 'linked'))
 
     createBusyHold<object>(loaded, SERVER)
 
-    expect([heldFor(here), heldFor(there), heldFor(loaded)]).toEqual(['publishing', 'publishing', 'publishing'])
+    expect([heldIn(here), heldIn(there), heldIn(loaded)]).toEqual(['publishing', 'publishing', 'publishing'])
   })
 })

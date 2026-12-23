@@ -1,5 +1,5 @@
 #!/bin/sh
-# Packs the module, installs it in a new app with pnpm's default settings, then type-checks, builds and serves that app, and opens its collaboration socket.
+# Packs the module, installs it in a new app with pnpm's default settings (on NUXT_VERSION when set), then type-checks, builds and serves that app, and opens its collaboration socket.
 set -eu
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -17,7 +17,8 @@ fail() {
 cp -R "$root/test/fresh-app" "$work/app"
 cd "$work/app"
 core="$(node -p "require('$root/package.json').dependencies['@tiptap/core']")"
-pnpm add "$work"/pack/*.tgz "@tiptap/core@$core"
+pnpm add "$work"/pack/*.tgz "@tiptap/core@$core" ${NUXT_VERSION:+"nuxt@$NUXT_VERSION"}
+[ -z "${NUXT_VERSION:-}" ] || [ "$(node -p "require('nuxt/package.json').version")" = "$NUXT_VERSION" ] || fail "Expected Nuxt $NUXT_VERSION."
 
 for package in yjs @tiptap+core prosemirror-model; do
   copies="$(find node_modules/.pnpm -maxdepth 1 -name "$package@*" | sed 's/_.*//' | sort -u | wc -l | tr -d ' ')"

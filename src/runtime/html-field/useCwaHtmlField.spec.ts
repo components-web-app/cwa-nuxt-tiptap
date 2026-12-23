@@ -35,6 +35,26 @@ describe('useCwaHtmlField: when the reference editor can be typed into (#606)', 
     expect([selected({ iri: DRAFT, current: LIVE, forced: true }), selected({ iri: LIVE, current: LIVE, forced: true })]).toEqual([true, false])
   })
 
+  test('stays editable when the selected draft is permanently deleted and the selection follows to its live version', async () => {
+    const known = reactive<Record<string, string>>({ [DRAFT]: LIVE, [LIVE]: LIVE })
+    const [iri, current, forced] = [ref(DRAFT), ref<string | undefined>(DRAFT), ref<boolean | undefined>(false)]
+    const admin = { isEditing: true, resourceStackManager: { currentIri: current, forcePublishedVersion: forced, redrawFocus: vi.fn() } }
+    cwa.current = { admin, resources: { findPublishedComponentIri: (at: string) => computed(() => known[at]) } }
+    const { disableEditor } = useCwaHtmlField(iri)
+    const seen = [disableEditor.value]
+
+    delete known[DRAFT]
+    seen.push(disableEditor.value)
+    iri.value = LIVE
+    seen.push(disableEditor.value)
+    current.value = LIVE
+    forced.value = undefined
+    await nextTick()
+    seen.push(disableEditor.value)
+
+    expect(seen).toEqual([false, false, false, false])
+  })
+
   test('another component, nothing selected or edit mode off keeps it read-only', () => {
     expect([
       selected({ iri: LIVE, current: '/component/html_contents/2' }),

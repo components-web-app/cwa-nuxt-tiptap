@@ -3,7 +3,8 @@ import * as Y from 'yjs'
 import { useConnection } from './connection'
 import type { Shared } from './connection'
 import { FLUSH_MS, serverSavesFor } from './server-saves'
-import { STORED } from './stored'
+import { createRecords, holdsOf, outsideOf, setLedger, typedOf, viewOf } from '../server/text/records'
+import type { Ledger } from '../server/text/records'
 
 type Listener = (payload: any) => void
 
@@ -36,6 +37,19 @@ afterEach(() => {
   held.released = []
   held.names = []
 })
+
+const LIVE = '/component/1'
+
+function serverRecords() {
+  const records = createRecords()
+  const tell = (provider: { emit: (event: string, payload: unknown) => void }, change: (records: ReturnType<typeof createRecords>) => void = () => {}) => {
+    change(records)
+    provider.emit('stateless', { payload: JSON.stringify({ records: viewOf(records, LIVE) }) })
+  }
+  return { records, tell }
+}
+
+const at = (version: number, claims: Ledger['claims'] = []): Ledger => ({ at: { iri: LIVE, version, html: '<p>A</p>' }, claims, kept: [] })
 
 function connection(options: { synced?: boolean } = {}) {
   held.synced = options.synced ?? false
@@ -78,34 +92,63 @@ function connection(options: { synced?: boolean } = {}) {
 describe('the connection to a field\'s shared text', () => {
   test('sends a window\'s answers about a change from outside to the site\'s server, naming the window for the new version, and waits on the text until the question closes', () => {
     const { connect, provider, waiting, asked } = connection()
+    const { tell } = serverRecords()
     connect(false)
-    const map = provider().document.getMap('cwa:outside')
     const client = provider().document.clientID
-    map.set('replaced', { id: 'l 2', html: '<p>Mine</p>', theirs: 'Theirs', asked: [client] })
+    tell(provider(), records => outsideOf(records).set('replaced', { id: 'l 2', html: '<p>Mine</p>', theirs: 'Theirs', asked: [client] }))
     const whileAsked = waiting.value
     asked.at(-1)!.keepMine()
     const afterKeeping = waiting.value
-    map.set('replaced', { id: 'l 3', html: '<p>Mine</p>', theirs: 'Theirs', asked: [client] })
+    tell(provider(), records => outsideOf(records).set('replaced', { id: 'l 3', html: '<p>Mine</p>', theirs: 'Theirs', asked: [client] }))
     asked.at(-1)!.loadNew()
     const afterLoading = waiting.value
-    map.delete('replaced')
+    tell(provider(), records => outsideOf(records).delete('replaced'))
 
     expect([whileAsked, afterKeeping, afterLoading, waiting.value, provider().sent]).toEqual([false, true, true, false, [JSON.stringify({ keep: 'l 2' }), JSON.stringify({ theirs: 'l 3', client })]])
   })
 
-  test('tells its saves when the text names a newer stored version, and not for a claim or a removed one, and nothing once disconnected', () => {
+  test('tells its saves when the server\'s view names a newer stored version, and not for a claim, and nothing once disconnected', () => {
     const { connect, disconnect, provider, saves } = connection()
+    const { tell } = serverRecords()
     const moved = vi.spyOn(saves, 'storedMoved')
     connect(false)
-    const stored = provider().document.getMap(STORED)
-    stored.set('>l 1 abc', '<p>A</p>')
-    stored.set('@l 2', '<p>A</p>')
-    stored.delete('@l 2')
+    tell(provider(), records => setLedger(records, at(1), 'server'))
+    tell(provider(), records => setLedger(records, at(1, [{ iri: LIVE, version: 1, hash: 'abc' }]), 'server'))
+    const claimed = moved.mock.calls.length
+    tell(provider(), records => setLedger(records, at(2), 'server'))
     const connected = moved.mock.calls.length
     disconnect()
-    stored.set('@l 3', '<p>B</p>')
+    tell(provider(), records => setLedger(records, at(3), 'server'))
 
-    expect([connected, moved.mock.calls.length]).toEqual([1, 1])
+    expect([claimed, connected, moved.mock.calls.length]).toEqual([1, 2, 2])
+  })
+
+  test('a lock heard from the server makes the text read-only until it ends, and a lock found inside the shared text changes nothing', () => {
+    vi.useFakeTimers()
+    const { connect, provider, held: lock } = connection({ synced: true })
+    const { tell } = serverRecords()
+    connect(false)
+    tell(provider())
+    provider().document.getMap('cwa:hold').set('found', { reason: 'deleting', until: Date.now() + 30_000 })
+    const found = lock.value
+    tell(provider(), records => holdsOf(records).set('one', { reason: 'publishing', until: Date.now() + 1000 }))
+    const heard = lock.value
+    vi.advanceTimersByTime(1000)
+    vi.useRealTimers()
+
+    expect([found, heard, lock.value]).toEqual([undefined, 'publishing', undefined])
+  })
+
+  test('a server message it cannot read leaves its view of the text as it was', () => {
+    const { connect, provider, records } = connection({ synced: true })
+    const { tell } = serverRecords()
+    connect(false)
+    tell(provider(), records => holdsOf(records).set('one', { reason: 'publishing', until: Date.now() + 30_000 }))
+    const before = records.value
+
+    ;['{"records":{"waits":"yes","typed":[]}}', '{"records":{"waits":false,"typed":["a"]}}', '{"records":{"waits":false,"typed":[],"held":{"reason":"resting","until":1}}}', '{"records":', '{"records":null}'].forEach(payload => provider().emit('stateless', { payload }))
+
+    expect(records.value).toBe(before)
   })
 
   test('is refused when the server turns the sign-in away or closes the socket as forbidden, and not on another close', () => {
@@ -135,19 +178,25 @@ describe('the connection to a field\'s shared text', () => {
     provider.emit('synced')
     provider.document.getMap('typed').set('a', 1)
 
-    expect([text.heard.mock.calls, text.refused.value, text.builds.length, text.calls, [...provider.listeners.values()].map(listeners => listeners.size), held.released, text.shared.value, text.stopWaiting.mock.calls.length]).toEqual([[['{"saved":{"@id":"/component/1"}}']], false, 0, [['saved']], [0, 0, 0, 0], ['/component/1#html'], undefined, 2])
+    expect([text.heard.mock.calls, text.refused.value, text.builds.length, text.calls, [...provider.listeners.values()].map(listeners => listeners.size), held.released, text.shared.value, text.stopWaiting.mock.calls.length]).toEqual([[['{"saved":{"@id":"/component/1"}}']], false, 0, [['saved']], [1, 0, 0, 0], ['/component/1#html'], undefined, 2])
   })
 
-  test('builds the editor once, on the first sync, or at once when the text is already synced', () => {
+  test('builds the editor once, when the text is synced and the server\'s view of it has arrived, in either order', () => {
+    const { tell } = serverRecords()
     const text = connection()
     text.connect(true)
+    tell(text.provider())
     const before = text.builds.length
+    text.provider().synced = true
     text.provider().emit('synced')
     text.provider().emit('synced')
+    tell(text.provider())
     const synced = connection({ synced: true })
     synced.connect(false)
+    const unviewed = synced.builds.length
+    tell(synced.provider())
 
-    expect([before, text.builds.length, text.builds[0]![0], text.builds[0]![1], !!text.builds[0]![2], synced.builds.map(([, focus, keys]) => [focus, keys])]).toEqual([0, 1, text.shared.value, true, true, [[false, undefined]]])
+    expect([before, text.builds.length, text.builds[0]![0], text.builds[0]![1], !!text.builds[0]![2], unviewed, synced.builds.map(([, focus, keys]) => [focus, keys])]).toEqual([0, 1, text.shared.value, true, true, 0, [[false, undefined]]])
   })
 
   test('keys held for an editor still to build are let go when it disconnects first', () => {
@@ -166,24 +215,44 @@ describe('the connection to a field\'s shared text', () => {
     const first = text.provider()
     text.connect(false)
 
+    first.synced = true
     first.emit('synced')
+    serverRecords().tell(first)
 
     expect([text.builds.length, held.names]).toEqual([0, ['/component/1#html', '/component/1#html']])
   })
 
   test('the first typing marks the text pending, once, and the server\'s own changes do not', () => {
     const text = connection({ synced: true })
+    const { tell } = serverRecords()
     text.connect(false)
     const doc: Y.Doc = text.provider().document
     const remote = new Y.Doc()
-    remote.getMap(STORED).set('@l 2', '<p>Saved</p>')
+    remote.getText('t').insert(0, 'From outside')
     Y.applyUpdate(doc, Y.encodeStateAsUpdate(remote), text.provider())
+    tell(text.provider(), records => setLedger(records, at(2), 'server'))
     const fromServer = [...text.calls]
 
     doc.getMap('typed').set('a', 1)
     doc.getMap('typed').set('b', 2)
 
     expect([fromServer, text.calls]).toEqual([[], [['pending']]])
+  })
+
+  test('shows another window\'s typing as pending once the server\'s view names it, but never its own, an outside change or a take-back', () => {
+    const text = connection({ synced: true })
+    const { tell } = serverRecords()
+    text.connect(false)
+    const doc: Y.Doc = text.provider().document
+    tell(text.provider(), records => typedOf(records).set('server', [doc.clientID]))
+    const remote = new Y.Doc()
+    remote.getText('t').insert(0, 'Taken back')
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(remote), text.provider())
+    const own = [...text.calls]
+
+    tell(text.provider(), records => typedOf(records).set('other server', [doc.clientID + 1]))
+
+    expect([own, text.calls]).toEqual([[], [['pending']]])
   })
 
   test('a save still to be answered when it disconnects keeps the text until the server answers it, or 10 seconds', () => {

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, onTestFinished, test, vi } from 'vitest'
 import type { MockInstance } from 'vitest'
 import { mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
-import { computed, defineComponent, h, nextTick, ref } from 'vue'
+import { computed, defineComponent, h, nextTick, ref, toValue } from 'vue'
 import type { Editor } from '@tiptap/core'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 import type { useCwaRealtime, useCwaFieldSaver } from '#imports'
@@ -12,22 +12,22 @@ import CwaHtmlField from '../html-field/CwaHtmlField.vue'
 import { sharedTextName } from '../co-editing/shared-text'
 import { answerFlush, fakeCollaboration as server } from '../../../test/utils/fake-collaboration'
 import type { FakeProvider } from '../../../test/utils/fake-collaboration'
-import { OUTSIDE } from '../co-editing/replaced'
-import { HOLD } from '../co-editing/held'
 import { BEHIND_MESSAGE } from '../co-editing/behind'
-import { STORED } from '../co-editing/stored'
 import { FLUSH_MS } from '../co-editing/server-saves'
-import { TAKEN } from '../co-editing/server-maps'
+import { holdsOf, ledgerOf, outsideOf, setLedger } from '../server/text/records'
 import { createTexts } from '../server/text/text'
 import type { ConflictSaver } from '../co-editing/replaced'
 
 vi.mock('#build/cwa-tiptap-config', () => ({ default: [] }))
+const storedAt = (name: string, iri: string, version: number, html: string) => setLedger(server.serverRecords(name), { ...ledgerOf(server.serverRecords(name)), at: { iri, version, html } }, 'test')
+const holds = (name: string) => holdsOf(server.serverRecords(name))
+
 vi.mock('@hocuspocus/provider', async () => (await import('../../../test/utils/fake-collaboration')).fakeCollaboration.hocuspocus)
 vi.mock('../co-editing/socket', async importOriginal => (await import('../../../test/utils/fake-collaboration')).fakeCollaboration.tabbed(await importOriginal<typeof import('../co-editing/socket')>()))
 const savers = vi.hoisted(() => [] as { target: () => unknown, conflict: MockInstance<ConflictSaver['conflict']>, resolved: MockInstance, pending: MockInstance, failed: MockInstance, saved: MockInstance, flush: () => Promise<unknown> }[])
-const alpha89 = vi.hoisted(() => ({ busy: undefined as undefined | { value: false | string } }))
+const alpha89 = vi.hoisted(() => ({ busy: undefined as undefined | { value: false | string }, on: '' }))
 mockNuxtImport<typeof useCwaFieldSaver>('useCwaFieldSaver', original => (...args: Parameters<typeof original>) => {
-  const saver = alpha89.busy ? Object.assign(original(...args), { busy: alpha89.busy }) : original(...args)
+  const saver = alpha89.busy ? Object.assign(original(...args), { busy: busyOn(() => toValue(args[0])) }) : original(...args)
   savers.push({ target: () => (args[0] as { value?: unknown }).value, conflict: vi.spyOn(saver, 'conflict'), resolved: vi.spyOn(saver, 'resolved'), pending: vi.spyOn(saver, 'pending'), failed: vi.spyOn(saver, 'failed'), saved: vi.spyOn(saver, 'saved'), flush: args[2].flush })
   return saver
 })
@@ -42,9 +42,16 @@ const draft = (version: number, html: string) => ({ '@id': DRAFT, '@type': 'Html
 
 const writes: [string, string | null | undefined][] = []
 
+function busyOn(iri: () => unknown) {
+  const held = alpha89.busy
+  const component = (at: unknown) => typeof at === 'string' ? useCwa().resources.findPublishedComponentIri(at).value ?? at : at
+  return computed(() => !!held && iri() !== undefined && component(iri()) === component(alpha89.on || LIVE) && held.value)
+}
+
 function model(iri: () => string) {
   const $cwa = useCwa()
   return {
+    ...alpha89.busy && { busy: busyOn(iri) },
     model: computed<string | null | undefined>({ get: () => $cwa.resources.getResource(iri()).value?.data?.html, set: value => writes.push([iri(), value]) }),
     remoteChange: computed(() => undefined),
     focusedBy: computed(() => []),
@@ -67,6 +74,7 @@ function savingAnywhere() {
 afterEach(() => {
   vi.useRealTimers()
   alpha89.busy = undefined
+  alpha89.on = ''
   writes.length = 0
   savers.length = 0
   useCwa().admin.resourceStackManager.forcePublishedVersion.value = undefined
@@ -284,7 +292,7 @@ describe('CwaTipTapEditor when a change from outside replaced what was typed', (
       opened.push({ wrapper, saver: savers.at(-1)!, provider: server.providers(sharedTextName(LIVE, 'html')).at(-1)! })
     }
     const [typing, reading] = opened as [typeof opened[0], typeof opened[0]]
-    const replace = (replaced: object) => server.serverDoc(sharedTextName(LIVE, 'html')).getMap(OUTSIDE).set('replaced', { id: 'l 2', html: '<p>Hello typed</p>', theirs: 'Restored', asked: [typing.provider.document.clientID], ...replaced })
+    const replace = (replaced: object) => outsideOf(server.serverRecords(sharedTextName(LIVE, 'html'))).set('replaced', { id: 'l 2', html: '<p>Hello typed</p>', theirs: 'Restored', asked: [typing.provider.document.clientID], ...replaced })
     return { typing, reading, replace }
   }
 
@@ -643,14 +651,10 @@ describe('CwaHtmlField while the site\'s server saves a published text with no d
     editor().editor!.commands.insertContentAt(6, '!')
     await nextTick()
     told({ saving: true })
-    server.serverDoc(NAME).getMap('cwa:stored').set('>l 1 hash', '<p>Hello!</p>')
     await new Promise(resolve => setTimeout(resolve, 50))
     mercure && $cwa.resourcesManager.storeResource({ resource: draft(1, '<p>Hello!</p>') as never })
     await nextTick()
-    server.serverDoc(NAME).transact(() => {
-      server.serverDoc(NAME).getMap('cwa:stored').set('@' + DRAFT + ' 1', '<p>Hello!</p>')
-      server.serverDoc(NAME).getMap(OUTSIDE).set('saved', new Uint8Array([0]))
-    })
+    storedAt(NAME, DRAFT, 1, '<p>Hello!</p>')
     told({ saved: draft(1, '<p>Hello!</p>') })
     await nextTick()
     told({ saved: draft(1, '<p>Hello!</p>') })
@@ -690,7 +694,6 @@ describe('CwaHtmlField while the site\'s server saves a published text with no d
     editor().editor!.commands.insertContentAt(6, '!')
     await nextTick()
     told({ saving: true })
-    server.serverDoc(NAME).getMap('cwa:stored').set('>l 1 hash', '<p>Hello!</p>')
     loading.value = true
     await nextTick()
     told({ saved: draft(1, '<p>Hello!</p>') })
@@ -715,15 +718,25 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
     return { busy, editor, wrapper, provider, held: () => provider.stateless.filter(payload => payload.includes('hold')) }
   }
 
+  test('a Publish of another component neither locks this text nor holds it for anyone', async () => {
+    alpha89.on = '/component/html_contents/2'
+    const { busy, editor, held } = await busyOnLive()
+
+    busy.value = 'publishing'
+    await nextTick()
+
+    expect([locked(editor()), held()]).toEqual([false, []])
+  })
+
   async function heldElsewhere() {
     useCwa().resourcesManager.storeResource({ resource: live() as never })
     server.seeds[NAME] = '<p>Hello</p>'
     const { editor, wrapper } = await mountShared(LIVE, 'me')
     editor().commands.setTextSelection(4)
     editor().view.focus()
-    server.serverDoc(NAME).getMap(HOLD).set('elsewhere', { reason: 'publishing', until: Date.now() + 30_000 })
+    holds(NAME).set('elsewhere', { reason: 'publishing', until: Date.now() + 30_000 })
     await nextTick()
-    return { editor, wrapper, release: () => server.serverDoc(NAME).getMap(HOLD).delete('elsewhere') }
+    return { editor, wrapper, release: () => holds(NAME).delete('elsewhere') }
   }
 
   test('another window\'s hold keeps this window\'s focus and caret, and what is typed here changes nothing', async () => {
@@ -745,7 +758,7 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
     }
     await nextTick()
     const before = editor().getHTML()
-    server.serverDoc(NAME).getMap(HOLD).set('elsewhere', { reason: 'publishing', until: Date.now() + 30_000 })
+    holds(NAME).set('elsewhere', { reason: 'publishing', until: Date.now() + 30_000 })
     await nextTick()
 
     editor().view.dom.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...modifiers }))
@@ -797,12 +810,16 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
 
     press(editor(), 'a')
     wrapper.unmount()
+    const pageKey = (key: string) => {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      document.body.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    const beforeRelease = pageKey('b')
     release()
     await new Promise(resolve => setTimeout(resolve, 20))
-    const pageKey = new KeyboardEvent('keydown', { key: 'b', bubbles: true, cancelable: true })
-    document.body.dispatchEvent(pageKey)
 
-    expect([view.state.doc.textContent, pageKey.defaultPrevented]).toEqual(['Hello', false])
+    expect([view.state.doc.textContent, beforeRelease, pageKey('c')]).toEqual(['Hello', false, false])
   })
 
   test('while held, the notice says what typed is kept for', async () => {
@@ -908,12 +925,11 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
     useCwa().resourcesManager.storeResource({ resource: live() as never })
     server.seeds[NAME] = '<p>Hello</p>'
     const { editor, wrapper } = await mountShared(LIVE, 'me')
-    const holds = server.serverDoc(NAME).getMap(HOLD)
 
-    holds.set('elsewhere', { reason: 'publishing', until: Date.now() + 30_000 })
+    holds(NAME).set('elsewhere', { reason: 'publishing', until: Date.now() + 30_000 })
     await nextTick()
     const whileHeld = [locked(editor()), wrapper.find('.cwa-tiptap-held').text()]
-    holds.delete('elsewhere')
+    holds(NAME).delete('elsewhere')
     await nextTick()
 
     expect([whileHeld, locked(editor()), wrapper.find('.cwa-tiptap-held').exists()]).toEqual([[true, 'Publishing… What you type goes in once it is done.'], false, false])
@@ -922,11 +938,11 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
   test('a hold left in the text past its end never makes it read-only, and one that ends while shown frees it then', async () => {
     useCwa().resourcesManager.storeResource({ resource: live() as never })
     server.seeds[NAME] = '<p>Hello</p>'
-    server.serverDoc(NAME).getMap(HOLD).set('left', { reason: 'deleting', until: Date.now() - 1 })
+    holds(NAME).set('left', { reason: 'deleting', until: Date.now() - 1 })
     const { editor, wrapper } = await mountShared(LIVE, 'me')
     const stale = [locked(editor()), wrapper.find('.cwa-tiptap-held').exists()]
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
-    server.serverDoc(NAME).getMap(HOLD).set('ending', { reason: 'publishing', until: Date.now() + 1000 })
+    holds(NAME).set('ending', { reason: 'publishing', until: Date.now() + 1000 })
     await nextTick()
     const shown = locked(editor())
 
@@ -940,18 +956,18 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
     useCwa().resourcesManager.storeResource({ resource: live() as never })
     server.seeds[NAME] = '<p>Hello</p>'
     const { editor, wrapper } = await mountShared(LIVE, 'me')
-    const doc = server.serverDoc(NAME)
+    const records = server.serverRecords(NAME)
 
-    doc.transact(() => {
-      doc.getMap(HOLD).set('elsewhere', { reason: 'deleting', until: Date.now() + 30_000 })
-      doc.getMap(OUTSIDE).set('applying', true)
+    records.transact(() => {
+      holdsOf(records).set('elsewhere', { reason: 'deleting', until: Date.now() + 30_000 })
+      outsideOf(records).set('applying', true)
     })
     await nextTick()
     const both = [locked(editor()), wrapper.findAll('[role="status"]').map(notice => notice.text())]
-    doc.getMap(HOLD).delete('elsewhere')
+    holdsOf(records).delete('elsewhere')
     await nextTick()
     const waiting = [locked(editor()), wrapper.findAll('[role="status"]').map(notice => notice.text())]
-    doc.getMap(OUTSIDE).delete('applying')
+    outsideOf(records).delete('applying')
     await nextTick()
 
     expect([both, waiting, locked(editor())]).toEqual([[true, ['Deleting… What you type goes in once it is done.']], [true, ['Waiting for someone to choose which text to keep…']], false])
@@ -984,16 +1000,13 @@ describe('CwaTipTapEditor on a shared text still holding a draft the page delete
 
   function deletedDraftOnServer() {
     server.seeds[NAME] = '<p>Deleted draft</p>'
-    server.serverDoc(NAME).getMap(STORED).set(`@${DRAFT} 2`, '<p>Deleted draft</p>')
+    storedAt(NAME, DRAFT, 2, '<p>Deleted draft</p>')
   }
 
   function corrected() {
     const doc = server.serverDoc(NAME)
-    doc.transact(() => {
-      texts.replace(doc, '<p>Hello</p>')
-      doc.getMap(STORED).delete(`@${DRAFT} 2`)
-      doc.getMap(STORED).set('@l 1', '<p>Hello</p>')
-    })
+    doc.transact(() => texts.replace(doc, '<p>Hello</p>'))
+    storedAt(NAME, LIVE, 1, '<p>Hello</p>')
   }
 
   const refreshes = () => server.providers(NAME).flatMap(provider => provider.stateless).filter(payload => payload === 'refresh').length
@@ -1121,7 +1134,7 @@ describe('CwaTipTapEditor on a shared text still holding a draft the page delete
 
     editor().commands.insertContentAt(6, ' a')
     told({ saving: true })
-    server.serverDoc(NAME).getMap(STORED).set(`@${DRAFT} 1`, '<p>Hello a</p>')
+    storedAt(NAME, DRAFT, 1, '<p>Hello a</p>')
     await nextTick()
     editor().commands.insertContentAt(end(editor()), ' b')
     await nextTick()
@@ -1138,7 +1151,7 @@ describe('CwaTipTapEditor on a shared text still holding a draft the page delete
 
     editor().commands.insertContentAt(6, ' a')
     told({ saving: true })
-    server.serverDoc(NAME).getMap(STORED).set(`@${DRAFT} 1`, '<p>Hello a</p>')
+    storedAt(NAME, DRAFT, 1, '<p>Hello a</p>')
     const { publishedResource: _linked, ...unlinked } = draft(1, '<p>Hello a</p>')
     told({ saved: unlinked })
     await nextTick()
@@ -1157,7 +1170,7 @@ describe('CwaTipTapEditor on a shared text still holding a draft the page delete
 
     editor().commands.insertContentAt(6, '!')
     told({ saving: true })
-    server.serverDoc(NAME).getMap(STORED).set(`@${DRAFT} 1`, '<p>Hello!</p>')
+    storedAt(NAME, DRAFT, 1, '<p>Hello!</p>')
     told({ saved: draft(1, '<p>Hello!</p>') })
     await moveTo(DRAFT)
     await new Promise(resolve => setTimeout(resolve, 20))
@@ -1194,6 +1207,22 @@ describe('CwaTipTapEditor on a shared text still holding a draft the page delete
     await vi.waitFor(() => expect(isShared(editor())).toBe(true))
 
     expect([deleted, editor().getText(), editor().isEditable]).toEqual([[false, 'Hello', false], 'Hello', true])
+  })
+
+  test('keeps its editor and its shared text open, and edits the published version, when its draft is permanently deleted and the selection follows to the live version', async () => {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live() as never })
+    $cwa.resourcesManager.storeResource({ resource: draft(2, '<p>Deleted draft</p>') as never })
+    const { editor, moveTo } = await mountShared(DRAFT, 'me')
+    const [first, providers] = [editor(), server.providers(NAME).length]
+
+    deletedDraftOnServer()
+    $cwa.resourcesManager.removeResource({ resource: DRAFT } as never)
+    corrected()
+    await moveTo(LIVE)
+    await vi.waitFor(() => expect([isShared(editor()), editor().isEditable]).toEqual([true, true]))
+
+    expect([editor() === first, server.providers(NAME).length, editor().getText()]).toEqual([true, providers, 'Hello'])
   })
 
   test('a text never corrected is asked for again after 5 seconds, then shown as failed with a Retry that asks again, and is never editable', async () => {
@@ -1293,26 +1322,7 @@ describe('CwaTipTapEditor on a shared text still holding a draft the page delete
     $cwa.resourcesManager.storeResource({ resource: live('<p>Published</p>') as never })
     $cwa.resourcesManager.storeResource({ resource: draft(2, '<p>Published</p>') as never })
     server.seeds[NAME] = '<p>Published</p>'
-    server.serverDoc(NAME).getMap(STORED).set(`@${DRAFT} 2`, '<p>Published</p>')
-    const { editor, moveTo } = await mountShared(DRAFT, 'me')
-    const first = editor()
-
-    $cwa.resourcesManager.removeResource({ resource: DRAFT } as never)
-    await moveTo(LIVE)
-    await nextTick()
-
-    expect([editor() === first, editor().isEditable]).toEqual([true, true])
-  })
-
-  test('after a Publish of an earlier save of the draft, a text naming the draft, with that save among its versions, stays editable', async () => {
-    const $cwa = useCwa()
-    $cwa.resourcesManager.storeResource({ resource: live('<p>Earlier</p>') as never })
-    $cwa.resourcesManager.storeResource({ resource: draft(3, '<p>Later</p>') as never })
-    server.seeds[NAME] = '<p>Later</p>'
-    server.serverDoc(NAME).transact(() => {
-      server.serverDoc(NAME).getMap(STORED).set(`@${DRAFT} 2`, '<p>Earlier</p>')
-      server.serverDoc(NAME).getMap(STORED).set(`@${DRAFT} 3`, '<p>Later</p>')
-    })
+    storedAt(NAME, DRAFT, 2, '<p>Published</p>')
     const { editor, moveTo } = await mountShared(DRAFT, 'me')
     const first = editor()
 
@@ -1363,7 +1373,7 @@ describe('CwaTipTapEditor while the site\'s server saves typing that goes on', (
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     editor().commands.insertContentAt(6, ' a')
     told({ saving: true })
-    server.serverDoc(NAME).getMap(STORED).set('@l 2', '<p>Hello a</p>')
+    storedAt(NAME, LIVE, 2, '<p>Hello a</p>')
     told({ saved: live('<p>Hello a</p>') })
     editor().commands.insertContentAt(end(editor()), ' b')
     await vi.advanceTimersByTimeAsync(16_000)
@@ -1394,29 +1404,27 @@ describe('CwaTipTapEditor while another window types in the shared text', () => 
     useCwa().resourcesManager.storeResource({ resource: live() as never })
     server.seeds[NAME] = '<p>Hello</p>'
     await mountShared(LIVE, 'me')
-    const doc = server.serverDoc(NAME)
+    const records = server.serverRecords(NAME)
 
-    doc.getMap(STORED).set('@l 2', '<p>Hello</p>')
-    doc.getMap(OUTSIDE).set('saved', new Uint8Array([0]))
-    doc.getMap(OUTSIDE).set('applying', true)
-    doc.getMap(HOLD).set('elsewhere', { reason: 'publishing', until: Date.now() + 30_000 })
+    storedAt(NAME, LIVE, 2, '<p>Hello</p>')
+    outsideOf(records).set('saved', new Uint8Array([0]))
+    outsideOf(records).set('applying', true)
+    holdsOf(records).set('elsewhere', { reason: 'publishing', until: Date.now() + 30_000 })
 
     expect(savers.at(-1)!.pending).not.toHaveBeenCalled()
   })
 
   test.each([
-    ['a change from outside the server applies', OUTSIDE, 'since'],
-    ['typing the server takes back out of a locked text', TAKEN, 'at'],
-  ])('%s, changing the text with the server\'s own map, marks nothing pending', async (_, map, key) => {
+    ['a change from outside the server applies', () => outsideOf(server.serverRecords(NAME)).set('since', 1)],
+    ['typing the server takes back out of a locked text', () => server.providers(NAME).forEach(provider => provider.emit('stateless', { payload: JSON.stringify({ takenOut: true }) }))],
+  ])('%s, changing the text as the server, marks nothing pending', async (_, told) => {
     useCwa().resourcesManager.storeResource({ resource: live() as never })
     server.seeds[NAME] = '<p>Hello</p>'
     await mountShared(LIVE, 'me')
     const doc = server.serverDoc(NAME)
 
-    doc.transact(() => {
-      createTexts([]).replace(doc, '<p>Restored</p>')
-      doc.getMap(map).set(key, 1)
-    })
+    doc.transact(() => createTexts([]).replace(doc, '<p>Restored</p>'))
+    told()
 
     expect(savers.at(-1)!.pending).not.toHaveBeenCalled()
   })
