@@ -147,6 +147,7 @@ import { writerFor } from '../co-editing/writer'
 import { serverSavesFor } from '../co-editing/server-saves'
 import { useConnection } from '../co-editing/connection'
 import { useBehind } from '../co-editing/behind'
+import { storedDraft } from '../co-editing/stored'
 import type { Shared } from '../co-editing/connection'
 import type { HoldReason } from '../co-editing/held'
 import { caretFor, relabel } from './caret'
@@ -240,14 +241,19 @@ const behind = useBehind({
   failed: (message, retry) => saver.failed(message, retry),
   recovered: () => saver.saved(),
 })
+let pressedBehind = false
+function notePress(event: PointerEvent) {
+  pressedBehind = behind.value && !!editorElement()?.contains(event.target as Node)
+}
 watch(behind, (on) => {
   const current = shared.value
   if (on && bound && !editor.value?.isFocused) {
     build()
   }
   else if (!on && current && !bound && current.provider.synced) {
-    build(current)
+    build(current, pressedBehind || !!editor.value?.view.hasFocus())
   }
+  pressedBehind = false
 })
 const shownChange = computed(() => saver.remoteChange.value ?? remoteChange.value)
 type MaybeBusy = { busy?: Readonly<Ref<false | HoldReason>> }
@@ -371,6 +377,7 @@ const stopReady = watch(editor, () => {
 }, { flush: 'post' })
 
 onMounted(() => {
+  document.addEventListener('pointerdown', notePress, true)
   build()
   disabled.value || alone.value || connect(false)
 })
@@ -387,6 +394,7 @@ const stopHooks = [
 ]
 
 onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', notePress, true)
   stopHooks.forEach(stop => stop())
   disconnect()
   editor.value?.destroy()
@@ -397,7 +405,13 @@ watch(html, (value) => {
   current && !bound && applyRemoteContent(current, value)
 })
 
-watch(() => [props.iri, storedHtml()] as const, ([iri], [before]) => iri === before && shared.value?.provider.sendStateless('refresh'))
+function namesDraftGone() {
+  const doc = shared.value?.doc
+  const draft = doc && storedDraft(doc)
+  return !!draft && !$cwa.resources.getResource(draft.iri).value?.data
+}
+
+watch(() => [props.iri, storedHtml()] as const, ([iri], [before]) => (iri === before || namesDraftGone()) && shared.value?.provider.sendStateless('refresh'))
 
 watch(me, user => editor.value?.commands.updateUser?.(user))
 watch(peers, () => editor.value && relabel(editor.value.view.dom, carets))
