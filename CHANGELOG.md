@@ -4,6 +4,12 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
+## [0.1.0-alpha.10] - 2026-12-23
+
+### Fixed
+
+- After "Permanently delete draft" on a text that had been published before, the deleted draft's text could come back when the site's server opened the text again, and be saved into the next draft. It never comes back now [#16](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/16)
+
 ### Changed
 
 - The README says that the Publish, Delete and Add locks and the failed-save toast need `@cwa/nuxt` alpha.89 or later [#15](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/15)

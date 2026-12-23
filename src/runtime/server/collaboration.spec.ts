@@ -433,6 +433,61 @@ describe('a live text whose draft is permanently deleted', { timeout: 15_000 }, 
     return { ...world, a }
   }
 
+  async function typedIntoDraftAfterAPublish() {
+    const world = await start({ drafts: true })
+    const a = world.open('session=a')
+    await world.synced(a)
+    type(a, '<p>Start, published</p>')
+    await until(() => world.api.draft?.html === stored('<p>Start, published</p>'))
+    await new Promise(resolve => setTimeout(resolve, 300))
+    world.api.publish()
+    type(a, '<p>Start, published, DD0822</p>')
+    await until(() => world.api.draft?.html === stored('<p>Start, published, DD0822</p>') && storedDraft(a.document)?.iri === world.api.draftIri)
+    await new Promise(resolve => setTimeout(resolve, 300))
+    world.api.draft = undefined
+    return { ...world, a }
+  }
+
+  test('a refresh after the draft that followed a Publish is deleted holds the live version, and the state saved says so', async () => {
+    const { a, api } = await typedIntoDraftAfterAPublish()
+    a.sendStateless('refresh')
+    await until(() => !storedDraft(a.document) && api.state?.htmlHash === texts.hash(stored('<p>Start, published</p>'))).catch(() => {})
+
+    expect([texts.toHtml(a.document), storedDraft(a.document), api.state?.htmlHash]).toEqual([stored('<p>Start, published</p>'), undefined, texts.hash(stored('<p>Start, published</p>'))])
+  })
+
+  test('a refresh asked for by the only window just before it closes still saves the state as the live version, so the text opened again holds it', async () => {
+    const { a, api, open, synced, close, hocuspocus } = await typedIntoDraftAfterAPublish()
+    a.sendStateless('refresh')
+    await close(a)
+    await until(() => !hocuspocus.documents.size)
+    const again = open('session=a')
+    await synced(again)
+
+    expect([api.state?.htmlHash, texts.toHtml(again.document), storedDraft(again.document)]).toEqual([texts.hash(stored('<p>Start, published</p>')), stored('<p>Start, published</p>'), undefined])
+  })
+
+  test('a window that opens it once it unloaded before the draft that followed a Publish was deleted holds the live version, and nothing of the deleted draft is saved', async () => {
+    const world = await start({ drafts: true })
+    const a = world.open('session=a')
+    await world.synced(a)
+    type(a, '<p>Start, published</p>')
+    await until(() => world.api.draft?.html === stored('<p>Start, published</p>'))
+    await new Promise(resolve => setTimeout(resolve, 300))
+    world.api.publish()
+    type(a, '<p>Start, published, DD0822</p>')
+    await until(() => world.api.draft?.html === stored('<p>Start, published, DD0822</p>') && storedDraft(a.document)?.iri === world.api.draftIri)
+    await new Promise(resolve => setTimeout(resolve, 300))
+    await world.close(a)
+    await until(() => !world.hocuspocus.documents.size)
+    world.api.draft = undefined
+    const again = world.open('session=a')
+    await world.synced(again)
+    await new Promise(resolve => setTimeout(resolve, 1500))
+
+    expect([texts.toHtml(again.document), storedDraft(again.document), world.api.draft, world.api.state?.htmlHash]).toEqual([stored('<p>Start, published</p>'), undefined, undefined, texts.hash(stored('<p>Start, published</p>'))])
+  })
+
   test('the first save into a published text reads nothing from the API after its HTML is written', async () => {
     const { open, synced, api } = await start({ drafts: true })
     const a = open('session=a')
