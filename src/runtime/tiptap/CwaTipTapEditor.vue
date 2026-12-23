@@ -24,6 +24,7 @@
           :key="button.style"
           class="cwa-tiptap-button"
           :class="{ 'cwa-tiptap-active': button.isOn(editor) }"
+          :aria-pressed="button.isOn(editor) ? 'true' : 'false'"
           @click="press(editor, button)"
         >
           {{ button.label }}
@@ -66,6 +67,7 @@
           :key="button.style"
           class="cwa-tiptap-button"
           :class="{ 'cwa-tiptap-active': button.isOn(editor) }"
+          :aria-pressed="button.isOn(editor) ? 'true' : 'false'"
           @click="press(editor, button)"
         >
           {{ button.label }}
