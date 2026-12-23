@@ -138,7 +138,7 @@ describe('a window\'s typing while its text waits for an answer', () => {
     typing.watch(doc, () => true)
     const taken: unknown[] = []
     doc.on('afterTransaction', (transaction: Y.Transaction) => {
-      transaction.changed.has(doc.getText('t')) && taken.push((transaction.origin as { source?: string }).source)
+      transaction.changed.has(doc.getText('t') as never) && taken.push((transaction.origin as { source?: string }).source)
     })
     doc.transact(() => doc.getText('t').insert(0, 'typed'), by('a'))
 

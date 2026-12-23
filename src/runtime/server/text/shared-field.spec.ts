@@ -830,6 +830,7 @@ describe('what a change from outside replaced', () => {
     api.live = { html: '<p>Restored</p>', version: api.live.version + 1 }
     await one.field.refresh('cookie')
     const restarted = server(fields, [], [1])
+    Y.applyUpdate(recordsOf.get(restarted.doc)!, Y.encodeStateAsUpdate(recordsOf.get(linked.doc)!), 'redis')
 
     await restarted.field.load('cookie')
     const kept = await restarted.field.keepMine('cookie', 'l 2')
@@ -875,14 +876,17 @@ describe('the question a change from outside asks', () => {
 
   test('a server that loads it after its 2 minutes closes it at once, and one that loads it sooner while the window asked is open on another closes it on time', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
-    const { fields, field } = await asked()
+    const { fields, field, doc } = await asked()
     await field.save('cookie')
+    const records = Y.encodeStateAsUpdate(recordsOf.get(doc)!)
     vi.advanceTimersByTime(ASKING_MS / 2)
     const sooner = server(fields, [], [1])
+    Y.applyUpdate(recordsOf.get(sooner.doc)!, records, 'redis')
     await sooner.field.load('cookie')
     const soonerWaits = sooner.field.waiting()
     vi.advanceTimersByTime(ASKING_MS / 2)
     const later = server(fields)
+    Y.applyUpdate(recordsOf.get(later.doc)!, records, 'redis')
     await later.field.load('cookie')
 
     expect([soonerWaits, sooner.field.waiting(), later.field.waiting()]).toEqual([true, false, false])
