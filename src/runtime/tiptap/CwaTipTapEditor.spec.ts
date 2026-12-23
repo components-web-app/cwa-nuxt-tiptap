@@ -4,6 +4,7 @@ import { mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import type { Editor } from '@tiptap/core'
+import { TAKEN } from '../co-editing/server-maps'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 import { useNuxtApp, useRuntimeConfig } from '#imports'
 import { BubbleMenu, FloatingMenu } from '@tiptap/vue-3/menus'
@@ -15,7 +16,7 @@ import type { CwaTipTapConfig } from './config'
 import CwaTipTapEditor from './CwaTipTapEditor.vue'
 import { sharedTextName } from '../co-editing/shared-text'
 import { axe } from '../../../test/utils/axe'
-import { fakeCollaboration as server } from '../../../test/utils/fake-collaboration'
+import { answerFlush, fakeCollaboration as server } from '../../../test/utils/fake-collaboration'
 import * as Y from 'yjs'
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from 'y-protocols/awareness'
 import { FIELD } from '../server/text/y-document'
@@ -97,7 +98,7 @@ function cwaFor(html: (iri: string) => string | null | undefined, versions: { pu
   return {
     services: new CwaServices(),
     auth: { user: { '@id': '/users/me' } },
-    resourcesManager: { registerPendingUpdate: vi.fn(() => () => {}) },
+    resourcesManager: { registerPendingUpdate: vi.fn(() => () => {}), storeResource: vi.fn() },
     resources: {
       isNewResource: (iri: string) => iri === NEW_RESOURCE_IRI,
       getResource: (iri: string) => computed(() => ({ data: { '@id': iri, 'html': html(iri), '_metadata': {} } })),
@@ -124,6 +125,8 @@ async function mountEditor(html: string | null = '<p>Hello there</p>', options: 
 function editorOf(on: VueWrapper): Editor | undefined {
   return (on.vm as unknown as { editor?: Editor }).editor
 }
+
+const readOnly = (editor: Editor) => editor.view.dom.getAttribute('aria-readonly') === 'true'
 
 function isShared(editor: Editor) {
   return editor.extensionManager.extensions.some(extension => extension.name === 'collaboration')
@@ -682,15 +685,16 @@ describe('CwaTipTapEditor: the field\'s saved state while the site\'s server sav
     expect(saver.calls).toEqual([['pending', 'html'], ['saving'], ['saved', { '@id': LIVE, 'html': '<p>Hello ab</p>' }], ['pending', 'html']])
   })
 
-  test('joining, and another person\'s typing arriving, make nothing pending here', async () => {
+  test('another window joining makes nothing pending, and typing arriving from elsewhere marks each window pending', async () => {
     const first = await connected()
     await mountEditor('<p>Hello</p>', { tab: 'other' })
     await wait(20)
+    const joined = [...saver.calls]
 
     server.typeElsewhere(sharedTextName(LIVE, 'html'), 'x')
     await vi.waitFor(() => expect(first.editor().getText()).toContain('x'))
 
-    expect(saver.calls).toEqual([])
+    expect([joined, saver.calls]).toEqual([[], [['pending', 'html'], ['pending', 'html']]])
   })
 
   test('a failure is reported with a retry that asks the server to save again', async () => {
@@ -704,12 +708,12 @@ describe('CwaTipTapEditor: the field\'s saved state while the site\'s server sav
 
     saver.retry!()
 
-    expect(provider!.stateless).toEqual(['flush'])
+    expect(provider!.stateless).toEqual([expect.stringMatching(/^{"flush":"[^"]+"}$/)])
   })
 
   test('flush asks the server to save now and resolves with the API\'s resource', async () => {
     const { editor } = await connected()
-    server.answer.stateless = (provider, payload) => payload === 'flush' && provider.emit('stateless', { payload: JSON.stringify({ saved: { '@id': LIVE, 'html': '<p>Hello a</p>' } }) })
+    server.answer.stateless = (provider, payload) => answerFlush(provider, payload, { saved: { '@id': LIVE, 'html': '<p>Hello a</p>' } })
     editor().commands.insertContentAt(6, ' a')
 
     expect(await saver.flush!()).toEqual({ '@id': LIVE, 'html': '<p>Hello a</p>' })
@@ -720,12 +724,12 @@ describe('CwaTipTapEditor: the field\'s saved state while the site\'s server sav
     const [provider] = server.providers(sharedTextName(LIVE, 'html'))
 
     expect(await saver.flush!()).toEqual({ '@id': LIVE })
-    expect(provider!.stateless).toEqual(['flush'])
+    expect(provider!.stateless).toEqual([expect.stringMatching(/^{"flush":"[^"]+"}$/)])
   })
 
   test('flush resolves false when the server cannot save', async () => {
     const { editor } = await connected()
-    server.answer.stateless = (provider, payload) => payload === 'flush' && provider.emit('stateless', { payload: JSON.stringify({ failed: 500 }) })
+    server.answer.stateless = (provider, payload) => answerFlush(provider, payload, { failed: 500 })
     editor().commands.insertContentAt(6, ' a')
 
     expect(await saver.flush!()).toBe(false)
@@ -811,6 +815,49 @@ describe('CwaTipTapEditor: the field\'s saved state while the site\'s server sav
 
     deciding.value = undefined
     await vi.waitFor(() => expect([isShared(editor()), editor().isEditable]).toEqual([true, true]))
+  })
+
+  test('while another window is asked about a change from outside, this one, never asked, cannot type and says it waits, until the question closes', async () => {
+    const { editor, wrapper } = await connected()
+    const map = server.providers(sharedTextName(LIVE, 'html'))[0]!.document.getMap('cwa:outside')
+
+    map.set('replaced', { id: 'l 2', html: '<p>Mine</p>', theirs: 'Restored', asked: [1] })
+    await vi.waitFor(() => expect([isShared(editor()), readOnly(editor()), wrapper.find('.cwa-tiptap-waiting').text()]).toEqual([true, true, 'Waiting for someone to choose which text to keep…']))
+    editor().view.dispatch(editor().state.tr.insertText('typed'))
+    const typed = editor().getText()
+
+    map.delete('replaced')
+    await vi.waitFor(() => expect([isShared(editor()), readOnly(editor()), wrapper.find('.cwa-tiptap-waiting').exists(), typed]).toEqual([true, false, false, 'Hello']))
+  })
+
+  test('typing the server took back out of a locked text says so in the window it came from, and only there, until it types again', async () => {
+    const { editor, wrapper } = await connected()
+    const provider = server.providers(sharedTextName(LIVE, 'html'))[0]!
+    const doc = provider.document
+    const notice = () => wrapper.find('.cwa-tiptap-waiting').exists() && wrapper.find('.cwa-tiptap-waiting').text()
+
+    doc.transact(() => doc.getMap(TAKEN).set('windows', [doc.clientID + 1]), provider)
+    await nextTick()
+    const elsewhere = notice()
+    doc.transact(() => doc.getMap(TAKEN).set('windows', [doc.clientID]), provider)
+    await nextTick()
+    const here = notice()
+    editor().view.dispatch(editor().state.tr.insertText('typed'))
+    await nextTick()
+
+    expect([elsewhere, here, notice()]).toEqual([false, 'Your last change was taken out while the text was locked.', false])
+  })
+
+  test('a window that joins while someone is asked about a change from outside starts read-only', async () => {
+    await connected()
+    server.providers(sharedTextName(LIVE, 'html'))[0]!.document.getMap('cwa:outside').set('replaced', { id: 'l 2', html: '<p>Mine</p>', theirs: 'Restored', asked: [1] })
+    server.inTab('other')
+    const other = mount(CwaTipTapEditor, { props: { model: resourceModel('<p>Hello</p>').field as any, iri: LIVE, field: 'html' }, attachTo: document.body })
+    mounted.push(other)
+
+    await vi.waitFor(() => expect([isShared(editorOf(other)!), readOnly(editorOf(other)!)]).toEqual([true, true]))
+    await wait(50)
+    expect(readOnly(editorOf(other)!)).toBe(true)
   })
 
   test('a connection closed for any other reason leaves the text editable', async () => {

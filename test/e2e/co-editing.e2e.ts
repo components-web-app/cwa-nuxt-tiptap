@@ -67,6 +67,8 @@ test.afterEach(async ({}, testInfo) => {
     const windows = await Promise.all(open.flatMap(context => context.pages()).map(page => page.evaluate(() => ({
       text: document.querySelector('.ProseMirror')?.textContent,
       editable: document.querySelector('.ProseMirror')?.getAttribute('contenteditable'),
+      readonly: document.querySelector('.ProseMirror')?.getAttribute('aria-readonly'),
+      notice: document.querySelector('[role="status"]')?.textContent,
       focused: !!document.activeElement?.closest('.ProseMirror'),
       bar: document.querySelector('.cwa-tiptap-status, [data-cwa-tiptap-status]')?.textContent,
     })).catch(error => String(error))))
@@ -207,6 +209,32 @@ for (const [api, set] of [['is down', { down: true }], ['answers too slowly', { 
   })
 }
 
+test('typing deselected at once while the API is down for 15 seconds shows its save failed on the field, and is stored as its typist once the API is back and the field is selected again', async ({ browser }) => {
+  test.setTimeout(90_000)
+  const context = await browser.newContext()
+  open.push(context)
+  await context.addCookies([{ name: 'user', value: 'admin', url: URL_ }])
+  const page = await context.newPage()
+  await page.goto(`${URL_}/editor?states`)
+  await expect(page.locator('.ProseMirror[contenteditable="true"]')).toBeVisible({ timeout: 20_000 })
+  await expect(page.locator('#stored')).toContainText('Last')
+  await control({ set: { down: true } })
+  const downAt = Date.now()
+  await page.locator('.ProseMirror p').last().click()
+  await page.keyboard.press('End')
+  await page.keyboard.type(' FAIL12345', { delay: 25 })
+  await page.locator('#deselect').click()
+
+  await expect(page.locator('#field-state')).toContainText('error', { timeout: 15_000 })
+  await wait(Math.max(0, 15_000 - (Date.now() - downAt)))
+  await control({ set: { down: false } })
+  await page.locator('#deselect').click()
+
+  await expect.poll(stored, { timeout: 20_000 }).toContain('FAIL12345')
+  await expect(page.locator('#field-state')).not.toContainText('error')
+  expect((await control({})).log.filter((line: string) => line.startsWith('PATCH html 200')).map((line: string) => line.split(' ')[3])).toEqual(['admin'])
+})
+
 test('a restored version reaches both windows, and typing after it is kept', async ({ browser }) => {
   const [a, b] = [await window(browser), await window(browser)]
   const typed = await typeWords(a, 'a', 5, 'end')
@@ -235,12 +263,19 @@ test('a restore while two people type asks only them, never the admin who restor
   expect([await restorer.getByTestId('remote-change').count(), await text(b), await text(a)]).toEqual([0, 'An old version', 'An old version'])
   await b.getByTestId('remote-change-accept').click()
   await expect(b.getByTestId('remote-change')).toHaveCount(0)
-  await expect(b.locator('.ProseMirror[contenteditable="true"]')).toBeVisible({ timeout: 2_000 })
-  expect([await text(a), await text(b)]).toEqual(['An old version', 'An old version'])
+  for (const waiting of [b, restorer]) {
+    await expect(waiting.locator('.ProseMirror')).toHaveAttribute('aria-readonly', 'true')
+    await expect(waiting.locator('.cwa-tiptap-waiting')).toBeVisible()
+  }
+  await restorer.locator('.ProseMirror p').first().click()
+  await restorer.keyboard.type('blocked', { delay: 25 })
+  await wait(1000)
+  expect([await text(a), await text(b), await text(restorer)]).toEqual(['An old version', 'An old version', 'An old version'])
   await control({ set: { refuse: 0 } })
   await a.getByTestId('remote-change-keep').click()
   await expectEverywhere([a, b, restorer], [...typed, ...unsaved], 40_000)
   await expect.poll(() => Promise.all([a, b, restorer].map(page => page.getByTestId('remote-change').count()))).toEqual([0, 0, 0])
+  await expect.poll(() => Promise.all([a, b, restorer].map(page => page.locator('.ProseMirror[contenteditable="true"]:not([aria-readonly])').count()))).toEqual([1, 1, 1])
 })
 
 test('a change made elsewhere is saved as somebody connected, never with no cookie, also once the window has closed', async ({ browser }) => {
@@ -417,6 +452,12 @@ function siteClient(site: string, named = site) {
     synced: () => expect.poll(() => provider.isSynced, { timeout: 10_000 }).toBe(true),
     refused: () => refused,
     text: () => fragment.toString(),
+    hold: (reason: string | false) => provider.sendStateless(JSON.stringify({ hold: reason })),
+    flush: (id: string) => new Promise<string>((resolve) => {
+      const heard = ({ payload }: { payload: string }) => payload.includes(`"flushed":"${id}"`) && resolve(payload)
+      provider.on('stateless', heard)
+      provider.sendStateless(JSON.stringify({ flush: id }))
+    }),
     type(words: string) {
       provider.document.transact(() => {
         const text = (fragment.get(0) as Y.XmlElement).get(0) as Y.XmlText
@@ -465,4 +506,69 @@ test('the site\'s calls for a text name its site when joining, saving and checki
   const after = (await control({})).sites as string[]
 
   expect([before.some(line => line.startsWith('PATCH html')), after.slice(before.length).filter(line => line.startsWith('GET state')).length > 0, after.filter(line => !line.endsWith(' 127.0.0.1:4961'))]).toEqual([true, true, []])
+})
+
+test('a text held by one window\'s Publish is read-only in every other window, showing why, keeps every word typed up to the hold and the typist\'s caret, and is editable again once released', async ({ browser }) => {
+  const pages = [await window(browser), await window(browser)]
+  const publishing = siteClient('127.0.0.1:4961')
+  try {
+    await publishing.synced()
+    const typing = typeWords(pages[1]!, 'b', 16, 'end')
+    await wait(500)
+    publishing.hold('publishing')
+    await typing
+    for (const page of pages) {
+      await expect(page.locator('.ProseMirror')).toHaveAttribute('aria-readonly', 'true', { timeout: 10_000 })
+      await expect(page.locator('.cwa-tiptap-held')).toHaveText('Publishing…')
+    }
+    const shown = await text(pages[1]!)
+    const focused = await pages[1]!.evaluate(() => !!document.activeElement?.closest('.ProseMirror'))
+    publishing.hold(false)
+
+    for (const page of pages) {
+      await expect(page.locator('.ProseMirror')).not.toHaveAttribute('aria-readonly', 'true', { timeout: 10_000 })
+      await expect(page.locator('.cwa-tiptap-held')).toHaveCount(0)
+    }
+    await expect.poll(async () => (await stored()).replace(/<[^>]+>/g, ''), { timeout: 20_000 }).toBe(shown)
+    await pages[1]!.keyboard.type(' after', { delay: 25 })
+    await expect.poll(() => text(pages[0]!), { timeout: 10_000 }).toBe(`${shown} after`)
+    expect([focused, shown.includes('b00'), await text(pages[0]!)]).toEqual([true, true, `${shown} after`])
+    await expect.poll(async () => (await stored()).replace(/<[^>]+>/g, ''), { timeout: 20_000 }).toBe(`${shown} after`)
+    await control({ set: { refuse: 1000 } })
+    await pages[1]!.keyboard.type(' unsaved', { delay: 25 })
+    await expect.poll(() => text(pages[0]!), { timeout: 10_000 }).toBe(`${shown} after unsaved`)
+    await control({ outside: '<p>An old version</p>', by: '/_api/users/third' })
+    await expect(pages[1]!.getByTestId('remote-change-keep')).toBeVisible({ timeout: 10_000 })
+    await expect(pages[0]!.locator('.cwa-tiptap-waiting')).toBeVisible()
+    await control({ set: { refuse: 0 } })
+  }
+  finally {
+    publishing.close()
+  }
+})
+
+test('a Publish held and flushed by one window while two others type keeps every word either shows, published or in the next draft', async ({ browser }) => {
+  await control({ reset: { drafts: true, live: { html: '<p>First</p><p>Last</p>' } }, set: { reword: 'none' } })
+  const [a, b] = [await window(browser), await window(browser)]
+  const first = await typeWords(a, 'f', 2, 'end')
+  await expectEverywhere([a, b], first)
+  const publishing = siteClient('127.0.0.1:4961')
+  try {
+    await publishing.synced()
+    const typing = Promise.all([typeWords(a, 'a', 24, 'end', 150), typeWords(b, 'b', 24, 'start', 150)])
+    await wait(2000)
+    publishing.hold('publishing')
+    await publishing.flush('f')
+    const seen = [await text(a), await text(b)].join(' ')
+    await control({ publish: true })
+    publishing.hold(false)
+    const typed = (await typing).flat()
+    const kept = typed.filter(word => count(seen, word) === 1 || typed.indexOf(word) % 24 >= 20)
+
+    await expectEverywhere([a, b], [...first, ...kept])
+    expect((await control({})).published).toBe(1)
+  }
+  finally {
+    publishing.close()
+  }
 })

@@ -10,23 +10,34 @@ import { httpError } from './http-error'
 export const HOST = 'site.test'
 export const LIVE = '/_api/component/html_contents/1'
 export const TEXT = `${HOST}${LIVE}#html`
+export const DRAFT = '/_api/component/html_contents/1-draft'
 const STATE = '/_api/_/collaboration_states/1'
 export const texts = createTexts([])
 
 export interface Request { cookie: string, method: string, request: string }
 
-export function fakeApi(html = '<p>Start</p>') {
+export function fakeApi(html = '<p>Start</p>', { drafts = false } = {}) {
   const api = {
     live: { html, version: 1 },
+    draft: undefined as undefined | { html: string, version: number },
     state: undefined as undefined | { state: string, htmlHash: string, version: number },
     requests: [] as Request[],
     refuse: {} as Record<string, { writes?: number, all?: number }>,
     down: false,
+    servesLive: false,
+    draftIri: DRAFT,
+    publish() {
+      api.live = { html: api.draft!.html, version: api.live.version + 1 }
+      api.draft = undefined
+      api.draftIri = `${DRAFT}-${api.live.version}`
+    },
   }
-  const item = () => ({ '@id': LIVE, 'html': api.live.html, '_metadata': { version: api.live.version } })
+  const liveItem = () => ({ '@id': LIVE, 'html': api.live.html, '_metadata': { version: api.live.version } })
+  const item = () => api.draft ? { '@id': api.draftIri, 'html': api.draft.html, 'publishedResource': LIVE, '_metadata': { version: api.draft.version } } : { '@id': LIVE, 'html': api.live.html, '_metadata': { version: api.live.version } }
   const stateItem = () => api.state && { '@id': STATE, 'state': api.state.state, 'htmlHash': api.state.htmlHash, '_metadata': { version: api.state.version } }
-  const fetchFor = (cookie: string) => async (request: string, { method = 'GET', body, headers = {} }: { method?: string, body?: Record<string, unknown>, headers?: Record<string, string> } = {}) => {
-    api.requests.push({ cookie, method, request })
+  const fetchFor = (cookie: string) => async (asked: string, { method = 'GET', body, headers = {} }: { method?: string, body?: Record<string, unknown>, headers?: Record<string, string> } = {}) => {
+    const request = drafts && asked === LIVE && api.draft && method !== 'GET' ? api.draftIri : asked
+    api.requests.push({ cookie, method, request: asked })
     const refused = api.refuse[cookie]
     if (api.down) {
       throw httpError(503, undefined, { request, method })
@@ -34,7 +45,27 @@ export function fakeApi(html = '<p>Start</p>') {
     if (refused?.all || (refused?.writes && method !== 'GET')) {
       throw httpError(refused.all ?? refused.writes, undefined, { request, method })
     }
-    if (request === LIVE && method === 'GET') {
+    if (request === LIVE && method === 'GET' && api.servesLive) {
+      return liveItem()
+    }
+    if ((request === LIVE || (request === api.draftIri && api.draft)) && method === 'GET') {
+      return item()
+    }
+    if (request.startsWith(DRAFT)) {
+      if (!api.draft || request !== api.draftIri) {
+        throw httpError(404, undefined, { request, method })
+      }
+      if (headers['if-match'] !== `"${api.draft.version}"`) {
+        throw httpError(412, undefined, { request, method })
+      }
+      api.draft = { html: body!.html as string, version: api.draft.version + 1 }
+      return item()
+    }
+    if (request === LIVE && drafts && !api.draft) {
+      if (headers['if-match'] !== `"${api.live.version}"`) {
+        throw httpError(412, undefined, { request, method })
+      }
+      api.draft = { html: body!.html as string, version: 1 }
       return item()
     }
     if (request === LIVE) {

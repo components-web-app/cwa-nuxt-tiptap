@@ -1,9 +1,10 @@
-// Loads one field's shared document from the API and saves it back, applying what others stored meanwhile and keeping what it replaced for whoever typed.
+// Loads one field's shared document from the API and saves it back, applying what others stored meanwhile and keeping what it replaced for whoever typed, for as long as they may answer.
 import * as Y from 'yjs'
 import type { Texts } from './text'
 import { decodeUpdate, encodeUpdate } from './encoded-update'
-import { OUTSIDE } from '../../co-editing/replaced'
+import { OUTSIDE, waitsIn } from '../../co-editing/replaced'
 import type { Replaced } from '../../co-editing/replaced'
+import { STORED, storedDraft } from '../../co-editing/stored'
 
 type Html = string | null | undefined
 interface Item { '@id': string, '_metadata'?: { version?: number, lastWrite?: { userId?: string } }, [field: string]: any }
@@ -16,8 +17,9 @@ export interface FieldApi {
 }
 
 const TRIES = 8
-export const STORED = 'cwa:stored'
 const DRAFT_VERSIONS = 3
+const PUBLISHABLE = '^'
+export const ASKING_MS = 2 * 60_000
 
 export function statusOf(error: unknown) {
   return (error as { status?: number, response?: { status?: number } })?.response?.status ?? (error as { status?: number })?.status
@@ -58,7 +60,8 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
 
   const placeOf = (iri: string, version: number | undefined) => `${iri === published ? 'l' : iri} ${version}`
   const known = (target: Y.Doc) => target.getMap<string>(STORED)
-  const entries = (target: Y.Doc) => [...known(target).keys()].map((key) => {
+  const publishable = (target: Y.Doc) => [...known(target).keys()].filter(key => key[0] === PUBLISHABLE)
+  const entries = (target: Y.Doc) => [...known(target).keys()].filter(key => key[0] !== PUBLISHABLE).map((key) => {
     const [kind, version, hash] = key.slice(1).split(' ')
     return { key, claim: key[0] === '>', at: `${kind} ${version}`, hash }
   })
@@ -75,8 +78,14 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   function remember(target: Y.Doc, key: string, html: Html, from: string) {
     const draftKept = (entry: ReturnType<typeof entries>[number]) => !entry.claim && kindOf(from) !== 'l' && kindOf(entry.at) === kindOf(from) && numberOf(from) - numberOf(entry.at) < DRAFT_VERSIONS
     const replaces = (entry: ReturnType<typeof entries>[number]) => key[0] === '>' ? entry.claim && kindOf(entry.at) === kindOf(from) && numberOf(entry.at) < numberOf(from) : after(from, entry.at) && !draftKept(entry)
+    const replaced = entries(target).filter(replaces)
+    const earlier = key[0] === '@' ? replaced.filter(entry => !entry.claim && kindOf(entry.at) !== kindOf(from)) : []
+    const newest = earlier.filter(entry => !earlier.some(other => kindOf(other.at) === kindOf(entry.at) && numberOf(other.at) > numberOf(entry.at)))
     target.transact(() => {
-      entries(target).filter(replaces).forEach(entry => known(target).delete(entry.key))
+      key[0] === '@' && kindOf(from) === 'l' && publishable(target).forEach(kept => known(target).delete(kept))
+      newest.forEach(entry => known(target).set(`${PUBLISHABLE}${entry.at}`, known(target).get(entry.key) ?? ''))
+      publishable(target).slice(0, -DRAFT_VERSIONS).forEach(kept => known(target).delete(kept))
+      replaced.forEach(entry => known(target).delete(entry.key))
       known(target).set(key, html ?? '')
     }, origin)
   }
@@ -97,9 +106,14 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   }
 
   let typedHere: Uint8Array | undefined
+  const takenOut = new Map<number, [number, number][]>()
   doc.on('update', (update: Uint8Array, by: unknown) => {
     if (by !== origin && (by as { source?: string } | null)?.source !== 'redis') {
       typedHere = typedHere ? Y.mergeUpdates([typedHere, update]) : update
+    }
+    if ((by as { source?: string } | null)?.source === 'connection' && waitsIn(outsideOf(doc))) {
+      const { from, to } = Y.parseUpdateMeta(update)
+      to.forEach((end, client) => takenOut.set(client, [...takenOut.get(client) ?? [], [from.get(client) ?? 0, end]]))
     }
   })
 
@@ -110,11 +124,23 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   function typedSince(target: Y.Doc, vector: unknown, elsewhere: number[]) {
     const before = vector instanceof Uint8Array ? Y.decodeStateVector(vector) : new Map<number, number>()
     const now = Y.decodeStateVector(Y.encodeStateVector(target))
-    return [...new Set([...windows(), ...elsewhere])].filter(client => (now.get(client) ?? 0) > (before.get(client) ?? 0))
+    const kept = (client: number) => {
+      let from = before.get(client) ?? 0
+      for (const [start, end] of [...takenOut.get(client) ?? []].sort(([one], [two]) => one - two)) {
+        if (start > from) {
+          break
+        }
+        from = Math.max(from, end)
+      }
+      return from < (now.get(client) ?? 0)
+    }
+    return [...new Set([...windows(), ...elsewhere])].filter(kept)
   }
 
   function moved(place: string, html: Html) {
-    return kindOf(place) === 'l' && entries(doc).some(entry => !entry.claim && kindOf(entry.at) !== 'l' && texts.hash(known(doc).get(entry.key)) === texts.hash(html))
+    const kept = publishable(doc).filter(key => kindOf(key.slice(1)) !== 'l' || numberOf(key.slice(1)) < numberOf(place))
+    const saved = [...entries(doc).filter(entry => !entry.claim && kindOf(entry.at) !== 'l').map(entry => entry.key), ...kept]
+    return kindOf(place) === 'l' && saved.some(key => texts.hash(known(doc).get(key)) === texts.hash(html))
   }
 
   function keepReplaced(target: Y.Doc, place: string, html: Html, elsewhere: number[]) {
@@ -125,25 +151,76 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
       return
     }
     const same = before && !typedSince(target, map.get('since'), elsewhere).length
-    map.set('replaced', { id: place, html: same ? before.html : texts.toHtml(target), theirs: texts.plain(html), asked })
+    map.set('replaced', { id: place, html: same ? before.html : texts.toHtml(target), theirs: texts.plain(html), asked, until: Date.now() + ASKING_MS })
     map.set('since', Y.encodeStateVector(target))
   }
+
+  const replacedOf = (target: Y.Doc) => outsideOf(target).get('replaced') as Replaced | undefined
+  let closing: { id: string, timer: ReturnType<typeof setTimeout> } | undefined
+
+  function close(id: string) {
+    const replaced = replacedOf(doc)
+    replaced?.id === id && !replaced.kept && doc.transact(() => outsideOf(doc).delete('replaced'), origin)
+  }
+
+  function closeOnTime() {
+    const replaced = replacedOf(doc)
+    const id = replaced && !replaced.kept ? replaced.id : undefined
+    if (closing?.id === id) {
+      return
+    }
+    closing && clearTimeout(closing.timer)
+    closing = undefined
+    const left = (replaced?.until ?? 0) - Date.now()
+    if (id && left <= 0) {
+      close(id)
+    }
+    else if (id) {
+      const timer = setTimeout(() => close(id), left)
+      timer.unref?.()
+      closing = { id, timer }
+    }
+  }
+  outsideOf(doc).observe(closeOnTime)
+  doc.on('destroy', () => closing && clearTimeout(closing.timer))
+
+  function answerFor(clients: number[], id?: string) {
+    const replaced = replacedOf(doc)
+    if (!replaced || replaced.kept || (id !== undefined && replaced.id !== id) || !clients.some(client => replaced.asked.includes(client))) {
+      return false
+    }
+    const answered = [...new Set([...replaced.answered ?? [], ...clients.filter(client => replaced.asked.includes(client))])]
+    doc.transact(() => replaced.asked.every(window => answered.includes(window)) ? outsideOf(doc).delete('replaced') : outsideOf(doc).set('replaced', { ...replaced, answered }), origin)
+    return true
+  }
+
+  const useTheirs = (id: string, client: number) => answerFor([client], id)
+  const left = (clients: number[]) => answerFor(clients)
 
   async function takeResource(cookie: string, item: Item, stateItem: Item | undefined) {
     const [html, place]: [Html, string] = [item[field], placeOf(item['@id'], versionOf(item))]
     const was = stored
     stored = { iri: item['@id'], version: versionOf(item), html, item }
     if (!stateItem || isKnown(place, html) || moved(place, html) || texts.shows(doc, html)) {
+      const named = storedDraft(doc)
+      named && named.iri !== kindOf(place) && remember(doc, `@${place}`, html, place)
       return true
     }
-    const elsewhere = await catchUp()
-    const written = await writeTaken(cookie, html, (taken) => {
-      keepReplaced(taken, place, html, elsewhere)
-      texts.replace(taken, html)
-      remember(taken, `@${place}`, html, place)
-    })
-    written ? outside(html) : stored = was
-    return written
+    doc.transact(() => outsideOf(doc).set('applying', true), origin)
+    try {
+      const elsewhere = await catchUp()
+      const written = await writeTaken(cookie, html, (taken) => {
+        outsideOf(taken).delete('applying')
+        keepReplaced(taken, place, html, elsewhere)
+        texts.replace(taken, html)
+        remember(taken, `@${place}`, html, place)
+      })
+      written ? outside(html) : stored = was
+      return written
+    }
+    finally {
+      outsideOf(doc).has('applying') && doc.transact(() => outsideOf(doc).delete('applying'), origin)
+    }
   }
 
   async function writeTaken(cookie: string, html: Html, change: (taken: Y.Doc) => void, as = origin) {
@@ -186,10 +263,25 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     throw new Error('Others kept saving first')
   }
 
+  async function heldDraftOr(cookie: string, item: Item) {
+    if (!stored || stored.iri === published || item['@id'] !== published) {
+      return item
+    }
+    try {
+      return await api.resource(cookie, stored.iri)
+    }
+    catch (error) {
+      if (statusOf(error) !== 404) {
+        throw error
+      }
+      return item
+    }
+  }
+
   async function read(cookie: string) {
     for (let tries = 0; ; tries++) {
       const before = await api.state(cookie, published, field)
-      const item = await api.resource(cookie, published)
+      const item = await heldDraftOr(cookie, await api.resource(cookie, published))
       const after = await api.state(cookie, published, field)
       if ((before && versionOf(before)) === (after && versionOf(after)) || tries === TRIES) {
         return { item, stateItem: after }
@@ -303,5 +395,9 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     return ![stored.html, ...savedSince].some(html => texts.shows(doc, html))
   }
 
-  return { load, save, refresh, keepMine, unsaved, stored: () => stored && withoutWriter(stored.item) }
+  function newer() {
+    return !!stored && entries(doc).some(entry => !entry.claim && after(entry.at, placeOf(stored!.iri, stored!.version)))
+  }
+
+  return { load, save, refresh, newer, keepMine, useTheirs, left, waiting: () => waitsIn(outsideOf(doc)), unsaved, stored: () => stored && withoutWriter(stored.item) }
 }

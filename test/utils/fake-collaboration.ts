@@ -22,13 +22,21 @@ export interface FakeProvider {
 
 const schema = getSchema(textExtensions(true))
 
+export function answerFlush(provider: FakeProvider, payload: string, answer: object) {
+  const id = payload.startsWith('{') ? (JSON.parse(payload) as { flush?: string }).flush : undefined
+  id && provider.emit('stateless', { payload: JSON.stringify({ flushed: id, ...answer }) })
+  return !!id
+}
+
+const savedAsIs = (provider: FakeProvider, payload: string) => answerFlush(provider, payload, { saved: { '@id': provider.name.replace(/#.*/, '') } })
+
 export function createFakeCollaboration() {
   const texts = new Map<string, { doc: Y.Doc, clients: Set<FakeProvider> }>()
   const tabs = new Map<string, Map<string, { provider: FakeProvider, holders: number }>>()
   const held: string[] = []
   const seeds: Record<string, string | null> = {}
   const latency = { ms: 0 }
-  const answer = { stateless: (provider: FakeProvider, payload: string) => payload === 'flush' && provider.emit('stateless', { payload: JSON.stringify({ saved: { '@id': provider.name.replace(/#.*/, '') } }) }) }
+  const answer = { stateless: savedAsIs }
   let tab = 'me'
 
   function text(name: string) {
@@ -139,7 +147,7 @@ export function createFakeCollaboration() {
       held.length = 0
       Object.keys(seeds).forEach(key => delete seeds[key])
       latency.ms = 0
-      answer.stateless = (provider, payload) => payload === 'flush' && provider.emit('stateless', { payload: JSON.stringify({ saved: { '@id': provider.name.replace(/#.*/, '') } }) })
+      answer.stateless = savedAsIs
       tab = 'me'
     },
   }

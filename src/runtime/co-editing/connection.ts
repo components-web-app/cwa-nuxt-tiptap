@@ -1,11 +1,16 @@
-// Holds a field's shared text open while it is co-edited: hears its provider, and builds the editor once the text arrives.
+// Holds a field's shared text open while it is co-edited, until a save still in flight is answered or fails unanswered, and for a retry asked after, answering it with the save or false: hears its provider, notes typing here and in other windows, reads whether the text is held or waits or took this window's typing out, and builds the editor once the text arrives.
 import { ref, shallowRef, watch } from 'vue'
 import type { HocuspocusProvider } from '@hocuspocus/provider'
 import type * as Y from 'yjs'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
 import { askAboutReplaced } from './replaced'
+import { FLUSH_MS } from './server-saves'
 import type { ConflictSaver, Writer } from './replaced'
 import { FORBIDDEN } from './shared-text'
+import { heldFor, holdsOf } from './held'
+import { SERVER_MAPS, TAKEN } from './server-maps'
+import { STORED } from './stored'
+import type { HoldReason } from './held'
 import { holdSharedText } from './socket'
 
 export type Shared = { doc: Y.Doc, provider: HocuspocusProvider }
@@ -14,7 +19,7 @@ export interface ConnectionDeps<Keys extends { stop: () => void }> {
   name: () => string
   baseURL: string
   saver: () => ConflictSaver & Pick<CwaFieldSaver, 'failed'>
-  saves: { heard: (payload: string) => void, typed: () => void, stopWaiting: () => void }
+  saves: { heard: (payload: string) => boolean, typed: () => void, typedElsewhere: () => void, flush: (on: { sendStateless: (payload: string) => void }) => Promise<unknown>, busy: () => boolean, waiting: () => boolean, stopWaiting: () => void, unanswered: () => void, storedMoved: () => void }
   writer: { writerOf: (id: string) => Writer | undefined, lastWrite: () => unknown }
   holdKeys: () => Keys
   bound: () => boolean
@@ -22,45 +27,136 @@ export interface ConnectionDeps<Keys extends { stop: () => void }> {
 }
 
 export function useConnection<Keys extends { stop: () => void }>({ name, baseURL, saver, saves, writer, holdKeys, bound, build }: ConnectionDeps<Keys>) {
-  const shared = shallowRef<Shared & { release: () => void }>()
+  type Held = Shared & { quiet: () => void, release: () => void }
+  const shared = shallowRef<Held>()
+  const answering = shallowRef<Held>()
   const refused = ref(false)
+  const waiting = ref(false)
+  const held = ref<HoldReason>()
+  const takenOut = ref(false)
   let keys: Keys | undefined
+  let answered = () => {}
+
+  function letGo() {
+    answered()
+    answered = () => {}
+  }
 
   function disconnect() {
     keys?.stop()
     keys = undefined
-    saves.stopWaiting()
-    shared.value?.release()
+    const current = shared.value
     shared.value = undefined
+    held.value = undefined
+    takenOut.value = false
+    if (!current || refused.value || !saves.busy()) {
+      saves.stopWaiting()
+      current?.release()
+      return
+    }
+    current.quiet()
+    waitOn(current)
+  }
+
+  function waitOn(current: Held) {
+    letGo()
+    answering.value = current
+    const timer = setTimeout(() => {
+      saves.unanswered()
+      saves.stopWaiting()
+      letGo()
+    }, FLUSH_MS)
+    answered = () => {
+      clearTimeout(timer)
+      answering.value === current && (answering.value = undefined)
+      current.release()
+    }
+  }
+
+  function retry<T>() {
+    return new Promise<T | false>((resolve) => {
+      const { provider, release } = holdSharedText(name(), baseURL)
+      let asked = false
+      const flush = () => {
+        provider.off('synced', flush)
+        asked = true
+        saves.flush(provider).then(answer => resolve(answer as T | false))
+      }
+      const onStateless = ({ payload }: { payload: string }) => saves.heard(payload) && answering.value === current && !saves.waiting() && letGo()
+      const current: Held = {
+        doc: provider.document,
+        provider,
+        quiet: () => {},
+        release() {
+          provider.off('synced', flush)
+          provider.off('stateless', onStateless)
+          release()
+          asked || resolve(false)
+        },
+      }
+      provider.on('stateless', onStateless)
+      waitOn(current)
+      provider.synced ? flush() : provider.on('synced', flush)
+    })
   }
 
   function connect(focus: boolean) {
     disconnect()
     keys = focus ? holdKeys() : undefined
     const { provider, release } = holdSharedText(name(), baseURL)
+    letGo()
     const doc = provider.document
-    const onStateless = ({ payload }: { payload: string }) => saves.heard(payload)
+    const onStateless = ({ payload }: { payload: string }) => saves.heard(payload) && answering.value === current && !saves.waiting() && letGo()
     const onFailed = () => {
       refused.value = true
       saver().failed('You can no longer edit this text. Sign in again to go on.')
     }
     const onClose = ({ event }: { event?: { code?: number } }) => event?.code === FORBIDDEN && onFailed()
-    const asked = askAboutReplaced(doc, saver(), id => provider.sendStateless(JSON.stringify({ keep: id })), writer.writerOf)
+    const answer = (id: string, keeps: boolean) => provider.sendStateless(JSON.stringify(keeps ? { keep: id } : { theirs: id, client: doc.clientID }))
+    const asked = askAboutReplaced(doc, saver(), answer, writer.writerOf, on => waiting.value = on)
     const stopWriter = watch(writer.lastWrite, () => asked.check())
+    const holds = holdsOf(doc)
+    const onHold = () => {
+      shared.value === current && (held.value = heldFor(doc))
+    }
+    const taken = doc.getMap<unknown>(TAKEN)
+    const onTaken = () => {
+      shared.value === current && (takenOut.value = (taken.get('windows') as number[] | undefined)?.includes(doc.clientID) ?? false)
+    }
     const onUpdate = (_update: Uint8Array, origin: unknown) => {
+      origin !== provider && (takenOut.value = false)
       origin !== provider && saves.typed()
     }
-    const current: Shared & { release: () => void } = {
+    const serverMaps: unknown[] = SERVER_MAPS.map(map => doc.getMap(map))
+    const stored = doc.getMap(STORED)
+    const onStored = (event: Y.YMapEvent<unknown>) => [...event.changes.keys.entries()].some(([key, { action }]) => key[0] === '@' && action !== 'delete') && saves.storedMoved()
+    const onTransaction = (transaction: Y.Transaction) => {
+      const changed = [...transaction.changed.keys()]
+      transaction.origin === provider && provider.synced && changed.length && !changed.some(type => serverMaps.includes(type)) && saves.typedElsewhere()
+    }
+    let quiet = false
+    const current: Held = {
       doc,
       provider,
-      release() {
-        provider.off('stateless', onStateless)
+      quiet() {
+        if (quiet) {
+          return
+        }
+        quiet = true
         provider.off('authenticationFailed', onFailed)
         provider.off('close', onClose)
         provider.off('synced', onSynced)
         doc.off('update', onUpdate)
+        doc.off('afterTransaction', onTransaction)
+        holds.unobserve(onHold)
+        stored.unobserve(onStored)
+        taken.unobserve(onTaken)
         asked.stop()
         stopWriter()
+      },
+      release() {
+        current.quiet()
+        provider.off('stateless', onStateless)
         release()
       },
     }
@@ -71,13 +167,18 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
       }
     }
     shared.value = current
+    held.value = heldFor(doc)
+    holds.observe(onHold)
+    stored.observe(onStored)
+    taken.observe(onTaken)
     provider.on('stateless', onStateless)
     provider.on('authenticationFailed', onFailed)
     provider.on('close', onClose)
     provider.on('synced', onSynced)
     doc.on('update', onUpdate)
+    doc.on('afterTransaction', onTransaction)
     provider.synced && onSynced()
   }
 
-  return { shared, refused, connect, disconnect }
+  return { shared, answering, refused, waiting, held, takenOut, connect, disconnect, retry }
 }

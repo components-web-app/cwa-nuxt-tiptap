@@ -2,6 +2,39 @@
 
 Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version's section as its GitHub release notes.
 
+## Unreleased
+
+## [0.1.0-alpha.9] - 2026-12-23
+
+The last alpha before the beta.
+
+### Fixed
+
+- A save still in flight when the editor is deselected, switched or unmounted is still heard: its new draft is stored in the page, and a failure shows with a working Retry [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
+- Publish, Delete and Add make the text read-only in every window while they run, showing why, keeping the caret and every word typed (with `@cwa/nuxt` alpha.89) [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
+- Publish waits for its own save, and for unsaved typing in other windows [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
+- Every window is read-only while a change from outside is applied or someone is asked about it, and until Keep mine has landed; an unanswered question closes after 2 minutes, or as soon as the asked window closes [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
+- After "Permanently delete draft", the editor shows the live text read-only until the site's server catches up, then is editable again with no false error, and the first click into it places the caret [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
+- A save that fails while the API is down, or goes unanswered for 10 seconds after deselecting, shows as failed with a Retry that saves it once the API is back [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
+- Someone refused mid-save keeps what that save stored [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
+- Typing after a Publish is never wiped by the published text: the site's server always knows its own published save, also when linked servers saved the next draft, and the editor no longer asks it to read the text again just because the page moved between draft and live [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
+- With linked servers, Publish waits for a save another server is making and sends its version, so it is never refused as out of date [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
+- A save a window shows as saving always ends: by its answer, once a newer version is stored, or as failed after 15 seconds [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
+- Retry on a failed save works after the editor has closed, from `@cwa/nuxt` alpha.89's toast [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
+
+### Changed
+
+- Vue 3.5.48 [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
+
+### Known issues
+
+- Two people editing the same spot in the same instant can garble a word.
+- On a site run on several servers, a server that crashes in the instant after sending typing to the others, just as a restore lands, can lose that typing.
+- Someone refused has what they typed since the last save taken back out. With `@cwa/nuxt` alpha.89, signing out saves first.
+- Typing left unsaved by an admin who leaves while the API is down is kept for 10 minutes for them to come back, then lost with a warning.
+- A single change over 1 MB, such as a very large paste, is refused.
+- A text stays locked for at most 30 seconds if a window's Publish, Delete or Add never ends, and for at most 2 minutes if someone asked about a change from outside never answers.
+
 ## [0.1.0-alpha.8] - 2026-12-22
 
 The beta release candidate: the same code is to become 0.1.0-beta.1, needing `@cwa/nuxt` 2.0.0-beta.1.

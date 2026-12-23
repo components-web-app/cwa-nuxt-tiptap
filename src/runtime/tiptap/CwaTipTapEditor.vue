@@ -101,6 +101,20 @@
       :change="shownChange"
       class="cwa-tiptap-conflict"
     />
+    <p
+      v-else-if="holdReason"
+      class="cwa-tiptap-held"
+      role="status"
+    >
+      {{ HELD[holdReason] }}
+    </p>
+    <p
+      v-else-if="(waiting && shared) || takenOut"
+      class="cwa-tiptap-waiting"
+      role="status"
+    >
+      {{ [waiting && shared ? 'Waiting for someone to choose which text to keep…' : '', takenOut ? 'Your last change was taken out while the text was locked.' : ''].filter(Boolean).join(' ') }}
+    </p>
   </CwaUiFieldPresence>
 </template>
 
@@ -115,6 +129,7 @@ import {
 } from '@tiptap/vue-3'
 import { BubbleMenu, FloatingMenu } from '@tiptap/vue-3/menus'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import type { Ref } from 'vue'
 import { BLOCKS, SELECTION_MENU, STYLES, press, shown, shows } from './buttons'
 import type { EditorButtons } from './buttons'
 import { applyRemoteContent } from './remote-content'
@@ -122,6 +137,7 @@ import { mergeConfigs } from './config'
 import { parseOptions, textExtensions } from './extensions'
 import { focusEnd } from './focus-end'
 import { holdKeys } from './held-keys'
+import { inputLock, showLock } from './input-lock'
 import { useMarkPopover } from './mark-popover'
 import { besideClicked, caretIn, focusTaken } from './focus-keep'
 import { useTouchPanel } from './touch-panel'
@@ -130,7 +146,10 @@ import { closeTabSocket } from '../co-editing/socket'
 import { writerFor } from '../co-editing/writer'
 import { serverSavesFor } from '../co-editing/server-saves'
 import { useConnection } from '../co-editing/connection'
+import { useBehind } from '../co-editing/behind'
+import { storedDraft } from '../co-editing/stored'
 import type { Shared } from '../co-editing/connection'
+import type { HoldReason } from '../co-editing/held'
 import { caretFor, relabel } from './caret'
 import siteConfigs from '#build/cwa-tiptap-config'
 import { useCwa, useCwaFieldSaver, useCwaInlineEditor, useCwaRealtime, useNuxtApp, useRuntimeConfig } from '#imports'
@@ -138,6 +157,8 @@ import { CwaUiFieldPresence, CwaUiLanguagePopover, CwaUiLinkPopover, CwaUiRemote
 import type { HtmlEditorProps } from '../html-field/html-editor'
 
 type CwaResource = NonNullable<Parameters<ReturnType<typeof useCwaFieldSaver>['saved']>[0]>
+
+const HELD: Record<HoldReason, string> = { publishing: 'Publishing…', deleting: 'Deleting…', adding: 'Adding…' }
 
 const props = defineProps<HtmlEditorProps & {
   label?: string
@@ -185,10 +206,13 @@ const writer = writerFor({
 const saves = serverSavesFor({
   iri: () => props.iri,
   saver: () => saver,
-  provider: () => shared.value?.provider,
-  stored: () => $cwa.resources.getResource(props.iri).value?.data as CwaResource | undefined,
+  provider: () => (shared.value ?? answering.value)?.provider,
+  stored: iri => $cwa.resources.getResource(iri).value?.data as CwaResource | undefined,
+  store: resource => $cwa.resourcesManager.storeResource({ resource }),
+  draftOf: iri => $cwa.resources.findDraftComponentIri(iri).value,
+  reopen: () => retry<CwaResource>(),
 })
-const { shared, refused, connect, disconnect } = useConnection({
+const { shared, answering, refused, waiting, held, takenOut, connect, disconnect, retry } = useConnection({
   name: () => name.value,
   baseURL,
   saver: () => saver,
@@ -196,14 +220,68 @@ const { shared, refused, connect, disconnect } = useConnection({
   writer,
   holdKeys: () => holdKeys(() => !focusTaken(editorElement())),
   bound: () => bound,
-  build,
+  build: bindTo,
 })
 const disabled = computed(() => props.disabled || readOnly.value || signedOut.value || refused.value)
-const savesTo = computed(() => (disabled.value && !refused.value) || alone.value ? undefined : saves.savedTo.value ?? props.iri)
+function heldSavedTo() {
+  const to = saves.savedTo.value
+  return to && $cwa.resources.getResource(to).value?.data ? to : undefined
+}
+const savesTo = computed(() => shared.value || answering.value || ((refused.value || saves.failing.value) && !alone.value) ? heldSavedTo() ?? props.iri : undefined)
 const saver = useCwaFieldSaver(savesTo, props.field, { flush: saves.flush, label: props.label ?? 'Content' })
+const behind = useBehind({
+  doc: () => shared.value?.doc,
+  published: () => publishedIri(props.iri),
+  draftOf: () => $cwa.resources.findDraftComponentIri(publishedIri(props.iri)).value,
+  pageHtml: () => html.value,
+  holds: iri => !!$cwa.resources.getResource(iri).value?.data,
+  holdsCurrent: () => !!$cwa.resources.getResource(props.iri).value?.data,
+  saving: saves.saving,
+  refresh: () => shared.value?.provider.sendStateless('refresh'),
+  failed: (message, retry) => saver.failed(message, retry),
+  recovered: () => saver.saved(),
+})
+let pressedBehind = false
+function notePress(event: PointerEvent) {
+  pressedBehind = behind.value && !!editorElement()?.contains(event.target as Node)
+}
+watch(behind, (on) => {
+  const current = shared.value
+  if (on && bound && !editor.value?.isFocused) {
+    build()
+  }
+  else if (!on && current && !bound && current.provider.synced) {
+    build(current, pressedBehind || !!editor.value?.view.hasFocus())
+  }
+  pressedBehind = false
+})
 const shownChange = computed(() => saver.remoteChange.value ?? remoteChange.value)
+type MaybeBusy = { busy?: Readonly<Ref<false | HoldReason>> }
+const busy = computed(() => (saver as MaybeBusy).busy?.value || (props.model as MaybeBusy).busy?.value || false)
+const holdReason = computed(() => busy.value || held.value)
 watch(name, () => saves.savedTo.value = undefined)
-watch(() => !!saver.remoteChange.value, deciding => bound && !disabled.value && editor.value?.setEditable(!deciding))
+watch(() => !!saver.remoteChange.value, () => (bound || alone.value) && !disabled.value && editor.value?.setEditable(editable(bound)))
+watch(() => [waiting.value, holdReason.value], () => editor.value && showLock(editor.value))
+
+let holdingOn: Shared['provider'] | undefined
+watch(busy, (reason) => {
+  const provider = (shared.value ?? answering.value)?.provider
+  if (reason) {
+    holdingOn = provider
+    provider?.sendStateless(JSON.stringify({ hold: reason }))
+    return
+  }
+  holdingOn && [shared.value, answering.value].some(open => open?.provider === holdingOn) && holdingOn.sendStateless(JSON.stringify({ hold: false }))
+  holdingOn = undefined
+}, { flush: 'sync' })
+
+function editable(with_: boolean) {
+  return !disabled.value && (with_ || alone.value) && !(with_ && saver.remoteChange.value)
+}
+
+function locked() {
+  return !!holdReason.value || (bound && waiting.value)
+}
 
 function storedHtml(): string | null | undefined {
   return $cwa.resources.getResource(props.iri).value?.data?.[props.field]
@@ -222,7 +300,16 @@ function editorExtensions(with_?: Shared) {
         ]
       : []),
     ...site.extensions,
+    inputLock(locked),
   ]
+}
+
+function bindTo(with_: Shared, focus: boolean, pressed: ReturnType<typeof holdKeys> | undefined) {
+  if (behind.value) {
+    pressed?.stop()
+    return
+  }
+  build(with_, focus, pressed)
 }
 
 function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof holdKeys>) {
@@ -230,14 +317,14 @@ function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof h
   const focus = wantsFocus && !focusTaken(editorElement()) && !besideClicked(editorElement())
   const caret = focus ? caretIn(previous) : undefined
   let rendered = !with_
-  const editable = !disabled.value && (!!with_ || alone.value) && !(with_ && saver.remoteChange.value)
+  const isEditable = editable(!!with_)
   bound = !!with_
   editor.value = new Editor({
     ...(with_ ? {} : { content: html.value }),
     parseOptions,
     editorProps: {
       attributes: {
-        role: editable ? 'textbox' : 'presentation',
+        role: isEditable ? 'textbox' : 'presentation',
         class: props.editorClasses || '',
       },
     },
@@ -252,12 +339,12 @@ function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof h
       pressed?.stop()
     },
     onUpdate: ({ editor: changed }) => {
-      if (with_ || !editable || !(rendered || changed.view.hasFocus())) {
+      if (with_ || !changed.isEditable || !(rendered || changed.view.hasFocus())) {
         return
       }
       html.value = changed.isEmpty ? null : site.toStoredHtml(changed.getHTML())
     },
-    editable,
+    editable: isEditable,
   })
   editorKey.value++
   previous && nextTick(() => previous.destroy())
@@ -290,6 +377,7 @@ const stopReady = watch(editor, () => {
 }, { flush: 'post' })
 
 onMounted(() => {
+  document.addEventListener('pointerdown', notePress, true)
   build()
   disabled.value || alone.value || connect(false)
 })
@@ -306,6 +394,7 @@ const stopHooks = [
 ]
 
 onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', notePress, true)
   stopHooks.forEach(stop => stop())
   disconnect()
   editor.value?.destroy()
@@ -316,7 +405,13 @@ watch(html, (value) => {
   current && !bound && applyRemoteContent(current, value)
 })
 
-watch(storedHtml, () => shared.value?.provider.sendStateless('refresh'))
+function namesDraftGone() {
+  const doc = shared.value?.doc
+  const draft = doc && storedDraft(doc)
+  return !!draft && !$cwa.resources.getResource(draft.iri).value?.data
+}
+
+watch(() => [props.iri, storedHtml()] as const, ([iri], [before]) => (iri === before || namesDraftGone()) && shared.value?.provider.sendStateless('refresh'))
 
 watch(me, user => editor.value?.commands.updateUser?.(user))
 watch(peers, () => editor.value && relabel(editor.value.view.dom, carets))
@@ -404,6 +499,13 @@ defineExpose({
 }
 .cwa-tiptap-conflict {
   margin-top: 0.5rem;
+}
+.cwa-tiptap-held,
+.cwa-tiptap-waiting {
+  margin: 0.5rem 0 0;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  opacity: 0.75;
 }
 
 .cwa-tiptap-caret {
