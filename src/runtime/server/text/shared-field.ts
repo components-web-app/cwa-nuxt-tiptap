@@ -212,7 +212,8 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     stored = { ...place, item }
     if (!stateItem || isKnown(place) || moved(place, gone) || texts.shows(doc, place.html)) {
       const { at } = ledger()
-      at && same(at, place) || setLedger(records, remember(ledger(), place), origin)
+      const known = !!at && same(at, place)
+      known || setLedger(records, remember(ledger(), place), origin)
       return true
     }
     if (gone !== undefined && [ledger().at, ...ledger().kept].some(saved => saved && same(saved, place))) {
