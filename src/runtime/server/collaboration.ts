@@ -18,10 +18,11 @@ import { createHolding } from './saving/holding'
 import { createBusyHold } from './saving/busy-hold'
 import { HOLD_REASONS } from '../co-editing/records'
 import type { HoldReason } from '../co-editing/records'
-import { createRecords, savingOf, typedOf, viewOf } from './text/records'
+import { createRecords, viewOf } from './text/records'
+import { createServerStates, leave, mineOf, setMine, statesOf, whileSaving } from './text/server-state'
+import type { ServerStates } from './text/server-state'
 import { createJoinThrottle } from './access/join-throttle'
 import { hostname } from 'node:os'
-import { randomUUID } from 'node:crypto'
 import * as Y from 'yjs'
 import { collaborationLogOn, createCollaborationLog } from './collaboration-log'
 import { linkServers } from './linking/linked-servers'
@@ -33,7 +34,6 @@ import { refuse } from './access/refuse'
 import { limitMessages } from './text/message-limit'
 import { coalesce } from './text/coalesce'
 
-const SAVING_MARK_MS = 30_000
 const ELSEWHERE_MS = 8_000
 const REFRESH_GAP_MS = 1000
 
@@ -44,7 +44,6 @@ export type Collaboration = ReturnType<typeof createCollaboration>
 export function createCollaboration() {
   const texts = createTexts(configs)
   const ORIGIN = { source: 'local' as const }
-  const SERVER = randomUUID()
   const FLUSH = { source: 'local' as const }
   const LEAVING = { source: 'local' as const }
   const fields = new WeakMap<Document, ReturnType<typeof createSharedField>>()
@@ -57,6 +56,8 @@ export function createCollaboration() {
   const outcomes = new WeakMap<Document, { saved?: unknown, failed?: number }>()
   const busy = new WeakMap<Document, ReturnType<typeof createBusyHold<object>>>()
   const recordsOf = new WeakMap<Document, Y.Doc>()
+  const statesOfText = new WeakMap<Document, ServerStates>()
+  const leaving = new WeakMap<Document, () => void>()
   const refreshes = new WeakMap<Document, (connection: Connection) => Promise<void>>()
 
   const stopping = createStopping<Document>({ name: document => document.name, unsaved: document => !!fields.get(document)?.unsaved() })
@@ -92,8 +93,8 @@ export function createCollaboration() {
   }
 
   function forgetTypedIfSaved(document: Document) {
-    const records = recordsOf.get(document)
-    records && typedOf(records).has(SERVER) && !fields.get(document)?.unsaved() && records.transact(() => typedOf(records).delete(SERVER), ORIGIN)
+    const states = statesOfText.get(document)
+    states && mineOf(states).typed.length && !fields.get(document)?.unsaved() && setMine(states, { typed: [] })
   }
 
   // Each person is asked about again with their own cookie, for a text they joined, so the API answers for them as it
@@ -123,18 +124,13 @@ export function createCollaboration() {
     }, save)
     return saveAs(typing.typed(document), here(document), last, { confirm: person => access.confirm(person), sendAway, report }, async (cookie) => {
       const saved = typing.saving(document)
-      const records = recordsOf.get(document)!
-      const marks = savingOf(records)
-      records.transact(() => marks.set(SERVER, Date.now() + SAVING_MARK_MS), ORIGIN)
-      try {
+      const states = statesOfText.get(document)!
+      return whileSaving(states, async () => {
         const item = await fields.get(document)!.save(cookie)
         saved()
-        records.transact(() => typedOf(records).delete(SERVER), ORIGIN)
+        setMine(states, { typed: [] })
         return item
-      }
-      finally {
-        records.transact(() => marks.delete(SERVER), ORIGIN)
-      }
+      })
     })
   }
 
@@ -142,26 +138,25 @@ export function createCollaboration() {
     return collaboration.storeDocumentHooks(document, { instance: collaboration, clientsCount: document.getConnectionsCount(), document, documentName: document.name, lastContext, lastTransactionOrigin: origin }, true)
   }
 
-  function savingElsewhere(document: Document) {
-    const records = recordsOf.get(document)
-    return !!records && [...savingOf(records).values()].some(until => until > Date.now())
+  function savingElsewhere(states: ServerStates) {
+    return statesOf(states, { others: true }).some(({ saving }) => saving)
   }
 
   function savedElsewhere(document: Document) {
-    const saving = savingOf(recordsOf.get(document) ?? createRecords())
+    const states = statesOfText.get(document)
     return new Promise<void>((resolve) => {
       const done = () => {
-        if (!savingElsewhere(document)) {
+        if (!states || !savingElsewhere(states)) {
           clearTimeout(timer)
-          saving.unobserve(done)
+          states?.off('change', done)
           resolve()
         }
       }
       const timer = setTimeout(() => {
-        saving.unobserve(done)
+        states?.off('change', done)
         resolve()
       }, ELSEWHERE_MS)
-      saving.observe(done)
+      states?.on('change', done)
       done()
     })
   }
@@ -195,31 +190,36 @@ export function createCollaboration() {
 
   function viewFor(document: Document) {
     const { iri } = readSharedTextName(document.name)!
-    return JSON.stringify({ records: viewOf(recordsOf.get(document) ?? createRecords(), iri) })
+    const states = statesOfText.get(document)
+    return JSON.stringify({ records: states ? viewOf(recordsOf.get(document)!, states, iri) : { waits: false, typed: [] } })
   }
 
   function tell(document: Document, windows: number[]) {
     document.flush().getConnections().filter(connection => windows.some(window => document.getClients(connection).has(window))).forEach(connection => connection.sendStateless(JSON.stringify({ takenOut: true })))
   }
 
-  function keepRecordsApart(document: Document, records: Y.Doc) {
+  function keepRecordsApart(document: Document, records: Y.Doc, states: ServerStates) {
     let viewing = false
-    records.on('update', () => {
+    let sent = ''
+    const show = () => {
       viewing || queueMicrotask(() => {
         viewing = false
         const view = viewFor(document)
-        document.flush().getConnections().forEach(connection => connection.sendStateless(view))
+        view !== sent && document.flush().getConnections().forEach(connection => connection.sendStateless(view))
+        sent = view
       })
       viewing = true
-    })
+    }
+    records.on('update', show)
+    states.on('change', show)
     document.on('update', (update: Uint8Array, origin: unknown) => {
       if ((origin as { source?: string } | null)?.source !== 'connection') {
         return
       }
       const { from, to } = Y.parseUpdateMeta(update)
       const typed = [...to].filter(([client, clock]) => clock > (from.get(client) ?? 0)).map(([client]) => client)
-      const held = typedOf(records).get(SERVER) ?? []
-      typed.some(client => !held.includes(client)) && records.transact(() => typedOf(records).set(SERVER, [...new Set([...held, ...typed])]), ORIGIN)
+      const held = mineOf(states).typed
+      typed.some(client => !held.includes(client)) && setMine(states, { typed: [...new Set([...held, ...typed])] })
     })
   }
 
@@ -283,6 +283,7 @@ export function createCollaboration() {
       busy.get(document)?.stop()
       collaboration.isShuttingDown ? stopping.unloading(document) : letGo(document)
       typing.forget(document)
+      leaving.get(document)?.()
     },
     async afterUnloadDocument({ documentName }) {
       log('unloaded', { document: documentName, held: access.size() })
@@ -290,10 +291,18 @@ export function createCollaboration() {
     async onLoadDocument({ document, documentName, context }) {
       const { host, iri, field } = readSharedTextName(documentName)!
       const records = createRecords()
+      const states = createServerStates(records)
       recordsOf.set(document, records)
-      const unlink = recordsLink?.link(documentName, records)
+      statesOfText.set(document, states)
+      const unlink = recordsLink?.link(documentName, records, states)
+      let left = false
+      const leaveText = () => {
+        left || leave(states, unlink)
+        left = true
+      }
+      leaving.set(document, leaveText)
       document.on('destroy', () => {
-        unlink?.()
+        leaveText()
         records.destroy()
       })
       const shared = createSharedField(document, iri, field, apiFor(host), texts, ORIGIN, {
@@ -302,11 +311,12 @@ export function createCollaboration() {
         windows: () => [...document.awareness.getStates().keys()],
         catchUp: async () => await catchUp?.(documentName, document) ?? [],
         records,
+        states,
       })
-      keepRecordsApart(document, records)
+      keepRecordsApart(document, records, states)
       await recordsLink?.catchUp(documentName, records)
       await shared.load((context as Person).cookie)
-      busy.set(document, createBusyHold<object>(records, ORIGIN, { free: () => typing.typed(document).length && storeAs(document) }))
+      busy.set(document, createBusyHold<object>(states, { free: () => typing.typed(document).length && storeAs(document) }))
       typing.watch(document, () => shared.waiting(), origin => [...windowsOf.get((origin as { connection?: Connection }).connection?.context) ?? []], (windows) => {
         tell(document, windows)
         forgetTypedIfSaved(document)
@@ -413,6 +423,7 @@ export function createCollaboration() {
   return {
     hocuspocus: collaboration,
     records: (document: Document) => recordsOf.get(document),
+    states: (document: Document) => statesOfText.get(document),
     linked,
     async stop() {
       clearInterval(rechecks)

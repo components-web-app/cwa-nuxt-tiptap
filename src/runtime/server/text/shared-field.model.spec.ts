@@ -3,6 +3,7 @@ import { seedRandom } from '../../../../test/utils/seeded-random'
 import { describe, expect, test } from 'vitest'
 import { createWorld, NESTED, tick } from '../../../../test/utils/shared-field-world'
 import type { Kind, Op } from '../../../../test/utils/shared-field-world'
+import { mineOf } from './server-state'
 
 type Mode = 'flat' | 'nested' | 'flat, deleted and cold' | 'nested, deleted and cold'
 const STEPS: [Kind, number][] = [['type', 12], ['paragraph', 2], ['save', 6], ['refresh', 2], ['deliver', 12], ['apply', 12], ['answer', 12], ['publish', 1], ['edit', 1], ['remove', 1], ['cut', 1], ['restore', 1], ['reload', 1], ['keep', 4]]
@@ -102,6 +103,36 @@ describe.each([['paragraphs', 'flat, deleted and cold'], ['nested blocks, block 
       const replay = await play(seed, servers, await shrink(seed, servers, ops, mode), mode)
       expect({ seed, found, trace: replay.trace }).toEqual({ seed, found: [], trace: [] })
     }
+  }, 60_000)
+})
+
+const LOSSY_SEEDS = Array.from({ length: 40 }, (_, index) => index + 1)
+
+describe('three linked servers on a Redis that loses messages at random, one killed while it applies a change from outside, and one whose clock runs 5 seconds ahead', () => {
+  test.each(LOSSY_SEEDS)('end with every server holding the same view of the text, and no window read-only (seed %i)', async (seed) => {
+    seedRandom(seed)
+    const lose = random(seed * 7919)
+    const world = createWorld({}, { lossy: () => lose() < 0.15, skew: { 2: 5000 } })
+    for (let index = 0; index < 3; index++) {
+      world.start(index)
+    }
+    await world.settle()
+    world.outsideAdds()
+    world.refresh(0)
+    for (const label of ['get state', 'get', 'get state']) {
+      await world.handle(0, label)
+    }
+    const killed = mineOf(world.servers[0]!.states).applying
+    world.crash(0)
+    for (const op of opsFor(seed, 'flat', 60).ops) {
+      await world.run(op)
+      await tick()
+    }
+
+    await world.quiesce()
+    const views = world.views()
+
+    expect({ seed, killed, same: new Set(views).size, readOnly: views.filter(view => view.includes('"waits":true') || view.includes('"held"')) }).toEqual({ seed, killed: true, same: 1, readOnly: [] })
   }, 60_000)
 })
 

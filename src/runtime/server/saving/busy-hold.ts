@@ -1,40 +1,19 @@
-// Holds a shared text read-only for every window while one window's Publish, Delete or Add runs, until that window releases it or closes, or 30 seconds pass, and once flushed keeps it from being saved until then, in the text's records.
+// Holds a shared text read-only for every window while one window's Publish, Delete or Add runs, until that window releases it or closes, or 30 seconds pass on this server, and once flushed keeps it from being saved until then, in this server's state beside the text's records.
 import { randomUUID } from 'node:crypto'
-import type * as Y from 'yjs'
-import { holdsOf } from '../text/records'
-import type { Hold } from '../text/records'
+import { mineOf, setMine, statesOf } from '../text/server-state'
+import type { ServerStates } from '../text/server-state'
 import type { HoldReason } from '../../co-editing/records'
 
 export const HOLD_MS = 30_000
 
-export function createBusyHold<Window extends object>(doc: Y.Doc, origin: unknown, { now = () => Date.now(), free = () => {} }: { now?: () => number, free?: () => void } = {}) {
-  const holds = holdsOf(doc)
+export function createBusyHold<Window extends object>(states: ServerStates, { now = () => Date.now(), free = () => {} }: { now?: () => number, free?: () => void } = {}) {
   const taken = new Map<Window, string>()
-  const mine = new Map<string, Hold>()
+  const ends = new Map<string, ReturnType<typeof setTimeout>>()
   const asked = new Map<Window, HoldReason | false>()
   const closed = new WeakSet<Window>()
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const saves = () => ![...holds.values()].some(hold => hold.flushed)
+  const all = () => statesOf(states).flatMap(({ holds }) => Object.values(holds))
+  const saves = () => !all().some(hold => hold.flushed)
   let saving = saves()
-
-  function expire() {
-    const at = now()
-    const ended = [...holds.entries()].filter(([, { until }]) => until <= at).map(([key]) => key)
-    ended.length && doc.transact(() => ended.forEach(key => holds.delete(key)), origin)
-  }
-
-  function schedule() {
-    clearTimeout(timer)
-    timer = undefined
-    const next = Math.min(...[...holds.values()].map(({ until }) => until))
-    if (Number.isFinite(next)) {
-      timer = setTimeout(() => {
-        expire()
-        schedule()
-      }, Math.max(0, next - now()))
-      timer.unref?.()
-    }
-  }
 
   function freeOnceSaving() {
     const was = saving
@@ -42,20 +21,19 @@ export function createBusyHold<Window extends object>(doc: Y.Doc, origin: unknow
     !was && saving && free()
   }
 
-  function keepMine() {
-    const lost = [...mine].filter(([key, hold]) => holds.get(key)?.until !== hold.until && hold.until > now())
-    lost.length && doc.transact(() => lost.forEach(([key, hold]) => holds.set(key, hold)), origin)
-  }
+  states.on('change', freeOnceSaving)
 
-  holds.observe(keepMine)
-  holds.observe(schedule)
-  holds.observe(freeOnceSaving)
+  function end(key: string) {
+    clearTimeout(ends.get(key))
+    ends.delete(key)
+    const { [key]: ended, ...holds } = mineOf(states).holds
+    ended && setMine(states, { holds })
+  }
 
   function release(window: Window) {
     const key = taken.get(window)
     taken.delete(window)
-    key && mine.delete(key)
-    key && holds.has(key) && doc.transact(() => holds.delete(key), origin)
+    key && end(key)
   }
 
   return {
@@ -69,8 +47,11 @@ export function createBusyHold<Window extends object>(doc: Y.Doc, origin: unknow
       }
       const key = taken.get(window) ?? randomUUID()
       taken.set(window, key)
-      mine.set(key, { reason, until: now() + HOLD_MS })
-      doc.transact(() => holds.set(key, mine.get(key)!), origin)
+      clearTimeout(ends.get(key))
+      const timer = setTimeout(() => end(key), HOLD_MS)
+      timer.unref?.()
+      ends.set(key, timer)
+      setMine(states, { holds: { ...mineOf(states).holds, [key]: { reason, until: now() + HOLD_MS } } })
     },
     close(window: Window) {
       closed.add(window)
@@ -78,18 +59,15 @@ export function createBusyHold<Window extends object>(doc: Y.Doc, origin: unknow
       release(window)
     },
     flushed() {
-      doc.transact(() => mine.forEach((hold, key) => {
-        mine.set(key, { ...hold, flushed: true })
-        holds.set(key, { ...hold, flushed: true })
-      }), origin)
+      const holds = mineOf(states).holds
+      setMine(states, { holds: Object.fromEntries(Object.entries(holds).map(([key, hold]) => [key, { ...hold, flushed: true as const }])) })
     },
-    held: () => holds.size > 0,
+    held: () => all().length > 0,
     saves,
     stop() {
-      clearTimeout(timer)
-      holds.unobserve(keepMine)
-      holds.unobserve(schedule)
-      holds.unobserve(freeOnceSaving)
+      ends.forEach(timer => clearTimeout(timer))
+      ends.clear()
+      states.off('change', freeOnceSaving)
     },
   }
 }

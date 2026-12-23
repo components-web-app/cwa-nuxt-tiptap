@@ -3,12 +3,14 @@ import * as Y from 'yjs'
 import { createBusyHold } from './busy-hold'
 import { createTyping } from './typing'
 import { heldFor } from '../../co-editing/records'
-import { createRecords, holdsOf, viewOf } from '../text/records'
+import { createRecords, viewOf } from '../text/records'
+import { createServerStates, statesOf } from '../text/server-state'
+import type { ServerStates } from '../text/server-state'
+import { linkStates, sendOwn } from '../../../../test/utils/linked-states'
 
-const SERVER = { source: 'local' }
 const by = (key: string) => ({ source: 'connection', connection: { context: { key } } })
 
-const heldIn = (records: Y.Doc) => heldFor(viewOf(records, '/live'))
+const heldIn = (states: ServerStates) => heldFor(viewOf(createRecords(), states, '/live'))
 
 function linked(docs: readonly [Y.Doc, Y.Doc]) {
   docs.forEach((doc, at) => doc.on('update', (update: Uint8Array, origin: unknown) => {
@@ -18,17 +20,17 @@ function linked(docs: readonly [Y.Doc, Y.Doc]) {
 
 function linkedServers() {
   const docs = [new Y.Doc(), new Y.Doc()] as const
-  const records = [createRecords(), createRecords()] as const
+  const states = [createServerStates(createRecords()), createServerStates(createRecords())] as const
   linked(docs)
-  linked(records)
+  linkStates(...states)
   const typing = createTyping<Y.Doc>()
   const freed = [0, 0]
-  const holds = records.map((ofText, at) => {
-    const hold = createBusyHold<object>(ofText, SERVER, { free: () => freed[at]!++ })
+  const holds = states.map((ofText, at) => {
+    const hold = createBusyHold<object>(ofText, { free: () => freed[at]!++ })
     typing.watch(docs[at]!)
     return hold
   })
-  return { docs, records, holds, typing, freed }
+  return { docs, states, holds, typing, freed }
 }
 
 afterEach(() => {
@@ -37,7 +39,7 @@ afterEach(() => {
 
 describe('a text held on one of the linked servers', () => {
   test('keeps typing from a window on another server', async () => {
-    const { docs: [here, there], records: [, recordsThere], holds: [hold], typing } = linkedServers()
+    const { docs: [here, there], states: [, statesThere], holds: [hold], typing } = linkedServers()
     there.getText('t').insert(0, 'Start')
     const window = {}
     hold!.ask(window, 'publishing')
@@ -46,7 +48,7 @@ describe('a text held on one of the linked servers', () => {
     there.transact(() => there.getText('t').insert(5, ' typed'), by('b'))
     await new Promise(resolve => setTimeout(resolve))
 
-    expect([heldIn(recordsThere), here.getText('t').toString(), there.getText('t').toString(), typing.typed(there)]).toEqual(['publishing', 'Start typed', 'Start typed', ['b']])
+    expect([heldIn(statesThere!), here.getText('t').toString(), there.getText('t').toString(), typing.typed(there)]).toEqual(['publishing', 'Start typed', 'Start typed', ['b']])
   })
 
   test('once flushed on one server, saves on none until the hold ends, then frees each to save', () => {
@@ -64,9 +66,9 @@ describe('a text held on one of the linked servers', () => {
   })
 
   test('a flush on one server marks only its own window\'s hold, so it never brings back a hold another window released that it had not heard of yet', () => {
-    const records = [createRecords(), createRecords()] as const
-    const [here, there] = records.map(ofText => createBusyHold<object>(ofText, SERVER))
-    const sync = () => records.forEach((ofText, at) => Y.applyUpdate(records[1 - at]!, Y.encodeStateAsUpdate(ofText), { source: 'redis' }))
+    const states = [createServerStates(createRecords()), createServerStates(createRecords())] as const
+    const [here, there] = states.map(ofText => createBusyHold<object>(ofText))
+    const sync = () => states.forEach((ofText, at) => sendOwn(ofText, states[1 - at]!))
     const [adding, publishing] = [{}, {}]
     here!.ask(adding, 'adding')
     here!.take(adding, 'adding')
@@ -78,21 +80,40 @@ describe('a text held on one of the linked servers', () => {
     there!.flushed()
     sync()
 
-    expect(records.map(ofText => [...holdsOf(ofText).values()].map(({ reason, flushed }) => [reason, flushed]))).toEqual([[['publishing', true]], [['publishing', true]]])
+    expect(states.map(ofText => statesOf(ofText).flatMap(({ holds }) => Object.values(holds)).map(({ reason, flushed }) => [reason, flushed]))).toEqual([[['publishing', true]], [['publishing', true]]])
   })
 
   test('still taken on a linked server, is kept there and everywhere, also by a server that loads the text with it', async () => {
-    const { records: [here, there], holds: [hold] } = linkedServers()
+    const { states: [here, there], holds: [hold] } = linkedServers()
     const window = {}
     hold!.ask(window, 'publishing')
     hold!.take(window, 'publishing')
-    const loaded = createRecords()
-    Y.applyUpdate(loaded, Y.encodeStateAsUpdate(here))
-    loaded.on('update', (update: Uint8Array, origin: unknown) => origin !== 'linked' && Y.applyUpdate(here, update, { source: 'redis' }))
-    here.on('update', (update: Uint8Array, origin: unknown) => (origin as { source?: string })?.source !== 'redis' && Y.applyUpdate(loaded, update, 'linked'))
+    const loaded = createServerStates(createRecords())
+    linkStates(here!, loaded)
 
-    createBusyHold<object>(loaded, SERVER)
+    createBusyHold<object>(loaded)
 
-    expect([heldIn(here), heldIn(there), heldIn(loaded)]).toEqual(['publishing', 'publishing', 'publishing'])
+    expect([heldIn(here!), heldIn(there!), heldIn(loaded)]).toEqual(['publishing', 'publishing', 'publishing'])
   })
+})
+
+test('a hold stays in the view of a server whose clock is 5 seconds ahead of the holder\'s for the holder\'s 30 seconds, then ends there once, never early or flickering', () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+  const [behind, ahead] = [createServerStates(createRecords()), createServerStates(createRecords())]
+  linkStates(behind, ahead)
+  const hold = createBusyHold<object>(behind, { now: () => Date.now() - 5000 })
+  createBusyHold<object>(ahead)
+  const changes: string[] = []
+  ahead.on('change', () => changes.push(heldIn(ahead) ?? 'free'))
+  const window = {}
+  hold.ask(window, 'publishing')
+  hold.take(window, 'publishing')
+  const seen: string[] = []
+
+  for (let second = 0; second < 35; second++) {
+    seen.push(viewOf(createRecords(), ahead, '/live').held?.reason ?? 'free')
+    vi.advanceTimersByTime(1000)
+  }
+
+  expect([seen.lastIndexOf('publishing'), seen.indexOf('free'), changes]).toEqual([29, 30, ['publishing', 'free']])
 })

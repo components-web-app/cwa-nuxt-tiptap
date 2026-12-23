@@ -4,7 +4,9 @@ import { Awareness } from 'y-protocols/awareness'
 import { createDocument, getSchema } from '@tiptap/core'
 import { parseOptions, textExtensions } from '../../src/runtime/tiptap/extensions'
 import { FIELD, seedUpdate } from '../../src/runtime/server/text/y-document'
-import { createRecords, ledgerOf, typedOf, viewOf } from '../../src/runtime/server/text/records'
+import { createRecords, ledgerOf, viewOf } from '../../src/runtime/server/text/records'
+import { createServerStates, setMine } from '../../src/runtime/server/text/server-state'
+import type { ServerStates } from '../../src/runtime/server/text/server-state'
 import type { createTab } from '../../src/runtime/co-editing/socket'
 
 type Listener = (payload: any) => void
@@ -34,7 +36,7 @@ export function answerFlush(provider: FakeProvider, payload: string, answer: obj
 }
 
 export function createFakeCollaboration() {
-  const texts = new Map<string, { doc: Y.Doc, records: Y.Doc, clients: Set<FakeProvider> }>()
+  const texts = new Map<string, { doc: Y.Doc, records: Y.Doc, states: ServerStates, clients: Set<FakeProvider> }>()
   const tabs = new Map<string, Tab>()
   const alive = new Set<FakeProvider>()
   const held: string[] = []
@@ -52,9 +54,11 @@ export function createFakeCollaboration() {
       Y.applyUpdate(doc, seedUpdate(html, createDocument(html || '', schema, parseOptions)))
       const clients = new Set<FakeProvider>()
       const records = createRecords()
+      const states = createServerStates(records)
       doc.on('update', (update: Uint8Array, origin: unknown) => clients.forEach(client => client !== origin && client.synced && Y.applyUpdate(client.document, update, client)))
       records.on('update', () => clients.forEach(client => client.synced && tell(client)))
-      found = { doc, records, clients }
+      states.on('change', () => clients.forEach(client => client.synced && tell(client)))
+      found = { doc, records, states, clients }
       texts.set(name, found)
     }
     return found
@@ -63,7 +67,7 @@ export function createFakeCollaboration() {
   const publishedOf = (name: string) => name.replace(/#.*/, '')
 
   function tell(provider: FakeProvider) {
-    provider.emit('stateless', { payload: JSON.stringify({ records: viewOf(text(provider.name).records, publishedOf(provider.name)) }) })
+    provider.emit('stateless', { payload: JSON.stringify({ records: viewOf(text(provider.name).records, text(provider.name).states, publishedOf(provider.name)) }) })
   }
 
   function storedItem(name: string) {
@@ -147,17 +151,19 @@ export function createFakeCollaboration() {
     serverText: (name: string) => texts.get(name)?.doc.getXmlFragment(FIELD).toString(),
     serverDoc: (name: string) => text(name).doc,
     serverRecords: (name: string) => text(name).records,
+    serverStates: (name: string) => text(name).states,
     providers: (name: string) => [...(texts.get(name)?.clients ?? [])],
     typeElsewhere(name: string, words: string) {
       const paragraph = text(name).doc.getXmlFragment(FIELD).get(0) as Y.XmlElement
       ;(paragraph.get(0) as Y.XmlText).insert(0, words)
-      const { records } = text(name)
-      records.transact(() => typedOf(records).set('elsewhere', [-1]))
+      setMine(text(name).states, { typed: [-1] })
+      text(name).clients.forEach(client => client.synced && tell(client))
     },
     open: () => [...alive].map(provider => provider.name),
     reset() {
       tabs.forEach(open => open.closeTabSocket())
       tabs.clear()
+      texts.forEach(({ records }) => records.destroy())
       texts.clear()
       held.length = 0
       Object.keys(seeds).forEach(key => delete seeds[key])

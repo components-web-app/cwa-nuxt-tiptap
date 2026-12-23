@@ -3,6 +3,8 @@ import * as Y from 'yjs'
 import type { Texts } from './text'
 import { adopt, createRecords, decodeState, emptyLedger, encodeState, ledgerOf, outsideOf, setLedger, waitsIn } from './records'
 import type { Ledger, Place, Replaced } from './records'
+import { createServerStates, mineOf, setMine } from './server-state'
+import type { ServerStates } from './server-state'
 
 type Html = string | null | undefined
 interface Item { '@id': string, '_metadata'?: { version?: number, lastWrite?: { userId?: string } }, [field: string]: any }
@@ -16,7 +18,7 @@ export interface FieldApi {
 
 const TRIES = 8
 const KEPT = 3
-const ASKED = ['applying', 'replaced', 'since']
+const ASKED = ['replaced', 'since']
 export const ASKING_MS = 2 * 60_000
 
 export function statusOf(error: unknown) {
@@ -52,7 +54,7 @@ function withoutWriter(item: Item): Item {
   return { ...item, _metadata: { ...item._metadata, lastWrite: write } }
 }
 
-export function createSharedField(doc: Y.Doc, published: string, field: string, api: FieldApi, texts: Texts, origin: unknown, { refused = () => {}, outside = () => {}, windows = () => [], catchUp = async () => [], records = createRecords() }: { refused?: (status: number) => void, outside?: (html: Html) => void, windows?: () => number[], catchUp?: () => Promise<number[]>, records?: Y.Doc } = {}) {
+export function createSharedField(doc: Y.Doc, published: string, field: string, api: FieldApi, texts: Texts, origin: unknown, { refused = () => {}, outside = () => {}, windows = () => [], catchUp = async () => [], records = createRecords(), states = createServerStates(records) }: { refused?: (status: number) => void, outside?: (html: Html) => void, windows?: () => number[], catchUp?: () => Promise<number[]>, records?: Y.Doc, states?: ServerStates } = {}) {
   let stored: { iri: string, version: number | undefined, html: Html, item: Item } | undefined
   let state: { iri: string, version: number | undefined, sent?: string } | undefined
 
@@ -113,7 +115,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     if (by !== origin && (by as { source?: string } | null)?.source !== 'redis') {
       typedHere = typedHere ? Y.mergeUpdates([typedHere, update]) : update
     }
-    if ((by as { source?: string } | null)?.source === 'connection' && waitsIn(records)) {
+    if ((by as { source?: string } | null)?.source === 'connection' && waitsIn(records, states)) {
       const { from, to } = Y.parseUpdateMeta(update)
       to.forEach((end, client) => takenOut.set(client, [...takenOut.get(client) ?? [], [from.get(client) ?? 0, end]]))
     }
@@ -160,7 +162,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     return () => {
       const still = asked.filter(window => !here.includes(window) || windows().includes(window))
       if (still.length) {
-        asking.set('replaced', { id: `${isLive(place) ? 'l' : place.iri} ${place.version}`, html, theirs: texts.plain(place.html), asked: still, until: Date.now() + ASKING_MS } satisfies Replaced)
+        asking.set('replaced', { id: `${isLive(place) ? 'l' : place.iri} ${place.version}`, by: states.clientID, html, theirs: texts.plain(place.html), asked: still, until: Date.now() + ASKING_MS } satisfies Replaced)
         asking.set('since', since)
       }
     }
@@ -168,6 +170,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
 
   const replacedOf = () => asking.get('replaced') as Replaced | undefined
   let closing: { id: string, timer: ReturnType<typeof setTimeout> } | undefined
+  let loaded = false
 
   function close(id: string) {
     const replaced = replacedOf()
@@ -176,7 +179,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
 
   function closeOnTime() {
     const replaced = replacedOf()
-    const id = replaced && !replaced.kept ? replaced.id : undefined
+    const id = replaced && !replaced.kept && (replaced.by === states.clientID || (loaded && !states.getStates().has(replaced.by))) ? replaced.id : undefined
     if (closing?.id === id) {
       return
     }
@@ -193,6 +196,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     }
   }
   asking.observe(closeOnTime)
+  states.on('change', closeOnTime)
   const stopClosing = () => closing && clearTimeout(closing.timer)
   doc.on('destroy', stopClosing)
   records.on('destroy', stopClosing)
@@ -226,26 +230,23 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
         return [remember(held, place), () => ASKED.forEach(key => asking.delete(key))]
       }) || (stored = was, false)
     }
-    records.transact(() => asking.set('applying', true), origin)
+    setMine(states, { applying: true })
     try {
       const elsewhere = await catchUp()
       const written = await writeTaken(cookie, place.html, (taken, held) => {
         const ask = keepReplaced(taken, place, elsewhere)
         texts.replace(taken, place.html)
-        return [remember(held, place), () => {
-          asking.delete('applying')
-          ask()
-        }]
-      })
+        return [remember(held, place), ask]
+      }, origin, () => setMine(states, { applying: false }))
       written ? outside(place.html) : stored = was
       return written
     }
     finally {
-      asking.has('applying') && records.transact(() => asking.delete('applying'), origin)
+      mineOf(states).applying && setMine(states, { applying: false })
     }
   }
 
-  async function writeTaken(cookie: string, html: Html, change: (taken: Y.Doc, held: Ledger) => [Ledger, () => void], as = origin) {
+  async function writeTaken(cookie: string, html: Html, change: (taken: Y.Doc, held: Ledger) => [Ledger, () => void], as = origin, applied = () => {}) {
     const taken = new Y.Doc()
     Y.applyUpdate(taken, Y.encodeStateAsUpdate(doc))
     const since = Y.encodeStateVector(taken)
@@ -262,6 +263,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
         recorded()
       }, origin)
       Y.applyUpdate(doc, edit, as)
+      applied()
       return true
     }
     catch (error) {
@@ -347,6 +349,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   }
 
   async function load(cookie: string) {
+    loaded = true
     const { item, stateItem } = await refresh(cookie, true)
     if (stateItem) {
       return
@@ -445,5 +448,5 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     return ![stored.html, ...newer() ? [ledger().at!.html] : []].some(html => texts.shows(doc, html))
   }
 
-  return { load, save, refresh, newer, keepMine, useTheirs, left, waiting: () => waitsIn(records), unsaved, stored: () => stored && withoutWriter(stored.item) }
+  return { load, save, refresh, newer, keepMine, useTheirs, left, waiting: () => waitsIn(records, states), unsaved, stored: () => stored && withoutWriter(stored.item) }
 }
