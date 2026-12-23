@@ -10,7 +10,7 @@ import { FIELD } from './y-document'
 import { createFakeCwaApi } from '../../../../test/utils/fake-cwa-api'
 import type { FakeCwaApi } from '../../../../test/utils/fake-cwa-api'
 import { hub, lossyHub } from '../../../../test/utils/catch-up-bus'
-import { createCatchUp } from '../linking/peer-catch-up'
+import { CATCH_UP_MS, createCatchUp } from '../linking/peer-catch-up'
 import { createRecordsLink } from '../linking/records-link'
 import { createTyping } from '../saving/typing'
 import { createServerStates, leave, whileSaving } from './server-state'
@@ -1342,52 +1342,126 @@ describe('a text while its server applies a change from outside', () => {
     expect([replacedIn(doc), field.waiting(), texts.toHtml(doc)]).toEqual([undefined, false, '<p>Restored</p>'])
   })
 
-  async function leavingLinked() {
-    const { api, fields } = fakeApi('<p>Start</p>')
-    let written = () => {}
-    let writing = false
-    const gated = { ...fields, write: async (...args: Parameters<FieldApi['write']>) => {
-      if ('state' in args[3] && api.live.html === '<p>Restored</p>') {
-        writing = true
-        await new Promise<void>(resolve => written = resolve)
+  function gatedWrites(fields: FieldApi, api: FakeCwaApi['api']) {
+    const gate = { writing: false, written: () => {} }
+    const write = async (...args: Parameters<FieldApi['write']>) => {
+      if ('state' in args[3] && api.live.html.startsWith('<p>Restored')) {
+        gate.writing = true
+        await new Promise<void>(resolve => gate.written = resolve)
+        gate.writing = false
       }
       return fields.write(...args)
-    } }
+    }
+    return { gate, gated: { ...fields, write } }
+  }
+
+  async function leavingLinked({ onOne = [] as number[], elsewhereOfTwo = [] as number[] } = {}) {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    const { gate, gated } = gatedWrites(fields, api)
     const seenOnTwo = [7]
-    const one = server(gated, [], [7])
+    const one = server(gated, onOne, [7])
     const two = { doc: new Y.Doc() }
-    const twoField = sharedOn(two.doc, LIVE, 'html', gated, texts, 'server', { windows: () => [...seenOnTwo] })
+    const twoField = sharedOn(two.doc, LIVE, 'html', gated, texts, 'server', { windows: () => [...seenOnTwo], catchUp: async () => elsewhereOfTwo })
     link(one.doc, two.doc)
     await one.field.load('cookie')
     await twoField.load('cookie')
-    typeAs(two.doc, 7, ' typed')
-    api.live = { html: '<p>Restored</p>', version: api.live.version + 1 }
-    const refreshed = one.field.refresh('cookie')
-    await vi.waitFor(() => expect(writing).toBe(true))
-    const leave = async (stillSeen: boolean) => {
-      stillSeen || seenOnTwo.splice(0)
-      twoField.left([7])
-      written()
+    const restore = async (html: string, during: () => void = () => {}) => {
+      api.live = { html, version: api.live.version + 1 }
+      const refreshed = one.field.refresh('cookie')
+      await vi.waitFor(() => expect(gate.writing).toBe(true))
+      during()
+      gate.written()
       await refreshed
       await settle()
     }
-    return { one, two: { ...two, field: twoField }, leave }
+    const leaves = (stillSeen = false) => {
+      stillSeen || seenOnTwo.splice(0)
+      twoField.left([7])
+    }
+    return { api, one, two: { ...two, field: twoField }, restore, leaves }
   }
 
   test('a window that leaves a linked server while another server writes a change from outside is not left asked, so the text stops waiting once it is applied', async () => {
-    const { one, two, leave } = await leavingLinked()
+    const { one, two, restore, leaves } = await leavingLinked()
+    typeAs(two.doc, 7, ' typed')
 
-    await leave(false)
+    await restore('<p>Restored</p>', leaves)
 
     expect([replacedIn(one.doc), one.field.waiting(), two.field.waiting()]).toEqual([undefined, false, false])
   })
 
   test('a window that leaves a linked server while another server writes a change from outside, and is open on a third, is still asked', async () => {
-    const { two, leave } = await leavingLinked()
+    const { two, restore, leaves } = await leavingLinked({ elsewhereOfTwo: [7] })
+    typeAs(two.doc, 7, ' typed')
 
-    await leave(true)
+    await restore('<p>Restored</p>', leaves)
 
     expect([replacedIn(two.doc)?.asked, replacedIn(two.doc)?.answered]).toEqual([[7], undefined])
+  })
+
+  test('a window that leaves a linked server while another server writes a change from outside, and is open on it again, is still asked', async () => {
+    const { two, restore, leaves } = await leavingLinked()
+    typeAs(two.doc, 7, ' typed')
+
+    await restore('<p>Restored</p>', () => leaves(true))
+
+    expect([replacedIn(two.doc)?.asked, replacedIn(two.doc)?.answered]).toEqual([[7], undefined])
+  })
+
+  test('a window that leaves a linked server while a second change from outside is written, as someone answers an older question, is not left asked by the second', async () => {
+    const { one, two, restore, leaves } = await leavingLinked({ onOne: [1, 2] })
+    typeAs(one.doc, 1, ' one')
+    typeAs(one.doc, 2, ' two')
+    await restore('<p>Restored</p>')
+    const older = replacedIn(one.doc)!.id
+    typeAs(two.doc, 7, ' typed')
+
+    await restore('<p>Restored again</p>', () => {
+      leaves()
+      one.field.useTheirs(older, 1)
+    })
+
+    const replaced = replacedIn(two.doc)
+    expect([replaced?.id !== older, replaced?.asked.includes(7), replaced?.answered?.includes(7)]).toEqual([true, true, true])
+  })
+
+  test('a window that left while a change from outside that asked nobody was applied is still asked by a later question', async () => {
+    const { one, two, restore, leaves } = await leavingLinked()
+    await restore('<p>Restored</p>', leaves)
+    typeAs(one.doc, 7, ' typed')
+
+    await restore('<p>Restored again</p>')
+
+    expect([replacedIn(two.doc)?.asked, replacedIn(two.doc)?.answered]).toEqual([[7], undefined])
+  })
+
+  test('a window that leaves a linked server after it answered a catch-up for the change, before it hears the change is being applied, is not left asked', async () => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    const { gate, gated } = gatedWrites(fields, api)
+    const [peers, slow] = [hub(), hub()]
+    const one = { doc: new Document('text') }
+    const two = { doc: new Document('text') }
+    two.doc.awareness.states.set(7, {})
+    const answering = { field: undefined as undefined | ReturnType<typeof sharedOn> }
+    const catchUps = [createCatchUp(peers.busFor(), '1', () => one.doc, REDIS), createCatchUp(peers.busFor(), '2', () => two.doc, REDIS, CATCH_UP_MS, () => answering.field?.answeredCatchUp())]
+    const [oneField, twoField] = [one, two].map(({ doc }, at) => sharedOn(doc, LIVE, 'html', gated, texts, 'server', { windows: () => [...doc.awareness.getStates().keys()], catchUp: () => catchUps[at]!('text', doc) }))
+    answering.field = twoField
+    ;[one, two].forEach(({ doc }, at) => createRecordsLink(slow.busFor(150), `${at}`, REDIS).link('text', recordsOf.get(doc)!, statesOf.get(doc)!))
+    await oneField!.load('cookie')
+    await twoField!.load('cookie')
+    typeAs(two.doc, 7, ' typed')
+    api.live = { html: '<p>Restored</p>', version: api.live.version + 1 }
+    const refreshed = oneField!.refresh('cookie')
+    await vi.waitFor(() => expect(gate.writing).toBe(true))
+
+    two.doc.awareness.states.delete(7)
+    twoField!.left([7])
+    gate.written()
+    await refreshed
+    await new Promise(resolve => setTimeout(resolve, 600))
+
+    const replaced = replacedIn(two.doc)
+    expect(!replaced || replaced.answered?.includes(7)).toBe(true)
   })
 
   test('stops waiting when applying the change fails', async () => {

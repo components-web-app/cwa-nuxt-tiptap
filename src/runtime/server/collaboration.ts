@@ -408,6 +408,10 @@ export function createCollaboration() {
       const loaded = collaboration.documents.get(documentName)
       loaded === document && storeAs(loaded)
     },
+    answeredCatchUp: (name) => {
+      const document = collaboration.documents.get(name)
+      document && fields.get(document)?.answeredCatchUp()
+    },
   }).then((on) => {
     redis = !!on
     catchUp = on?.catchUp

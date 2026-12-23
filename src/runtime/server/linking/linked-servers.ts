@@ -1,7 +1,7 @@
 // Links the site's servers through Redis when NUXT_CWA_REDIS_URL is set, so typing crosses between them at once; without it, or while Redis is away, each server carries on and saves still merge through the API.
 import { randomUUID } from 'node:crypto'
 import type { Extension, Hocuspocus } from '@hocuspocus/server'
-import { createCatchUp } from './peer-catch-up'
+import { CATCH_UP_MS, createCatchUp } from './peer-catch-up'
 import { createRecordsLink } from './records-link'
 import type { Bus } from './peer-catch-up'
 
@@ -143,7 +143,7 @@ export function keepEditingWithoutRedis(redis: RedisLike & Partial<Record<typeof
   return redis
 }
 
-export async function linkServers(collaboration: Hocuspocus, setting: RedisSetting, { warn, retryStore }: { warn: (message: string) => void, retryStore: (payload: Payload) => void }) {
+export async function linkServers(collaboration: Hocuspocus, setting: RedisSetting, { warn, retryStore, answeredCatchUp = () => {} }: { warn: (message: string) => void, retryStore: (payload: Payload) => void, answeredCatchUp?: (name: string) => void }) {
   const connection = redisConnection(setting)
   if (!connection) {
     return undefined
@@ -161,5 +161,5 @@ export async function linkServers(collaboration: Hocuspocus, setting: RedisSetti
   await redis.onConfigure({ instance: collaboration } as never)
   const bus = busOf((redis as unknown as { pub: RedisClient }).pub)
   const [id, origin] = [randomUUID(), { source: 'redis' }]
-  return { catchUp: createCatchUp(bus, id, name => collaboration.documents.get(name), origin), records: createRecordsLink(bus, id, origin) }
+  return { catchUp: createCatchUp(bus, id, name => collaboration.documents.get(name), origin, CATCH_UP_MS, answeredCatchUp), records: createRecordsLink(bus, id, origin) }
 }

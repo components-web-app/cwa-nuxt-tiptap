@@ -4,6 +4,7 @@ import type { Texts } from './text'
 import { adopt, createRecords, decodeState, emptyLedger, encodeState, ledgerOf, outsideOf, setLedger, waitsIn } from './records'
 import type { Ledger, Place, Replaced } from './records'
 import { createServerStates, mineOf, setMine, statesOf } from './server-state'
+import { CATCH_UP_MS } from '../linking/peer-catch-up'
 import type { ServerStates } from './server-state'
 
 type Html = string | null | undefined
@@ -217,24 +218,32 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
 
   const useTheirs = (id: string, client: number) => answerFor([client], id)
   const applyingAnywhere = () => statesOf(states).some(({ applying }) => applying)
-  const departed = new Set<number>()
-  function left(clients: number[]) {
-    const answered = answerFor(clients)
-    answered || (applyingAnywhere() && clients.forEach(client => departed.add(client)))
-    return answered
+  const departed = new Map<number, string | undefined>()
+  let answeredUntil = 0
+  const departing = () => applyingAnywhere() || Date.now() < answeredUntil
+  const answeredCatchUp = () => {
+    answeredUntil = Date.now() + CATCH_UP_MS
   }
 
-  function answerDeparted() {
-    const replaced = replacedOf()
-    if (departed.size && replaced && !replaced.kept) {
-      const gone = [...departed].filter(window => !windows().includes(window))
-      departed.clear()
-      answerFor(gone)
-    }
-    applyingAnywhere() || departed.clear()
+  function left(clients: number[]) {
+    const open = replacedOf()?.id
+    departing() && clients.forEach(client => departed.set(client, open))
+    return answerFor(clients)
   }
-  asking.observe(answerDeparted)
-  states.on('change', answerDeparted)
+
+  async function answerDeparted() {
+    departing() || departed.clear()
+    const replaced = replacedOf()
+    const gone = replaced && !replaced.kept ? [...departed].filter(([window, open]) => open !== replaced.id && !windows().includes(window)).map(([window]) => window) : []
+    if (gone.length) {
+      gone.forEach(window => departed.delete(window))
+      const elsewhere = await catchUp()
+      answerFor(gone.filter(window => !elsewhere.includes(window)), replaced!.id)
+    }
+  }
+  const answerDepartedQuietly = () => answerDeparted().catch(() => {})
+  asking.observe(answerDepartedQuietly)
+  states.on('change', answerDepartedQuietly)
 
   async function takeResource(cookie: string, item: Item, stateItem: Item | undefined, gone?: Html) {
     const place = placeOf(item)
@@ -477,5 +486,5 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     return ![stored.html, ...newer() ? [ledger().at!.html] : []].some(html => texts.shows(doc, html))
   }
 
-  return { load, save, refresh, newer, keepMine, useTheirs, left, waiting: () => waitsIn(records, states), unsaved, stored: () => stored && withoutWriter(stored.item) }
+  return { load, save, refresh, newer, keepMine, useTheirs, left, answeredCatchUp, waiting: () => waitsIn(records, states), unsaved, stored: () => stored && withoutWriter(stored.item) }
 }
