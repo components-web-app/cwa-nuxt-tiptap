@@ -29,7 +29,7 @@ afterAll(() => {
 cwaApiContract('the e2e app\'s fake API', async () => {
   await fetch(`${url}/control`, { method: 'POST', body: JSON.stringify({ reset: { drafts: true }, set: { reword: 'none' } }) })
   return {
-    fetchFor: (cookie: string) => ofetch.create({ baseURL: url, headers: { cookie } }),
+    fetchFor: (cookie: string) => ofetch.create({ baseURL: url, headers: { cookie } }) as never,
     admin: 'user=admin',
     user: 'user=visitor',
     components: COMPONENTS,
