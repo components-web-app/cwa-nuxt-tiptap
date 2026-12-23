@@ -6,8 +6,3 @@ export function stateViolations(body: Record<string, unknown>, field?: string) {
     ...(field !== undefined && (!field || field.length > 255) ? [{ propertyPath: 'field', message: 'This value should not be blank.' }] : []),
   ]
 }
-
-export function invalidState(body: Record<string, unknown>, field?: string) {
-  const violations = stateViolations(body, field)
-  return violations.length ? Object.assign(new Error('422'), { response: { status: 422 }, data: { violations } }) : undefined
-}
