@@ -1191,6 +1191,22 @@ describe('CwaTipTapEditor on a shared text still holding a draft the page delete
     expect([deleted, editor().getText(), editor().isEditable]).toEqual([[false, 'Hello', false], 'Hello', true])
   })
 
+  test('keeps its editor and its shared text open, and edits the published version, when its draft is permanently deleted and the selection follows to the live version', async () => {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live() as never })
+    $cwa.resourcesManager.storeResource({ resource: draft(2, '<p>Deleted draft</p>') as never })
+    const { editor, moveTo } = await mountShared(DRAFT, 'me')
+    const [first, providers] = [editor(), server.providers(NAME).length]
+
+    deletedDraftOnServer()
+    $cwa.resourcesManager.removeResource({ resource: DRAFT } as never)
+    corrected()
+    await moveTo(LIVE)
+    await vi.waitFor(() => expect([isShared(editor()), editor().isEditable]).toEqual([true, true]))
+
+    expect([editor() === first, server.providers(NAME).length, editor().getText()]).toEqual([true, providers, 'Hello'])
+  })
+
   test('a text never corrected is asked for again after 5 seconds, then shown as failed with a Retry that asks again, and is never editable', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     useCwa().resourcesManager.storeResource({ resource: live() as never })
