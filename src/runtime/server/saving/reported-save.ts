@@ -3,16 +3,22 @@ import { statusOf } from '../text/shared-field'
 
 const REFUSED = [401, 403]
 
-export async function reportedSave<T>({ all, own }: { all: (message: string) => void, own: (message: string) => void }, save: () => Promise<T>): Promise<T> {
-  all(JSON.stringify({ saving: true }))
+interface Windows { all: (message: string) => void, own: (message: string) => void }
+
+export function reportFailed({ all, own }: Windows, error: unknown) {
+  const status = statusOf(error)
+  ;(REFUSED.includes(status!) ? own : all)(JSON.stringify({ failed: status ?? 0 }))
+}
+
+export async function reportedSave<T>(windows: Windows, save: () => Promise<T>): Promise<T> {
+  windows.all(JSON.stringify({ saving: true }))
   try {
     const saved = await save()
-    all(JSON.stringify({ saved }))
+    windows.all(JSON.stringify({ saved }))
     return saved
   }
   catch (error) {
-    const status = statusOf(error)
-    ;(REFUSED.includes(status!) ? own : all)(JSON.stringify({ failed: status ?? 0 }))
+    reportFailed(windows, error)
     throw error
   }
 }

@@ -10,7 +10,7 @@ import { createTexts } from './text/text'
 import configs from '#tiptap-server-config'
 import { createCwaServerFetch } from '@cwa/nuxt/server'
 import { createAccess, personKey, RECHECK_MS } from './access/access'
-import { reportedSave } from './saving/reported-save'
+import { reportedSave, reportFailed } from './saving/reported-save'
 import { actAs, NobodyToSaveAs, saveAs, whoTyped } from './saving/save-as'
 import { createTyping } from './saving/typing'
 import { createStopping } from './saving/stopping'
@@ -91,9 +91,13 @@ export function createCollaboration() {
   }
 
   async function saveAsTypist(document: Document, last: Partial<Person> | undefined) {
-    await access.confirmAll(whoTyped(typing.typed(document), here(document), last))
+    const all = (message: string) => document.broadcastStateless(message)
+    await access.confirmAll(whoTyped(typing.typed(document), here(document), last)).catch((error) => {
+      reportFailed({ all, own: all }, error)
+      throw error
+    })
     const report = <R>(person: Person, save: () => Promise<R>) => reportedSave({
-      all: message => document.broadcastStateless(message),
+      all,
       own: message => connectionsOf(document, person.key).forEach(connection => connection.sendStateless(message)),
     }, save)
     return saveAs(typing.typed(document), here(document), last, { confirm: person => access.confirm(person), sendAway, report }, async (cookie) => {
