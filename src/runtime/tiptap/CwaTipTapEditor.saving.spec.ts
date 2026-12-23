@@ -750,7 +750,9 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
     release()
     await nextTick()
     type(editor(), '!')
-    key.toLowerCase() === 'y' || key === 'Z' ? editor().view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true })) : undefined
+    if (key.toLowerCase() === 'y' || key === 'Z') {
+      editor().view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }))
+    }
     await nextTick()
     const before = editor().getHTML()
     server.serverDoc(NAME).getMap(HOLD).set('elsewhere', { reason: 'publishing', until: Date.now() + 30_000 })
