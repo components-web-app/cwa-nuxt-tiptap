@@ -219,7 +219,7 @@ test('tryCWA round 14: one window publishing while both type, keystroke by keyst
   await alpha
   const words = [...Array.from({ length: typedA }, (_, n) => `alpha${n + 1}.`), ...Array.from({ length: 30 }, (_, n) => `bravo${n + 1}.`)]
 
-  const wrong = async (found: string) => words.filter(word => found.split(word).length !== 2)
+  const wrong = async (found: string) => words.filter(word => found.split(word).length !== 2).map(word => `${word} ${found.split(word).length - 1} times in ${found}`)
   await expect.poll(async () => [await wrong(await text(a)), await wrong(await text(b)), await wrong(await stored())], { timeout: 30_000 }).toEqual([[], [], []])
   const kept = await stored()
   const wiped = Object.entries(keys).filter(([word, got]) => got.some(Boolean) && !kept.includes(word)).map(([word]) => word)
