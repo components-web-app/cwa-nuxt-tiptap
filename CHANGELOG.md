@@ -4,15 +4,6 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
-### Fixed
-
-- The first save into a published text no longer asks the server to read the text again as the page moves to the new draft
-- With linked servers, a flush waits for a save another server is making and answers with the version it stored, so Publish never sends an old version
-- A save a window hears as saving always ends: by its answer, by the text naming a newer stored version, or failed after 15 seconds
-- A read of a published text that answers the live version while the server holds a draft never reverts typing: the server keeps the draft unless it is gone
-- Retry on a failed save works after the editor has unmounted, as from `@cwa/nuxt` alpha.89's toast: it answers with the saved resource, or `false`, and a second Retry joins the first
-- A server that knew only an older draft reads the published version of a text's own save as its own, never as a change from outside, after another server saved into the next draft
-
 ## [0.1.0-alpha.9] - 2026-12-23
 
 The last alpha before the beta.
@@ -26,6 +17,10 @@ The last alpha before the beta.
 - After "Permanently delete draft", the editor shows the live text read-only until the site's server catches up, then is editable again with no false error [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
 - A save that fails while the API is down, or goes unanswered for 10 seconds after deselecting, shows as failed with a Retry that saves it once the API is back [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
 - Someone refused mid-save keeps what that save stored [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
+- Typing after a Publish is never wiped by the published text: the site's server always knows its own published save, also when linked servers saved the next draft, and the editor no longer asks it to read the text again just because the page moved between draft and live [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
+- With linked servers, Publish waits for a save another server is making and sends its version, so it is never refused as out of date [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
+- A save a window shows as saving always ends: by its answer, once a newer version is stored, or as failed after 15 seconds [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
+- Retry on a failed save works after the editor has closed, from `@cwa/nuxt` alpha.89's toast [#14](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/14)
 
 ### Changed
 
