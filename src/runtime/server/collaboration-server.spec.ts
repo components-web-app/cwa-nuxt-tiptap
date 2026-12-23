@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest'
 const made = vi.hoisted(() => ({ loaded: 0, created: [] as { hocuspocus: { handleConnection: ReturnType<typeof vi.fn> }, linked: Promise<void>, stop: ReturnType<typeof vi.fn> }[] }))
 
 vi.mock('#imports', () => ({ defineWebSocketHandler: (hooks: unknown) => hooks, defineNitroPlugin: (plugin: unknown) => plugin }))
-vi.mock('./collaboration', () => {
+function collaboration() {
   made.loaded++
   return {
     createCollaboration: () => {
@@ -12,7 +12,7 @@ vi.mock('./collaboration', () => {
       return server
     },
   }
-})
+}
 
 type Hooks = { upgrade: (request: Request) => Promise<void>, open: (peer: object) => void }
 type Plugin = (nitro: { hooks: { hook: (name: string, run: () => Promise<void>) => void } }) => void
@@ -30,6 +30,7 @@ const peer = () => ({ websocket: {}, request: upgrade() })
 
 beforeEach(() => {
   vi.resetModules()
+  vi.doMock('./collaboration', collaboration)
   made.loaded = 0
   made.created.length = 0
 })
