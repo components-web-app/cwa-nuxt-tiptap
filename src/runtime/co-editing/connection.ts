@@ -17,7 +17,7 @@ export interface ConnectionDeps<Keys extends { stop: () => void }> {
   name: () => string
   baseURL: string
   saver: () => ConflictSaver & Pick<CwaFieldSaver, 'failed'>
-  saves: { heard: (payload: string) => boolean, typed: () => void, busy: () => boolean, stopWaiting: () => void }
+  saves: { heard: (payload: string) => boolean, typed: () => void, busy: () => boolean, waiting: () => boolean, stopWaiting: () => void }
   writer: { writerOf: (id: string) => Writer | undefined, lastWrite: () => unknown }
   holdKeys: () => Keys
   bound: () => boolean
@@ -69,7 +69,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     const { provider, release } = holdSharedText(name(), baseURL)
     letGo()
     const doc = provider.document
-    const onStateless = ({ payload }: { payload: string }) => saves.heard(payload) && answering.value === current && letGo()
+    const onStateless = ({ payload }: { payload: string }) => saves.heard(payload) && answering.value === current && !saves.waiting() && letGo()
     const onFailed = () => {
       refused.value = true
       saver().failed('You can no longer edit this text. Sign in again to go on.')

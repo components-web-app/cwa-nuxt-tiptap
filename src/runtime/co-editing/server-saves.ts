@@ -1,4 +1,4 @@
-// Hears the site's server report each save of a shared text, stores each saved resource in the page unless the page holds a newer version or a draft of it, and asks it to save.
+// Hears the site's server report each save of a shared text, stores each saved resource in the page unless the page holds a newer version or a draft of it, and asks it to save, waiting for the answer to that ask.
 import { ref } from 'vue'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
 
@@ -22,7 +22,8 @@ export function serverSavesFor({ iri, saver, provider, stored, store, draftOf }:
   let unsaved = false
   const flying = ref(false)
   const failing = ref(false)
-  let flushed: ((resource: CwaResource | false) => void) | undefined
+  const flushes = new Map<string, (resource: CwaResource | false) => void>()
+  let flushCount = 0
 
   function askToSave() {
     provider()?.sendStateless('flush')
@@ -38,27 +39,35 @@ export function serverSavesFor({ iri, saver, provider, stored, store, draftOf }:
     return held && versionOf(held) > versionOf(answer) ? held : undefined
   }
 
+  function took(saved: CwaResource) {
+    flying.value = unsaved = failing.value = false
+    const held = pageCopyOver(saved)
+    const resource = held ?? saved
+    held || store(resource)
+    savedTo.value = resource['@id'] === iri() ? undefined : resource['@id']
+    saver().saved(resource)
+    return resource
+  }
+
   function heard(payload: string) {
-    const message = JSON.parse(payload) as { saving?: boolean, saved?: CwaResource, failed?: number }
+    const message = JSON.parse(payload) as { saving?: boolean, saved?: CwaResource, failed?: number, flushed?: string }
+    if (message.flushed !== undefined) {
+      const settle = flushes.get(message.flushed)
+      settle?.(message.saved ? took(message.saved) : false)
+      return !!settle
+    }
     if (message.saving) {
       flying.value = true
       saver().saving()
     }
     else if (message.saved) {
-      flying.value = unsaved = failing.value = false
-      const held = pageCopyOver(message.saved)
-      const resource = held ?? message.saved
-      held || store(resource)
-      savedTo.value = resource['@id'] === iri() ? undefined : resource['@id']
-      saver().saved(resource)
-      flushed?.(resource)
+      took(message.saved)
       return true
     }
     else if (message.failed !== undefined) {
       flying.value = false
       failing.value = true
       saver().failed(`The site's server could not save this text (${message.failed})`, askToSave)
-      flushed?.(false)
       return true
     }
     return false
@@ -76,14 +85,15 @@ export function serverSavesFor({ iri, saver, provider, stored, store, draftOf }:
       return Promise.resolve(stored(iri()) ?? false)
     }
     return new Promise<CwaResource | false>((resolve) => {
+      const id = `${Date.now().toString(36)}-${++flushCount}`
       const timer = setTimeout(() => settle(false), FLUSH_MS)
       function settle(resource: CwaResource | false) {
         clearTimeout(timer)
-        flushed = undefined
+        flushes.delete(id)
         resolve(resource)
       }
-      flushed = settle
-      askToSave()
+      flushes.set(id, settle)
+      provider()!.sendStateless(JSON.stringify({ flush: id }))
     })
   }
 
@@ -93,8 +103,9 @@ export function serverSavesFor({ iri, saver, provider, stored, store, draftOf }:
     heard,
     typed,
     flush,
-    busy: () => unsaved || flying.value || !!flushed,
+    busy: () => unsaved || flying.value || !!flushes.size,
     saving: () => flying.value,
-    stopWaiting: () => flushed?.(false),
+    waiting: () => !!flushes.size,
+    stopWaiting: () => [...flushes.values()].forEach(settle => settle(false)),
   }
 }

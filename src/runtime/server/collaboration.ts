@@ -1,7 +1,7 @@
 // Makes the site's own Hocuspocus: holds each open text, and saves it only as somebody connected who typed in it, holding each cookie no longer than its connection.
 import { Hocuspocus } from '@hocuspocus/server'
 import { Logger } from '@hocuspocus/extension-logger'
-import type { Document } from '@hocuspocus/server'
+import type { Connection, Document } from '@hocuspocus/server'
 import { useNitroApp, useRuntimeConfig } from '#imports'
 import type { $Fetch } from 'ofetch'
 import { createFieldApi } from './saving/api'
@@ -40,6 +40,7 @@ export function createCollaboration() {
   const reasons = new WeakMap<Document, string>()
   const warned = new WeakSet<Document>()
   const typing = createTyping<Document>()
+  const outcomes = new WeakMap<Document, { saved?: unknown, failed?: number }>()
   const busy = new WeakMap<Document, ReturnType<typeof createBusyHold<object>>>()
 
   const stopping = createStopping<Document>({ name: document => document.name, unsaved: document => !!fields.get(document)?.unsaved() })
@@ -104,6 +105,14 @@ export function createCollaboration() {
 
   function storeAs(document: Document, lastContext?: Person) {
     return collaboration.storeDocumentHooks(document, { instance: collaboration, clientsCount: document.getConnectionsCount(), document, documentName: document.name, lastContext, lastTransactionOrigin: ORIGIN }, true)
+  }
+
+  async function flushFor(document: Document, connection: Connection, id: string) {
+    outcomes.delete(document)
+    await storeAs(document, connection.context)
+    const field = fields.get(document)
+    const outcome = outcomes.get(document) ?? (field?.unsaved() ? { failed: 0 } : { saved: field?.stored() })
+    connection.sendStateless(JSON.stringify({ flushed: id, ...outcome }))
   }
 
   function nobodyToSaveAs(document: Document) {
@@ -203,6 +212,7 @@ export function createCollaboration() {
       log('saving', { document: document.name })
       try {
         const saved = await saveAsTypist(document, lastContext as Partial<Person> | undefined)
+        outcomes.set(document, { saved })
         log('saved', { document: document.name, version: saved._metadata?.version })
         retries.delete(document)
         reasons.delete(document)
@@ -214,6 +224,7 @@ export function createCollaboration() {
           nobodyToSaveAs(document)
           return
         }
+        outcomes.set(document, { failed: statusOf(error) ?? 0 })
         const tries = (retries.get(document) ?? 0) + 1
         retries.set(document, tries)
         const reason = (error as { reason?: string }).reason
@@ -234,8 +245,11 @@ export function createCollaboration() {
           storeAs(document, connection.context)
         }
         else {
-          const { keep, hold } = JSON.parse(payload) as { keep?: string, hold?: unknown }
-          if (hold === false) {
+          const { keep, hold, flush } = JSON.parse(payload) as { keep?: string, hold?: unknown, flush?: unknown }
+          if (typeof flush === 'string') {
+            await flushFor(document, connection, flush)
+          }
+          else if (hold === false) {
             busy.get(document)?.release(connection.context)
           }
           else if (HOLD_REASONS.includes(hold as HoldReason) && await access.confirm(connection.context as Person, true)) {

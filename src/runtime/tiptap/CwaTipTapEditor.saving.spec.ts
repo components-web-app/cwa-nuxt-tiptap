@@ -10,7 +10,7 @@ import { useCwa } from '#imports'
 import CwaTipTapEditor from './CwaTipTapEditor.vue'
 import CwaHtmlField from '../html-field/CwaHtmlField.vue'
 import { sharedTextName } from '../co-editing/shared-text'
-import { fakeCollaboration as server } from '../../../test/utils/fake-collaboration'
+import { answerFlush, fakeCollaboration as server } from '../../../test/utils/fake-collaboration'
 import { OUTSIDE } from '../co-editing/replaced'
 import { HOLD } from '../co-editing/held'
 import { BEHIND_MESSAGE } from '../co-editing/behind'
@@ -320,23 +320,27 @@ describe('CwaTipTapEditor when its field goes read-only or away while the site\'
     await vi.waitFor(() => expect(editorOf(wrapper) && isShared(editorOf(wrapper)!)).toBe(true), { timeout: 4000 })
     const provider = server.providers(NAME).at(-1)!
     const told = (message: object) => provider.emit('stateless', { payload: JSON.stringify(message) })
+    const answered = (message: object) => {
+      told(message)
+      provider.stateless.forEach(payload => answerFlush(provider, payload, message))
+    }
     editorOf(wrapper)!.commands.insertContentAt(6, '!')
     await nextTick()
     told({ saving: true })
-    return { $cwa, wrapper, told }
+    return { $cwa, wrapper, told, answered }
   }
 
   test.each([
     ['deselected', (wrapper: VueWrapper) => wrapper.setProps({ disabled: true })],
     ['unmounted', (wrapper: VueWrapper) => wrapper.unmount()],
   ])('when %s, a Publish waiting for the save gets the draft it made, and the text is let go only once the server answers', async (_, leave) => {
-    const { $cwa, wrapper, told } = await savingOnLive()
+    const { $cwa, wrapper, answered } = await savingOnLive()
     const published = $cwa.resourcesManager.flushPendingUpdates()
 
     await leave(wrapper)
     await nextTick()
     const openBefore = server.open()
-    told({ saved: draft(1, '<p>Hello!</p>') })
+    answered({ saved: draft(1, '<p>Hello!</p>') })
     await published
     await nextTick()
 
@@ -401,7 +405,7 @@ describe('CwaTipTapEditor when its field goes read-only or away while the site\'
   })
 
   test('deselected, a Publish clicked before the server answers waits for the draft its save made', async () => {
-    const { $cwa, wrapper, told } = await savingOnLive()
+    const { $cwa, wrapper, answered } = await savingOnLive()
     let settled = false
 
     await wrapper.setProps({ disabled: true })
@@ -409,7 +413,7 @@ describe('CwaTipTapEditor when its field goes read-only or away while the site\'
     const published = $cwa.resourcesManager.flushPendingUpdates().then(() => settled = true)
     await new Promise(resolve => setTimeout(resolve, 20))
     const settledBefore = settled
-    told({ saved: draft(1, '<p>Hello!</p>') })
+    answered({ saved: draft(1, '<p>Hello!</p>') })
     await published
 
     expect([settledBefore, settled, server.open()]).toEqual([false, true, []])
@@ -553,7 +557,7 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
     editor().commands.insertContentAt(6, '!')
     busy.value = 'publishing'
     await nextTick()
-    server.answer.stateless = (_, payload) => payload === 'flush' && setTimeout(() => provider.emit('stateless', { payload: JSON.stringify({ saved: draft(1, '<p>Hello!</p>') }) }), 10)
+    server.answer.stateless = (_, payload) => setTimeout(() => answerFlush(provider, payload, { saved: draft(1, '<p>Hello!</p>') }), 10)
 
     await expect(savers.at(-1)!.flush()).resolves.toEqual(expect.objectContaining({ '@id': DRAFT, 'html': '<p>Hello!</p>' }))
   })

@@ -417,3 +417,42 @@ describe('a text held while a window\'s Publish, Delete or Add runs', { timeout:
     expect(heldFor(b.document)).toBeUndefined()
   })
 })
+
+describe('a window asking for its text to be saved now', { timeout: 15_000 }, () => {
+  async function answerTo(window: { sendStateless: (payload: string) => void, heard: string[] }, id: string) {
+    window.sendStateless(JSON.stringify({ flush: id }))
+    await until(() => window.heard.some(message => message.includes(`"flushed":"${id}"`)))
+    return JSON.parse(window.heard.find(message => message.includes(`"flushed":"${id}"`))!)
+  }
+
+  test('is answered, to that window only, once a save that includes what was typed after a save in flight is stored', async () => {
+    const { a, b, api } = await both()
+    const answer = site.fake.fetchFor
+    site.fake.fetchFor = cookie => async (...asked) => {
+      await new Promise(resolve => setTimeout(resolve, 200))
+      return answer(cookie)(...asked)
+    }
+    type(a, '<p>One</p>')
+    await until(() => a.heard.some(message => message.includes('"saving":true')))
+    type(a, '<p>One, two</p>')
+
+    const flushed = await answerTo(a, 'f1')
+    expect([flushed.saved?.html, api.live.html, b.heard.some(message => message.includes('flushed'))]).toEqual([stored('<p>One, two</p>'), stored('<p>One, two</p>'), false])
+  })
+
+  test('with nothing new to save, is answered with the stored item', async () => {
+    const { a } = await both()
+
+    expect(await answerTo(a, 'f2')).toEqual({ flushed: 'f2', saved: expect.objectContaining({ '@id': LIVE, 'html': '<p>Start</p>' }) })
+  })
+
+  test('is answered failed with the API\'s status when the save fails', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { a, api } = await both()
+    api.refuse['session=a'] = { writes: 500 }
+    type(a, '<p>Typed by A</p>')
+
+    expect(await answerTo(a, 'f3')).toEqual({ flushed: 'f3', failed: 500 })
+  })
+})

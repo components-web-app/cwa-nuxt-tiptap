@@ -72,14 +72,37 @@ describe('the site\'s server saving a shared text', () => {
     expect(server.calls.map(([call]) => call)).toEqual(['pending', 'saved', 'pending'])
   })
 
-  test('saving at once asks the server, and resolves with the resource it saved, or with false when it fails', async () => {
+  test('saving at once is not answered by a save that started before it, only by the answer to its own ask, which holds the later typing', async () => {
     const server = saves()
-    const saved = server.flush()
-    server.tell({ saved: { '@id': DRAFT } })
-    const failed = server.flush()
-    server.tell({ failed: 500 })
+    server.tell({ saving: true })
+    server.typed()
+    let settled: unknown = 'waiting'
+    server.flush().then(resource => settled = resource)
+    const { flush: id } = JSON.parse(server.sent.at(-1)!)
+    server.tell({ saved: { '@id': DRAFT, 'html': 'older' } })
+    await Promise.resolve()
+    const before = settled
+    server.tell({ flushed: 'another', saved: { '@id': DRAFT, 'html': 'not ours' } })
+    server.tell({ flushed: id, saved: { '@id': DRAFT, 'html': 'later' } })
+    await Promise.resolve()
 
-    expect([await saved, await failed, server.sent]).toEqual([{ '@id': DRAFT }, false, ['flush', 'flush']])
+    expect([before, settled]).toEqual(['waiting', { '@id': DRAFT, 'html': 'later' }])
+  })
+
+  test('saving at once with nothing new resolves with the stored item the server answers with', async () => {
+    const server = saves()
+    const flushed = server.flush()
+    server.tell({ flushed: JSON.parse(server.sent.at(-1)!).flush, saved: { '@id': LIVE } })
+
+    expect(await flushed).toEqual({ '@id': LIVE })
+  })
+
+  test('saving at once resolves false when its save fails', async () => {
+    const server = saves()
+    const flushed = server.flush()
+    server.tell({ flushed: JSON.parse(server.sent.at(-1)!).flush, failed: 500 })
+
+    expect(await flushed).toBe(false)
   })
 
   test('saving at once gives up with false after 10 seconds, or when the editor stops waiting', async () => {
