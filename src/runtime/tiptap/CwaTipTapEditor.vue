@@ -397,7 +397,7 @@ watch(html, (value) => {
   current && !bound && applyRemoteContent(current, value)
 })
 
-watch(storedHtml, () => shared.value?.provider.sendStateless('refresh'))
+watch(() => [props.iri, storedHtml()] as const, ([iri], [before]) => iri === before && shared.value?.provider.sendStateless('refresh'))
 
 watch(me, user => editor.value?.commands.updateUser?.(user))
 watch(peers, () => editor.value && relabel(editor.value.view.dom, carets))

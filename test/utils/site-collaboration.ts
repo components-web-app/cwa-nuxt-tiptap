@@ -24,7 +24,9 @@ export function fakeApi(html = '<p>Start</p>', { drafts = false } = {}) {
     requests: [] as Request[],
     refuse: {} as Record<string, { writes?: number, all?: number }>,
     down: false,
+    servesLive: false,
   }
+  const liveItem = () => ({ '@id': LIVE, 'html': api.live.html, '_metadata': { version: api.live.version } })
   const item = () => api.draft ? { '@id': DRAFT, 'html': api.draft.html, 'publishedResource': LIVE, '_metadata': { version: api.draft.version } } : { '@id': LIVE, 'html': api.live.html, '_metadata': { version: api.live.version } }
   const stateItem = () => api.state && { '@id': STATE, 'state': api.state.state, 'htmlHash': api.state.htmlHash, '_metadata': { version: api.state.version } }
   const fetchFor = (cookie: string) => async (asked: string, { method = 'GET', body, headers = {} }: { method?: string, body?: Record<string, unknown>, headers?: Record<string, string> } = {}) => {
@@ -36,6 +38,9 @@ export function fakeApi(html = '<p>Start</p>', { drafts = false } = {}) {
     }
     if (refused?.all || (refused?.writes && method !== 'GET')) {
       throw httpError(refused.all ?? refused.writes, undefined, { request, method })
+    }
+    if (request === LIVE && method === 'GET' && api.servesLive) {
+      return liveItem()
     }
     if ((request === LIVE || (request === DRAFT && api.draft)) && method === 'GET') {
       return item()

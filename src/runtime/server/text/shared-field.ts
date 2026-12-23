@@ -253,10 +253,25 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     throw new Error('Others kept saving first')
   }
 
+  async function heldDraftOr(cookie: string, item: Item) {
+    if (!stored || stored.iri === published || item['@id'] !== published) {
+      return item
+    }
+    try {
+      return await api.resource(cookie, stored.iri)
+    }
+    catch (error) {
+      if (statusOf(error) !== 404) {
+        throw error
+      }
+      return item
+    }
+  }
+
   async function read(cookie: string) {
     for (let tries = 0; ; tries++) {
       const before = await api.state(cookie, published, field)
-      const item = await api.resource(cookie, published)
+      const item = await heldDraftOr(cookie, await api.resource(cookie, published))
       const after = await api.state(cookie, published, field)
       if ((before && versionOf(before)) === (after && versionOf(after)) || tries === TRIES) {
         return { item, stateItem: after }
