@@ -15,6 +15,9 @@ import { actAs, NobodyToSaveAs, saveAs, whoTyped } from './saving/save-as'
 import { createTyping } from './saving/typing'
 import { createStopping } from './saving/stopping'
 import { createHolding } from './saving/holding'
+import { createBusyHold } from './saving/busy-hold'
+import { HOLD_REASONS } from '../co-editing/held'
+import type { HoldReason } from '../co-editing/held'
 import { createJoinThrottle } from './access/join-throttle'
 import { hostname } from 'node:os'
 import { collaborationLogOn, createCollaborationLog } from './collaboration-log'
@@ -37,6 +40,7 @@ export function createCollaboration() {
   const reasons = new WeakMap<Document, string>()
   const warned = new WeakSet<Document>()
   const typing = createTyping<Document>()
+  const busy = new WeakMap<Document, ReturnType<typeof createBusyHold<object>>>()
 
   const stopping = createStopping<Document>({ name: document => document.name, unsaved: document => !!fields.get(document)?.unsaved() })
   const settings = useRuntimeConfig().cwa
@@ -158,6 +162,7 @@ export function createCollaboration() {
     },
     async onDisconnect({ document, documentName, context }) {
       const person = context as Person
+      busy.get(document)?.release(person)
       !connectionsOf(document, person.key).length && typing.typed(document).includes(person.key) && await storeAs(document, person)
       connected().some(other => other.key === person.key) || access.forget(person.key)
       person.cookie = ''
@@ -172,6 +177,7 @@ export function createCollaboration() {
         throw new Error()
       }
       holding.forget(document)
+      busy.get(document)?.stop()
       collaboration.isShuttingDown ? stopping.unloading(document) : letGo(document)
       typing.forget(document)
     },
@@ -187,7 +193,9 @@ export function createCollaboration() {
         catchUp: async () => await catchUp?.(documentName, document) ?? [],
       })
       await shared.load((context as Person).cookie)
-      typing.watch(document)
+      const held = createBusyHold<object>(document, ORIGIN)
+      busy.set(document, held)
+      typing.watch(document, held.held)
       fields.set(document, shared)
     },
     async onStoreDocument(payload) {
@@ -226,7 +234,13 @@ export function createCollaboration() {
           storeAs(document, connection.context)
         }
         else {
-          const { keep } = JSON.parse(payload) as { keep?: string }
+          const { keep, hold } = JSON.parse(payload) as { keep?: string, hold?: unknown }
+          if (hold === false) {
+            busy.get(document)?.release(connection.context)
+          }
+          else if (HOLD_REASONS.includes(hold as HoldReason) && await access.confirm(connection.context as Person, true)) {
+            busy.get(document)?.take(connection.context, hold as HoldReason)
+          }
           const kept = keep && await document.saveMutex.runExclusive(() => asThem(connection.context as Person, cookie => fields.get(document)!.keepMine(cookie, keep, { source: 'local', context: connection.context })))
           kept && log('outside-kept', { document: document.name })
         }

@@ -7,6 +7,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 ### Fixed
 
 - A save still in flight when a text goes read-only, switches to the published version or unmounts is still heard for up to 10 seconds: the resource it saved is stored in the page unless the page holds a newer version, a failure stays shown on the field, and Publish waits for it
+- While this window's Publish, Delete or Add runs, the text is read-only in every window, showing why, and typing sent meanwhile is taken back out, until the action ends, the window closes or 30 seconds pass (needs `@cwa/nuxt` alpha.89's `busy`; a no-op before it)
 
 ## [0.1.0-alpha.8] - 2026-12-22
 

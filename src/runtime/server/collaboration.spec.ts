@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import type { Extension } from '@hocuspocus/server'
 import { fakeApi, LIVE, reaches, serve, texts, type, until } from '../../../test/utils/site-collaboration'
+import { heldFor, holdsOf } from '../co-editing/held'
 
 const site = vi.hoisted(() => ({ fake: undefined as unknown as ReturnType<typeof import('../../../test/utils/site-collaboration').fakeApi>, settings: {} as Record<string, unknown> }))
 
@@ -308,4 +309,111 @@ test('a refresh asked for by somebody signed out sends them away without a rejec
   process.off('unhandledRejection', heard)
 
   expect([a.refused, unhandled.map(reason => String(reason))]).toEqual([true, []])
+})
+
+describe('a text held while a window\'s Publish, Delete or Add runs', { timeout: 15_000 }, () => {
+  const hold = (window: { sendStateless: (payload: string) => void }, reason: string | false) => window.sendStateless(JSON.stringify({ hold: reason }))
+
+  test('every window reads the text as held, with the reason', async () => {
+    const { a, b } = await both()
+    hold(a, 'publishing')
+
+    await until(() => heldFor(b.document) === 'publishing')
+    expect([heldFor(a.document), heldFor(b.document)]).toEqual(['publishing', 'publishing'])
+  })
+
+  test('typing sent while the text is held is taken back out of it, and never saved', async () => {
+    const { a, b, api, writesFrom, from } = await both()
+    hold(a, 'publishing')
+    await until(() => heldFor(b.document) === 'publishing')
+    type(b, '<p>Typed by B while held</p>')
+    await until(() => texts.toHtml(a.document) === stored('<p>Typed by B while held</p>')).catch(() => {})
+
+    await until(() => texts.toHtml(b.document) === stored('<p>Start</p>') && texts.toHtml(a.document) === stored('<p>Start</p>'))
+    await new Promise(resolve => setTimeout(resolve, 900))
+    a.sendStateless('flush')
+    await new Promise(resolve => setTimeout(resolve, 300))
+    expect([api.live.html, writesFrom(from), texts.toHtml(b.document)]).toEqual(['<p>Start</p>', [], stored('<p>Start</p>')])
+  })
+
+  test('a flush while the text is held saves what was typed before it', async () => {
+    const { a, api } = await both()
+    type(a, '<p>Typed by A</p>')
+    hold(a, 'publishing')
+    a.sendStateless('flush')
+
+    await until(() => api.live.html === stored('<p>Typed by A</p>'), 1000)
+  })
+
+  test('the window that held the text releases it, and typing is saved again', async () => {
+    const { a, b, api } = await both()
+    hold(a, 'publishing')
+    await until(() => heldFor(b.document) === 'publishing')
+    hold(a, false)
+    await until(() => heldFor(b.document) === undefined)
+    type(b, '<p>Typed by B</p>')
+
+    await until(() => api.live.html === stored('<p>Typed by B</p>'))
+  })
+
+  test('the text is released once the window that held it closes', async () => {
+    const { a, b, close } = await both()
+    hold(a, 'deleting')
+    await until(() => heldFor(b.document) === 'deleting')
+    await close(a)
+
+    await until(() => heldFor(b.document) === undefined)
+  })
+
+  test('the text is released 30 seconds after it was held when its window never says or closes', async () => {
+    const { a, b, hocuspocus } = await both()
+    clock()
+    const sent = Date.now()
+    hold(a, 'adding')
+    await until(() => heldFor(b.document) === 'adding')
+    const seen = Date.now()
+    const heldUntil = [...holdsOf(b.document).values()][0]!.until
+    const onServer = () => heldFor([...hocuspocus.documents.values()][0]!)
+    await vi.advanceTimersByTimeAsync(heldUntil - Date.now() - 1)
+    const before = onServer()
+    await vi.advanceTimersByTimeAsync(1)
+    const after = onServer()
+
+    await until(() => heldFor(b.document) === undefined)
+    expect([before, after, heldUntil >= sent + 30_000 && heldUntil <= seen + 30_000]).toEqual(['adding', undefined, true])
+  })
+
+  test('a second hold takes the newer reason, and the text is released only once every hold is', async () => {
+    const { a, b } = await both()
+    hold(a, 'publishing')
+    await until(() => heldFor(b.document) === 'publishing')
+    hold(b, 'deleting')
+    await until(() => heldFor(a.document) === 'deleting')
+    hold(b, false)
+    await until(() => heldFor(a.document) === 'publishing')
+    const stillHeld = heldFor(b.document)
+    hold(a, false)
+
+    await until(() => heldFor(b.document) === undefined)
+    expect(stillHeld).toBe('publishing')
+  })
+
+  test('a hold from a window whose person is signed out is ignored', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { a, b, api } = await both()
+    api.refuse['session=a'] = { all: 401 }
+    hold(a, 'publishing')
+    await until(() => a.refused, 3000)
+    await new Promise(resolve => setTimeout(resolve, 200))
+
+    expect(heldFor(b.document)).toBeUndefined()
+  })
+
+  test('a hold with no known reason is ignored', async () => {
+    const { a, b } = await both()
+    hold(a, 'anything')
+    await new Promise(resolve => setTimeout(resolve, 300))
+
+    expect(heldFor(b.document)).toBeUndefined()
+  })
 })

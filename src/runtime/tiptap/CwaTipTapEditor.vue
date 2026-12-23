@@ -101,6 +101,13 @@
       :change="shownChange"
       class="cwa-tiptap-conflict"
     />
+    <p
+      v-if="holdReason"
+      class="cwa-tiptap-held"
+      role="status"
+    >
+      {{ HELD[holdReason] }}
+    </p>
   </CwaUiFieldPresence>
 </template>
 
@@ -115,6 +122,7 @@ import {
 } from '@tiptap/vue-3'
 import { BubbleMenu, FloatingMenu } from '@tiptap/vue-3/menus'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import type { Ref } from 'vue'
 import { BLOCKS, SELECTION_MENU, STYLES, press, shown, shows } from './buttons'
 import type { EditorButtons } from './buttons'
 import { applyRemoteContent } from './remote-content'
@@ -131,6 +139,7 @@ import { writerFor } from '../co-editing/writer'
 import { serverSavesFor } from '../co-editing/server-saves'
 import { useConnection } from '../co-editing/connection'
 import type { Shared } from '../co-editing/connection'
+import type { HoldReason } from '../co-editing/held'
 import { caretFor, relabel } from './caret'
 import siteConfigs from '#build/cwa-tiptap-config'
 import { useCwa, useCwaFieldSaver, useCwaInlineEditor, useCwaRealtime, useNuxtApp, useRuntimeConfig } from '#imports'
@@ -138,6 +147,8 @@ import { CwaUiFieldPresence, CwaUiLanguagePopover, CwaUiLinkPopover, CwaUiRemote
 import type { HtmlEditorProps } from '../html-field/html-editor'
 
 type CwaResource = NonNullable<Parameters<ReturnType<typeof useCwaFieldSaver>['saved']>[0]>
+
+const HELD: Record<HoldReason, string> = { publishing: 'Publishing…', deleting: 'Deleting…', adding: 'Adding…' }
 
 const props = defineProps<HtmlEditorProps & {
   label?: string
@@ -190,7 +201,7 @@ const saves = serverSavesFor({
   store: resource => $cwa.resourcesManager.storeResource({ resource }),
   draftOf: iri => $cwa.resources.findDraftComponentIri(iri).value,
 })
-const { shared, answering, refused, connect, disconnect } = useConnection({
+const { shared, answering, refused, held, connect, disconnect } = useConnection({
   name: () => name.value,
   baseURL,
   saver: () => saver,
@@ -204,8 +215,26 @@ const disabled = computed(() => props.disabled || readOnly.value || signedOut.va
 const savesTo = computed(() => shared.value || answering.value || ((refused.value || saves.failing.value) && !alone.value) ? saves.savedTo.value ?? props.iri : undefined)
 const saver = useCwaFieldSaver(savesTo, props.field, { flush: saves.flush, label: props.label ?? 'Content' })
 const shownChange = computed(() => saver.remoteChange.value ?? remoteChange.value)
+const busy = computed(() => (saver as { busy?: Readonly<Ref<false | HoldReason>> }).busy?.value || false)
+const holdReason = computed(() => busy.value || held.value)
 watch(name, () => saves.savedTo.value = undefined)
-watch(() => !!saver.remoteChange.value, deciding => bound && !disabled.value && editor.value?.setEditable(!deciding))
+watch(() => [!!saver.remoteChange.value, holdReason.value], () => (bound || alone.value) && !disabled.value && editor.value?.setEditable(editable(bound)))
+
+let holdingOn: Shared['provider'] | undefined
+watch(busy, (reason) => {
+  const provider = (shared.value ?? answering.value)?.provider
+  if (reason) {
+    holdingOn = provider
+    provider?.sendStateless(JSON.stringify({ hold: reason }))
+    return
+  }
+  holdingOn && [shared.value, answering.value].some(open => open?.provider === holdingOn) && holdingOn.sendStateless(JSON.stringify({ hold: false }))
+  holdingOn = undefined
+}, { flush: 'sync' })
+
+function editable(with_: boolean) {
+  return !disabled.value && (with_ || alone.value) && !holdReason.value && !(with_ && saver.remoteChange.value)
+}
 
 function storedHtml(): string | null | undefined {
   return $cwa.resources.getResource(props.iri).value?.data?.[props.field]
@@ -232,14 +261,14 @@ function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof h
   const focus = wantsFocus && !focusTaken(editorElement()) && !besideClicked(editorElement())
   const caret = focus ? caretIn(previous) : undefined
   let rendered = !with_
-  const editable = !disabled.value && (!!with_ || alone.value) && !(with_ && saver.remoteChange.value)
+  const isEditable = editable(!!with_)
   bound = !!with_
   editor.value = new Editor({
     ...(with_ ? {} : { content: html.value }),
     parseOptions,
     editorProps: {
       attributes: {
-        role: editable ? 'textbox' : 'presentation',
+        role: isEditable ? 'textbox' : 'presentation',
         class: props.editorClasses || '',
       },
     },
@@ -254,12 +283,12 @@ function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof h
       pressed?.stop()
     },
     onUpdate: ({ editor: changed }) => {
-      if (with_ || !editable || !(rendered || changed.view.hasFocus())) {
+      if (with_ || !changed.isEditable || !(rendered || changed.view.hasFocus())) {
         return
       }
       html.value = changed.isEmpty ? null : site.toStoredHtml(changed.getHTML())
     },
-    editable,
+    editable: isEditable,
   })
   editorKey.value++
   previous && nextTick(() => previous.destroy())
@@ -406,6 +435,12 @@ defineExpose({
 }
 .cwa-tiptap-conflict {
   margin-top: 0.5rem;
+}
+.cwa-tiptap-held {
+  margin: 0.5rem 0 0;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  opacity: 0.75;
 }
 
 .cwa-tiptap-caret {

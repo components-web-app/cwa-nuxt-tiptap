@@ -1,4 +1,4 @@
-// Holds a field's shared text open while it is co-edited, and until a save still in flight is answered: hears its provider, and builds the editor once the text arrives.
+// Holds a field's shared text open while it is co-edited, and until a save still in flight is answered: hears its provider, reads whether the text is held, and builds the editor once the text arrives.
 import { ref, shallowRef, watch } from 'vue'
 import type { HocuspocusProvider } from '@hocuspocus/provider'
 import type * as Y from 'yjs'
@@ -7,6 +7,8 @@ import { askAboutReplaced } from './replaced'
 import { FLUSH_MS } from './server-saves'
 import type { ConflictSaver, Writer } from './replaced'
 import { FORBIDDEN } from './shared-text'
+import { heldFor, holdsOf } from './held'
+import type { HoldReason } from './held'
 import { holdSharedText } from './socket'
 
 export type Shared = { doc: Y.Doc, provider: HocuspocusProvider }
@@ -27,6 +29,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
   const shared = shallowRef<Held>()
   const answering = shallowRef<Held>()
   const refused = ref(false)
+  const held = ref<HoldReason>()
   let keys: Keys | undefined
   let answered = () => {}
 
@@ -40,6 +43,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     keys = undefined
     const current = shared.value
     shared.value = undefined
+    held.value = undefined
     if (!current || refused.value || !saves.busy()) {
       saves.stopWaiting()
       current?.release()
@@ -73,6 +77,10 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     const onClose = ({ event }: { event?: { code?: number } }) => event?.code === FORBIDDEN && onFailed()
     const asked = askAboutReplaced(doc, saver(), id => provider.sendStateless(JSON.stringify({ keep: id })), writer.writerOf)
     const stopWriter = watch(writer.lastWrite, () => asked.check())
+    const holds = holdsOf(doc)
+    const onHold = () => {
+      shared.value === current && (held.value = heldFor(doc))
+    }
     const onUpdate = (_update: Uint8Array, origin: unknown) => {
       origin !== provider && saves.typed()
     }
@@ -89,6 +97,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
         provider.off('close', onClose)
         provider.off('synced', onSynced)
         doc.off('update', onUpdate)
+        holds.unobserve(onHold)
         asked.stop()
         stopWriter()
       },
@@ -105,6 +114,8 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
       }
     }
     shared.value = current
+    held.value = heldFor(doc)
+    holds.observe(onHold)
     provider.on('stateless', onStateless)
     provider.on('authenticationFailed', onFailed)
     provider.on('close', onClose)
@@ -113,5 +124,5 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     provider.synced && onSynced()
   }
 
-  return { shared, answering, refused, connect, disconnect }
+  return { shared, answering, refused, held, connect, disconnect }
 }

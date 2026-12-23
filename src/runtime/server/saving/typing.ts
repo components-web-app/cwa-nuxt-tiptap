@@ -1,4 +1,4 @@
-// Keeps what each person typed in a text since its last save: who a save may go out as, and what to take back out of the text if they are sent away.
+// Keeps what each person typed in a text since its last save: who a save may go out as, and what to take back out of the text if they are sent away or typed while it was held.
 import * as Y from 'yjs'
 
 type Origin = { source?: string, connection?: { context?: { key?: string } }, context?: { key?: string } } | null | undefined
@@ -13,7 +13,7 @@ export function createTyping<Text extends Y.Doc>() {
   let clock = 0
 
   return {
-    watch(text: Text) {
+    watch(text: Text, refusing: () => boolean = () => false) {
       const people = new Map<string, { undo: Y.UndoManager, at: number }>()
       texts.set(text, people)
       text.on('beforeTransaction', (transaction: Y.Transaction) => {
@@ -23,7 +23,16 @@ export function createTyping<Text extends Y.Doc>() {
         }
         const undo = new Y.UndoManager(text, { captureTimeout: 0, trackedOrigins: new Set([Object]), captureTransaction: ({ origin, changed }) => keyOf(origin) === key && changed.size > 0 })
         const typed = { undo, at: 0 }
-        undo.on('stack-item-added', ({ type }) => type === 'undo' && (typed.at = ++clock))
+        undo.on('stack-item-added', ({ type, origin }) => {
+          if (type !== 'undo') {
+            return
+          }
+          if ((origin as NonNullable<Origin>)?.source === 'connection' && refusing()) {
+            queueMicrotask(() => undo.undo())
+            return
+          }
+          typed.at = ++clock
+        })
         people.set(key, typed)
       })
     },
