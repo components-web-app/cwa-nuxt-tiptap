@@ -5,6 +5,8 @@ import { defineVitestProject } from '@nuxt/test-utils/config'
 
 const isolated = { restoreMocks: true, unstubGlobals: true, unstubEnvs: true } satisfies TestUserConfig
 
+const domSpecs = ['src/runtime/tiptap/**/*.spec.ts', 'src/runtime/co-editing/socket.spec.ts']
+
 const nuxtSpecs = [
   'src/runtime/html-field/**/*.spec.ts',
   'src/runtime/tiptap/CwaTipTapEditor*.spec.ts',
@@ -22,8 +24,8 @@ export default defineConfig({
           name: 'node',
           environment: 'node',
           server: { deps: { inline: ['@cwa/nuxt'] } },
-          include: ['src/runtime/server/**/*.spec.ts', 'src/runtime/co-editing/**/*.spec.ts', 'src/build/**/*.spec.ts', 'test/*.spec.ts', 'test/scripts/**/*.spec.ts'],
-          exclude: nuxtSpecs,
+          include: ['src/runtime/server/**/*.spec.ts', 'src/runtime/co-editing/**/*.spec.ts', 'src/build/**/*.spec.ts', 'test/*.spec.ts', 'test/contract/**/*.spec.ts', 'test/scripts/**/*.spec.ts'],
+          exclude: [...nuxtSpecs, ...domSpecs],
         },
       },
       {
@@ -31,7 +33,7 @@ export default defineConfig({
           ...isolated,
           name: 'happy-dom',
           environment: 'happy-dom',
-          include: ['src/runtime/tiptap/**/*.spec.ts'],
+          include: domSpecs,
           exclude: nuxtSpecs,
         },
       },

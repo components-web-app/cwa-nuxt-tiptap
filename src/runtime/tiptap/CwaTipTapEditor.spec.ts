@@ -27,14 +27,16 @@ import { FIELD } from '../server/text/y-document'
 const siteConfigs = vi.hoisted(() => [] as CwaTipTapConfig[])
 vi.mock('#build/cwa-tiptap-config', () => ({ default: siteConfigs }))
 const baseURLs = vi.hoisted(() => [] as string[])
-vi.mock('../co-editing/socket', async () => {
+vi.mock('@hocuspocus/provider', async () => (await import('../../../test/utils/fake-collaboration')).fakeCollaboration.hocuspocus)
+vi.mock('../co-editing/socket', async (importOriginal) => {
   const { fakeCollaboration } = await import('../../../test/utils/fake-collaboration')
+  const socket = fakeCollaboration.tabbed(await importOriginal<typeof import('../co-editing/socket')>())
   return {
+    ...socket,
     holdSharedText: (name: string, baseURL: string) => {
       baseURLs.push(baseURL)
-      return fakeCollaboration.holdSharedText(name)
+      return socket.holdSharedText(name, baseURL)
     },
-    closeTabSocket: () => fakeCollaboration.closeTab(),
   }
 })
 const saver = vi.hoisted(() => ({ calls: [] as unknown[][], iri: undefined as undefined | (() => string | undefined), flush: undefined as undefined | (() => Promise<unknown>), retry: undefined as undefined | (() => void) }))
@@ -744,11 +746,11 @@ describe('CwaTipTapEditor: the field\'s saved state while the site\'s server sav
     expect(await saver.flush!()).toEqual({ '@id': LIVE, 'html': '<p>Hello a</p>' })
   })
 
-  test('flush asks the server even with nothing known to be waiting, so a key typed during a save is never left behind', async () => {
+  test('flush asks the server even with nothing known to be waiting, so a key typed during a save is never left behind, and answers with the item the server stored', async () => {
     await connected()
     const [provider] = server.providers(sharedTextName(LIVE, 'html'))
 
-    expect(await saver.flush!()).toEqual({ '@id': LIVE })
+    expect(await saver.flush!()).toEqual({ '@id': LIVE, 'html': '<p>Hello</p>', '_metadata': { version: 1 } })
     expect(provider!.stateless).toEqual([expect.stringMatching(/^{"flush":"[^"]+"}$/)])
   })
 
