@@ -11,6 +11,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 - A save a window hears as saving always ends: by its answer, by the text naming a newer stored version, or failed after 15 seconds
 - A read of a published text that answers the live version while the server holds a draft never reverts typing: the server keeps the draft unless it is gone
 - Retry on a failed save works after the editor has unmounted, as from `@cwa/nuxt` alpha.89's toast: it answers with the saved resource, or `false`, and a second Retry joins the first
+- A server that knew only an older draft reads the published version of a text's own save as its own, never as a change from outside, after another server saved into the next draft
 
 ## [0.1.0-alpha.9] - 2026-12-23
 
