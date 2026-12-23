@@ -6,7 +6,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Changed
 
-- The README's Known limits says that an edit to the published version of a component with a draft isn't carried into the draft
+- The README's Known limits says that an edit to the published version of a component with a draft isn't carried into the draft [#15](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/15)
 
 ## [0.1.0-alpha.9] - 2026-12-23
 
