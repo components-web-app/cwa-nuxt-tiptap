@@ -18,6 +18,7 @@ export interface FieldApi {
 
 const TRIES = 8
 const DRAFT_VERSIONS = 3
+const PUBLISHABLE = '^'
 export const ASKING_MS = 2 * 60_000
 
 export function statusOf(error: unknown) {
@@ -59,7 +60,8 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
 
   const placeOf = (iri: string, version: number | undefined) => `${iri === published ? 'l' : iri} ${version}`
   const known = (target: Y.Doc) => target.getMap<string>(STORED)
-  const entries = (target: Y.Doc) => [...known(target).keys()].map((key) => {
+  const publishable = (target: Y.Doc) => [...known(target).keys()].filter(key => key[0] === PUBLISHABLE)
+  const entries = (target: Y.Doc) => [...known(target).keys()].filter(key => key[0] !== PUBLISHABLE).map((key) => {
     const [kind, version, hash] = key.slice(1).split(' ')
     return { key, claim: key[0] === '>', at: `${kind} ${version}`, hash }
   })
@@ -76,8 +78,14 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   function remember(target: Y.Doc, key: string, html: Html, from: string) {
     const draftKept = (entry: ReturnType<typeof entries>[number]) => !entry.claim && kindOf(from) !== 'l' && kindOf(entry.at) === kindOf(from) && numberOf(from) - numberOf(entry.at) < DRAFT_VERSIONS
     const replaces = (entry: ReturnType<typeof entries>[number]) => key[0] === '>' ? entry.claim && kindOf(entry.at) === kindOf(from) && numberOf(entry.at) < numberOf(from) : after(from, entry.at) && !draftKept(entry)
+    const replaced = entries(target).filter(replaces)
+    const earlier = key[0] === '@' ? replaced.filter(entry => !entry.claim && kindOf(entry.at) !== kindOf(from)) : []
+    const newest = earlier.filter(entry => !earlier.some(other => kindOf(other.at) === kindOf(entry.at) && numberOf(other.at) > numberOf(entry.at)))
     target.transact(() => {
-      entries(target).filter(replaces).forEach(entry => known(target).delete(entry.key))
+      key[0] === '@' && kindOf(from) === 'l' && publishable(target).forEach(kept => known(target).delete(kept))
+      newest.forEach(entry => known(target).set(`${PUBLISHABLE}${entry.at}`, known(target).get(entry.key) ?? ''))
+      publishable(target).slice(0, -DRAFT_VERSIONS).forEach(kept => known(target).delete(kept))
+      replaced.forEach(entry => known(target).delete(entry.key))
       known(target).set(key, html ?? '')
     }, origin)
   }
@@ -130,7 +138,9 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   }
 
   function moved(place: string, html: Html) {
-    return kindOf(place) === 'l' && entries(doc).some(entry => !entry.claim && kindOf(entry.at) !== 'l' && texts.hash(known(doc).get(entry.key)) === texts.hash(html))
+    const kept = publishable(doc).filter(key => kindOf(key.slice(1)) !== 'l' || numberOf(key.slice(1)) < numberOf(place))
+    const saved = [...entries(doc).filter(entry => !entry.claim && kindOf(entry.at) !== 'l').map(entry => entry.key), ...kept]
+    return kindOf(place) === 'l' && saved.some(key => texts.hash(known(doc).get(key)) === texts.hash(html))
   }
 
   function keepReplaced(target: Y.Doc, place: string, html: Html, elsewhere: number[]) {

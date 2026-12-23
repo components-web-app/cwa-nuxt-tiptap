@@ -8,6 +8,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 - The first save into a published text no longer asks the server to read the text again as the page moves to the new draft
 - A read of a published text that answers the live version while the server holds a draft never reverts typing: the server keeps the draft unless it is gone
+- A server that knew only an older draft reads the published version of a text's own save as its own, never as a change from outside, after another server saved into the next draft
 
 ## [0.1.0-alpha.9] - 2026-12-23
 
