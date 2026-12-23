@@ -408,6 +408,40 @@ describe('CwaTipTapEditor when its field goes read-only or away while the site\'
     expect([settledBefore, settled, server.open()]).toEqual([false, true, []])
   })
 
+  test('deselected and failed, Retry opens the text again, asks the server to save, and its answer stores the draft and clears the error', async () => {
+    const { $cwa, wrapper, told } = await savingOnLive()
+    await wrapper.setProps({ disabled: true })
+    await nextTick()
+    told({ failed: 500 })
+    await nextTick()
+
+    savers.at(-1)!.failed.mock.lastCall![1]()
+    await vi.waitFor(() => expect(server.providers(NAME).at(-1)?.stateless).toEqual(['flush']))
+    const opened = server.open()
+    server.providers(NAME).at(-1)!.emit('stateless', { payload: JSON.stringify({ saved: draft(1, '<p>Hello!</p>') }) })
+    await nextTick()
+
+    expect([opened, server.open(), $cwa.resources.getResource(DRAFT).value?.data?.html, savingAnywhere().includes('error')]).toEqual([[NAME], [], '<p>Hello!</p>', false])
+  })
+
+  test('deselected and failed, a Retry that fails again keeps the error and lets the text go, and Retry works again', async () => {
+    const { wrapper, told } = await savingOnLive()
+    await wrapper.setProps({ disabled: true })
+    await nextTick()
+    told({ failed: 500 })
+    await nextTick()
+
+    savers.at(-1)!.failed.mock.lastCall![1]()
+    await vi.waitFor(() => expect(server.providers(NAME).at(-1)?.stateless).toEqual(['flush']))
+    server.providers(NAME).at(-1)!.emit('stateless', { payload: JSON.stringify({ failed: 503 }) })
+    await nextTick()
+    const afterFailing = [server.open(), savingAnywhere()[0]]
+    savers.at(-1)!.failed.mock.lastCall![1]()
+
+    await vi.waitFor(() => expect(server.providers(NAME).at(-1)?.stateless).toEqual(['flush']))
+    expect([afterFailing, server.open()]).toEqual([[[], 'error'], [NAME]])
+  })
+
   test('deselected, a failed save is shown to the admin on the field, and the text is let go', async () => {
     const { wrapper, told } = await savingOnLive()
 

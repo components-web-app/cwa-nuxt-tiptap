@@ -196,8 +196,9 @@ const saves = serverSavesFor({
   stored: iri => $cwa.resources.getResource(iri).value?.data as CwaResource | undefined,
   store: resource => $cwa.resourcesManager.storeResource({ resource }),
   draftOf: iri => $cwa.resources.findDraftComponentIri(iri).value,
+  reopen: () => retry(),
 })
-const { shared, answering, refused, waiting, connect, disconnect } = useConnection({
+const { shared, answering, refused, waiting, connect, disconnect, retry } = useConnection({
   name: () => name.value,
   baseURL,
   saver: () => saver,

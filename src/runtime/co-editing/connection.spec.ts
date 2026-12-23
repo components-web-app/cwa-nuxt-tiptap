@@ -48,7 +48,7 @@ function connection(options: { synced?: boolean } = {}) {
     conflict: (options: { keepMine: () => void, loadNew: () => void }) => calls.push(['conflict']) && asked.push(options),
     resolved: () => calls.push(['resolved']),
   }
-  const saves = serverSavesFor({ iri: () => '/component/1', saver: () => saver, provider: () => undefined, stored: () => undefined, store: () => {}, draftOf: () => undefined })
+  const saves = serverSavesFor({ iri: () => '/component/1', saver: () => saver, provider: () => undefined, stored: () => undefined, store: () => {}, draftOf: () => undefined, reopen: () => {} })
   const heard = vi.spyOn(saves, 'heard')
   const stopWaiting = vi.spyOn(saves, 'stopWaiting')
   const builds: [Shared, boolean, unknown][] = []
@@ -198,5 +198,19 @@ describe('the connection to a field\'s shared text', () => {
     text.provider().emit('stateless', { payload: '{"saved":{"@id":"/component/1"}}' })
 
     expect([text.calls, held.released, !!text.shared.value]).toEqual([[['saving'], ['saved']], ['/component/1#html'], true])
+  })
+
+  test('a retry with no text held opens it to ask the server to save once synced, and lets it go after 10 seconds with no answer', () => {
+    vi.useFakeTimers()
+    const text = connection()
+    text.retry()
+    const unsynced = [...text.provider().sent]
+    text.provider().emit('synced')
+    vi.advanceTimersByTime(FLUSH_MS - 1)
+    const beforeTimeout = [...held.released]
+    vi.advanceTimersByTime(1)
+    vi.useRealTimers()
+
+    expect([unsynced, text.provider().sent, beforeTimeout, held.released, text.builds.length]).toEqual([[], ['flush'], [], ['/component/1#html'], 0])
   })
 })
