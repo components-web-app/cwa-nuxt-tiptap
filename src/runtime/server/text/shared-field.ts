@@ -137,7 +137,10 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     return [...new Set([...windows(), ...elsewhere])].filter(kept)
   }
 
-  function moved(place: string, html: Html) {
+  function moved(place: string, html: Html, gone?: string[]) {
+    if (gone) {
+      return kindOf(place) === 'l' && gone.some(draft => texts.hash(draft) === texts.hash(html))
+    }
     const kept = publishable(doc).filter(key => kindOf(key.slice(1)) !== 'l' || numberOf(key.slice(1)) < numberOf(place))
     const saved = [...entries(doc).filter(entry => !entry.claim && kindOf(entry.at) !== 'l').map(entry => entry.key), ...kept]
     return kindOf(place) === 'l' && saved.some(key => texts.hash(known(doc).get(key)) === texts.hash(html))
@@ -197,11 +200,11 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   const useTheirs = (id: string, client: number) => answerFor([client], id)
   const left = (clients: number[]) => answerFor(clients)
 
-  async function takeResource(cookie: string, item: Item, stateItem: Item | undefined) {
+  async function takeResource(cookie: string, item: Item, stateItem: Item | undefined, gone?: string[]) {
     const [html, place]: [Html, string] = [item[field], placeOf(item['@id'], versionOf(item))]
     const was = stored
     stored = { iri: item['@id'], version: versionOf(item), html, item }
-    if (!stateItem || isKnown(place, html) || moved(place, html) || texts.shows(doc, html)) {
+    if (!stateItem || isKnown(place, html) || moved(place, html, gone) || texts.shows(doc, html)) {
       const named = storedDraft(doc)
       named && named.iri !== kindOf(place) && remember(doc, `@${place}`, html, place)
       return true
@@ -263,37 +266,54 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     throw new Error('Others kept saving first')
   }
 
-  async function heldDraftOr(cookie: string, item: Item) {
-    if (!stored || stored.iri === published || item['@id'] !== published) {
-      return item
+  function namedDraft(stateItem: Item | undefined) {
+    const named = storedDraft(doc)
+    if (named || !stateItem) {
+      return named
+    }
+    const held = new Y.Doc()
+    try {
+      Y.applyUpdate(held, decodeUpdate(stateItem.state))
+      return storedDraft(held)
+    }
+    finally {
+      held.destroy()
+    }
+  }
+
+  async function heldDraftOr(cookie: string, item: Item, stateItem: Item | undefined): Promise<{ item: Item, gone?: string[] }> {
+    const named = namedDraft(stateItem)
+    const iri = named?.iri ?? stored?.iri
+    if (!iri || iri === published || item['@id'] !== published) {
+      return { item }
     }
     try {
-      return await api.resource(cookie, stored.iri)
+      return { item: await api.resource(cookie, iri) }
     }
     catch (error) {
       if (statusOf(error) !== 404) {
         throw error
       }
-      return item
+      return { item, gone: named?.htmls }
     }
   }
 
   async function read(cookie: string) {
     for (let tries = 0; ; tries++) {
       const before = await api.state(cookie, published, field)
-      const item = await heldDraftOr(cookie, await api.resource(cookie, published))
+      const { item, gone } = await heldDraftOr(cookie, await api.resource(cookie, published), before)
       const after = await api.state(cookie, published, field)
       if ((before && versionOf(before)) === (after && versionOf(after)) || tries === TRIES) {
-        return { item, stateItem: after }
+        return { item, gone, stateItem: after }
       }
     }
   }
 
   async function refresh(cookie: string) {
     for (let tries = 0; tries < TRIES; tries++) {
-      const { item, stateItem } = await read(cookie)
+      const { item, gone, stateItem } = await read(cookie)
       stateItem && takeState(stateItem)
-      if (await takeResource(cookie, item, stateItem)) {
+      if (await takeResource(cookie, item, stateItem, gone)) {
         return { item, stateItem }
       }
     }
