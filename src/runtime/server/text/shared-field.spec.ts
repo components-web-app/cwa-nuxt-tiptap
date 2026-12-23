@@ -1020,6 +1020,34 @@ describe('a text while its server applies a change from outside', () => {
     expect([replacedIn(doc), field.waiting(), texts.toHtml(doc)]).toEqual([undefined, false, '<p>Restored</p>'])
   })
 
+  test('a window that leaves while a change from outside is being written is not asked, so the text stops waiting once the change is applied', async () => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    let written = () => {}
+    let writing = false
+    const gated = { ...fields, write: async (...args: Parameters<FieldApi['write']>) => {
+      if ('state' in args[3] && api.live.html === '<p>Restored</p>') {
+        writing = true
+        await new Promise<void>(resolve => written = resolve)
+      }
+      return fields.write(...args)
+    } }
+    const doc = new Y.Doc()
+    const windows = [7]
+    const field = sharedOn(doc, LIVE, 'html', gated, texts, 'server', { windows: () => [...windows], catchUp: async () => [] })
+    await field.load('cookie')
+    typeAs(doc, 7, ' typed')
+    api.live = { html: '<p>Restored</p>', version: api.live.version + 1 }
+
+    const refreshed = field.refresh('cookie')
+    await vi.waitFor(() => expect(writing).toBe(true))
+    windows.splice(0)
+    field.left([7])
+    written()
+    await refreshed
+
+    expect([replacedIn(doc), field.waiting(), texts.toHtml(doc)]).toEqual([undefined, false, '<p>Restored</p>'])
+  })
+
   test('stops waiting when applying the change fails', async () => {
     const { api, fields } = fakeApi('<p>Start</p>')
     const doc = new Y.Doc()
