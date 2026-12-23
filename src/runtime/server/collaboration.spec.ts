@@ -179,7 +179,7 @@ describe('whose cookie the site\'s server saves a text with', { timeout: 15_000 
     expect([texts.toHtml(b.document), api.live.html]).toEqual([stored('<p>Saved by A</p>'), stored('<p>Saved by A</p>')])
   })
 
-  test.fails('typing of somebody refused after their save stored the text\'s state, but before its HTML, does not come back once the text unloads and opens again (fails: who stores the text once their typing is taken back out is a design change)', async () => {
+  test('typing of somebody refused after their save stored the text\'s state, but before its HTML, does not come back once the text unloads and opens again', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const world = await start()

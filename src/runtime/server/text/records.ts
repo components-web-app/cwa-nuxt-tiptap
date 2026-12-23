@@ -1,4 +1,4 @@
-// Keeps a shared text's records on its server apart from the text, in a doc no window holds: the ledger of the stored version, saved beside the text in its state, and the question a change from outside asks; reads them with what each server is doing as a window's view, and turns a state into the text and its ledger and back.
+// Keeps a shared text's records on its server apart from the text, in a doc no window holds: the ledger of the stored version, saved beside the text in its state, and the question a change from outside asks; reads them with what each server is doing as a window's view, and turns a state into the text whose HTML landed, the typing whose HTML is on its way, and its ledger, and back.
 import * as Y from 'yjs'
 import { decodeUpdate, encodeUpdate } from './encoded-update'
 import { statesOf } from './server-state'
@@ -75,11 +75,12 @@ export function adopt(records: Y.Doc, ledger: Ledger, basedOn: number | undefine
   return true
 }
 
-export function encodeState(doc: Y.Doc, { at, claims, kept }: Ledger) {
-  return JSON.stringify({ cwa: STATE_FORM, doc: encodeUpdate(Y.encodeStateAsUpdate(doc)), ledger: { at, claims, kept } })
+export function encodeState(doc: Y.Doc, { at, claims, kept }: Ledger, landed?: Uint8Array) {
+  const pending = landed && Y.encodeStateAsUpdate(doc, Y.encodeStateVectorFromUpdate(landed))
+  return JSON.stringify({ cwa: STATE_FORM, doc: encodeUpdate(landed ?? Y.encodeStateAsUpdate(doc)), ...pending && { pending: encodeUpdate(pending) }, ledger: { at, claims, kept } })
 }
 
-export function decodeState(text: string): { update: Uint8Array, ledger: Ledger } {
-  const { doc, ledger } = JSON.parse(text) as { doc: string, ledger: Ledger }
-  return { update: decodeUpdate(doc), ledger: { at: ledger.at, claims: ledger.claims ?? [], kept: ledger.kept ?? [] } }
+export function decodeState(text: string): { update: Uint8Array, pending?: Uint8Array, ledger: Ledger } {
+  const { doc, pending, ledger } = JSON.parse(text) as { doc: string, pending?: string, ledger: Ledger }
+  return { update: decodeUpdate(doc), ...pending !== undefined && { pending: decodeUpdate(pending) }, ledger: { at: ledger.at, claims: ledger.claims ?? [], kept: ledger.kept ?? [] } }
 }

@@ -447,6 +447,104 @@ describe('a field\'s shared text on the site\'s server', () => {
     expect([missing(texts.toHtml(one.doc)), missing(texts.toHtml(two.doc)), missing(api.live.html)]).toEqual([[], [], []])
   })
 
+  function htmlWrites(fields: FieldApi, held: (write: () => Promise<unknown>) => Promise<unknown>) {
+    return { ...fields, write: async (...args: Parameters<FieldApi['write']>) => 'html' in args[3] ? held(() => fields.write(...args)) as never : fields.write(...args) }
+  }
+
+  test('a state read while another server\'s HTML write is in flight loses nothing once Redis carries it', async () => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    let land = () => {}
+    let landing = false
+    const one = server(htmlWrites(fields, async (write) => {
+      landing = true
+      await new Promise<void>(resolve => land = resolve)
+      return write()
+    }))
+    await one.field.load('cookie')
+    type(one.doc, ' typed')
+    const saving = one.field.save('cookie')
+    await vi.waitFor(() => expect(landing).toBe(true))
+    const two = server(fields)
+    await two.field.load('cookie')
+
+    link(one.doc, two.doc)
+    Y.applyUpdate(two.doc, Y.encodeStateAsUpdate(one.doc), REDIS)
+    land()
+    await saving
+    type(two.doc, ' more')
+    await two.field.save('cookie')
+
+    expect([texts.toHtml(one.doc), texts.toHtml(two.doc), api.live.html]).toEqual(['<p>Start typed more</p>', '<p>Start typed more</p>', '<p>Start typed more</p>'])
+  })
+
+  test('a window that still holds typing whose HTML never landed brings it back to a server that loads the text after a crash', async () => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    const one = server(htmlWrites(fields, async () => {
+      throw Object.assign(new Error('crashed'), { status: 503 })
+    }))
+    await one.field.load('cookie')
+    const window = new Y.Doc()
+    window.clientID = 7
+    Y.applyUpdate(window, Y.encodeStateAsUpdate(one.doc))
+    type(window, ' typed')
+    Y.applyUpdate(one.doc, Y.encodeStateAsUpdate(window, Y.encodeStateVector(one.doc)))
+    await expect(one.field.save('cookie')).rejects.toThrow('crashed')
+    const two = server(fields)
+    await two.field.load('cookie')
+    const loaded = texts.toHtml(two.doc)
+
+    Y.applyUpdate(two.doc, Y.encodeStateAsUpdate(window, Y.encodeStateVector(two.doc)))
+    await two.field.save('cookie')
+
+    expect([loaded, api.live.html]).toEqual(['<p>Start</p>', '<p>Start typed</p>'])
+  })
+
+  test('a save whose HTML never landed leaves every word whose HTML did to a server that loads the text after a crash', async () => {
+    const { fields } = fakeApi('<p>Start</p>')
+    let crashing = false
+    const one = server(htmlWrites(fields, async (write) => {
+      if (crashing) {
+        throw Object.assign(new Error('crashed'), { status: 503 })
+      }
+      return write()
+    }))
+    await one.field.load('cookie')
+    type(one.doc, ' one')
+    await one.field.save('cookie')
+    type(one.doc, ' two')
+    crashing = true
+    await expect(one.field.save('cookie')).rejects.toThrow('crashed')
+    const two = server(fields)
+
+    await two.field.load('cookie')
+
+    expect(texts.toHtml(two.doc)).toBe('<p>Start one</p>')
+  })
+
+  test('a save whose HTML never landed after a change from outside leaves that change, taken in, to a server that loads the text after a crash', async () => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    let crashing = false
+    const one = server(htmlWrites(fields, async (write) => {
+      if (crashing) {
+        throw Object.assign(new Error('crashed'), { status: 503 })
+      }
+      return write()
+    }))
+    await one.field.load('cookie')
+    api.live = { html: '<p>Restored</p>', version: api.live.version + 1 }
+    await one.field.refresh('cookie')
+    type(one.doc, ' two')
+    crashing = true
+    await expect(one.field.save('cookie')).rejects.toThrow('crashed')
+    const doc = new Y.Doc()
+    const outside: string[] = []
+    const two = sharedOn(doc, LIVE, 'html', fields, texts, 'server', { outside: html => outside.push(html!) })
+
+    await two.load('cookie')
+
+    expect([texts.toHtml(doc), outside]).toEqual(['<p>Restored</p>', []])
+  })
+
   test('a refused save is tried again with the stored text, and typing is never dropped', async () => {
     const { api, fields } = fakeApi('<p>Start</p>')
     const { doc, field } = server(fields)

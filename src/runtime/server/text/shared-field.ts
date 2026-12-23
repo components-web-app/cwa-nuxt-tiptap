@@ -87,14 +87,18 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   }
 
   function readState(item: Item) {
-    const { update, ledger: read } = decodeState(item.state)
-    return { update, ledger: { ...read, basedOn: versionOf(item) } }
+    const { update, pending, ledger: read } = decodeState(item.state)
+    return { update, pending, ledger: { ...read, basedOn: versionOf(item) } }
   }
 
-  function takeState(item: Item) {
+  let landed: Uint8Array | undefined
+
+  function takeState(item: Item, html?: Place) {
     state = { iri: item['@id'], version: versionOf(item) }
-    const { update, ledger: read } = readState(item)
-    Y.applyUpdate(doc, update, origin)
+    const { update, pending, ledger: read } = readState(item)
+    const unlanded = !html || (!!read.at && same(read.at, html) && (read.at.html ?? '') === (html.html ?? ''))
+    landed = pending && !unlanded ? Y.mergeUpdates([update, pending]) : update
+    Y.applyUpdate(doc, landed, origin)
     adopt(records, read, read.basedOn, origin)
   }
 
@@ -273,9 +277,11 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
       [next, recorded] = change(taken, next)
     })
     const edit = Y.encodeStateAsUpdate(taken, since)
+    const whole = Y.encodeStateAsUpdate(taken)
     try {
       const written = await api.write(cookie, state!.iri, state!.version, { state: encodeState(taken, next), htmlHash: texts.hash(html) })
       state = { iri: written['@id'], version: versionOf(written) }
+      landed = whole
       records.transact(() => {
         setLedger(records, { ...next, basedOn: versionOf(written) }, origin)
         recorded()
@@ -357,7 +363,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   async function refresh(cookie: string, loading = false) {
     for (let tries = 0; tries < TRIES; tries++) {
       const { item, gone, stateItem } = await read(cookie)
-      stateItem && takeState(stateItem)
+      stateItem && takeState(stateItem, placeOf(item))
       loading && await dropUnanswerable()
       if (await takeResource(cookie, item, stateItem, gone)) {
         return { item, stateItem }
@@ -394,7 +400,9 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
 
   async function saveState(cookie: string, html: Html) {
     const held = claimed(ledger(), html)
-    const body = { state: encodeState(doc, held), htmlHash: texts.hash(html) }
+    const landing = stored!.html !== html && landed
+    const whole = Y.encodeStateAsUpdate(doc)
+    const body = { state: encodeState(doc, held, landing || undefined), htmlHash: texts.hash(html) }
     const sent = `${body.htmlHash}#${body.state}`
     if (state?.sent === sent) {
       return true
@@ -402,6 +410,7 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     try {
       const item = state ? await api.write(cookie, state.iri, state.version, body) : await api.createState(cookie, published, field, body)
       state = { iri: item['@id'], version: versionOf(item), sent }
+      landing || (landed = whole)
       setLedger(records, { ...held, basedOn: versionOf(item) }, origin)
       return true
     }
