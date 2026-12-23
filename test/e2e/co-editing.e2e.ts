@@ -384,23 +384,30 @@ test('a Publish held and flushed by one window while two others type keeps every
   expect((await control()).published).toBe(1)
 })
 
+type Dom = HTMLElement & { editor: { commands: { setTextSelection: (range: { from: number, to: number }) => void }, state: { doc: { textBetween: (from: number, to: number) => string }, selection: { from: number, to: number } } } }
+
 async function dropFirstWordAtEnd(page: Page) {
-  await page.locator('.ProseMirror p').first().click({ position: { x: 1, y: 9 } })
-  for (let index = 0; index < 4; index++) {
-    await page.keyboard.press('Shift+ArrowRight')
-  }
-  const box = (await page.locator('.ProseMirror p').last().boundingBox())!
-  await page.evaluate((to) => {
+  await field(page).evaluate((dom) => {
+    dom.focus()
+    ;(dom as Dom).editor.commands.setTextSelection({ from: 1, to: 5 })
+  })
+  await expect.poll(() => field(page).evaluate((dom) => {
+    const { state } = (dom as Dom).editor
+    return [state.doc.textBetween(state.selection.from, state.selection.to), getSelection()?.toString()]
+  })).toEqual(['Drag', 'Drag'])
+  await page.evaluate(() => {
     const data = new DataTransfer()
     const source = getSelection()!.anchorNode!.parentElement!
     const from = getSelection()!.getRangeAt(0).getBoundingClientRect()
+    const box = document.querySelector('.ProseMirror p:last-child')!.getBoundingClientRect()
+    const to = { x: box.right - 2, y: box.top + box.height / 2 }
     const target = document.elementFromPoint(to.x, to.y)!
     const drag = (on: Element, type: string, at: { x: number, y: number }) => on.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: data, clientX: at.x, clientY: at.y }))
     drag(source, 'dragstart', { x: from.x + from.width / 2, y: from.y + from.height / 2 })
     drag(target, 'dragover', to)
     drag(target, 'drop', to)
     drag(source, 'dragend', to)
-  }, { x: box.x + box.width - 2, y: box.y + box.height / 2 })
+  })
 }
 
 test('a selection dropped elsewhere in a window whose text is held moves nothing in either window or the store, and the same drag moves it once the hold ends', async ({ site, open, siteClient }) => {
