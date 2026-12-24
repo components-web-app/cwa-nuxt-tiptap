@@ -630,7 +630,7 @@ describe('a field\'s draft and its live version, each a shared text of its own',
     expect([api.live.html, api.draft?.html, entries(api), entryHtml(api, LIVE), entryHtml(api, DRAFT), live.outside, draft.outside]).toEqual(['<p>A L</p>', '<p>A D</p>', [LIVE, DRAFT], '<p>A L</p>', '<p>A D</p>', [], []])
   })
 
-  test('the live text\'s first save makes the draft and hands the text on to it: the live text writes nothing more, the draft\'s text starts from the live text\'s state so a window\'s typing from the live text goes in once, and the live entry still loads as the live HTML', async () => {
+  test('the live text\'s first save makes the draft and hands the text on to it: the live text writes no HTML more, the draft\'s text starts from the live text\'s state with what reached it since, so a window\'s typing from the live text goes in once, and the live entry still loads as the live HTML', async () => {
     const { api, fields } = versionsApi({ live: { html: '<p>A</p>', version: 1 } })
     const live = versionText(fields, LIVE)
     await live.field.load('cookie')
@@ -643,14 +643,79 @@ describe('a field\'s draft and its live version, each a shared text of its own',
     type(live.doc, ' late')
     const from = api.requests.length
     await live.field.save('cookie')
-    const after = writesSince(api, from)
+    const after = writesSince(api, from).filter(request => !request.includes('collaboration_states'))
     const draft = versionText(fields, DRAFT)
     await draft.field.load('cookie')
     Y.applyUpdate(draft.doc, Y.encodeStateAsUpdate(window))
     const again = versionText(fields, LIVE)
     await again.field.load('cookie')
 
-    expect([saved['@id'], live.moved, after, api.draft?.html, texts.toHtml(draft.doc), draft.outside, texts.toHtml(again.doc), again.outside, again.moved]).toEqual([DRAFT, [DRAFT], [], '<p>A B</p>', '<p>A B C</p>', [], '<p>A</p>', [], []])
+    expect([saved['@id'], live.moved, after, api.draft?.html, texts.toHtml(draft.doc), draft.outside, texts.toHtml(again.doc), again.outside, again.moved]).toEqual([DRAFT, [DRAFT], [], '<p>A B</p>', '<p>A B C late</p>', [], '<p>A</p>', [], []])
+  })
+
+  test('typing that reaches the live text after it handed on, as someone leaves, is kept in its entry, and the draft\'s text takes it in once and then stops naming itself in that entry', async () => {
+    const { api, fields } = versionsApi({ live: { html: '<p>A</p>', version: 1 } })
+    const live = versionText(fields, LIVE)
+    await live.field.load('cookie')
+    type(live.doc, ' B')
+    await live.field.save('cookie')
+    const draft = versionText(fields, DRAFT)
+    await draft.field.load('cookie')
+
+    type(live.doc, ' late')
+    await live.field.save('cookie')
+    await draft.field.refresh('cookie')
+    await draft.field.refresh('cookie')
+    type(draft.doc, '!')
+    await draft.field.save('cookie')
+
+    expect([texts.toHtml(draft.doc), api.draft?.html, api.live.html, readRow(api.state?.state)[LIVE]?.ledger.movedTo]).toEqual(['<p>A B late!</p>', '<p>A B late!</p>', '<p>A</p>', undefined])
+  })
+
+  test('a live text loaded while its entry still names a draft that is there goes on to it, and one naming a draft since gone stays the live version\'s text', async () => {
+    const { api, fields } = versionsApi({ live: { html: '<p>A</p>', version: 1 } })
+    const first = versionText(fields, LIVE)
+    await first.field.load('cookie')
+    type(first.doc, ' B')
+    await first.field.save('cookie')
+    const late = versionText(fields, LIVE)
+    await late.field.load('cookie')
+    api.publish()
+    const after = versionText(fields, LIVE)
+    await after.field.load('cookie')
+
+    expect([late.moved, after.moved, after.field.finished()]).toEqual([[DRAFT], [], undefined])
+  })
+
+  test('a draft changed from outside before its text opens starts from the live text\'s save with that change, repeating none of it', async () => {
+    const { api, fields } = versionsApi({ live: { html: '<p>A</p>', version: 1 } })
+    const live = versionText(fields, LIVE)
+    await live.field.load('cookie')
+    type(live.doc, ' B')
+    await live.field.save('cookie')
+    api.draft = { ...api.draft!, html: '<p>A B X</p>', version: 2 }
+
+    const draft = versionText(fields, DRAFT)
+    await draft.field.load('cookie')
+
+    expect(texts.toHtml(draft.doc)).toBe('<p>A B X</p>')
+  })
+
+  test('a draft holding exactly the live text\'s own save starts from the live text\'s state as it is, so typing taken out since stays out and typing added since stays in', async () => {
+    const { fields } = versionsApi({ live: { html: '<p>A</p>', version: 1 } })
+    const live = versionText(fields, LIVE)
+    await live.field.load('cookie')
+    type(live.doc, ' B')
+    await live.field.save('cookie')
+    const text = (live.doc.getXmlFragment(FIELD).get(0) as Y.XmlElement).get(0) as Y.XmlText
+    text.delete(text.length - 2, 2)
+    type(live.doc, ' C')
+    await live.field.save('cookie')
+
+    const draft = versionText(fields, DRAFT)
+    await draft.field.load('cookie')
+
+    expect(texts.toHtml(draft.doc)).toBe('<p>A C</p>')
   })
 
   test('a server linked to the one whose save made the draft hands its own windows on to the draft too', async () => {

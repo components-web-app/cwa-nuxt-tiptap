@@ -72,7 +72,6 @@ export function createSharedField(doc: Y.Doc, iri: string, field: string, api: F
   let published: boolean | undefined
   let others: Row = {}
   let finished: { movedTo?: string, ended?: true } | undefined
-  let movedAtLoad: string | undefined
   let draftAtLoad: string | undefined
   let fresh = true
 
@@ -103,6 +102,11 @@ export function createSharedField(doc: Y.Doc, iri: string, field: string, api: F
   function rowOf(item: Item) {
     const { [iri]: own, ...rest } = readRow(item.state)
     others = rest
+    const from = owner !== iri && !fresh ? rest[owner!] : undefined
+    if (from?.ledger.movedTo === iri) {
+      const { update, pending } = decodeEntry(from)
+      Y.applyUpdate(doc, pending ? Y.mergeUpdates([update, pending]) : update, origin)
+    }
     return own
   }
 
@@ -123,8 +127,13 @@ export function createSharedField(doc: Y.Doc, iri: string, field: string, api: F
     return true
   }
 
+  function othersOpened(): Row {
+    const from = owner !== iri ? others[owner!] : undefined
+    return from?.ledger.movedTo === iri ? { ...others, [owner!]: { ...from, ledger: { ...from.ledger, movedTo: undefined } } } : others
+  }
+
   function stateOf(whole: Uint8Array, held: Ledger, lands?: Uint8Array) {
-    return encodeRow({ ...others, [iri]: encodeEntry(whole, held, lands) })
+    return encodeRow({ ...othersOpened(), [iri]: encodeEntry(whole, held, lands) })
   }
 
   const withoutMark = ({ outside: _outside, ...held }: Ledger): Ledger => held
@@ -449,7 +458,6 @@ export function createSharedField(doc: Y.Doc, iri: string, field: string, api: F
         state = undefined
       }
       const own = !!stateItem && takeState(stateItem, placeOf(item))
-      loading && fresh && dropMovedAtLoad()
       const appeared = !fresh && item.draftResource !== draftAtLoad && item.draftResource
       appeared && setLedger(records, { ...ledger(), movedTo: appeared }, origin)
       loading && await dropUnanswerable()
@@ -458,10 +466,6 @@ export function createSharedField(doc: Y.Doc, iri: string, field: string, api: F
       }
     }
     throw new Error('Others kept saving first')
-  }
-
-  function dropMovedAtLoad() {
-    movedAtLoad = ledger().movedTo
   }
 
   function endedFor(): EndedFor[] {
@@ -487,7 +491,7 @@ export function createSharedField(doc: Y.Doc, iri: string, field: string, api: F
     }
     for (let tries = 0; tries < TRIES && state; tries++) {
       try {
-        await api.write(cookie, state.iri, state.version, { state: encodeRow(others), htmlHash: texts.hash(stored?.html) })
+        await api.write(cookie, state.iri, state.version, { state: encodeRow(othersOpened()), htmlHash: texts.hash(stored?.html) })
         return
       }
       catch (error) {
@@ -506,17 +510,29 @@ export function createSharedField(doc: Y.Doc, iri: string, field: string, api: F
     if (fresh) {
       return
     }
-    movedTo && movedTo !== movedAtLoad && finish({ movedTo })
+    movedTo && finish({ movedTo })
     gone && finish({ ended: true })
   })
+
+  function htmlIn(update: Uint8Array) {
+    const probe = new Y.Doc()
+    Y.applyUpdate(probe, update)
+    const html = texts.toHtml(probe)
+    probe.destroy()
+    return html
+  }
 
   function seedFrom(item: Item) {
     const seeded = new Y.Doc()
     const from = owner !== iri && others[owner!]
     if (from) {
-      const { update, pending } = decodeEntry(from)
-      Y.applyUpdate(seeded, pending ? Y.mergeUpdates([update, pending]) : update)
-      texts.shows(seeded, item[field]) || seeded.transact(() => texts.replace(seeded, item[field]))
+      const { update, pending, ledger: before } = decodeEntry(from)
+      const whole = pending ? Y.mergeUpdates([update, pending]) : update
+      const saved = (html: Html) => before.claims.some(claim => claim.hash === texts.hash(html))
+      const fromLanded = !!pending && !saved(htmlIn(whole)) && saved(htmlIn(update))
+      Y.applyUpdate(seeded, fromLanded ? update : whole)
+      saved(item[field]) || texts.shows(seeded, item[field]) || seeded.transact(() => texts.replace(seeded, item[field]))
+      fromLanded && Y.applyUpdate(seeded, pending!)
     }
     else {
       Y.applyUpdate(seeded, texts.seed(item[field]))
@@ -553,6 +569,8 @@ export function createSharedField(doc: Y.Doc, iri: string, field: string, api: F
     Object.keys(kept).length < Object.keys(others).length && await dropOthers(cookie, kept)
     draftAtLoad = stored!.item.draftResource
     fresh = false
+    const { movedTo } = ledger()
+    movedTo && movedTo === draftAtLoad && finish({ movedTo })
   }
 
   async function dropOthers(cookie: string, kept: Row) {
@@ -651,6 +669,7 @@ export function createSharedField(doc: Y.Doc, iri: string, field: string, api: F
       throw new TextEnded(iri)
     }
     if (finished) {
+      for (let again = 0; again < TRIES && !finished.ended && !await saveState(cookie, texts.toHtml(doc), Y.encodeStateAsUpdate(doc), undefined, ledger()); again++);
       return withoutWriter(movedItem ?? stored!.item)
     }
     for (let tries = 0; tries < TRIES; tries++) {

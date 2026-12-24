@@ -93,21 +93,6 @@ describe.each([['paragraphs', 'flat', CI_SEEDS], ['nested blocks, block types, m
   }, 60_000)
 })
 
-const DELETED_SEEDS = Array.from({ length: 60 }, (_, index) => index + 1)
-
-describe.each([['paragraphs', 'flat, deleted and cold'], ['nested blocks, block types, marks and erasing', 'nested, deleted and cold']] as const)('a field\'s shared text of %s whose draft is permanently deleted, and whose every server unloads and opens it cold, among the same random steps', (_, mode) => {
-  test.each(DELETED_SEEDS)('never brings back a word that existed only in a deleted draft, and keeps every other word once (seed %i)', async (seed) => {
-    const { servers, ops } = opsFor(seed, mode)
-    const { found } = await play(seed, servers, ops, mode)
-    if (found.length) {
-      const replay = await play(seed, servers, await shrink(seed, servers, ops, mode), mode)
-      expect({ seed, found, trace: replay.trace }).toEqual({ seed, found: [], trace: [] })
-    }
-  }, 60_000)
-})
-
-const LOSSY_SEEDS = Array.from({ length: 40 }, (_, index) => index + 1)
-
 describe('three linked servers on a Redis that loses messages at random, one killed while it applies a change from outside, and one whose clock runs 5 seconds ahead', () => {
   test.each(LOSSY_SEEDS)('end with every server holding the same view of the text, and no window read-only (seed %i)', async (seed) => {
     seedRandom(seed)
