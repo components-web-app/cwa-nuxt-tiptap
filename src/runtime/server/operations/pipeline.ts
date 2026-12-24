@@ -330,7 +330,7 @@ export function createPipeline(core: PipelineCore) {
       const cutVersions = new Map([...run.rooms.values()].map(version => [version, version.row?.forVersion ?? version.component.version]))
       await work(run)
       const failed = await after(run, cutVersions, folded)
-      failed ? failStarter(started, failed) : run.done === false && failStarter(started, 'not done')
+      failed && failStarter(started, failed)
     }
     catch (error) {
       if (!(error instanceof Aborted)) {
