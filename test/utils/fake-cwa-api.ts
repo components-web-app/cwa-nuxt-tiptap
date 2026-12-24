@@ -2,7 +2,7 @@
 import type { $Fetch } from 'ofetch'
 import { createFieldApi } from '../../src/runtime/server/saving/api'
 import { httpError } from './http-error'
-import { stateViolations } from './collaboration-state'
+import { forVersionViolations, stateViolations } from './collaboration-state'
 
 export const API = '/_api'
 export const UNIQUE_ENTITY = '23bd9dbf-6b9b-41cd-a99e-4844bcf3077f'
@@ -11,13 +11,13 @@ const STATES = `${API}/_/collaboration_states`
 
 export interface Version { html: string, version: number }
 export interface Draft extends Version { iri: string }
-export interface State { state: string, htmlHash: string, version: number }
-interface StoredState extends State { iri: string, owner: Owner, of: string, field: string }
+export interface State { state: string, htmlHash: string, version: number, forVersion?: number | null }
+interface StoredState extends State { iri: string, owner: Owner, of: string, field: string, forVersion: number | null }
 interface Resource { live: Version, draft?: Draft, publishable: boolean, drafts: number }
 type Owner = 'component' | 'pageData'
 type Role = 'admin' | 'user' | 'anonymous'
 
-export interface Request { cookie: string, method: string, request: string }
+export interface Request { cookie: string, method: string, request: string, background: boolean }
 export interface FetchOptions { method?: string, headers?: Record<string, string>, body?: any, query?: Record<string, unknown> }
 
 export interface FakeApiOptions {
@@ -46,10 +46,20 @@ export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1
 
   const keyOf = (owner: Owner, of: string, field: string) => `${owner} ${of} ${field}`
   const mainResource = () => resources.get(main)!
+  const dropStates = (of: string) => [...states].forEach(([key, stored]) => stored.of === of && states.delete(key))
   const setDraft = (resource: Resource, published: string, next: Draft | undefined) => {
+    resource.draft && resource.draft.iri !== next?.iri && dropStates(resource.draft.iri)
     resource.draft && drafted.delete(resource.draft.iri)
     resource.draft = next
     next && drafted.set(next.iri, published)
+  }
+  const versionAt = (iri: string) => {
+    const found = locate(iri)
+    return found && (found.isDraft ? found.resource.draft! : found.resource.live)
+  }
+  const seed = (of: string, field: string, next: State | undefined) => {
+    const key = keyOf(ownerOf(of), of, field)
+    next ? states.set(key, { iri: states.get(key)?.iri ?? `${STATES}/${++made.states}`, owner: ownerOf(of), of, field, ...next, forVersion: next.forVersion === undefined ? versionAt(of)!.version : next.forVersion }) : states.delete(key)
   }
 
   const api = {
@@ -66,11 +76,20 @@ export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1
       setDraft(mainResource(), main, next)
     },
     get state(): StoredState | undefined {
-      return states.get(keyOf(ownerOf(main), main, mainField))
+      return api.stateOf(main)
     },
     set state(next: State | undefined) {
-      const key = keyOf(ownerOf(main), main, mainField)
-      next ? states.set(key, { iri: states.get(key)?.iri ?? `${STATES}/${++made.states}`, owner: ownerOf(main), of: main, field: mainField, ...next }) : states.delete(key)
+      seed(main, mainField, next)
+    },
+    get draftState(): StoredState | undefined {
+      const at = mainResource().draft
+      return at && api.stateOf(at.iri)
+    },
+    set draftState(next: State | undefined) {
+      seed(mainResource().draft!.iri, mainField, next)
+    },
+    stateOf(iri: string, field = mainField): StoredState | undefined {
+      return states.get(keyOf(ownerOf(iri), iri, field))
     },
     gone: new Set<string>(),
     requests: [] as Request[],
@@ -128,7 +147,7 @@ export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1
     }
   }
 
-  const stateItem = (stored: StoredState) => ({ '@id': stored.iri, '@type': 'CollaborationState', [stored.owner]: stored.of, 'field': stored.field, 'state': stored.state, 'htmlHash': stored.htmlHash, '_metadata': { version: stored.version } })
+  const stateItem = (stored: StoredState) => ({ '@id': stored.iri, '@type': 'CollaborationState', [stored.owner]: stored.of, 'field': stored.field, 'state': stored.state, 'htmlHash': stored.htmlHash, 'forVersion': stored.forVersion, '_metadata': { version: stored.version } })
 
   function publishDraft(resource: Resource, published: string, html = resource.draft!.html) {
     api.gone.add(resource.draft!.iri)
@@ -178,19 +197,49 @@ export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1
       throw new Error(`The fake API does not model ${method} ${iri}`)
     }
     const html = (body && mainField in body ? stores(body[mainField]) : current.html) as string
+    const writes = (body?.collaborationStates ?? {}) as Record<string, Record<string, unknown>>
+    const violations = Object.entries(writes).flatMap(([field, write]) => writeViolations(body!, field, write))
+    if (violations.length) {
+      throw refusedAs(422, request, method, { violations })
+    }
     if (toDraft && body?.publishedAt === 'now') {
+      if (Object.keys(writes).length) {
+        throw new Error('The fake API does not model a publish carrying collaborationStates')
+      }
       publishDraft(resource, published, html)
       saved(html)
       return itemOf(published, resource, false)
     }
-    if (!toDraft && resource.publishable && !publishedRequest) {
+    const makesDraft = !toDraft && resource.publishable && !publishedRequest
+    const owner = ownerOf(published)
+    const storedAt = (of: string, field: string) => states.get(keyOf(owner, of, field))
+    Object.entries(writes).some(([field, write]) => (makesDraft ? undefined : storedAt(toDraft ? resource.draft!.iri : published, field)?.version) !== (write.version ?? undefined)) && (() => {
+      throw refusedAs(412, request, method, itemOf(published, resource, toDraft))
+    })()
+    if (makesDraft) {
       setDraft(resource, published, { iri: draftIri(published, ++resource.drafts), html, version: 1 })
     }
-    else {
+    else if (html !== current.html) {
       Object.assign(current, { html, version: current.version + 1 })
     }
+    const [of, written] = makesDraft || toDraft ? [resource.draft!.iri, resource.draft!] : [published, resource.live]
+    Object.entries(writes).forEach(([field, write]) => {
+      const stored = storedAt(of, field)
+      states.set(keyOf(owner, of, field), { iri: stored?.iri ?? `${STATES}/${++made.states}`, owner, of, field, state: write.state as string, htmlHash: write.htmlHash as string, version: (stored?.version ?? 0) + 1, forVersion: written.version })
+    })
     saved(html)
-    return itemOf(published, resource, toDraft || (resource.publishable && !publishedRequest))
+    return itemOf(published, resource, toDraft || makesDraft)
+  }
+
+  function writeViolations(body: Record<string, any>, field: string, write: Record<string, unknown>) {
+    const at = `collaborationStates[${field}]`
+    if (field !== mainField || !(field in body)) {
+      return [{ propertyPath: at, message: `The state for "${field}" must be written with that field.` }]
+    }
+    return [
+      ...stateViolations(write).map(violation => ({ ...violation, propertyPath: `${at}.${violation.propertyPath}` })),
+      ...(write.version !== undefined && write.version !== null && !(Number.isInteger(write.version) && (write.version as number) >= 1) ? [{ propertyPath: `${at}.version`, message: 'This value should be between 1 and 2147483647.' }] : []),
+    ]
   }
 
   function statesRequest(role: Role, iri: string, method: string, ifMatch: string | undefined, query: Record<string, unknown>, body: Record<string, any> | undefined, request: string) {
@@ -212,19 +261,27 @@ export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1
     if (method === 'GET') {
       return stateItem(stored)
     }
-    if (method !== 'PATCH') {
-      throw new Error(`The fake API does not model ${method} ${iri}`)
-    }
     checked(ifMatch, stored.version, () => {
       throw refusedAs(412, request, method, stateItem(stored))
     })
-    const violations = stateViolations({ ...stored, ...body })
+    if (method === 'DELETE') {
+      dropState(stored)
+      return undefined
+    }
+    if (method !== 'PATCH') {
+      throw new Error(`The fake API does not model ${method} ${iri}`)
+    }
+    const next = { state: stored.state, htmlHash: stored.htmlHash, forVersion: stored.forVersion, ...pick(body ?? {}, ['state', 'htmlHash', 'forVersion']) }
+    const violations = [...stateViolations(next), ...forVersionViolations(next.forVersion, versionAt(stored.of)!.version, stored.forVersion)]
     if (violations.length) {
       throw refusedAs(422, request, method, { violations })
     }
-    Object.assign(stored, { state: body?.state ?? stored.state, htmlHash: body?.htmlHash ?? stored.htmlHash, version: stored.version + 1 })
+    Object.assign(stored, next, { version: stored.version + 1 })
     return stateItem(stored)
   }
+
+  const pick = (body: Record<string, any>, names: string[]) => Object.fromEntries(names.filter(name => body[name] !== undefined).map(name => [name, body[name]]))
+  const dropState = (stored: StoredState) => states.delete(keyOf(stored.owner, stored.of, stored.field))
 
   function createState(body: Record<string, any>, request: string) {
     const owners = (['component', 'pageData'] as const).filter(owner => body[owner] !== undefined && body[owner] !== null)
@@ -236,7 +293,8 @@ export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1
     if (!found || ownerOf(found.published) !== owner) {
       throw refusedAs(422, request, 'POST', { violations: [{ propertyPath: owner, code: UNRESOLVABLE_RELATION, message: `The item "${body[owner]}" does not exist.` }] })
     }
-    const key = keyOf(owner, found.published, body.field)
+    const of = found.isDraft ? found.resource.draft!.iri : found.published
+    const key = keyOf(owner, of, body.field)
     const existing = states.has(key)
     if (existing && api.racesNextState) {
       api.racesNextState = false
@@ -245,11 +303,12 @@ export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1
     const violations = [
       ...(existing ? [{ propertyPath: owner, code: UNIQUE_ENTITY, message: owner === 'component' ? 'This component already has a state for this field.' : 'This page data already has a state for this field.' }] : []),
       ...stateViolations(body, body.field ?? ''),
+      ...forVersionViolations(body.forVersion, versionAt(of)!.version),
     ]
     if (violations.length) {
       throw refusedAs(422, request, 'POST', { violations })
     }
-    const stored: StoredState = { iri: `${STATES}/${++made.states}`, owner, of: found.published, field: body.field, state: body.state, htmlHash: body.htmlHash, version: 1 }
+    const stored: StoredState = { iri: `${STATES}/${++made.states}`, owner, of, field: body.field, state: body.state, htmlHash: body.htmlHash, version: 1, forVersion: body.forVersion }
     states.set(key, stored)
     return stateItem(stored)
   }
@@ -266,7 +325,7 @@ export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1
   }
 
   function handle(cookie: string, request: string, { method = 'GET', headers = {}, body, query = {} }: FetchOptions = {}) {
-    api.requests.push({ cookie, method, request })
+    api.requests.push({ cookie, method, request, background: Object.keys(headers).some(name => name.toLowerCase() === 'x-cwa-background') })
     const refused = api.refuse[cookie]
     if (api.down) {
       throw refusedAs(503, request, method)
