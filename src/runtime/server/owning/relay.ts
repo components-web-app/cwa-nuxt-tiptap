@@ -164,6 +164,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
     const held: Held = { text, names, conns: new Set(), highest: 0, stop: () => {}, ops: undefined as unknown as RelayOps, refusals: new Map() }
     held.ops = createRelayOps({
       server,
+      live: text.iri,
       clock,
       conns: () => [...held.conns].flatMap(id => conns.has(id) ? [opConn(conns.get(id)!)] : []),
       send: message => send(held, { ...message, term: held.highest } as Op),

@@ -17,6 +17,7 @@ interface Lock { opId: string, rooms: Map<string, Uint8Array>, until: number, ac
 
 export interface RelayOpsDeps {
   server: string
+  live: string
   clock: Clock
   conns: () => OpConnection[]
   send: (message: OpBody) => void
@@ -29,7 +30,7 @@ export interface RelayOpsDeps {
 const iriOf = (room: string) => parseRoom(room)?.iri ?? ''
 const epochOfRoom = (room: string) => parseRoom(room)?.epoch ?? 0
 
-export function createRelayOps({ server, clock, conns, send, tell, close, flush, epochOfRow }: RelayOpsDeps) {
+export function createRelayOps({ server, live, clock, conns, send, tell, close, flush, epochOfRow }: RelayOpsDeps) {
   const locks = new Map<string, Lock>()
   const seen = new Set<string>()
   const epochs = new Map<string, number>()
@@ -133,7 +134,7 @@ export function createRelayOps({ server, clock, conns, send, tell, close, flush,
     rooms.forEach((room) => {
       const epoch = message.epochs[room]!
       learn(message.name ?? iriOf(room), epoch)
-      message.name && message.name !== iriOf(room) && gone.set(iriOf(room), message.name)
+      message.name && message.name !== iriOf(room) && iriOf(room) !== live && gone.set(iriOf(room), message.name)
       openOn(room).forEach(conn => tell(conn.id, {
         type: 'unlock',
         opId: message.opId,

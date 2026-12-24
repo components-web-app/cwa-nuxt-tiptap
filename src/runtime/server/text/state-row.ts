@@ -19,5 +19,5 @@ export function readRow(item: unknown): Row | undefined {
   if (!blob || typeof iri !== 'string' || !isCount(version) || typeof htmlHash !== 'string') {
     return undefined
   }
-  return { iri, version, forVersion: isCount(forVersion) ? forVersion : null, htmlHash, state, y: blob.y, epoch: blob.epoch, term: blob.term }
+  return { iri, version, forVersion: isCount(forVersion) ? forVersion : null, htmlHash, state, ...blob }
 }

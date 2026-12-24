@@ -1,4 +1,4 @@
-// Runs each operation on a text through its steps on the owner: lock the rooms it affects, wait for every window's typing or 1.5 s, cut and save the cut, do the work, seed each version that moved from its stored state, and unlock with each window's base and a notice. A refused typist's unsaved changes are taken out here too, on a copy of the cut.
+// Runs each operation on a text through its steps on the owner: lock the rooms it affects, wait for every window's typing or 1.5 s, cut and save the cut, do the work, seed each version that moved from its stored state, and unlock with each window's base and a notice. A refused typist's unsaved changes are taken out here too, on a copy of the cut, and the live version's first edit is handed to a new draft, whose arrival moves the live version's windows onto it.
 import * as Y from 'yjs'
 import type { Messages, Operation } from '../../co-editing/protocol'
 import { parseRoom } from '../../co-editing/room-name'
@@ -35,15 +35,18 @@ export interface OpVersion {
   room: string
   epoch: number
   live: boolean
+  published: boolean
+  publishable: boolean
+  beside?: string
   doc: Y.Doc
   component: { version: number, html: Html }
   row: Row | undefined
   saved: { y: Uint8Array, snapshot: Y.Snapshot }
 }
 
-export type Fresh = { gone: true } | { gone?: false, row: Row | undefined, version: number, html: Html }
+export type Fresh = { gone: true } | { gone?: false, row: Row | undefined, version: number, html: Html, draft?: string }
 
-export type CutOutcome = 'saved' | 'nothing' | 'unsaved' | 'outside' | 'moved' | 'stopped' | 'failed'
+export type CutOutcome = 'saved' | 'nothing' | 'unsaved' | 'outside' | 'moved' | 'stopped' | 'failed' | 'drafts' | 'drafted'
 
 export interface PipelineCore {
   text: Text
@@ -58,10 +61,13 @@ export interface PipelineCore {
   present: () => string[]
   hold: (version: OpVersion, on: boolean) => void
   save: (version: OpVersion, source: Y.Doc, holder?: Holder) => Promise<CutOutcome>
+  draft: (version: OpVersion, source: Y.Doc, holder?: Holder) => Promise<{ outcome: CutOutcome, made?: { iri: string, y: Uint8Array } }>
+  adopt: (iri: string) => Promise<OpVersion | undefined>
+  moved: () => void
   typed: (version: OpVersion) => boolean
   fresh: (version: OpVersion) => Promise<Fresh | undefined>
   request: (build: OwnerRequest, iri: string) => Promise<Answer>
-  advance: (version: OpVersion, next: { epoch: number, y: Uint8Array, row: Row, component: { version: number, html: Html } }) => Promise<void>
+  advance: (version: OpVersion, next: { epoch: number, y: Uint8Array, row: Row, component: { version: number, html: Html }, beside?: string }) => Promise<void>
   retire: (version: OpVersion, to?: string) => void
   outside: (iri: string) => void
   log?: (event: string, fields?: Record<string, string | number | boolean | undefined>) => void
@@ -74,6 +80,8 @@ interface Running {
   replies: Map<string, { room: string, update: Uint8Array }>
   cut: boolean
   priors?: Record<string, Uint8Array>
+  drafted?: Uint8Array
+  movedTo?: string
   done?: boolean
   poke: () => void
 }
@@ -83,6 +91,13 @@ class Aborted extends Error {}
 const ok = (answer: Answer) => answer.status >= 200 && answer.status < 300
 const outsideOf = (iri: string) => `outside ${iri} `
 const refuseOf = (iri: string) => `refuse ${iri} `
+const movedOf = (iri: string) => `moved ${iri} `
+const handoffOf = (iri: string) => `handoff ${iri} `
+
+function descends(y: Uint8Array, from: Y.Snapshot) {
+  const sv = Y.decodeStateVector(Y.encodeStateVectorFromUpdate(y))
+  return [...from.sv].every(([client, clock]) => (sv.get(client) ?? 0) >= clock)
+}
 
 export function createPipeline(core: PipelineCore) {
   const queue = createQueue(core.clock)
@@ -90,6 +105,7 @@ export function createPipeline(core: PipelineCore) {
   const early = new Map<string, boolean>()
   let outsides = 0
   const refusing = new Map<string, Started>()
+  const handoffs = new Map<string, { made: Promise<boolean>, settle: (made: boolean) => void }>()
   let running: Running | undefined
 
   function waitFor(ms: number, ready: () => boolean) {
@@ -124,8 +140,10 @@ export function createPipeline(core: PipelineCore) {
         return all.filter(version => version.room === started.refused?.room)
       case 'keep':
         return byIri(started.op && 'room' in started.op ? parseRoom(started.op.room)?.iri : undefined)
-      default:
-        return []
+      case 'handoff':
+        return byIri(core.text.iri).filter(version => version.publishable && !version.published && !all.some(other => !other.live))
+      case 'moved':
+        return byIri(started.op && 'room' in started.op ? parseRoom(started.op.room)?.iri : core.text.iri).filter(version => version.live && (started.op || !version.published))
     }
   }
 
@@ -161,7 +179,7 @@ export function createPipeline(core: PipelineCore) {
       version && Y.applyUpdate(version.doc, update, core.origin)
     })
     core.log?.('cut', { op: run.started.opId, cut: unreplied.length })
-    if (run.started.kind === 'outside' || run.started.kind === 'refuse') {
+    if (['outside', 'refuse', 'handoff', 'moved'].includes(run.started.kind)) {
       return false
     }
     let folded = false
@@ -202,10 +220,26 @@ export function createPipeline(core: PipelineCore) {
     return true
   }
 
+  async function draft(run: Running, version: OpVersion, doc: Y.Doc, holder?: Holder) {
+    acting()
+    const { outcome, made } = await core.draft(version, doc, holder)
+    run.drafted = made?.y
+    if (!['saved', 'nothing', 'drafted', 'moved'].includes(outcome)) {
+      throw new Aborted(outcome)
+    }
+  }
+
   async function work(run: Running) {
     const { started } = run
     if (started.kind === 'refuse' && started.refused) {
       return refuse(run, started.refused)
+    }
+    if (started.kind === 'handoff') {
+      const version = [...run.rooms.values()][0]!
+      const cut = new Y.Doc({ gc: false })
+      Y.applyUpdate(cut, Y.encodeStateAsUpdate(version.doc))
+      await draft(run, version, cut).finally(() => cut.destroy())
+      return false
     }
     if (started.kind === 'publish' || started.kind === 'delete' || started.kind === 'restore') {
       acting()
@@ -225,17 +259,19 @@ export function createPipeline(core: PipelineCore) {
       Y.applyUpdate(doc, version.saved.y)
       core.texts.toHtml(doc) === html || doc.transact(() => core.texts.replace(doc, html))
       acting()
-      const outcome = await core.save(version, doc, { server: started.server, conn: started.conn })
+      const holder = { server: started.server, conn: started.conn }
+      const outcome = await core.save(version, doc, holder)
+      outcome === 'drafts' && await draft(run, version, doc, holder)
       doc.destroy()
-      if (outcome !== 'saved' && outcome !== 'nothing') {
+      if (outcome !== 'saved' && outcome !== 'nothing' && outcome !== 'drafts') {
         throw new Aborted(outcome)
       }
     }
     return false
   }
 
-  async function writeSeed(version: OpVersion, fresh: Extract<Fresh, { version: number }>, y: Uint8Array, epoch: number) {
-    const state = encodeStateBlob({ y, epoch, term: core.term() })
+  async function writeSeed(version: OpVersion, fresh: Extract<Fresh, { version: number }>, y: Uint8Array, epoch: number, beside?: string) {
+    const state = encodeStateBlob({ y, epoch, term: core.term(), beside })
     const body = { state, htmlHash: core.texts.hash(fresh.html), forVersion: fresh.version }
     let row = fresh.row
     for (let tries = 0; tries < SEED_TRIES; tries++) {
@@ -267,11 +303,36 @@ export function createPipeline(core: PipelineCore) {
     return ok(answer) ? nameIn(answer.body) : undefined
   }
 
+  async function moveToDraft(run: Running, room: string, live: OpVersion, fresh: Extract<Fresh, { version: number }>, iri: string) {
+    const { started } = run
+    const before = live.saved
+    const draft = await core.adopt(iri)
+    if (!draft) {
+      throw new Aborted('gone')
+    }
+    acting()
+    const epoch = Math.max(fresh.row?.epoch ?? 0, live.epoch) + 1
+    const y = seedFrom(fresh.row?.y ?? live.saved.y, fresh.html, core.texts)
+    const row = await writeSeed(live, fresh, y, epoch, iri)
+    row ? await core.advance(live, { epoch, y, row, component: { version: fresh.version, html: fresh.html }, beside: iri }) : core.moved()
+    const base = run.drafted ? Y.encodeSnapshot(snapshotOf(run.drafted)) : Y.encodeSnapshot(descends(draft.saved.y, before.snapshot) ? draft.saved.snapshot : before.snapshot)
+    const notice = started.kind === 'keep' ? noticeOf('keep', await nameFor(iri)) : undefined
+    run.movedTo = iri
+    core.send({ type: 'unlock', opId: started.opId, epochs: { [room]: draft.epoch }, bases: { [room]: base }, ...(run.priors && { priors: run.priors }), name: iri, ...(notice && { notice }), ...(started.person && { actor: started.person }) })
+    core.log?.('unlock', { op: started.opId })
+    return undefined
+  }
+
   async function after(run: Running, cutVersions: Map<OpVersion, number>, folded: boolean) {
     const { started } = run
     const reads = new Map<OpVersion, Fresh | undefined>()
     for (const version of run.rooms.values()) {
       reads.set(version, await core.fresh(version))
+    }
+    const moving = [...run.rooms].find(([, version]) => version.live)
+    const movingFresh = moving && reads.get(moving[1])
+    if ((started.kind === 'handoff' || started.kind === 'moved' || run.drafted) && moving && movingFresh && !movingFresh.gone && movingFresh.draft && movingFresh.draft !== moving[1].beside && ![...reads].some(([version, fresh]) => version.iri === movingFresh.draft && fresh?.gone)) {
+      return moveToDraft(run, moving[0], moving[1], movingFresh, movingFresh.draft)
     }
     const changed = (version: OpVersion) => {
       const fresh = reads.get(version)
@@ -298,7 +359,8 @@ export function createPipeline(core: PipelineCore) {
       const stored = fresh.row?.y ?? version.saved.y
       const epoch = Math.max(fresh.row?.epoch ?? 0, version.epoch) + 1
       const y = seedFrom(stored, fresh.html, core.texts)
-      const row = await writeSeed(version, fresh, y, epoch)
+      const beside = version.live && fresh.draft && fresh.draft === version.beside ? version.beside : undefined
+      const row = await writeSeed(version, fresh, y, epoch, beside)
       if (!row) {
         epochs[version.room] = version.epoch
         bases[version.room] = Y.encodeSnapshot(version.saved.snapshot)
@@ -309,7 +371,7 @@ export function createPipeline(core: PipelineCore) {
       epochs[version.room] = epoch
       bases[version.room] = Y.encodeSnapshot(snapshotOf(stored))
       core.log?.('seed', { op: started.opId, epoch })
-      await core.advance(version, { epoch, y, row, component: { version: fresh.version, html: fresh.html } })
+      await core.advance(version, { epoch, y, row, component: { version: fresh.version, html: fresh.html }, beside })
     }
     const gone = [...run.rooms.values()].filter(version => reads.get(version)?.gone)
     const name = gone.length && !liveGone ? core.text.iri : undefined
@@ -335,6 +397,7 @@ export function createPipeline(core: PipelineCore) {
     const versions = affected(started)
     if (!versions.length || !core.acting()) {
       failStarter(started, versions.length ? 'stood down' : 'gone')
+      settleHandoff(started, false)
       return
     }
     const run: Running = { started, rooms: new Map(versions.map(version => [version.room, version])), acks: new Map(), replies: new Map(), cut: false, done: early.get(started.opId), poke: () => {} }
@@ -378,7 +441,14 @@ export function createPipeline(core: PipelineCore) {
       renew()
       running = undefined
       versions.forEach(version => core.hold(version, false))
+      settleHandoff(started, run.movedTo !== undefined)
     }
+  }
+
+  function settleHandoff(started: Started, made: boolean) {
+    const waiting = handoffs.get(started.opId)
+    handoffs.delete(started.opId)
+    waiting?.settle(made)
   }
 
   function add(started: Started) {
@@ -386,10 +456,22 @@ export function createPipeline(core: PipelineCore) {
       return
     }
     seen.add(started.opId)
+    if (started.kind === 'handoff') {
+      let settle = (_made: boolean) => {}
+      const made = new Promise<boolean>(resolve => settle = resolve)
+      handoffs.set(started.opId, { made, settle })
+    }
     queue.add({ id: started.opId, run: () => {
       started.refused && refusing.delete(started.refused.room)
       return run(started)
-    }, fail: reason => failStarter(started, reason) })
+    }, fail: (reason) => {
+      failStarter(started, reason)
+      settleHandoff(started, false)
+    } })
+  }
+
+  function queueOnce(prefix: string, kind: Kind) {
+    queue.waiting(job => job.id.startsWith(prefix)) || add({ opId: `${prefix}${core.clock.now()} ${++outsides}`, kind, iri: core.text.iri })
   }
 
   return {
@@ -417,6 +499,11 @@ export function createPipeline(core: PipelineCore) {
       }
       add({ opId: `${outsideOf(iri)}${core.clock.now()} ${++outsides}`, kind: 'outside', iri })
     },
+    handoff() {
+      handoffs.size || queueOnce(handoffOf(core.text.iri), 'handoff')
+      return [...handoffs.values()][0]?.made ?? Promise.resolve(false)
+    },
+    moved: () => queueOnce(movedOf(core.text.iri), 'moved'),
     heard(message: Op) {
       const run = running
       if (message.type === 'done' && run?.started.opId !== message.opId && seen.has(message.opId)) {

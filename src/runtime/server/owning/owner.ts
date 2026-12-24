@@ -1,4 +1,4 @@
-// Owns one shared text for this server while it holds the lease: fences each version's row, keeps a direct connection to each room, saves one write at a time as a typist still connected, runs the text's operations, and stands down at once when it can no longer be sure it owns the text.
+// Owns one shared text for this server while it holds the lease: fences each version's row, keeps a direct connection to each version's room, saves one write at a time as a typist still connected, hands the live version's first edit to a draft, runs the text's operations, and stands down at once when it can no longer be sure it owns the text.
 import * as Y from 'yjs'
 import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
 import type { Messages } from '../../co-editing/protocol'
@@ -42,6 +42,8 @@ export interface Version {
   room: string
   epoch: number
   published: boolean
+  publishable: boolean
+  beside?: string
   live: boolean
   doc: Y.Doc
   disconnect: () => Promise<void>
@@ -54,10 +56,11 @@ export interface Version {
   failed?: number
   held?: boolean
   leaver?: Holder
+  drafted?: { iri: string, y: Uint8Array }
   unwatch?: () => void
 }
 
-export type SaveOutcome = 'saved' | 'nothing' | 'unsaved' | 'outside' | 'moved' | 'stopped' | 'failed'
+export type SaveOutcome = 'saved' | 'nothing' | 'unsaved' | 'outside' | 'moved' | 'stopped' | 'failed' | 'drafts' | 'drafted'
 
 export interface OwnerHooks {
   outside?: (iri: string) => void
@@ -80,7 +83,6 @@ export interface OwnerDeps {
   texts: OwnerTexts
   origin: unknown
   here: () => Holder[]
-  livePublished?: boolean
   hooks?: OwnerHooks
   local?: (message: Op) => void
 }
@@ -89,8 +91,9 @@ const ok = (answer: Answer) => answer.status >= 200 && answer.status < 300
 const itemOf = (answer: Answer) => (answer.body ?? {}) as Record<string, any>
 const closed = (answer: Answer) => (answer.body as { reason?: string } | undefined)?.reason === 'closed'
 const versionOf = (item: Record<string, any>) => Number(item._metadata?.version)
+const draftOf = (item: Record<string, any>) => typeof item.draftResource === 'string' ? item.draftResource as string : undefined
 
-export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, texts, origin, here, livePublished = false, hooks = {}, local: toRelay = () => {} }: OwnerDeps) {
+export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, texts, origin, here, hooks = {}, local: toRelay = () => {} }: OwnerDeps) {
   const names = namesOf(text)
   const versions = new Map<string, Version>()
   const claims = new Map<string, { server: string, conn: string, room: string, at: number }>()
@@ -146,11 +149,27 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       version.leaver = undefined
       return save(version.iri, by, source)
     },
+    async draft(opVersion, source, holder) {
+      const version = versions.get(opVersion.iri)
+      if (!version) {
+        return { outcome: 'stopped' as CutOutcome }
+      }
+      const by = holder ?? (typist(version) ? undefined : version.leaver)
+      version.leaver = undefined
+      version.drafted = undefined
+      if (texts.toHtml(source) === version.component.html) {
+        return { outcome: await save(version.iri, by, source) }
+      }
+      const outcome = await version.queue.then(() => attempt(version, by, 0, source, version.epoch, true))
+      return { outcome, made: version.drafted }
+    },
+    adopt,
     typed(opVersion) {
       const version = versions.get(opVersion.iri)
       return !!version && (!!typist(version) || !!version.leaver)
     },
     fresh,
+    moved: () => pipeline.moved(),
     request: (build, iri) => request(build, iri),
     advance: (opVersion, next) => advance(versions.get(opVersion.iri)!, next),
     retire(opVersion, to) {
@@ -163,6 +182,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       versions.delete(version.iri)
       claims.forEach((claim, conn) => claim.room === version.room && claims.delete(conn))
       to && forwarded.set(version.iri, to)
+      besides()
       version.disconnect()
     },
     outside: iri => outside(iri),
@@ -171,6 +191,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
 
   const publish = (message: Op) => lease.acting() && bus.publish(names.op, encodeMessage('op', message))
   const forwarded = new Map<string, string>()
+  const checking = new Set<string>()
   const local = () => here().filter(({ conn }) => !gone.has(conn))
   const remoteHolders = () => [...remote].flatMap(([at, conns]) => Object.keys(conns).map(conn => ({ server: at, conn }))).filter(({ conn }) => usable(conn))
   const present = () => local().length > 0 || remote.size > 0
@@ -225,7 +246,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       return undefined
     }
     const item = itemOf(answer)
-    return { row: rows.row, version: versionOf(item), html: (item[text.field] ?? null) as Html }
+    return { row: rows.row, version: versionOf(item), html: (item[text.field] ?? null) as Html, ...(isLive && draftOf(item) && { draft: draftOf(item) }) }
   }
 
   async function reread(version: Version) {
@@ -249,16 +270,48 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     return made ? { row: made, made: true } : { row: (await readRows(iri)).row }
   }
 
-  async function load(iri: string, item: Record<string, any>, published: boolean, live: boolean, row: Row) {
+  async function load(iri: string, item: Record<string, any>, row: Row) {
     const room = roomName({ site: text.site, iri, field: text.field, epoch: row.epoch })
     const direct = await openRoom(room)
     const doc = direct.document!
     await direct.transact(document => Y.applyUpdate(document, row.y, origin))
-    const version: Version = { iri, room, epoch: row.epoch, published, live, doc, disconnect: () => direct.disconnect(), component: { version: versionOf(item), html: (item[text.field] ?? null) as Html }, row, saved: { y: row.y, snapshot: snapshotOf(row.y) }, queue: Promise.resolve() }
+    const live = iri === text.iri
+    const version: Version = { iri, room, epoch: row.epoch, published: false, publishable: live && item._metadata?.publishable !== undefined, ...(live && row.beside && { beside: row.beside }), live, doc, disconnect: () => direct.disconnect(), component: { version: versionOf(item), html: (item[text.field] ?? null) as Html }, row, saved: { y: row.y, snapshot: snapshotOf(row.y) }, queue: Promise.resolve() }
     versions.set(iri, version)
+    besides()
     watch(version)
     changed(version)
     row.forVersion !== version.component.version && outside(iri)
+  }
+
+  function besides() {
+    const live = versions.get(text.iri)
+    live && (live.published = !!live.beside && versions.has(live.beside))
+  }
+
+  async function adopt(iri: string) {
+    const known = versions.get(iri)
+    if (known || state !== 'owning') {
+      return known
+    }
+    const item = await readComponent(iri, false)
+    const read = item && await rowFor(iri, item, await readRows(iri))
+    if (!item || !read?.row || state !== 'owning') {
+      return undefined
+    }
+    if (read.row.term > term) {
+      standDown()
+      return undefined
+    }
+    const fenced = read.made || read.row.term === term ? { row: read.row } : await fenceRow({ iri, row: read.row, term, send: build => request(build, iri), reread: async () => (await readRows(iri)).row })
+    if ('higher' in fenced) {
+      standDown()
+    }
+    if (!('row' in fenced) || state !== 'owning' || versions.has(iri)) {
+      return versions.get(iri)
+    }
+    await load(iri, item, fenced.row)
+    return versions.get(iri)
   }
 
   function watch(version: Version) {
@@ -268,7 +321,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     version.unwatch = () => doc.off('update', onUpdate)
   }
 
-  async function advance(version: Version, next: { epoch: number, y: Uint8Array, row: Row, component: { version: number, html: Html } }) {
+  async function advance(version: Version, next: { epoch: number, y: Uint8Array, row: Row, component: { version: number, html: Html }, beside?: string }) {
     const old = { room: version.room, disconnect: version.disconnect }
     const room = roomName({ site: text.site, iri: version.iri, field: text.field, epoch: next.epoch })
     const direct = await openRoom(room)
@@ -276,7 +329,8 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     await direct.transact(document => Y.applyUpdate(document, next.y, origin))
     version.timer?.()
     version.unwatch?.()
-    Object.assign(version, { room, epoch: next.epoch, doc, disconnect: () => direct.disconnect(), component: next.component, row: next.row, saved: { y: next.y, snapshot: snapshotOf(next.y) }, timer: undefined, dirtySince: undefined, failed: undefined, leaver: undefined })
+    Object.assign(version, { room, epoch: next.epoch, doc, disconnect: () => direct.disconnect(), component: next.component, row: next.row, saved: { y: next.y, snapshot: snapshotOf(next.y) }, timer: undefined, dirtySince: undefined, failed: undefined, leaver: undefined, beside: version.live ? next.beside : undefined })
+    besides()
     watch(version)
     claims.forEach((claim, conn) => claim.room === old.room && claims.delete(conn))
     await old.disconnect()
@@ -303,15 +357,16 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       await release()
       return false
     }
-    const found = [{ iri: text.iri, item: live, published: livePublished, live: !livePublished }]
-    if (typeof live.draftResource === 'string') {
-      const draft = await readComponent(live.draftResource, false)
-      draft && found.push({ iri: live.draftResource, item: draft, published: false, live: false })
+    const found = [{ iri: text.iri, item: live }]
+    const drafted = draftOf(live)
+    if (drafted) {
+      const draft = await readComponent(drafted, false)
+      draft && found.push({ iri: drafted, item: draft })
     }
     const rows = await Promise.all(found.map(({ iri }) => readRows(iri)))
     term = termAbove(counted, rows.flatMap(({ row }) => row ? [row.term] : []))
     hooks.log?.('lease', { term, server })
-    for (const [at, { iri, item, published, live: toDraft }] of found.entries()) {
+    for (const [at, { iri, item }] of found.entries()) {
       const read = await rowFor(iri, item, rows[at]!)
       if (!read.row) {
         await release()
@@ -326,7 +381,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
         return false
       }
       hooks.log?.('fence', { term, epoch: fenced.row.epoch })
-      await load(iri, item, published, toDraft, fenced.row)
+      await load(iri, item, fenced.row)
     }
     publish({ type: 'owner', term, server })
     tick()
@@ -415,7 +470,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     version.timer = clock.after(RETRY_MS, () => save(version.iri))
   }
 
-  async function attempt(version: Version, leaving?: Holder, tries = 0, source = version.doc, epoch = version.epoch): Promise<SaveOutcome> {
+  async function attempt(version: Version, leaving?: Holder, tries = 0, source = version.doc, epoch = version.epoch, drafting = false): Promise<SaveOutcome> {
     if (state !== 'owning') {
       return 'stopped'
     }
@@ -436,7 +491,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     }
     let write
     try {
-      write = oneSave(source, { ...version, field: text.field }, term, texts, !chosen)
+      write = oneSave(source, drafting ? { ...version, field: text.field, epoch: 0, row: undefined, published: false, beside: undefined } : { ...version, field: text.field }, term, texts, !chosen)
     }
     catch (error) {
       if (error instanceof StateTooLarge) {
@@ -444,6 +499,9 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
         return 'failed'
       }
       throw error
+    }
+    if (!drafting && write.request.kind === 'write' && makesDraft(version)) {
+      return 'drafts'
     }
     sent.set(write.state, write.sent)
     const takenAt = clock.now()
@@ -454,6 +512,11 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     }
     if (ok(answer)) {
       const item = itemOf(answer)
+      if (drafting && typeof item['@id'] === 'string' && item['@id'] !== version.iri) {
+        version.drafted = { iri: item['@id'], y: write.sent.y }
+        reportSaved(windowsOf(version), item)
+        return 'drafted'
+      }
       const row = write.request.kind === 'write' ? undefined : readRow(item)
       const component = write.request.kind === 'write' ? { version: versionOf(item), html: write.sent.html } : undefined
       const next = row ?? (version.row ? { ...version.row, version: version.row.version + 1, state: write.state, htmlHash: write.sent.htmlHash, term, forVersion: component?.version ?? version.row.forVersion } : (await readRows(version.iri)).row)
@@ -464,7 +527,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       unheard(holder.conn)
     }
     if (answer.status === 412 || answer.status === 0) {
-      return settle(version, takenAt, tries, source, epoch)
+      return settle(version, takenAt, tries, source, epoch, drafting)
     }
     if (answer.status === MISDIRECTED) {
       closed(answer) && gone.add(holder.conn)
@@ -473,7 +536,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
         leaving || later(version)
         return 'unsaved'
       }
-      return attempt(version, undefined, tries + 1, source, epoch)
+      return attempt(version, undefined, tries + 1, source, epoch, drafting)
     }
     const refused = [401, 403].includes(answer.status)
     failed(version, answer.status, holder.conn, answer.status === 422 ? invalidReason({ data: answer.body }) : undefined)
@@ -487,7 +550,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     return 'failed'
   }
 
-  async function settle(version: Version, takenAt: number, tries: number, source: Y.Doc, epoch: number): Promise<SaveOutcome> {
+  async function settle(version: Version, takenAt: number, tries: number, source: Y.Doc, epoch: number, drafting: boolean): Promise<SaveOutcome> {
     const fresh = await reread(version)
     if (state !== 'owning') {
       return 'stopped'
@@ -496,7 +559,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       later(version)
       return 'failed'
     }
-    const found = classify({ term, sent, reread: fresh, held: { version: version.component.version, live: version.live } })
+    const found = classify({ term, sent, reread: fresh, held: { version: version.component.version, live: version.live && !version.published } })
     if ('stop' in found) {
       standDown()
       return 'stopped'
@@ -508,6 +571,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     }
     if ('moved' in found) {
       hooks.moved?.(version.iri)
+      pipeline.moved()
       return 'moved'
     }
     if ('outside' in found) {
@@ -520,7 +584,11 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       later(version)
       return 'failed'
     }
-    return attempt(version, undefined, tries + 1, source, epoch)
+    return attempt(version, undefined, tries + 1, source, epoch, drafting)
+  }
+
+  function makesDraft(version: Version) {
+    return version.live && version.publishable && ![...versions.values()].some(other => !other.live)
   }
 
   function save(iri: string, leaving?: Holder, source?: Y.Doc): Promise<SaveOutcome> {
@@ -534,6 +602,13 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     }
     version.timer?.()
     version.timer = undefined
+    if (!source && makesDraft(version) && texts.toHtml(version.doc) !== version.component.html) {
+      leaving && (version.leaver = leaving)
+      return pipeline.handoff().then((made) => {
+        made || later(version)
+        return made ? 'saved' : 'unsaved'
+      })
+    }
     const epoch = version.epoch
     const run = version.queue.then(() => attempt(version, leaving, 0, source, source ? epoch : version.epoch))
     version.queue = run.catch(() => {})
@@ -561,9 +636,41 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     if (version) {
       return false
     }
-    const live = versions.get(forwarded.get(parsed.iri) ?? text.iri)
-    live ? publish({ type: 'moved', term, server: at, room, epoch: live.epoch, name: live.iri }) : publish({ type: 'ended', term, room, name: text.iri })
+    const to = forwarded.get(parsed.iri)
+    const live = versions.get(to ?? text.iri)
+    if (!live) {
+      publish({ type: 'ended', term, room, name: text.iri })
+      return true
+    }
+    if (to) {
+      publish({ type: 'moved', term, server: at, room, epoch: live.epoch, name: live.iri })
+      return true
+    }
+    pipeline.running || goneOrDrafted(parsed.iri, at, room)
     return true
+  }
+
+  async function goneOrDrafted(iri: string, at: string, room: string) {
+    if (checking.has(iri)) {
+      return
+    }
+    checking.add(iri)
+    const [published, asked] = await Promise.all([readComponent(text.iri, true), request({ kind: 'read', iri, background: true }, iri)])
+    checking.delete(iri)
+    if (state !== 'owning' || versions.has(iri)) {
+      return
+    }
+    if (published && draftOf(published) === iri) {
+      pipeline.moved()
+      return
+    }
+    const live = versions.get(text.iri)
+    if (asked.status !== 404 || !live) {
+      return
+    }
+    forwarded.set(iri, text.iri)
+    publish({ type: 'moved', term, server: at, room, epoch: live.epoch, name: live.iri })
+    publish({ type: 'ended', term, room, name: live.iri })
   }
 
   function heard(raw: string) {

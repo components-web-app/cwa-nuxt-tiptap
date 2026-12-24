@@ -29,6 +29,7 @@ function relayOps() {
   const conns: OpConnection[] = []
   const ops = createRelayOps({
     server: 'b',
+    live: LIVE,
     clock,
     conns: () => conns,
     send: message => sent.push(message),
