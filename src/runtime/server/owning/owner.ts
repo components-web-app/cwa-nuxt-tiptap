@@ -164,6 +164,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       return { outcome, made: version.drafted }
     },
     adopt,
+    reportSaved: (rooms, item) => rooms.forEach(room => reportSaved({ all: message => hooks.report?.(room, message), own: () => {} }, item)),
     typed(opVersion) {
       const version = versions.get(opVersion.iri)
       return !!version && (!!typist(version) || !!version.leaver)
@@ -245,7 +246,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       return undefined
     }
     const item = itemOf(answer)
-    return { row: rows.row, version: versionOf(item), html: (item[text.field] ?? null) as Html, ...(isLive && draftOf(item) && { draft: draftOf(item) }) }
+    return { row: rows.row, version: versionOf(item), html: (item[text.field] ?? null) as Html, item, ...(isLive && draftOf(item) && { draft: draftOf(item) }) }
   }
 
   async function reread(version: Version) {
@@ -536,6 +537,10 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
         return 'unsaved'
       }
       return attempt(version, undefined, tries + 1, source, epoch, drafting)
+    }
+    if (answer.status === 404) {
+      outside(version.iri)
+      return 'outside'
     }
     const refused = [401, 403].includes(answer.status)
     failed(version, answer.status, holder.conn, answer.status === 422 ? invalidReason({ data: answer.body }) : undefined)

@@ -45,7 +45,7 @@ export interface OpVersion {
   saved: { y: Uint8Array, snapshot: Y.Snapshot }
 }
 
-export type Fresh = { gone: true } | { gone?: false, row: Row | undefined, version: number, html: Html, draft?: string }
+export type Fresh = { gone: true } | { gone?: false, row: Row | undefined, version: number, html: Html, draft?: string, item?: unknown }
 
 export type CutOutcome = 'saved' | 'nothing' | 'unsaved' | 'outside' | 'moved' | 'stopped' | 'failed' | 'drafts' | 'drafted'
 
@@ -64,6 +64,7 @@ export interface PipelineCore {
   save: (version: OpVersion, source: Y.Doc, holder?: Holder) => Promise<CutOutcome>
   draft: (version: OpVersion, source: Y.Doc, holder?: Holder) => Promise<{ outcome: CutOutcome, made?: { iri: string, y: Uint8Array } }>
   adopt: (iri: string) => Promise<OpVersion | undefined>
+  reportSaved: (rooms: string[], item: unknown) => void
   typed: (version: OpVersion) => boolean
   fresh: (version: OpVersion) => Promise<Fresh | undefined>
   request: (build: OwnerRequest, iri: string) => Promise<Answer>
@@ -393,6 +394,8 @@ export function createPipeline(core: PipelineCore) {
     }
     core.send({ type: 'unlock', opId: started.opId, epochs, bases, ...(run.priors && { priors: run.priors }), ...(name && { name }), notice, ...(started.person && { actor: started.person }) })
     core.log?.('unlock', { op: started.opId })
+    const item = liveFresh && !liveFresh.gone ? liveFresh.item : undefined
+    name && item && core.reportSaved([...run.rooms.keys()], item)
     return undefined
   }
 
