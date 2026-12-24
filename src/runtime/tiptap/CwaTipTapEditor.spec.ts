@@ -902,6 +902,20 @@ describe('CwaTipTapEditor: a lock, its unlock and the conflict message', () => {
     expect([server.open(), readOnly(editor()), editor().isFocused, wrapper.find('.cwa-tiptap-notice').text(), wrapper.find('.cwa-tiptap-conflict').exists()]).toEqual([[NEXT], false, true, 'Restored by Ann', false])
   })
 
+  test('undo never reaches back past an operation, into the room before it', async () => {
+    const { editor, lock, unlock } = await locked()
+    editor().commands.insertContentAt(6, ' mine')
+    const saved = server.save(textRoom(LIVE))
+    await lock()
+
+    unlock('<p>Hello mine, theirs</p>', undefined, saved)
+    await vi.waitFor(() => expect(server.open()).toEqual([NEXT]))
+    await vi.waitFor(() => expect(editor().getText()).toBe('Hello mine, theirs'))
+    editor().commands.undo()
+
+    expect(editor().getText()).toBe('Hello mine, theirs')
+  })
+
   test('typing the server never saved, then an unlock into a new room, shows the conflict message with the module\'s buttons, read-only', async () => {
     const { editor, wrapper, lock, unlock, buttons } = await locked()
     editor().commands.insertContentAt(6, ' mine')
