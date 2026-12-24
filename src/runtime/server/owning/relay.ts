@@ -84,6 +84,11 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
   async function run(id: string, request: OwnerRequest, term: number): Promise<Answer> {
     const answer = await writes.run(id, request, term)
     const conn = conns.get(id)
+    if (conn && [401, 403].includes(answer.status) && typists.claimed(id)) {
+      conn.open && windows.close(id)
+      relay.refuse(id)
+      return answer
+    }
     conn && !conn.open && !conn.leaving && drop(id)
     return answer
   }

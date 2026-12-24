@@ -139,6 +139,7 @@ export function createRelayOps({ server, clock, conns, send, tell, close, flush,
         opId: message.opId,
         epoch,
         base: message.bases[room] ?? Y.encodeSnapshot(Y.emptySnapshot),
+        ...(message.priors?.[room] && { prior: message.priors[room] }),
         ...(message.name && { name: message.name }),
         ...(message.notice && conn.person !== message.actor && { notice: message.notice }),
       }))

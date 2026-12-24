@@ -42,6 +42,21 @@ describe('a refused typist goes through the lock pipeline', () => {
     expect([written.some(body => body.includes('bad')), site.stored()]).toEqual([false, '<p>alpha beta good</p>'])
   })
 
+  test('another person\'s words typed inside the refused person\'s new paragraph are removed, and that person gets the conflict message', async () => {
+    const { site, alice, bob } = await ready()
+    await site.advance(3000)
+    site.texts.replace(bob.doc, '<p>alpha beta</p><p>new</p>')
+    await site.advance(100)
+    const mine = ownChanges(alice.doc, () => false)
+    alice.type('inside')
+    await site.advance(100)
+    bob.refuse()
+    await site.advance(5000)
+    const [unlock] = unlocks(alice)
+
+    expect([site.stored(), site.projected(), unlock?.epoch, unlock && mine.pastBase(unlock.base, unlock.prior)]).toEqual(['<p>alpha beta</p>', '<p>alpha beta</p>', 1, true])
+  })
+
   test('Keep mine after a refuse op puts back that person\'s whole version', async () => {
     const { site, alice, bob } = await ready()
     await site.advance(3000)
@@ -130,5 +145,32 @@ describe('a refused typist goes through the lock pipeline', () => {
     await site.advance(30_000)
 
     expect([heard.of('refused').length, unlocks(alice).length]).toEqual([1, 1])
+  })
+
+  test('a write refused 401 or 403 for a claimed cookie queues a refuse op, and the person is sent away', async () => {
+    const { site, alice, bob, heard } = await ready()
+    alice.close()
+    await site.advance(3000)
+    site.fault(({ request }) => request.headers.cookie === 'bob' && request.method === 'PATCH', 403)
+    bob.type('bad')
+    await site.advance(8000)
+
+    expect([heard.of('lock').some(({ opId }) => opId.startsWith('refuse ')), site.projected(), site.stored(), bob.cut]).toEqual([true, '<p>alpha beta</p>', '<p>alpha beta</p>', true])
+  })
+
+  test('a refusal naming a room an op has since moved never brings that room\'s text into the new one', async () => {
+    const { site, alice, bob, heard } = await ready()
+    await site.advance(3000)
+    const request = await startOp(site, 'a', restore())
+    await untilGo(site, request)
+    bob.type('bad')
+    site.texts.replace(bob.doc, '<p>alpha</p>')
+    await site.advance(100)
+    bob.refuse()
+    site.api.live = { html: '<p>Earlier</p>', version: site.api.live.version + 1 }
+    request.send({ type: 'done', opId: 'op-1', ok: true })
+    await site.advance(8000)
+
+    expect([site.projected(), site.stored(), new Set(heard.of('lock').map(({ opId }) => opId)).size, unlocks(alice).length]).toEqual(['<p>Earlier</p>', '<p>Earlier</p>', 1, 1])
   })
 })

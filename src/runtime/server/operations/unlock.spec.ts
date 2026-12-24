@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
+import { ownChanges } from '../../co-editing/own-changes'
 import { roomName } from '../../co-editing/room-name'
 import { snapshotOf } from '../saving/save'
 import { decodeStateBlob, encodeStateBlob } from '../text/state-blob'
@@ -49,13 +50,13 @@ describe('unlock', () => {
     expect(flushedWhenTold).toEqual([[bob.room, bob.room]])
   })
 
-  test('the unlock carries each new room\'s epoch, its base and the version to belong on', async () => {
+  test('the unlock carries each new room\'s epoch, its base, its last save before the work and the version to belong on', async () => {
     const site = await createOwnerSite(drafted)
     const dora = answersLocks(await site.open('b', 'dora', { iri: DRAFT }))
     await site.advance(1000)
     await runOp(site, 'a', publish(), () => site.api.publish())
 
-    expect(unlockOf(dora)).toEqual({ type: 'unlock', opId: 'op-1', epoch: 1, base: expect.any(Uint8Array), name: LIVE, notice: 'Published' })
+    expect(unlockOf(dora)).toEqual({ type: 'unlock', opId: 'op-1', epoch: 1, base: expect.any(Uint8Array), prior: expect.any(Uint8Array), name: LIVE, notice: 'Published' })
   })
 
   test('after a restore, each room\'s base is its cut save', async () => {
@@ -67,6 +68,37 @@ describe('unlock', () => {
     Y.applyUpdate(doc, cut!)
 
     expect([sameSnapshot(unlockOf(alice)?.base, cut), site.texts.toHtml(doc)]).toEqual([true, '<p>Start word</p>'])
+  })
+
+  test('after a restore whose cut save landed, words it saved and the restore removed never show the conflict message, and unsaved words past the cut do', async () => {
+    const { site, alice } = await ready()
+    const bob = answersLocks(await site.open('a', 'bob'))
+    await site.advance(3000)
+    const saved = ownChanges(alice.doc, () => false)
+    const late = ownChanges(bob.doc, () => false)
+    alice.type('cut')
+    await runOp(site, 'b', restore(), () => {
+      bob.type('late')
+      restoreTo(site, '<p>Earlier</p>')()
+    })
+    const [aliceUnlock, bobUnlock] = [unlockOf(alice), unlockOf(bob)]
+
+    expect([saved.pastBase(aliceUnlock!.base, aliceUnlock!.prior), late.pastBase(bobUnlock!.base, bobUnlock!.prior)]).toEqual([false, true])
+  })
+
+  test('words the cut save of a Keep mine saved, then the keep replaced, never show the conflict message', async () => {
+    const { site, alice } = await ready()
+    const bob = answersLocks(await site.open('b', 'bob'))
+    await site.advance(3000)
+    const typed = ownChanges(alice.doc, () => false)
+    alice.type('cut')
+    const mine = new Y.Doc()
+    site.texts.replace(mine, '<p>Mine</p>')
+    bob.send({ type: 'start', opId: 'keep-1', op: { kind: 'keep', room: bob.room, update: Y.encodeStateAsUpdate(mine) } })
+    await site.advance(5000)
+    const unlock = unlockOf(alice)!
+
+    expect([site.stored(), typed.pastBase(unlock.base, unlock.prior)]).toEqual(['<p>Mine</p>', false])
   })
 
   test('after a keep, each room\'s base is the stored state the seed was built from', async () => {
@@ -174,5 +206,21 @@ describe('unlock', () => {
     await site.advance(5000)
 
     expect([site.texts.toHtml(site.server('a').rooms.doc(room(LIVE, 1))), site.stored()]).toEqual(['<p>Earlier</p>', '<p>Earlier</p>'])
+  })
+
+  test('a cut save still queued when an op moves the epoch never writes its old document', async () => {
+    const { site, alice } = await ready()
+    await site.advance(3000)
+    site.fault(({ request }) => request.method === 'PATCH' && !!request.body && 'html' in (request.body as object), { delay: 25000 })
+    alice.type('late')
+    await site.advance(3000)
+    const request = await startOp(site, 'b', restore())
+    await site.advance(1000)
+    site.api.live = { html: '<p>Outside</p>', version: site.api.live.version + 1 }
+    await site.advance(40000)
+    const stateOf = (body: unknown) => decodeStateBlob((body as { state?: string }).state ?? (body as { collaborationStates?: { html: { state: string } } }).collaborationStates?.html.state)
+    const moved = site.writes().filter(({ request }) => (stateOf(request.body)?.epoch ?? 0) > 0)
+
+    expect([request.inbox.some(({ type }) => type === 'fail'), site.stored(), moved.length > 0, moved.some(({ request }) => JSON.stringify(request.body).includes('late'))]).toEqual([true, '<p>Outside</p>', true, false])
   })
 })

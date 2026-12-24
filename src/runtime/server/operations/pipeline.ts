@@ -73,6 +73,7 @@ interface Running {
   acks: Map<string, Set<string>>
   replies: Map<string, { room: string, update: Uint8Array }>
   cut: boolean
+  priors?: Record<string, Uint8Array>
   done?: boolean
   poke: () => void
 }
@@ -118,8 +119,9 @@ export function createPipeline(core: PipelineCore) {
       case 'restore':
         return byIri(started.op && 'targetIri' in started.op ? started.op.targetIri : undefined)
       case 'outside':
-      case 'refuse':
         return byIri(started.iri)
+      case 'refuse':
+        return all.filter(version => version.room === started.refused?.room)
       case 'keep':
         return byIri(started.op && 'room' in started.op ? parseRoom(started.op.room)?.iri : undefined)
       default:
@@ -324,7 +326,7 @@ export function createPipeline(core: PipelineCore) {
       bases[version.room] = Y.encodeSnapshot(version.saved.snapshot)
       core.retire(version, core.text.iri)
     }
-    core.send({ type: 'unlock', opId: started.opId, epochs, bases, ...(name && { name }), notice, ...(started.person && { actor: started.person }) })
+    core.send({ type: 'unlock', opId: started.opId, epochs, bases, ...(run.priors && { priors: run.priors }), ...(name && { name }), notice, ...(started.person && { actor: started.person }) })
     core.log?.('unlock', { op: started.opId })
     return undefined
   }
@@ -356,6 +358,7 @@ export function createPipeline(core: PipelineCore) {
       await waitFor(WAIT_MS, () => complete(run))
       acting()
       const folded = await cutAndSave(run)
+      run.priors = Object.fromEntries([...run.rooms].map(([room, version]) => [room, Y.encodeSnapshot(version.saved.snapshot)]))
       const cutVersions = new Map([...run.rooms.values()].map(version => [version, version.row?.forVersion ?? version.component.version]))
       const refused = await work(run)
       const failed = await after(run, cutVersions, folded || refused)

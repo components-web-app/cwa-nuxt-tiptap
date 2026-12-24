@@ -415,9 +415,12 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     version.timer = clock.after(RETRY_MS, () => save(version.iri))
   }
 
-  async function attempt(version: Version, leaving?: Holder, tries = 0, source = version.doc): Promise<SaveOutcome> {
+  async function attempt(version: Version, leaving?: Holder, tries = 0, source = version.doc, epoch = version.epoch): Promise<SaveOutcome> {
     if (state !== 'owning') {
       return 'stopped'
+    }
+    if (version.epoch !== epoch) {
+      return 'moved'
     }
     if (!lease.acting()) {
       standDown()
@@ -461,7 +464,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       unheard(holder.conn)
     }
     if (answer.status === 412 || answer.status === 0) {
-      return settle(version, takenAt, tries, source)
+      return settle(version, takenAt, tries, source, epoch)
     }
     if (answer.status === MISDIRECTED) {
       closed(answer) && gone.add(holder.conn)
@@ -470,7 +473,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
         leaving || later(version)
         return 'unsaved'
       }
-      return attempt(version, undefined, tries + 1, source)
+      return attempt(version, undefined, tries + 1, source, epoch)
     }
     const refused = [401, 403].includes(answer.status)
     failed(version, answer.status, holder.conn, answer.status === 422 ? invalidReason({ data: answer.body }) : undefined)
@@ -484,7 +487,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     return 'failed'
   }
 
-  async function settle(version: Version, takenAt: number, tries: number, source: Y.Doc): Promise<SaveOutcome> {
+  async function settle(version: Version, takenAt: number, tries: number, source: Y.Doc, epoch: number): Promise<SaveOutcome> {
     const fresh = await reread(version)
     if (state !== 'owning') {
       return 'stopped'
@@ -517,7 +520,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       later(version)
       return 'failed'
     }
-    return attempt(version, undefined, tries + 1, source)
+    return attempt(version, undefined, tries + 1, source, epoch)
   }
 
   function save(iri: string, leaving?: Holder, source?: Y.Doc): Promise<SaveOutcome> {
@@ -531,7 +534,8 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     }
     version.timer?.()
     version.timer = undefined
-    const run = version.queue.then(() => attempt(version, leaving, 0, source))
+    const epoch = version.epoch
+    const run = version.queue.then(() => attempt(version, leaving, 0, source, source ? epoch : version.epoch))
     version.queue = run.catch(() => {})
     return run
   }

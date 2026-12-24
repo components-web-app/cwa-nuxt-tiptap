@@ -260,17 +260,18 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
         provider.forceSync()
       },
     })
-    const onUnlock = ({ opId, epoch: next, base, name: to, notice: told }: Extract<Messages['toWindow'], { type: 'unlock' }>) => {
+    const onUnlock = ({ opId, epoch: next, base, prior, name: to, notice: told }: Extract<Messages['toWindow'], { type: 'unlock' }>) => {
       ladder.end('locked')
       ladder.end(`start:${opId}`)
-      endKeeping(opId, false)
       const target = to ? sharedTextName(to, fieldOf(text)) : text
-      if (target === text && next <= epoch) {
+      const stays = target === text && next <= epoch
+      endKeeping(opId, stays && textOf(doc) !== keeping.value?.conflict.text)
+      if (stays) {
         lockHere.end()
         provider.hasUnsyncedChanges && provider.forceSync()
         return
       }
-      const lost = own.pastBase(base)
+      const lost = own.pastBase(base, prior)
       switchTo(target, next, lost ? { doc, text: textOf(doc), notice: told, copyOnly: false } : undefined)
       notice.value = lost ? undefined : told
     }

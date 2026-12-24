@@ -17,7 +17,7 @@ export interface Messages {
     | { type: 'resync', room: string }
   toWindow:
     | { type: 'lock', opId: string, until: number }
-    | { type: 'unlock', opId: string, epoch: number, base: Uint8Array, name?: string, notice?: string }
+    | { type: 'unlock', opId: string, epoch: number, base: Uint8Array, prior?: Uint8Array, name?: string, notice?: string }
     | { type: 'moved', epoch: number, name?: string }
     | { type: 'ended', name: string }
     | { type: 'go', opId: string }
@@ -31,7 +31,7 @@ export interface Messages {
     | { type: 'ack', term: number, opId: string, server: string, conns: string[] }
     | { type: 'reply', term: number, opId: string, conn: string, room: string, update: Uint8Array }
     | { type: 'cut', term: number, opId: string, conns: string[] }
-    | { type: 'unlock', term: number, opId: string, epochs: Record<string, number>, bases: Record<string, Uint8Array>, name?: string, notice?: string, actor?: string }
+    | { type: 'unlock', term: number, opId: string, epochs: Record<string, number>, bases: Record<string, Uint8Array>, priors?: Record<string, Uint8Array>, name?: string, notice?: string, actor?: string }
     | { type: 'ended', term: number, room: string, name: string }
     | { type: 'start', term: number, server: string, conn: string, person: string, opId: string, op: Operation }
     | { type: 'go', term: number, opId: string }
@@ -59,7 +59,7 @@ const shapes: { [H in Hop]: Record<string, Shape> } = {
   },
   toWindow: {
     lock: { opId: 'text', until: 'count' },
-    unlock: { opId: 'text', epoch: 'count', base: 'bytes', name: 'text?', notice: 'text?' },
+    unlock: { opId: 'text', epoch: 'count', base: 'bytes', prior: 'bytes?', name: 'text?', notice: 'text?' },
     moved: { epoch: 'count', name: 'text?' },
     ended: { name: 'text' },
     go: { opId: 'text' },
@@ -74,7 +74,7 @@ const shapes: { [H in Hop]: Record<string, Shape> } = {
     ack: { term: 'count', opId: 'text', server: 'text', conns: 'texts' },
     reply: { term: 'count', opId: 'text', conn: 'text', room: 'text', update: 'bytes' },
     cut: { term: 'count', opId: 'text', conns: 'texts' },
-    unlock: { term: 'count', opId: 'text', epochs: 'countsBy', bases: 'bytesBy', name: 'text?', notice: 'text?', actor: 'text?' },
+    unlock: { term: 'count', opId: 'text', epochs: 'countsBy', bases: 'bytesBy', priors: 'bytesBy?', name: 'text?', notice: 'text?', actor: 'text?' },
     ended: { term: 'count', room: 'text', name: 'text' },
     start: { term: 'count', server: 'text', conn: 'text', person: 'text', opId: 'text', op: 'op' },
     go: { term: 'count', opId: 'text' },
