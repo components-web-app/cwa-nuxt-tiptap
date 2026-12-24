@@ -78,7 +78,8 @@ function isSkip(error: unknown) {
   return (error as Error | undefined)?.name === 'SkipFurtherHooksError'
 }
 
-export function keepEditingWithoutRedis(redis: RedisLike & Partial<Record<typeof HOOKS[number] | 'onStoreDocument', Hook>>, { warn, retryStore, isLoaded, alone }: {
+export function keepEditingWithoutRedis(redis: RedisLike & Partial<Record<typeof HOOKS[number] | 'onStoreDocument', Hook>>, { warn, retryStore, isLoaded, alone, back = () => {} }: {
+  back?: () => void
   warn: (message: string) => void
   retryStore: (payload: Payload) => void
   isLoaded: (documentName: string, document: object) => boolean
@@ -131,6 +132,7 @@ export function keepEditingWithoutRedis(redis: RedisLike & Partial<Record<typeof
 
   redis.pub.on('error', lost)
   redis.pub.on('ready', async () => {
+    back()
     away && warn('Redis is back: the servers share typing again.')
     away = false
     const waiting = [...unlinked.values()]
@@ -143,7 +145,7 @@ export function keepEditingWithoutRedis(redis: RedisLike & Partial<Record<typeof
   return redis
 }
 
-export async function linkServers(collaboration: Hocuspocus, setting: RedisSetting, { warn, retryStore, answeredCatchUp = () => {} }: { warn: (message: string) => void, retryStore: (payload: Payload) => void, answeredCatchUp?: (name: string) => void }) {
+export async function linkServers(collaboration: Hocuspocus, setting: RedisSetting, { warn, retryStore, answeredCatchUp = () => {}, back = () => {} }: { warn: (message: string) => void, retryStore: (payload: Payload) => void, answeredCatchUp?: (name: string) => void, back?: () => void }) {
   const connection = redisConnection(setting)
   if (!connection) {
     return undefined
@@ -155,6 +157,7 @@ export async function linkServers(collaboration: Hocuspocus, setting: RedisSetti
     retryStore,
     isLoaded: (documentName, document) => collaboration.documents.get(documentName) === document,
     alone: document => !(document as { getConnectionsCount: () => number }).getConnectionsCount(),
+    back,
   })
   const extensions: Extension[] = collaboration.configuration.extensions
   extensions.unshift(redis as unknown as Extension)

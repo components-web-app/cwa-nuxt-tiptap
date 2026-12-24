@@ -356,7 +356,7 @@ describe('a field\'s shared text on the site\'s server', () => {
 
     await field.save('cookie')
 
-    expect([texts.toHtml(doc), api.live.html, replacedIn(doc)]).toEqual(['<p>Start other</p>', '<p>Start other</p>', { id: 'l 3', html: '<p>Start typed</p>', theirs: 'Start other', asked: [1], by: expect.any(Number), until: expect.any(Number) }])
+    expect([texts.toHtml(doc), api.live.html, replacedIn(doc)]).toEqual(['<p>Start other</p>', '<p>Start other</p>', { id: 'l 3', htmls: [{ html: '<p>Start typed</p>', asked: [1] }], theirs: 'Start other', asked: [1], by: expect.any(Number), until: expect.any(Number) }])
   })
 
   test('a server loading while another\'s save is refused by a change from outside applies that change once, and neither repeats that save\'s typing', async () => {
@@ -404,7 +404,7 @@ describe('a field\'s shared text on the site\'s server', () => {
 
     await two.field.save('cookie')
 
-    expect([api.live.html, texts.toHtml(two.doc), replacedIn(two.doc)?.html]).toEqual(['<p>Start</p>', '<p>Start</p>', '<p>Start typed o1</p>'])
+    expect([api.live.html, texts.toHtml(two.doc), replacedIn(two.doc)?.htmls[0]?.html]).toEqual(['<p>Start</p>', '<p>Start</p>', '<p>Start typed o1</p>'])
   })
 
   test('its own save coming back is not taken as a change from outside', async () => {
@@ -687,7 +687,7 @@ describe('a field\'s shared text kept in a draft', () => {
     await one.field.refresh('cookie')
     await two.field.refresh('cookie')
 
-    expect([outside, two.outside, texts.toHtml(one.doc), replacedIn(one.doc)?.html, replacedIn(one.doc)?.asked]).toEqual([['<p>A B</p>'], [], '<p>A B</p>', '<p>A B C D E</p>', [one.doc.clientID]])
+    expect([outside, two.outside, texts.toHtml(one.doc), replacedIn(one.doc)?.htmls[0]?.html, replacedIn(one.doc)?.asked]).toEqual([['<p>A B</p>'], [], '<p>A B</p>', '<p>A B C D E</p>', [one.doc.clientID]])
   })
 })
 
@@ -814,7 +814,7 @@ describe('the hash a shared text keeps with its state', () => {
       await field.refresh('cookie')
     }
 
-    expect([ledgerOf(recordsOf.get(doc)!), [...doc.share.keys()], replacedIn(doc)]).toEqual([{ at: { iri: LIVE, version: api.live.version, html: '<p>Changed 11</p>' }, claims: [], kept: [], basedOn: api.state!.version }, ['default'], undefined])
+    expect([ledgerOf(recordsOf.get(doc)!), [...doc.share.keys()], replacedIn(doc)]).toEqual([{ at: { iri: LIVE, version: api.live.version, html: '<p>Changed 11</p>' }, claims: [], kept: [], outside: expect.objectContaining({ id: `l ${api.live.version}` }), basedOn: api.state!.version }, ['default'], undefined])
   })
 })
 
@@ -836,27 +836,117 @@ describe('what a change from outside replaced', () => {
       '<p>Restored</p>',
       false,
       '<p>Restored</p>',
-      { id: 'l 3', html: '<p>Start saved one two</p>', theirs: 'Restored', asked: [1, 2], by: expect.any(Number), until: expect.any(Number) },
+      { id: 'l 3', htmls: [{ html: '<p>Start saved one two</p>', asked: [1, 2] }], theirs: 'Restored', asked: [1, 2], by: expect.any(Number), until: expect.any(Number) },
     ])
   })
 
-  test.fails('is kept for a window whose server Redis could not reach while another server applied the change, once that server reads it (fails: asking a window the applying server could not reach is a design change)', async () => {
+  function typeInSecond(doc: Y.Doc, client: number, words: string) {
+    const window = new Y.Doc()
+    window.clientID = client
+    Y.applyUpdate(window, Y.encodeStateAsUpdate(doc))
+    const text = (window.getXmlFragment(FIELD).get(1) as Y.XmlElement).get(0) as Y.XmlText
+    text.insert(text.length, words)
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(window, Y.encodeStateVector(doc)))
+  }
+
+  test('is kept for a window whose server Redis could not reach while another server applied the change, once that server reads it', async () => {
     const { api, fields } = fakeApi('<p>Start</p><p>Two</p>')
     const [one, two] = [server(fields, [1]), server(fields, [2])]
     await one.field.load('cookie')
     await two.field.load('cookie')
-    const window = new Y.Doc()
-    window.clientID = 2
-    Y.applyUpdate(window, Y.encodeStateAsUpdate(two.doc))
-    const text = (window.getXmlFragment(FIELD).get(1) as Y.XmlElement).get(0) as Y.XmlText
-    text.insert(text.length, ' mine')
-    Y.applyUpdate(two.doc, Y.encodeStateAsUpdate(window, Y.encodeStateVector(two.doc)))
+    typeInSecond(two.doc, 2, ' mine')
     api.live = { html: '<p>Start</p>', version: api.live.version + 1 }
     await one.field.refresh('cookie')
 
     await two.field.save('cookie')
 
-    expect([texts.toHtml(two.doc), replacedIn(two.doc)]).toEqual(['<p>Start</p>', { id: 'l 2', html: '<p>Start</p><p>Two mine</p>', theirs: 'Start', asked: [2], by: expect.any(Number), until: expect.any(Number) }])
+    expect([texts.toHtml(two.doc), replacedIn(two.doc)]).toEqual(['<p>Start</p>', { id: 'l 2', htmls: [{ html: '<p>Start</p><p>Two mine</p>', asked: [2] }], theirs: 'Start', asked: [2], by: expect.any(Number), until: expect.any(Number) }])
+  })
+
+  test('is kept for a window whose server Redis could not reach while another server applied a change that only adds, once that server reads it', async () => {
+    const { api, fields } = fakeApi('<p>Start</p><p>Two</p>')
+    const [one, two] = [server(fields, [1]), server(fields, [2])]
+    await one.field.load('cookie')
+    await two.field.load('cookie')
+    typeInSecond(two.doc, 2, ' mine')
+    api.live = { html: '<p>Start</p><p>Two</p><p>Three</p>', version: api.live.version + 1 }
+    await one.field.refresh('cookie')
+
+    await two.field.save('cookie')
+
+    expect([replacedIn(two.doc)?.htmls, replacedIn(two.doc)?.asked]).toEqual([[{ html: '<p>Start</p><p>Two mine</p>', asked: [2] }], [2]])
+  })
+
+  test('is kept for a window that typed on a server cut off from Redis while another applied the change, once Redis is back, and for no other window', async () => {
+    const { api, fields } = fakeApi('<p>Start</p><p>Two</p>')
+    const [one, two] = [server(fields, [1]), server(fields, [2])]
+    let cut = false
+    const carry = (from: Y.Doc, to: Y.Doc) => from.on('update', (update: Uint8Array, origin: unknown) => origin !== REDIS && !cut && Y.applyUpdate(to, update, REDIS))
+    ;[[one.doc, two.doc], [two.doc, one.doc], [recordsOf.get(one.doc)!, recordsOf.get(two.doc)!], [recordsOf.get(two.doc)!, recordsOf.get(one.doc)!]].forEach(([from, to]) => carry(from!, to!))
+    await one.field.load('cookie')
+    await two.field.load('cookie')
+    cut = true
+    api.live = { html: '<p>Start</p>', version: api.live.version + 1 }
+    await one.field.refresh('cookie')
+    typeInSecond(two.doc, 2, ' mine')
+
+    two.field.redisBack()
+    cut = false
+    Y.applyUpdate(two.doc, Y.encodeStateAsUpdate(one.doc), REDIS)
+    Y.applyUpdate(recordsOf.get(two.doc)!, Y.encodeStateAsUpdate(recordsOf.get(one.doc)!), REDIS)
+
+    expect([texts.toHtml(two.doc), replacedIn(two.doc)?.htmls, replacedIn(two.doc)?.asked]).toEqual(['<p>Start</p>', [{ html: '<p>Start</p><p>Two mine</p>', asked: [2] }], [2]])
+  })
+
+  test('is kept once for each server\'s windows when both ask, and Keep mine puts back the keeper\'s own text', async () => {
+    const { api, fields } = fakeApi('<p>Start</p><p>Two</p>')
+    const [one, two] = [server(fields, [1]), server(fields, [2])]
+    linkRecords(one.doc, two.doc, REDIS)
+    await one.field.load('cookie')
+    await two.field.load('cookie')
+    typeAs(one.doc, 1, ' one')
+    typeInSecond(two.doc, 2, ' mine')
+    api.live = { html: '<p>Start</p>', version: api.live.version + 1 }
+    await one.field.refresh('cookie')
+    await two.field.save('cookie')
+    const replaced = replacedIn(two.doc)
+
+    const kept = await two.field.keepMine('cookie', 'l 2', [2])
+
+    expect([replaced?.htmls, replaced?.asked, kept, texts.toHtml(two.doc)]).toEqual([[{ html: '<p>Start one</p><p>Two</p>', asked: [1] }, { html: '<p>Start</p><p>Two mine</p>', asked: [2] }], [1, 2], true, '<p>Start</p><p>Two mine</p>'])
+  })
+
+  test('is not kept by a server that reads the change once its question has closed and the text was saved since', async () => {
+    const { api, fields } = fakeApi('<p>Start</p><p>Two</p>')
+    const [one, two] = [server(fields, [1]), server(fields, [2])]
+    await one.field.load('cookie')
+    await two.field.load('cookie')
+    typeAs(one.doc, 1, ' one')
+    typeInSecond(two.doc, 2, ' mine')
+    api.live = { html: '<p>Start</p>', version: api.live.version + 1 }
+    await one.field.refresh('cookie')
+    one.field.useTheirs('l 2', 1)
+    typeAs(one.doc, 1, ' again')
+    await one.field.save('cookie')
+
+    await two.field.save('cookie')
+
+    expect(replacedIn(two.doc)).toBeUndefined()
+  })
+
+  test('is not kept again by a server that reads the change for a window whose typing the applying server already held', async () => {
+    const { api, fields } = fakeApi('<p>Start</p><p>Two</p>')
+    const [one, two] = [server(fields, [1]), server(fields, [2])]
+    await one.field.load('cookie')
+    await two.field.load('cookie')
+    typeInSecond(two.doc, 2, ' mine')
+    Y.applyUpdate(one.doc, Y.encodeStateAsUpdate(two.doc), REDIS)
+    api.live = { html: '<p>Start</p>', version: api.live.version + 1 }
+    await one.field.refresh('cookie')
+
+    await two.field.save('cookie')
+
+    expect([texts.toHtml(two.doc), replacedIn(two.doc)]).toEqual(['<p>Start</p>', undefined])
   })
 
   test('is not kept when nobody typed since the last save', async () => {
@@ -963,8 +1053,8 @@ describe('what a change from outside replaced', () => {
     await field.refresh('cookie')
 
     expect([quiet, replacedIn(doc)]).toEqual([
-      { id: 'l 3', html: '<p>Start one</p>', theirs: 'Second', asked: [1], by: expect.any(Number), until: expect.any(Number) },
-      { id: 'l 4', html: '<p>Second two</p>', theirs: 'Third', asked: [1, 2], by: expect.any(Number), until: expect.any(Number) },
+      { id: 'l 3', htmls: [{ html: '<p>Start one</p>', asked: [1] }], theirs: 'Second', asked: [1], by: expect.any(Number), until: expect.any(Number) },
+      { id: 'l 4', htmls: [{ html: '<p>Second two</p>', asked: [1, 2] }], theirs: 'Third', asked: [1, 2], by: expect.any(Number), until: expect.any(Number) },
     ])
   })
 
@@ -981,7 +1071,7 @@ describe('what a change from outside replaced', () => {
 
     await field.refresh('cookie')
 
-    expect([texts.toHtml(doc), replacedIn(doc)]).toEqual(['<p>Second</p>', { id: 'l 2', html: '<p>Start one</p>', theirs: 'First', asked: [1], by: expect.any(Number), until: expect.any(Number) }])
+    expect([texts.toHtml(doc), replacedIn(doc)]).toEqual(['<p>Second</p>', { id: 'l 2', htmls: [{ html: '<p>Start one</p>', asked: [1] }], theirs: 'First', asked: [1], by: expect.any(Number), until: expect.any(Number) }])
   })
 
   test('is kept for a linked server\'s window that typed since the last save when a server loads the text fresh to apply the change, and keeping theirs puts those words back everywhere', async () => {
@@ -1002,7 +1092,7 @@ describe('what a change from outside replaced', () => {
     await two.field.save('cookie')
 
     expect([replaced, kept, texts.toHtml(one.doc), texts.toHtml(two.doc), api.live.html]).toEqual([
-      { id: 'l 3', html: '<p>Start saved b1 b2</p>', theirs: 'Restored', asked: [2], by: expect.any(Number), until: expect.any(Number) },
+      { id: 'l 3', htmls: [{ html: '<p>Start saved b1 b2</p>', asked: [2] }], theirs: 'Restored', asked: [2], by: expect.any(Number), until: expect.any(Number) },
       true,
       '<p>Start saved b1 b2</p>',
       '<p>Start saved b1 b2</p>',
@@ -1043,7 +1133,7 @@ describe('what a change from outside replaced', () => {
     await restarted.field.load('cookie')
     const kept = await restarted.field.keepMine('cookie', 'l 2', [1])
 
-    expect([replacedIn(linked.doc)?.html, texts.toHtml(linked.doc), kept, texts.toHtml(restarted.doc)]).toEqual(['<p>Start typed</p>', '<p>Restored</p>', true, '<p>Start typed</p>'])
+    expect([replacedIn(linked.doc)?.htmls[0]?.html, texts.toHtml(linked.doc), kept, texts.toHtml(restarted.doc)]).toEqual(['<p>Start typed</p>', '<p>Restored</p>', true, '<p>Start typed</p>'])
   })
 })
 

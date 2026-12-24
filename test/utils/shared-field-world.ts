@@ -615,7 +615,7 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
       if (!replaced || replaced.kept) {
         return false
       }
-      queue(server, 'keep', async () => (await server.field.keepMine('cookie', replaced.id, [server.window.id], server.keeping)) && words(replaced.html).forEach(word => (replacedWords.delete(word), removed.delete(word))))
+      queue(server, 'keep', async () => (await server.field.keepMine('cookie', replaced.id, [server.window.id], server.keeping)) && words((replaced.htmls.find(({ asked }) => asked.includes(server.window.id)) ?? replaced.htmls[0])?.html).forEach(word => (replacedWords.delete(word), removed.delete(word))))
       trace.push(`server ${at}'s window keeps what ${replaced.id} replaced`)
       return true
     },
