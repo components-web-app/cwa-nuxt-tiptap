@@ -155,6 +155,18 @@ describe('unlock', () => {
     expect([site.server('a').rooms.direct.disconnected, site.server('a').rooms.direct.opened]).toEqual([[alice.room], [alice.room, room(LIVE, 1)]])
   })
 
+  test('a window leaving an old-epoch room never brings its typing into the new room', async () => {
+    const { site, alice } = await ready()
+    const bob = answersLocks(await site.open('b', 'bob'))
+    await runOp(site, 'b', restore(), restoreTo(site, '<p>Earlier</p>'))
+    bob.type('stale')
+    bob.close()
+    alice.close()
+    await site.advance(5000)
+
+    expect([site.texts.toHtml(site.server('a').rooms.doc(room(LIVE, 1))), site.stored()]).toEqual(['<p>Earlier</p>', '<p>Earlier</p>'])
+  })
+
   test('updates from an old epoch never reach the new room', async () => {
     const { site, alice } = await ready()
     await runOp(site, 'b', restore(), restoreTo(site, '<p>Earlier</p>'))

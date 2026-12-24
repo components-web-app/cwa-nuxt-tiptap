@@ -586,7 +586,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
         return
       case 'left': {
         const version = versionOfRoom(message.room)
-        if (!version) {
+        if (!version || version.room !== message.room) {
           return
         }
         Y.applyUpdate(version.doc, message.update, origin)
