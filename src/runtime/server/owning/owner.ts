@@ -142,10 +142,9 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     return item && { row: rows.row, version: versionOf(item), html: (item[text.field] ?? null) as Html, draft: isLive && typeof item.draftResource === 'string' }
   }
 
-  async function rowFor(iri: string, item: Record<string, any>) {
-    const rows = await readRows(iri)
+  async function rowFor(iri: string, item: Record<string, any>, rows: Awaited<ReturnType<typeof readRows>>): Promise<{ row?: Row, made?: true }> {
     if (rows.row || !ok(rows)) {
-      return rows.row
+      return { row: rows.row }
     }
     const html = (item[text.field] ?? null) as Html
     const state = encodeStateBlob({ y: texts.seed(html), epoch: 0, term })
@@ -154,7 +153,8 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     const answer = stored
       ? await request({ kind: 'writeRow', iri, row: stored['@id'], ifMatch: `"${stored._metadata?.version}"`, background: true, body }, iri)
       : await request({ kind: 'createRow', iri, background: true, body }, iri)
-    return ok(answer) ? readRow(answer.body) : (await readRows(iri)).row
+    const made = ok(answer) ? readRow(answer.body) : undefined
+    return made ? { row: made, made: true } : { row: (await readRows(iri)).row }
   }
 
   async function load(iri: string, item: Record<string, any>, published: boolean, live: boolean, row: Row) {
@@ -193,12 +193,12 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     const rows = await Promise.all(found.map(({ iri }) => readRows(iri)))
     term = termAbove(counted, rows.flatMap(({ row }) => row ? [row.term] : []))
     for (const [at, { iri, item, published, live: toDraft }] of found.entries()) {
-      const read = rows[at]!.row ?? await rowFor(iri, item)
-      if (!read) {
+      const read = await rowFor(iri, item, rows[at]!)
+      if (!read.row) {
         await release()
         return false
       }
-      const fenced = await fenceRow({ iri, row: read, term, send: build => request(build, iri), reread: async () => (await readRows(iri)).row })
+      const fenced = read.made ? { row: read.row } : await fenceRow({ iri, row: read.row, term, send: build => request(build, iri), reread: async () => (await readRows(iri)).row })
       if ('higher' in fenced || 'failed' in fenced) {
         'higher' in fenced ? standDown() : await release()
         return false

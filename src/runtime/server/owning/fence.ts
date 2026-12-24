@@ -10,14 +10,17 @@ export type Fenced = { row: Row } | { higher: Row } | { failed: number }
 
 export async function fenceRow({ iri, row, term, send, reread }: { iri: string, row: Row, term: number, send: (request: OwnerRequest) => Promise<Answer>, reread: () => Promise<Row | undefined> }): Promise<Fenced> {
   let held: Row | undefined = row
+  const sent = new Set<string>()
   for (let tries = 0; held && tries < TRIES; tries++) {
-    if (held.term > term) {
-      return { higher: held }
-    }
-    if (held.term === term) {
+    if (held.term === term && sent.has(held.state)) {
       return { row: held }
     }
-    const answer = await send({ kind: 'writeRow', iri, row: held.iri, ifMatch: `"${held.version}"`, background: true, body: { state: encodeStateBlob({ y: held.y, epoch: held.epoch, term }), htmlHash: held.htmlHash } })
+    if (held.term >= term) {
+      return { higher: held }
+    }
+    const state = encodeStateBlob({ y: held.y, epoch: held.epoch, term })
+    sent.add(state)
+    const answer = await send({ kind: 'writeRow', iri, row: held.iri, ifMatch: `"${held.version}"`, background: true, body: { state, htmlHash: held.htmlHash } })
     const written = answer.status < 300 && answer.status >= 200 ? readRow(answer.body) : undefined
     if (written) {
       return { row: written }
