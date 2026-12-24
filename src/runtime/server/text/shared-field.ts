@@ -122,18 +122,14 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     const open = replaced?.id === mark.id && !replaced.kept ? replaced : undefined
     const asked = group.asked.filter(window => !open?.asked.includes(window))
     asked.length && records.transact(() => asking.set('replaced', open
-      ? { ...open, htmls: [...open.htmls, { html: group.html, asked }], asked: [...open.asked, ...asked] }
-      : { id: mark.id, by: states.clientID, htmls: [{ html: group.html, asked }], theirs: mark.theirs, asked, until: mark.until } satisfies Replaced), origin)
+      ? { ...open, htmls: [...open.htmls, { html: group.html, asked }], asked: [...open.asked, ...asked], until: Math.max(open.until ?? 0, Date.now() + ASKING_MS) }
+      : { id: mark.id, by: states.clientID, htmls: [{ html: group.html, asked }], theirs: mark.theirs, asked, until: Math.max(mark.until, Date.now() + ASKING_MS) } satisfies Replaced), origin)
   }
 
-  let cutOff: { held: Y.Snapshot, html: Html, timer: ReturnType<typeof setTimeout> } | undefined
-  function redisBack() {
-    cutOff && clearTimeout(cutOff.timer)
-    const timer = setTimeout(() => cutOff = undefined, CATCH_UP_MS)
-    timer.unref?.()
-    cutOff = { held: Y.snapshot(doc), html: texts.toHtml(doc), timer }
-  }
-  records.getMap(LEDGER).observe(() => cutOff && missedBy(ledger().outside, cutOff.held, cutOff.html)())
+  let cutOff: { held: Y.Snapshot, html: Html } | undefined
+  const redisBack = () => cutOff = { held: Y.snapshot(doc), html: texts.toHtml(doc) }
+  const caughtUp = () => cutOff = undefined
+  records.getMap(LEDGER).observe((_, transaction) => transaction.origin !== origin && missedBy(ledger().outside, cutOff?.held ?? Y.snapshot(doc), cutOff?.html ?? texts.toHtml(doc))())
   const dropMark = (event: Y.YMapEvent<unknown>) => {
     const closed = event.changes.keys.get('replaced')?.oldValue as Replaced | undefined
     const mark = ledger().outside
@@ -164,6 +160,12 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   })
 
   const unsavedErasers = () => statesOf(states).flatMap(({ erased }) => erased).filter(({ ds }) => !Y.snapshotContainsUpdate(savedOf(), decodeUpdate(ds))).map(({ window }) => window)
+
+  asking.observe((event) => {
+    const erased = mineOf(states).erased
+    const unsaved = event.keysChanged.has('saved') ? erased.filter(({ ds }) => !Y.snapshotContainsUpdate(savedOf(), decodeUpdate(ds))) : erased
+    unsaved.length < erased.length && setMine(states, { erased: unsaved })
+  })
 
   function forgetSavedTyping() {
     typedHere && Y.snapshotContainsUpdate(savedOf(), typedHere) && (typedHere = undefined)
@@ -540,5 +542,5 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     return ![stored.html, ...newer() ? [ledger().at!.html] : []].some(html => texts.shows(doc, html))
   }
 
-  return { load, save, refresh, newer, keepMine, useTheirs, left, answeredCatchUp, redisBack, waiting: () => waitsIn(records, states), unsaved, stored: () => stored && withoutWriter(stored.item) }
+  return { load, save, refresh, newer, keepMine, useTheirs, left, answeredCatchUp, redisBack, caughtUp, waiting: () => waitsIn(records, states), unsaved, stored: () => stored && withoutWriter(stored.item) }
 }
