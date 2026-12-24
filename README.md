@@ -36,6 +36,36 @@ There are no module options. If your site turns auto-imports off, import `useCwa
 
 To change the HTML visitors see, such as adding ids to headings, a page template can `provide('transformHtml', html => …)`. The editor never loads or saves that version.
 
+### Buttons
+
+With a mouse, the editor has two menus. Selecting text shows H1, H2, Bold, Italic, Underline, Link and Language. An empty line shows H1, H2 and Bullet List.
+
+On a touch screen, the buttons are in a panel in the manager bar instead, so they don't cover the text. The first names the style of the text you're in, such as **H1**, and opens the others: Text, the headings and the lists. Bold, Italic, Underline, Link and Language follow. Link and Language need some text selected first, or the cursor in a link or a marked passage.
+
+Numbered List and Blockquote are off until you turn them on. Numbered List then shows on an empty line, and Blockquote on an empty line, on selected text and in the panel's styles.
+
+`config` chooses the buttons for the menus and the panel alike, keyed `h1`, `h2`, `bold`, `italic`, `underline`, `link`, `language`, `bulletList`, `orderedList` and `blockquote`. `false` hides a button, and `true` shows an opt-in one:
+
+```vue
+<CwaHtmlField :iri="iri" :config="{ h1: false, orderedList: true, blockquote: true }" />
+```
+
+The menu on an empty line is hidden when none of its buttons shows, and the panel when no button shows. `no-menu` hides them all.
+
+Hiding a button doesn't stop the style. The editor still has all of TipTap's `StarterKit`, so pasting and keyboard shortcuts, such as Ctrl+B or Cmd+B for bold, still apply it. To forbid a style, clean the HTML on the API.
+
+Screen reader users move around a page by its headings, so a page reads best with one H1, usually its title. If your page templates already show the title as an H1, hide the editor's with `:config="{ h1: false }"`.
+
+### Marking a passage's language
+
+A passage in another language, such as a Welsh greeting on an English page, needs its own `lang`, so screen readers read it in that language. Select it and press **Language**. The button shows as on inside a passage that already has one.
+
+With a mouse, **Language** opens `@cwa/nuxt`'s `<CwaUiLanguagePopover>`. Search for a language by name or code, or type any language tag, and choose a direction: Auto, Left to right or Right to left. Choosing a right-to-left language, such as Arabic, sets Right to left. **Apply** marks the selection, and **Remove language** unmarks it.
+
+On a touch screen, **Language** lists common languages to tap, named in the browser's language, with **Remove language** for a passage that has one. Arabic, Hebrew, Persian and Urdu also set right to left. To use any other language, edit the text with a mouse.
+
+The passage is saved as `<span lang="cy">`, with `dir` when a direction is set; Auto writes no `dir`. When the editor reads HTML, it keeps a `lang` only if it has the shape of a language tag, such as `cy` or `fr-CA`, and a `dir` only if it is `ltr`, `rtl` or `auto`.
+
 ### Your own component
 
 Use the editor on its own when you need different markup around it. Always use the `Lazy` tag inside `v-if="$cwa.admin.isEditing"`: without `Lazy`, visitors download the editor. Keep your HTML on screen until the editor says it is ready.
@@ -70,6 +100,26 @@ const html = computed(() => $cwa.resources.getResource(props.iri).value?.data?.i
 const { vCwaHtml } = useCwaHtmlContent(container, html)
 </script>
 ```
+
+`useCwaHtmlField(iri, field)` takes the IRI as a ref, and the field, `html` by default. It returns:
+
+| Returned | What it is |
+|---|---|
+| `resourceModel` | The field's `useCwaResourceModel`, for the editor's `model` |
+| `disableEditor` | `true` outside edit mode, while an earlier version is shown, and until the admin selects this component. A draft and its published version count as one component. For the editor's `disabled` |
+| `editorReady` | Whether the editor is on the page. Set it to `true` on the editor's `ready` event. It goes back to `false` when edit mode turns off or an earlier version is shown |
+
+`<LazyCwaTipTapEditor>` takes:
+
+| Prop | What it does |
+|---|---|
+| `model`, `iri`, `field` | The field to edit. All three are needed |
+| `disabled` | Shows the text without letting anyone type in it |
+| `editor-classes` | Your classes for the text |
+| `config`, `no-menu` | The buttons, as on `<CwaHtmlField>` |
+| `label` | Names the field in the manager bar's save status. Default `Content` |
+
+It emits `ready` once, when its text is on the page.
 
 ### Your own TipTap extensions
 
