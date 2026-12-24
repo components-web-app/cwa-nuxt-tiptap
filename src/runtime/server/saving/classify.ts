@@ -18,7 +18,7 @@ export function classify({ term, sent, reread, held }: { term: number, sent: Map
     return { stop: row }
   }
   const ours = row && row.term === term ? sent.get(row.state) : undefined
-  if (row && ours && ours.htmlHash === row.htmlHash) {
+  if (row && ours && ours.htmlHash === row.htmlHash && row.forVersion === reread.version) {
     return { ours, row }
   }
   if (held.live && reread.draft) {

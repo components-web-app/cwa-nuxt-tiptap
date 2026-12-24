@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
 import { decodeMessage } from '../../co-editing/protocol'
 import { createOwnerSite, LIVE, SITE } from '../../../../test/utils/owner-site'
+import { answersLocks } from '../../../../test/utils/owner-ops'
 import type { OwnerSite } from '../../../../test/utils/owner-site'
 
 function heardOn(site: OwnerSite) {
@@ -14,36 +15,35 @@ function heardOn(site: OwnerSite) {
 
 async function ready(servers = ['a', 'b']) {
   const site = await createOwnerSite({ servers, live: { html: '<p>alpha beta gamma</p>', version: 1 } })
-  const alice = await site.open('a', 'alice')
+  const alice = answersLocks(await site.open('a', 'alice'))
   await site.advance(1000)
-  const bob = await site.open('b', 'bob')
+  const bob = answersLocks(await site.open('b', 'bob'))
   await site.advance(1000)
   return { site, alice, bob, heard: heardOn(site) }
 }
 
 describe('a refused typist', () => {
-  test('a refused typist\'s relay tells the owner `refused(conn, clientIds)`', async () => {
+  test('a refused typist\'s relay tells the owner `refused(conn, clientIds, undo)`', async () => {
     const { site, bob, heard } = await ready()
     bob.type('bad')
     await site.advance(100)
     bob.refuse()
     await site.advance(100)
 
-    expect(heard.filter(({ type }) => type === 'refused')).toEqual([{ type: 'refused', term: 0, conn: bob.id, room: bob.room, clientIds: [bob.doc.clientID] }])
+    expect(heard.filter(({ type }) => type === 'refused').map(({ undo, ...rest }) => [rest, undo.length > 0])).toEqual([[{ type: 'refused', term: 0, conn: bob.id, room: bob.room, clientIds: [bob.doc.clientID] }, true]])
   })
 
-  test('the owner undoes a refused person\'s unsaved typing with their own UndoManager', async () => {
+  test('a refused person\'s unsaved typing is undone with their own UndoManager, keeping everyone else\'s', async () => {
     const { site, alice, bob } = await ready()
-    const carol = await site.open('b', 'carol')
-    site.fault(({ request }) => request.method === 'PATCH', 503, 3)
+    const carol = answersLocks(await site.open('b', 'carol'))
     bob.type('bad')
     alice.type('good')
     carol.type('fine')
-    await site.advance(1000)
+    await site.advance(100)
     bob.refuse()
     await site.advance(10_000)
 
-    expect([site.stored()?.includes('bad'), ['good', 'fine'].every(word => site.stored()?.includes(word)), alice.html()]).toEqual([false, true, site.stored()])
+    expect([site.stored()?.includes('bad'), ['good', 'fine'].every(word => site.stored()?.includes(word)), site.projected()]).toEqual([false, true, site.stored()])
   })
 
   test('undoing a refused typist after an Enter keeps everyone else\'s saved words', async () => {
@@ -56,17 +56,17 @@ describe('a refused typist', () => {
     bob.refuse()
     await site.advance(5000)
 
-    expect([site.stored(), alice.html()]).toEqual(['<p>alpha beta gamma delta</p>', '<p>alpha beta gamma delta</p>'])
+    expect([site.stored(), site.projected()]).toEqual(['<p>alpha beta gamma delta</p>', '<p>alpha beta gamma delta</p>'])
   })
 
   test('undoing a refused typist brings back what they erased since the last save', async () => {
-    const { site, alice, bob } = await ready()
+    const { site, bob } = await ready()
     bob.erase(6)
     await site.advance(100)
     bob.refuse()
     await site.advance(5000)
 
-    expect([site.stored(), alice.html()]).toEqual(['<p>alpha beta gamma</p>', '<p>alpha beta gamma</p>'])
+    expect([site.stored(), site.projected()]).toEqual(['<p>alpha beta gamma</p>', '<p>alpha beta gamma</p>'])
   })
 
   test('the undo is the server\'s own edit, so nobody reads it as typing', async () => {
@@ -101,7 +101,7 @@ describe('a refused typist', () => {
     const site = await createOwnerSite({ servers: ['a', 'b'], live: { html: '<p>alpha beta gamma</p>', version: 1 } })
     await site.open('a', 'carol')
     await site.advance(1000)
-    const alice = await site.open('b', 'alice')
+    await site.open('b', 'alice')
     const bob = await site.open('b', 'bob')
     await site.advance(1000)
     bob.type('bad')
@@ -112,6 +112,6 @@ describe('a refused typist', () => {
     const doc = new Y.Doc()
     Y.applyUpdate(doc, site.storedState()!.y)
 
-    expect([site.owners(), alice.html(), site.stored(), site.texts.toHtml(doc)]).toEqual([['b'], '<p>alpha beta gamma</p>', '<p>alpha beta gamma</p>', '<p>alpha beta gamma</p>'])
+    expect([site.owners(), site.projected(), site.stored(), site.texts.toHtml(doc)]).toEqual([['b'], '<p>alpha beta gamma</p>', '<p>alpha beta gamma</p>', '<p>alpha beta gamma</p>'])
   })
 })

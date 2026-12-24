@@ -93,6 +93,18 @@ describe('classifying a 412', () => {
     expect([outside.mock.calls, site.stored()]).toEqual([[[LIVE]], '<p>Changed outside</p>'])
   })
 
+  test('an outside write after our last save is never taken for our own late write', async () => {
+    const outside = vi.fn()
+    const { site, alice } = await ready({ hooks: () => ({ outside }) })
+    alice.type('one')
+    await site.advance(3000)
+    site.api.live = { html: '<p>Changed outside</p>', version: site.api.live.version + 1 }
+    alice.type('two')
+    await site.advance(3000)
+
+    expect([outside.mock.calls, site.stored()]).toEqual([[[LIVE]], '<p>Changed outside</p>'])
+  })
+
   test('a lost answer is settled by re-reading, the same way as a 412', async () => {
     const { site, alice } = await ready()
     const from = site.calls.length

@@ -1,4 +1,4 @@
-// Records what a window's own transactions did to a room's document, every clientID it typed under and every delete it made, and tells whether a save's snapshot lacks any of it.
+// Records what a window's own transactions did to a room's document, every clientID it typed under and every delete it made, and tells whether a save's snapshot lacks any of it, or deletes or hides words it had not saved before the op.
 import * as Y from 'yjs'
 
 function readSnapshot(base: Uint8Array) {
@@ -33,10 +33,23 @@ export function ownChanges(doc: Y.Doc, fromRoom: (origin: unknown) => boolean) {
     })))
   }
 
+  function gone(item: Y.Item, base: Y.Snapshot) {
+    for (let clock = item.id.clock; clock < item.id.clock + item.length; clock++) {
+      if (Y.isDeleted(base.ds, Y.createID(item.id.client, clock))) {
+        return true
+      }
+    }
+    return false
+  }
+
+  function removedUnsaved(base: Y.Snapshot, prior: Y.Snapshot) {
+    return [...clients].some(client => (doc.store.clients.get(client) ?? []).some(struct => struct instanceof Y.Item && !struct.deleted && struct.id.clock + struct.length > (prior.sv.get(client) ?? 0) && gone(struct, base)))
+  }
+
   return {
-    pastBase(base: Uint8Array) {
+    pastBase(base: Uint8Array, prior?: Uint8Array) {
       const snapshot = readSnapshot(base)
-      return [...clients].some(client => Y.getState(doc.store, client) > (snapshot.sv.get(client) ?? 0)) || deletedPast(snapshot)
+      return [...clients].some(client => Y.getState(doc.store, client) > (snapshot.sv.get(client) ?? 0)) || deletedPast(snapshot) || (!!prior && removedUnsaved(snapshot, readSnapshot(prior)))
     },
     stop() {
       doc.off('afterTransaction', after)

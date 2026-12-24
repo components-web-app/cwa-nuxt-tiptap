@@ -159,6 +159,53 @@ describe('the base rule: a window moving rooms shows the conflict message only f
     expect(own.pastBase(base)).toBe(true)
   })
 
+  test('own unsaved words hidden under a paragraph the new base deletes show it', () => {
+    const room = owner()
+    const prior = saveOf(room.doc)
+    const { window: refused } = windowOn(room, 31)
+    refused.set(D(P('alpha beta'), P('new')))
+    sync(refused, room)
+    const { window, own } = windowOn(room, 11)
+    window.set(D(P('alpha beta'), P('new inside')))
+    sync(window, room)
+    room.doc.transact(() => room.doc.getXmlFragment('default').delete(1, 1), 'undo')
+
+    expect([own.pastBase(saveOf(room.doc)), own.pastBase(saveOf(room.doc), prior)]).toEqual([false, true])
+  })
+
+  test('own words deleted in the new base show it only when they were past the previous base', () => {
+    const room = owner()
+    const { window, own } = windowOn(room, 11)
+    window.set(D(P('alpha beta mine')))
+    sync(window, room)
+    const savedWithMine = saveOf(room.doc)
+    room.set(D(P('alpha beta')), 'keep')
+
+    expect([own.pastBase(saveOf(room.doc), savedWithMine), own.pastBase(saveOf(room.doc), Y.encodeSnapshot(Y.emptySnapshot))]).toEqual([false, true])
+  })
+
+  test('own words typed and erased before the op never show it', () => {
+    const room = owner()
+    const { window, own } = windowOn(room, 11)
+    window.set(D(P('alpha beta gone')))
+    window.set(D(P('alpha beta')))
+    sync(window, room)
+
+    expect(own.pastBase(saveOf(room.doc), Y.encodeSnapshot(Y.emptySnapshot))).toBe(false)
+  })
+
+  test('own words an op removes from the cut, alive in the base, never show it', () => {
+    const room = owner()
+    const prior = saveOf(room.doc)
+    const { window, own } = windowOn(room, 11)
+    window.set(D(P('alpha beta cut')))
+    sync(window, room)
+    const cutSave = saveOf(room.doc)
+    seed(Y.encodeStateAsUpdate(room.doc), D(P('restored')))
+
+    expect(own.pastBase(cutSave, prior)).toBe(false)
+  })
+
   test('a base that cannot be read counts every own change as missing, and none as nothing', () => {
     const room = owner()
     const { window, own } = windowOn(room, 11)
@@ -225,6 +272,22 @@ describe('the conflict message a window shows when it moves rooms with words the
       [1, 'Restored', 'mine Hello', 'Restored by Ann', false, [['conflict', 'mine Hello']]],
       [1, undefined, 'Restored by Ann'],
     ])
+  })
+
+  test('a window whose unsaved words the new base deletes shows the message', async () => {
+    const window = await lockedWindow()
+    const prior = relay.save(room(0))
+    window.type('mine ')
+    await window.settle()
+    relay.lock(room(0), 'op-1')
+    await window.settle()
+    const doc = new Y.Doc({ gc: false })
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(relay.roomDoc(room(0))))
+    doc.transact(() => ((doc.getXmlFragment('default').get(0) as Y.XmlElement).get(0) as Y.XmlText).delete(0, 5))
+    relay.unlock(room(0), { opId: 'op-1', epoch: 1, base: Y.encodeSnapshot(Y.snapshot(doc)), prior })
+    await window.settle()
+
+    expect(window.connection.conflict.value?.text).toBe('mine Hello')
   })
 
   test('a delete-only edit the base lacks shows the message', async () => {
@@ -351,6 +414,31 @@ describe('Keep mine, Use theirs and Copy', () => {
     await window.settle()
 
     expect([window.connection.keeping.value, window.connection.conflict.value, window.connection.notice.value]).toEqual([undefined, undefined, 'Ann kept their version'])
+  })
+
+  test('a keep whose unlock leaves the room as it was, as when its fail went to a room the window had left, shows the message again, and one whose text is already there ends quietly', async () => {
+    const window = await lockedWindow()
+    await restoredOver(window)
+    window.connection.keepMine()
+    await window.settle()
+    const { opId } = relay.heard(room(1)).at(-1) as { opId: string }
+    relay.lock(room(1), opId)
+    await window.settle()
+    relay.unlock(room(1), { opId, epoch: 1, base: relay.save(room(1)) })
+    await window.settle()
+    const lost = [window.connection.keeping.value, window.connection.conflict.value?.text]
+
+    window.connection.keepMine()
+    await window.settle()
+    const again = (relay.heard(room(1)).at(-1) as { opId: string }).opId
+    relay.lock(room(1), again)
+    await window.settle()
+    relay.typeElsewhere(room(1), 'mine Hello', 0)
+    relay.roomDoc(room(1)).transact(() => ((relay.roomDoc(room(1)).getXmlFragment('default').get(0) as Y.XmlElement).get(0) as Y.XmlText).delete(10, 'Restored'.length))
+    relay.unlock(room(1), { opId: again, epoch: 1, base: relay.save(room(1)) })
+    await window.settle()
+
+    expect([lost, [window.text(), window.connection.keeping.value, window.connection.conflict.value]]).toEqual([[undefined, 'mine Hello'], ['mine Hello', undefined, undefined]])
   })
 
   test('after a keep fails, as when its cut met an outside write, the window gets the message again with the same words', async () => {
