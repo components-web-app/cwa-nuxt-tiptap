@@ -12,7 +12,7 @@ function held(more: Partial<HeldConnection> = {}): HeldConnection {
   return { id: 'conn-1', text: `${SITE}:${LIVE}#html`, published: LIVE, iri: LIVE, field: 'html', cookie: 'session=bob', canWrite: true, open: true, leaving: false, ...more }
 }
 
-function relay(connection: HeldConnection | undefined, answer = { status: 200, headers: { 'etag': '"2"', 'set-cookie': 'session=new', 'x-powered-by': 'php' }, body: { '@id': LIVE, '_metadata': { version: 2 } } as Record<string, unknown> }) {
+function relay(connection: HeldConnection | undefined, answer: { status: number, headers: Record<string, string>, body: Record<string, unknown> } = { status: 200, headers: { 'etag': '"2"', 'set-cookie': 'session=new', 'x-powered-by': 'php' }, body: { '@id': LIVE, '_metadata': { version: 2 } } }) {
   const fetch = vi.fn(async (_url: string, _request: unknown) => answer)
   const writes = createRelayWrites({ apiUrl: API_URL, fetch, connection: () => connection, highestTerm: () => true })
   return { fetch, run: (request: Partial<OwnerRequest>) => writes.run('conn-1', { kind: 'write', iri: LIVE, background: false, body: { html: '<p>A</p>' }, ...request }, 1) }

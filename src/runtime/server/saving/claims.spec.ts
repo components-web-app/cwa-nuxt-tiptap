@@ -1,0 +1,186 @@
+import { describe, expect, test, vi } from 'vitest'
+import * as Y from 'yjs'
+import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
+import { createTypists } from './typists'
+import { connectionOf, connectionOrigin } from '../../../../test/utils/fake-rooms'
+import { createOwnerSite, LIVE, SITE, typeInto } from '../../../../test/utils/owner-site'
+import type { OwnerSite } from '../../../../test/utils/owner-site'
+import type { HeldMessage } from '../../../../test/utils/fake-redis'
+import { encodeStateBlob } from '../text/state-blob'
+
+const OP = `${SITE}:op:${LIVE}#html`
+
+function heardOn(site: OwnerSite) {
+  const heard: Record<string, any>[] = []
+  const client = site.redis.client('test:op')
+  client.on('message', (_channel, message) => heard.push(decodeMessage('op', message)!))
+  client.subscribe(OP)
+  return heard
+}
+
+async function ready() {
+  const site = await createOwnerSite()
+  const alice = await site.open('a', 'alice')
+  await site.advance(1000)
+  const bob = await site.open('b', 'bob')
+  await site.advance(1000)
+  return { site, alice, bob, heard: heardOn(site) }
+}
+
+const fromB = ({ channel, message }: HeldMessage) => channel.startsWith('hocuspocus:') && JSON.parse(message).from === 'b'
+
+async function passing(site: OwnerSite, ms: number, held: (message: HeldMessage) => boolean) {
+  for (let at = 0; at < ms; at += 100) {
+    site.redis.messages.deliver(message => !held(message))
+    await site.advance(100)
+  }
+  site.redis.messages.deliver(message => !held(message))
+  await site.settle()
+}
+
+function typist() {
+  const doc = new Y.Doc()
+  const claims: string[] = []
+  const typists = createTypists({ connectionOf, origin: { source: 'local' }, claim: conn => claims.push(conn) })
+  typists.watch('c', 'room', doc)
+  const type = (word: string, clientID = doc.clientID) => {
+    const window = new Y.Doc()
+    window.clientID = clientID
+    Y.applyUpdate(window, Y.encodeStateAsUpdate(doc))
+    typeInto(window, word)
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(window, Y.encodeStateVector(doc)), connectionOrigin('c'))
+  }
+  return { doc, claims, typists, type, snapshot: () => Y.encodeSnapshot(Y.snapshot(doc)) }
+}
+
+describe('claims and saved', () => {
+  test('a relay sends `typed` once per connection and room after its last covering `saved`', async () => {
+    const { site, bob, heard } = await ready()
+    bob.type('one')
+    bob.type('two')
+    await site.advance(100)
+    bob.type('three')
+    await site.advance(3000)
+    bob.type('four')
+    await site.advance(3000)
+
+    expect(heard.filter(({ type }) => type === 'typed').map(({ conn, room }) => [conn, room])).toEqual([[bob.id, bob.room], [bob.id, bob.room]])
+  })
+
+  test('`saved` carries the snapshot of the state that was written', async () => {
+    const { site, alice, heard } = await ready()
+    alice.type('one')
+    await site.advance(3000)
+    const saved = heard.find(({ type }) => type === 'saved')!
+    const stored = new Y.Doc()
+    Y.applyUpdate(stored, site.storedState()!.y)
+
+    expect([Y.equalSnapshots(Y.decodeSnapshot(saved.snapshot), Y.snapshot(stored)), saved.version, saved.room]).toEqual([true, site.api.state!.version, alice.room])
+  })
+
+  test('a `saved` that overtakes typing across Redis clears no claim', async () => {
+    const { site, alice, bob, heard } = await ready()
+    site.redis.messages.hold()
+    bob.type('bob')
+    alice.type('alice')
+    await passing(site, 3000, fromB)
+    const early = [site.stored(), site.server('b').owning.relay.claimed(bob.id), heard.filter(({ type, conn }) => type === 'typed' && conn === bob.id).length]
+    site.redis.messages.release()
+    await site.advance(3000)
+
+    expect([early, site.stored(), site.server('b').owning.relay.claimed(bob.id)]).toEqual([['<p>Start alice</p>', true, 2], '<p>Start bob alice</p>', false])
+  })
+
+  test('a claim clears only when all its connection\'s changes are in the snapshot', () => {
+    const { typists, type, snapshot } = typist()
+    type('one')
+    const first = snapshot()
+    type('two')
+
+    expect([typists.saved('room', first), typists.claimed('c'), typists.saved('room', snapshot()), typists.claimed('c')]).toEqual([['c'], true, [], false])
+  })
+
+  test('a connection that only deleted keeps its claim until a save holds the deletes', () => {
+    const { doc, typists, snapshot } = typist()
+    const window = new Y.Doc()
+    typeInto(window, 'saved')
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(window))
+    const before = snapshot()
+    const line = (window.getXmlFragment('default').get(0) as Y.XmlElement).get(0) as Y.XmlText
+    line.delete(0, 2)
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(window, Y.encodeStateVector(doc)), connectionOrigin('c'))
+
+    expect([typists.claimed('c'), typists.saved('room', before), typists.claimed('c'), typists.saved('room', snapshot()), typists.claimed('c')]).toEqual([true, ['c'], true, [], false])
+  })
+
+  test('a connection whose clientID Yjs changed keeps the claim for every id it used', () => {
+    const { doc, typists, type } = typist()
+    type('one', 11)
+    const onlyFirst = new Y.Doc()
+    Y.applyUpdate(onlyFirst, Y.encodeStateAsUpdate(doc))
+    type('two', 12)
+    const later = new Y.Doc()
+    Y.applyUpdate(later, Y.encodeStateAsUpdate(doc))
+    const missingFirst = Y.encodeSnapshot(Y.createSnapshot(Y.snapshot(later).ds, new Map([[12, Y.getState(later.store, 12)]])))
+
+    expect([typists.saved('room', missingFirst), typists.claimed('c'), typists.saved('room', Y.encodeSnapshot(Y.snapshot(later))), typists.claimed('c')]).toEqual([['c'], true, [], false])
+  })
+
+  test('a claim naming an old room is answered `moved(epoch)` to its relay', async () => {
+    const moved = vi.fn()
+    const site = await createOwnerSite({ state: { state: encodeStateBlob({ y: new Y.Doc() && Y.encodeStateAsUpdate(new Y.Doc()), epoch: 2, term: 1 }), htmlHash: 'h', version: 1 }, relayHooks: () => ({ moved }) })
+    await site.open('a', 'alice')
+    await site.advance(1000)
+    const stale = await site.open('b', 'bob', { epoch: 1 })
+    const atJoin = moved.mock.calls.length
+    stale.type('late')
+    await site.advance(100)
+
+    expect([atJoin, moved.mock.calls.slice(atJoin)]).toEqual([1, [[[stale.id], 2]]])
+  })
+
+  test('on `owner(term)`, each relay resends every open claim to the new owner', async () => {
+    const { site, bob, heard } = await ready()
+    site.redis.messages.hold()
+    bob.type('bob')
+    await passing(site, 200, fromB)
+    await site.redis.client('test').publish(OP, encodeMessage('op', { type: 'owner', term: 9, server: 'c' }))
+    await passing(site, 100, fromB)
+
+    expect(heard.filter(({ type, conn }) => type === 'typed' && conn === bob.id).map(({ term }) => term)).toEqual([0, 9])
+  })
+
+  test('typing claimed to an owner that just released is saved by the next owner', async () => {
+    const site = await createOwnerSite()
+    const alice = await site.open('a', 'alice')
+    await site.advance(1000)
+    site.redis.messages.hold()
+    const toA = ({ channel, message, to }: HeldMessage) => to.startsWith('a:') ? channel === OP && decodeMessage('op', message)?.type === 'here' : channel.startsWith('hocuspocus:') && to === 'rooms:a'
+    const bob = await site.open('b', 'bob')
+    bob.type('bob')
+    alice.close()
+    await passing(site, 6000, toA)
+    const released = await site.lease()
+    site.redis.messages.release()
+    await site.advance(10_000)
+
+    expect([released?.startsWith('a:'), site.owners(), site.stored(), site.writes().at(-1)?.request.headers.cookie]).toEqual([false, ['b'], '<p>Start bob</p>', 'bob'])
+  })
+
+  test('a stale read never makes saved typing look unsaved, or the reverse', () => {
+    const { typists, type, snapshot } = typist()
+    type('one')
+    const older = snapshot()
+    type('two')
+    const newer = snapshot()
+
+    expect([typists.saved('room', newer), typists.claimed('c'), typists.saved('room', older), typists.claimed('c')]).toEqual([[], false, [], false])
+
+    const again = typist()
+    again.type('one')
+    const first = again.snapshot()
+    again.type('two')
+
+    expect([again.typists.saved('room', first), again.typists.claimed('c')]).toEqual([['c'], true])
+  })
+})

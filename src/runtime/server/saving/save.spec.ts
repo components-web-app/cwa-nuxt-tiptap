@@ -151,7 +151,7 @@ describe('the one-write save', () => {
     await site.advance(1000)
     alice.type('two')
     await site.advance(1500)
-    const sent = decodeStateBlob(site.writes().at(-1)!.request.body!.collaborationStates.html.state)!.y
+    const sent = decodeStateBlob((site.writes().at(-1)!.request.body as { collaborationStates: { html: { state: string } } }).collaborationStates.html.state)!.y
     const held = site.owner('a')!.version(LIVE)!.saved.y
 
     expect(Buffer.from(held).equals(Buffer.from(sent))).toBe(true)

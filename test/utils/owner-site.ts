@@ -37,6 +37,7 @@ export interface Window {
   online: () => void
   close: () => void
   refuse: () => void
+  reconnect: (to?: string) => Promise<Window>
 }
 
 const texts = createTexts([])
@@ -173,11 +174,10 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
       await settled()
       return { id, cookie, close: () => server(at).owning.relay.leave(id) }
     },
-    async open(at: string, cookie = `user-${made + 1}`, { iri = LIVE, canWrite = true, epoch }: { iri?: string, canWrite?: boolean, epoch?: number } = {}) {
+    async open(at: string, cookie = `user-${made + 1}`, { iri = LIVE, canWrite = true, epoch, doc = new Y.Doc() }: { iri?: string, canWrite?: boolean, epoch?: number, doc?: Y.Doc } = {}) {
       const id = `${at}-window-${++made}`
       const room = roomName({ site: SITE, iri, field: 'html', epoch: epoch ?? epochOf(iri) })
       const hosted = server(at)
-      const doc = new Y.Doc()
       const link = connectWindow(doc, hosted.rooms.doc(room), id)
       await hosted.owning.relay.join({ id, text, iri, room, doc: hosted.rooms.doc(room), cookie, canWrite })
       const window: Window = {
@@ -200,6 +200,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
           link.close()
           hosted.owning.relay.refuse(id)
         },
+        reconnect: (to = at) => site.open(to, cookie, { iri, canWrite, doc }),
       }
       stories.set(id, window)
       await settled()
