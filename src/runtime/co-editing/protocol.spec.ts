@@ -22,6 +22,7 @@ const samples: { [H in Hop]: Messages[H][] } = {
     { type: 'lock', opId: 'op-1', until: 1_800_000_000_000 },
     { type: 'unlock', opId: 'op-1', epoch: 3, base: bytes(0, 255) },
     { type: 'unlock', opId: 'op-1', epoch: 0, base: bytes(), name: '/_api/component/html_contents/1-draft' },
+    { type: 'unlock', opId: 'op-1', epoch: 4, base: bytes(1), notice: 'Restored by Ann' },
     { type: 'moved', epoch: 4 },
     { type: 'moved', epoch: 0, name: '/_api/component/html_contents/1' },
     { type: 'ended', name: '/_api/component/html_contents/1' },

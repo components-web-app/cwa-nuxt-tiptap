@@ -1,5 +1,7 @@
 // Tells who made the last write a version of a shared text names, from the resources' metadata and the people present.
-import type { Writer } from './replaced'
+import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
+
+export interface Writer { self: boolean, user?: NonNullable<Parameters<CwaFieldSaver['conflict']>[0]['user']> }
 
 interface Metadata { version?: number, lastWrite?: { userId?: string } }
 interface Peer { user: { id: string }, name: string, isSelf: boolean }
