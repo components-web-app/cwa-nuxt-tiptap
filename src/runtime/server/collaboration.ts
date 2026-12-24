@@ -180,7 +180,9 @@ export function createCollaboration() {
     outcomes.delete(document)
     flushing.add(connection)
     try {
+      const caughtUp = recordsLink?.catchUp(document.name, recordsOf.get(document)!)
       await storeAs(document, connection.context, FLUSH)
+      await caughtUp
       await savedElsewhere(document)
       const field = fields.get(document)
       field?.newer() && !field.finished() && await document.saveMutex.runExclusive(() => asThem(connection.context as Person, cookie => field.refresh(cookie))).catch(ignoreEnded)
@@ -284,7 +286,7 @@ export function createCollaboration() {
       const typed = [...to].filter(([client, clock]) => clock > (from.get(client) ?? 0)).map(([client]) => client)
       const on = typedOn.get(document) ?? new Map<number, Connection>()
       typedOn.set(document, on)
-      typed.forEach(client => on.set(client, (origin as { connection: Connection }).connection))
+      typed.forEach(client => on.has(client) || on.set(client, (origin as { connection: Connection }).connection))
       const held = mineOf(states)
       const next = [...new Set([...held.typed, ...typed, ...erasing])]
       const ds = erasing.length ? Y.diffUpdate(update, Y.encodeStateVectorFromUpdate(update)) : undefined
@@ -340,6 +342,9 @@ export function createCollaboration() {
     },
     async onDisconnect({ document, documentName, context }) {
       const person = context as Person
+      const open = document.getConnections()
+      const on = typedOn.get(document)
+      on?.forEach((connection, client) => open.includes(connection) || on.delete(client))
       busy.get(document)?.close(person)
       const windows = [...windowsOf.get(person) ?? []]
       windows.length && fields.get(document)?.left(windows)

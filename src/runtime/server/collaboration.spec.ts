@@ -13,16 +13,18 @@ import type { ServerStates } from './text/server-state'
 import { silentServer } from '../../../test/utils/linked-states'
 import * as Y from 'yjs'
 
-const site = vi.hoisted(() => ({ fake: undefined as unknown as ReturnType<typeof import('../../../test/utils/site-collaboration').fakeApi>, settings: {} as Record<string, unknown> }))
+const site = vi.hoisted(() => ({ fake: undefined as unknown as ReturnType<typeof import('../../../test/utils/site-collaboration').fakeApi>, settings: {} as Record<string, unknown>, link: undefined as unknown }))
 
 vi.mock('#imports', () => ({ useNitroApp: () => ({ hooks: { callHook: async () => {} } }), useRuntimeConfig: () => ({ cwa: site.settings }) }))
 vi.mock('@cwa/nuxt/server', () => ({ createCwaServerFetch: ({ cookie }: { cookie: string }) => site.fake.fetchFor(cookie) }))
+vi.mock('./linking/linked-servers', async original => ({ ...await original<object>(), linkServers: async (...given: unknown[]) => site.link ?? (await original<{ linkServers: (...given: unknown[]) => unknown }>()).linkServers(...given) }))
 
 const running: (() => Promise<void>)[] = []
 afterEach(async () => {
   await Promise.all(running.splice(0).map(stop => stop()))
   vi.useRealTimers()
   site.settings = {}
+  site.link = undefined
 })
 
 async function start({ drafts = false } = {}) {
@@ -732,6 +734,63 @@ describe('a live text whose first save makes a draft', { timeout: 15_000 }, () =
     expect([endedFor(a.now), endedFor(other)]).toEqual([{ ended: true, mine: stored('<p>Start one unsaved</p>') }, { ended: true }])
   })
 
+  test('a window\'s text goes back to the first connection it typed on, not to another that passes on that window\'s typing', async () => {
+    const { follow, open, synced, api } = await start({ drafts: true })
+    const a = follow('session=a')
+    await synced(a.now)
+    type(a.now, '<p>Start one</p>')
+    await until(() => api.draft?.html === stored('<p>Start one</p>') && a.windows.length === 2 && a.now.synced)
+    type(a.now, '<p>Start one two</p>')
+    await until(() => api.draft?.html === stored('<p>Start one two</p>'))
+    a.now.awareness!.setLocalStateField('user', { name: 'A' })
+    const other = open('session=b', new Y.Doc(), textOf(DRAFT))
+    await synced(other)
+    other.awareness!.setLocalStateField('user', { name: 'B' })
+    await new Promise(resolve => setTimeout(resolve, 100))
+    const copy = new Y.Doc()
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(a.now.document))
+    copy.clientID = a.now.document.clientID
+    const before = Y.encodeStateVector(copy)
+    texts.replace(copy, '<p>Start one two unsaved</p>')
+    Y.applyUpdate(other.document, Y.encodeStateAsUpdate(copy, before))
+    await until(() => texts.toHtml(a.now.document) === stored('<p>Start one two unsaved</p>'))
+    api.publish()
+    a.now.sendStateless('refresh')
+    await until(() => a.now.closed !== undefined && other.closed !== undefined)
+    const endedFor = (window: { heard: string[] }) => window.heard.map(message => JSON.parse(message)).find(({ ended }) => ended)
+
+    expect([endedFor(a.now), endedFor(other)]).toEqual([{ ended: true, mine: stored('<p>Start one two unsaved</p>') }, { ended: true }])
+  })
+
+  test('once the connection a window typed on is closed, the connection it opens next takes its text', async () => {
+    const { follow, open, synced, api, close } = await start({ drafts: true })
+    const a = follow('session=a')
+    await synced(a.now)
+    type(a.now, '<p>Start one</p>')
+    await until(() => api.draft?.html === stored('<p>Start one</p>') && a.windows.length === 2 && a.now.synced)
+    type(a.now, '<p>Start one two</p>')
+    await until(() => api.draft?.html === stored('<p>Start one two</p>'))
+    const keep = open('session=c', new Y.Doc(), textOf(DRAFT))
+    await synced(keep)
+    const document = a.now.document
+    const seen = a.now.awareness!.meta.get(document.clientID)?.clock ?? 0
+    await close(a.now)
+    const again = open('session=a', document, textOf(DRAFT))
+    await synced(again)
+    for (let clock = 0; clock <= seen + 1; clock++) {
+      again.awareness!.setLocalStateField('user', { name: 'A' })
+    }
+    await new Promise(resolve => setTimeout(resolve, 100))
+    type(again, '<p>Start one two unsaved again</p>')
+    await until(() => texts.toHtml(keep.document) === stored('<p>Start one two unsaved again</p>'))
+    api.publish()
+    again.sendStateless('refresh')
+    await until(() => again.closed !== undefined)
+    const endedFor = (window: { heard: string[] }) => window.heard.map(message => JSON.parse(message)).find(({ ended }) => ended)
+
+    expect(endedFor(again)).toEqual({ ended: true, mine: stored('<p>Start one two unsaved again</p>') })
+  })
+
   test('a permanently deleted draft never brings its words back to the live text opened again', async () => {
     const { follow, open, synced, api, close } = await start({ drafts: true })
     const a = follow('session=a')
@@ -1123,6 +1182,32 @@ describe('a window asking for its text to be saved now', { timeout: 15_000 }, ()
     const flushed = await answered
 
     expect([flushed.saved?.html, Date.now() - asked < 2000]).toEqual([stored('<p>Start A</p>'), true])
+  })
+
+  test('waits for typing another server has not saved when what that server is doing reaches this one only in the answer to its catch-up', async () => {
+    const there: { server?: ReturnType<typeof silentServer> } = {}
+    site.link = { catchUp: async () => [], records: { link: () => () => {}, catchUp: async () => {
+      await new Promise(resolve => setTimeout(resolve, 200))
+      there.server?.set({ typed: [42] })
+    } } }
+    const { open, synced, api, hocuspocus, collaboration } = await start()
+    const a = open('session=a')
+    await synced(a)
+    type(a, '<p>Start A</p>')
+    await until(() => api.live.html === stored('<p>Start A</p>'))
+    await new Promise(resolve => setTimeout(resolve, 600))
+    const doc = [...hocuspocus.documents.values()][0]!
+    const elsewhere = there.server = silentServer(collaboration.states(doc)!)
+    let answeredAt = 0
+    const answered = answerTo(a, 'f-late-elsewhere').then(() => answeredAt = Date.now())
+    await new Promise(resolve => setTimeout(resolve, 1500))
+    elsewhere.set({ typed: [42], saving: true })
+    await new Promise(resolve => setTimeout(resolve, 200))
+    const stoppedAt = Date.now()
+    elsewhere.set({ typed: [], saving: false })
+    await answered
+
+    expect(answeredAt >= stoppedAt).toBe(true)
   })
 
   test('with no save in flight on any server, is answered at once', async () => {
