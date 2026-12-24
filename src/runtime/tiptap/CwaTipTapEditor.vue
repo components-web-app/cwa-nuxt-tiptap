@@ -328,6 +328,7 @@ function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof h
   let rendered = !with_
   const isEditable = editable(!!with_)
   bound = !!with_
+  const before = builtOn
   builtOn = with_?.doc
   editor.value = new Editor({
     ...(with_ ? {} : { content: html.value }),
@@ -361,7 +362,7 @@ function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof h
     editable: isEditable,
   })
   editorKey.value++
-  previous?.isDestroyed === false && previous.setEditable(false, false)
+  previous?.isDestroyed === false && before !== with_?.doc && previous.setEditable(false, false)
   previous && nextTick(() => previous.destroy())
 }
 

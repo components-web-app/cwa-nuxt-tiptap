@@ -119,6 +119,25 @@ export async function expectEverywhere(pages: Page[], words: string[], timeout =
   await expect.poll(wrong, { timeout }).toEqual([...pages.map(() => []), []])
 }
 
+export function keepingMine(pages: Page[]) {
+  const kept: number[] = pages.map(() => 0)
+  let on = true
+  const clicking = (async () => {
+    while (on) {
+      await Promise.all(pages.map(async (page, index) => {
+        const keep = page.getByTestId('remote-change-keep')
+        await keep.isVisible().catch(() => false) && await keep.click({ timeout: 1_000 }).then(() => kept[index]!++, () => {})
+      }))
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+  })()
+  return async () => {
+    on = false
+    await clicking
+    return kept
+  }
+}
+
 export interface OpenOptions { user?: string, path?: string, ready?: boolean }
 
 interface Fixtures {

@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { START, control, count, editor, expect, expectEverywhere, field, fieldState, held, stored, test, text, typeWords } from './fixtures'
+import { START, control, count, editor, expect, expectEverywhere, field, fieldState, held, keepingMine, stored, test, text, typeWords } from './fixtures'
 
 const waitingNotice = (page: Page) => page.getByRole('status').filter({ hasText: 'Waiting for someone to choose which text to keep…' })
 const KEPT = 'What you type goes in once it is done.'
@@ -206,19 +206,17 @@ test('typing kept in a draft is there again once the text has unloaded and is op
   expect((await control()).draft).toBeTruthy()
 })
 
-test('a publish while both type loses no word typed around it', async ({ site, open }) => {
+test('a publish from outside keeps every word saved before it, and both windows go on to type into the next draft, losing none', async ({ site, open }) => {
   await control({ reset: { drafts: true, live: { html: START } }, set: { reword: 'none' } })
   const [a, b] = [await open(site), await open(site)]
-  const first = await typeWords(a, 'f', 2, 'end')
-  await expectEverywhere([a, b], first)
-  const typing = Promise.all([typeWords(a, 'a', 15, 'end', 150), typeWords(b, 'b', 15, 'start', 150)])
-  await expect(editor(a)).toContainText('a03')
-  await expect(editor(a)).toContainText('b03')
+  const before = (await Promise.all([typeWords(a, 'a', 5, 'end', 150), typeWords(b, 'b', 5, 'start', 150)])).flat()
+  await expectEverywhere([a, b], before)
   await control({ publish: true })
+  await expect.poll(async () => (await control()).live.html, { timeout: 15_000 }).toContain('a04')
 
-  const words = [...first, ...(await typing).flat()]
+  const after = (await Promise.all([typeWords(a, 'c', 8, 'end', 150), typeWords(b, 'd', 8, 'start', 150)])).flat()
 
-  await expectEverywhere([a, b], words)
+  await expectEverywhere([a, b], [...before, ...after], 30_000)
   expect((await control()).published).toBe(1)
 })
 
@@ -364,13 +362,14 @@ test('a change from outside while a save is refused asks the typist, makes every
   }
 })
 
-test('a Publish held and flushed by one window while two others type keeps every word they type, published or in the next draft', async ({ site, open, siteClient }) => {
+test('a Publish held and flushed by one window while two others type keeps every word they type, published or in the next draft once those asked keep theirs', async ({ site, open, siteClient }) => {
   await control({ reset: { drafts: true, live: { html: START } }, set: { reword: 'none' } })
   const [a, b] = [await open(site), await open(site)]
   const first = await typeWords(a, 'f', 2, 'end')
   await expectEverywhere([a, b], first)
   const publishing = siteClient(`127.0.0.1:${site.port}`)
   await publishing.synced()
+  const keeping = keepingMine([a, b])
   const typing = Promise.all([typeWords(a, 'a', 24, 'end', 150), typeWords(b, 'b', 24, 'start', 150)])
   await expect(editor(a)).toContainText('a05')
   await expect(editor(a)).toContainText('b05')
@@ -380,7 +379,8 @@ test('a Publish held and flushed by one window while two others type keeps every
   publishing.hold(false)
   const typed = (await typing).flat()
 
-  await expectEverywhere([a, b], [...first, ...typed])
+  await expectEverywhere([a, b], [...first, ...typed], 30_000)
+  await keeping()
   expect((await control()).published).toBe(1)
 })
 

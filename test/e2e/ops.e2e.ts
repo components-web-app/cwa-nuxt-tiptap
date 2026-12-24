@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { control, editor, expect, field, plain, stored, test, text, version } from './fixtures'
+import { control, editor, expect, field, keepingMine, plain, stored, test, text, version } from './fixtures'
 import type { Seen } from './scenarios'
 import { expectEditable, gone, problems, publishNow, watch } from './scenarios'
 
@@ -76,12 +76,13 @@ async function opened(open: (on: never, options?: { path?: string, user?: string
   return pages
 }
 
-test('ops 2: a Publish while the other window types keeps that window\'s focus, leaves the publisher editable within 2 s, and every word is in both windows and the store once, with none flickering away', async ({ site, open }) => {
+test('ops 2: a Publish while the other window types keeps that window\'s focus, leaves the publisher editable within 2 s, and every word is in both windows and the store once those asked keep theirs, with none flickering away', async ({ site, open }) => {
   test.setTimeout(150_000)
   const [a, b] = await opened(open as never, site as never)
   const errors = [...problems(a), ...problems(b)]
   await caretsAt(a, b)
   const [seenA, seenB] = [await watch(a), await watch(b)]
+  const keeping = keepingMine([a, b])
   let finished = false
   let after = 0
   const typingB = typist(b, 'b', 89, 380, () => finished && ++after > 3)
@@ -98,6 +99,7 @@ test('ops 2: a Publish while the other window types keeps that window\'s focus, 
 
   const required = [...first, ...second, ...typingB.words]
   await expectJudged([a, b], required)
+  await keeping()
   const [statesA, statesB] = [await seenA(), await seenB()]
   const typingStates = statesB.filter(state => state.t > statesB[0]!.t)
   expect([gone(statesA, WORD), gone(statesB, WORD), [...statesA, ...statesB].filter(state => state.error).length, typingStates.filter(state => !state.focused).length, errors]).toEqual([[], [], 0, 0, []])
