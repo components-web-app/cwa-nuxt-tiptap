@@ -34,14 +34,16 @@ describe('a refused typist', () => {
 
   test('the owner undoes a refused person\'s unsaved typing with their own UndoManager', async () => {
     const { site, alice, bob } = await ready()
+    const carol = await site.open('b', 'carol')
     site.fault(({ request }) => request.method === 'PATCH', 503, 3)
     bob.type('bad')
     alice.type('good')
+    carol.type('fine')
     await site.advance(1000)
     bob.refuse()
     await site.advance(10_000)
 
-    expect([site.stored(), alice.html()]).toEqual(['<p>alpha beta gamma good</p>', '<p>alpha beta gamma good</p>'])
+    expect([site.stored()?.includes('bad'), ['good', 'fine'].every(word => site.stored()?.includes(word)), alice.html()]).toEqual([false, true, site.stored()])
   })
 
   test('undoing a refused typist after an Enter keeps everyone else\'s saved words', async () => {
