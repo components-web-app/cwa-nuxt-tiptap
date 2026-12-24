@@ -41,7 +41,7 @@ async function passing(site: OwnerSite, ms: number, held: (message: HeldMessage)
 function typist() {
   const doc = new Y.Doc()
   const claims: string[] = []
-  const typists = createTypists({ connectionOf, origin: { source: 'local' }, claim: conn => claims.push(conn) })
+  const typists = createTypists({ connectionOf, claim: conn => claims.push(conn) })
   typists.watch('c', 'room', doc)
   const type = (word: string, clientID = doc.clientID) => {
     const window = new Y.Doc()

@@ -1,5 +1,5 @@
 // Words the notice an operation leaves on every window but its actor's, naming the newest change-history entry's person or agent when there is one.
-export type NoticeKind = 'publish' | 'delete' | 'restore' | 'keep' | 'outside'
+export type NoticeKind = 'publish' | 'delete' | 'restore' | 'keep' | 'outside' | 'refuse'
 
 export function noticeOf(kind: NoticeKind, name?: string) {
   switch (kind) {
@@ -13,6 +13,8 @@ export function noticeOf(kind: NoticeKind, name?: string) {
       return name ? `${name} kept their version` : 'Someone kept their version'
     case 'outside':
       return name ? `Changed outside the editor (by ${name})` : 'Changed outside the editor'
+    case 'refuse':
+      return name ? `Edit access removed for ${name}` : 'Edit access removed'
   }
 }
 

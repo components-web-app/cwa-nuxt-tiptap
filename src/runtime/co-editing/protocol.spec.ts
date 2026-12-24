@@ -48,7 +48,7 @@ const samples: { [H in Hop]: Messages[H][] } = {
     { type: 'go', term: 7, opId: 'op-1' },
     { type: 'fail', term: 7, opId: 'op-1', reason: 'busy' },
     { type: 'done', term: 7, opId: 'op-1', ok: true, person: 'p-1' },
-    { type: 'refused', term: 7, conn: 'conn-1', room: ROOM, clientIds: [12, 3_000_000_000] },
+    { type: 'refused', term: 7, conn: 'conn-1', room: ROOM, clientIds: [12, 3_000_000_000], undo: new Uint8Array([0, 0]) },
     { type: 'here', term: 7, server: 'server-b', conns: { 'conn-1': ROOM, 'conn-2': OLD_ROOM } },
     { type: 'left', term: 7, server: 'server-b', conn: 'conn-1', room: ROOM, update: bytes(3, 1) },
   ],

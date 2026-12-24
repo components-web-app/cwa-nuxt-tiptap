@@ -146,6 +146,10 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       version.leaver = undefined
       return save(version.iri, by, source)
     },
+    typed(opVersion) {
+      const version = versions.get(opVersion.iri)
+      return !!version && (!!typist(version) || !!version.leaver)
+    },
     fresh,
     request: (build, iri) => request(build, iri),
     advance: (opVersion, next) => advance(versions.get(opVersion.iri)!, next),
@@ -597,6 +601,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       case 'refused':
         claims.delete(message.conn)
         gone.add(message.conn)
+        pipeline.refuse(message.room, message.clientIds, message.undo)
         return
       case 'owner':
         message.term > term && standDown()

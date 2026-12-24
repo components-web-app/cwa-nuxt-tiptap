@@ -83,10 +83,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = 
   const typed = new Map<string, string>()
   const erased = new Set<string>()
   const moved = new Map<string, Set<string>>()
-  const undone = new Set<string>()
-  const beside = new Map<string, string[]>()
   const excused = new Set<string>()
-  const splitBy = new Set<string>()
   const discarded = new Set<string>()
   const removedByOp = new Set<string>()
   const keepable = new Set<string>()
@@ -126,7 +123,6 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = 
   note(site.stored())
 
   function typeIn(one: Seen, word: string) {
-    beside.set(word, wordsOf((one.window.html() ?? '').split('<p>').at(-1)))
     one.window.type(word)
   }
 
@@ -360,7 +356,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = 
     open().filter(({ window }) => window.server === victim).forEach((one) => {
       one.lost = true
       one.closed = site.clock.now()
-      ;[...wordsOf(one.window.html()), ...one.held, ...one.conflict?.words ?? []].forEach(word => elsewhere.has(word) || excused.add(word))
+      ;[...wordsOf(one.window.html()), ...one.held, ...one.conflict?.words ?? []].forEach(word => (heldSince === undefined && elsewhere.has(word)) || excused.add(word))
     })
     crashed.add(victim)
     paused.delete(victim)
@@ -399,16 +395,8 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = 
     ;(heldSince !== undefined || !reachable || behind) && lostWords(one).forEach(word => excused.add(word))
     if (refuse) {
       one.refused = true
-      wordsOf(one.window.html()).forEach(word => typed.get(word) === one.window.cookie && excused.add(word))
-      const room = site.server(one.window.server).rooms.doc(one.window.room)
-      const before = wordsOf(site.texts.toHtml(room))
+      ;[...typed].forEach(([word, cookie]) => cookie === one.window.cookie && !everStored.has(word) && excused.add(word))
       one.window.refuse()
-      const after = new Set(wordsOf(site.texts.toHtml(room)))
-      ;[...moved].forEach(([word, by]) => by.has(one.window.id) && !everStored.has(word) && splitBy.add(word))
-      before.filter(word => !after.has(word)).forEach((word) => {
-        undone.add(word)
-        excused.add(word)
-      })
       return
     }
     one.window.close()
@@ -658,8 +646,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = 
       lastAct = ''
       check()
     }
-    const inRefusedSplit = (word: string) => !!beside.get(word)?.some(neighbour => splitBy.has(neighbour))
-    const missing = [...typed.keys()].filter(word => !inRefusedSplit(word) && typed.get(word) !== 'outside' && !everStored.has(word) && !erased.has(word) && !excused.has(word) && !discarded.has(word) && !open().some(one => one.conflict?.words.includes(word)))
+    const missing = [...typed.keys()].filter(word => typed.get(word) !== 'outside' && !everStored.has(word) && !erased.has(word) && !excused.has(word) && !discarded.has(word) && !open().some(one => one.conflict?.words.includes(word)))
     missing.length && trace?.(`END ${open().map(one => `${one.window.id} held=${one.held.join(',')} c=${one.conflict?.words.join(',') ?? '-'} k=${one.keeping?.words.join(',') ?? '-'} L=${!!one.locked} J=${one.joining} html=${one.window.html()}`).join(' | ')}`)
     missing.length && fail('I1', `${missing.join(', ')} typed but never stored (${site.stored()})`)
   }
@@ -671,5 +658,5 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = 
     check()
   }
   broken.length || await settle()
-  return { broken, typed: typed.size, steps: step, owners: [...terms], undone: [...undone], ops: opCount }
+  return { broken, typed: typed.size, steps: step, owners: [...terms], ops: opCount }
 }

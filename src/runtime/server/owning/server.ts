@@ -65,7 +65,7 @@ export async function createOwningServer({ site, server, redis, subscriber, cloc
     owner.take().then(won => won || forget(), forget)
   }
 
-  const relay = await createRelay({ site, server, bus, redis, clock, apiUrl, fetch, connectionOf, origin, own, toOwner: (text, message) => owners.get(namesOf(text).id)?.heardLocal(message), windows, hooks: relayHooks })
+  const relay = await createRelay({ site, server, bus, redis, clock, apiUrl, fetch, connectionOf, own, toOwner: (text, message) => owners.get(namesOf(text).id)?.heardLocal(message), windows, hooks: relayHooks })
   const proxy = await createProxy({ bus, clock, site, server, local: relay.run })
 
   return {

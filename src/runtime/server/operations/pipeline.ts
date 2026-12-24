@@ -1,4 +1,4 @@
-// Runs each operation on a text through its steps on the owner: lock the rooms it affects, wait for every window's typing or 1.5 s, cut and save the cut, do the work, seed each version that moved from its stored state, and unlock with each window's base and a notice.
+// Runs each operation on a text through its steps on the owner: lock the rooms it affects, wait for every window's typing or 1.5 s, cut and save the cut, do the work, seed each version that moved from its stored state, and unlock with each window's base and a notice. A refused typist's unsaved changes are taken out here too, on a copy of the cut.
 import * as Y from 'yjs'
 import type { Messages, Operation } from '../../co-editing/protocol'
 import { parseRoom } from '../../co-editing/room-name'
@@ -27,8 +27,8 @@ type Html = string | null
 type Op = Messages['op']
 type OpBody = Op extends infer M ? M extends Op ? Omit<M, 'term'> : never : never
 
-export type Kind = Operation['kind'] | 'outside'
-export type Started = { opId: string, kind: Kind, op?: Operation, iri?: string, server?: string, conn?: string, person?: string }
+export type Kind = Operation['kind'] | 'outside' | 'refuse'
+export type Started = { opId: string, kind: Kind, op?: Operation, iri?: string, server?: string, conn?: string, person?: string, refused?: { room: string, clientIds: number[], undo: Uint8Array } }
 
 export interface OpVersion {
   iri: string
@@ -58,6 +58,7 @@ export interface PipelineCore {
   present: () => string[]
   hold: (version: OpVersion, on: boolean) => void
   save: (version: OpVersion, source: Y.Doc, holder?: Holder) => Promise<CutOutcome>
+  typed: (version: OpVersion) => boolean
   fresh: (version: OpVersion) => Promise<Fresh | undefined>
   request: (build: OwnerRequest, iri: string) => Promise<Answer>
   advance: (version: OpVersion, next: { epoch: number, y: Uint8Array, row: Row, component: { version: number, html: Html } }) => Promise<void>
@@ -80,12 +81,14 @@ class Aborted extends Error {}
 
 const ok = (answer: Answer) => answer.status >= 200 && answer.status < 300
 const outsideOf = (iri: string) => `outside ${iri} `
+const refuseOf = (iri: string) => `refuse ${iri} `
 
 export function createPipeline(core: PipelineCore) {
   const queue = createQueue(core.clock)
   const seen = new Set<string>()
   const early = new Map<string, boolean>()
   let outsides = 0
+  const refusing = new Map<string, Started>()
   let running: Running | undefined
 
   function waitFor(ms: number, ready: () => boolean) {
@@ -115,6 +118,7 @@ export function createPipeline(core: PipelineCore) {
       case 'restore':
         return byIri(started.op && 'targetIri' in started.op ? started.op.targetIri : undefined)
       case 'outside':
+      case 'refuse':
         return byIri(started.iri)
       case 'keep':
         return byIri(started.op && 'room' in started.op ? parseRoom(started.op.room)?.iri : undefined)
@@ -155,7 +159,7 @@ export function createPipeline(core: PipelineCore) {
       version && Y.applyUpdate(version.doc, update, core.origin)
     })
     core.log?.('cut', { op: run.started.opId, cut: unreplied.length })
-    if (run.started.kind === 'outside') {
+    if (run.started.kind === 'outside' || run.started.kind === 'refuse') {
       return false
     }
     let folded = false
@@ -179,15 +183,35 @@ export function createPipeline(core: PipelineCore) {
     return folded
   }
 
+  async function refuse(run: Running, refused: NonNullable<Started['refused']>) {
+    const version = [...run.rooms.values()][0]!
+    if (!refused.undo.length) {
+      return false
+    }
+    const doc = new Y.Doc({ gc: false })
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(version.doc))
+    Y.applyUpdate(doc, refused.undo, core.origin)
+    acting()
+    const outcome = core.typed(version) ? await core.save(version, doc) : 'nothing'
+    doc.destroy()
+    if (outcome === 'stopped') {
+      throw new Aborted(outcome)
+    }
+    return true
+  }
+
   async function work(run: Running) {
     const { started } = run
+    if (started.kind === 'refuse' && started.refused) {
+      return refuse(run, started.refused)
+    }
     if (started.kind === 'publish' || started.kind === 'delete' || started.kind === 'restore') {
       acting()
       if (run.done === undefined) {
         core.send({ type: 'go', opId: started.opId })
         await waitFor(WORK_MS, () => run.done !== undefined)
       }
-      return
+      return false
     }
     if (started.kind === 'keep' && started.op?.kind === 'keep' && started.server && started.conn) {
       const version = [...run.rooms.values()][0]!
@@ -205,6 +229,7 @@ export function createPipeline(core: PipelineCore) {
         throw new Aborted(outcome)
       }
     }
+    return false
   }
 
   async function writeSeed(version: OpVersion, fresh: Extract<Fresh, { version: number }>, y: Uint8Array, epoch: number) {
@@ -248,7 +273,7 @@ export function createPipeline(core: PipelineCore) {
     }
     const changed = (version: OpVersion) => {
       const fresh = reads.get(version)
-      return !!fresh && (fresh.gone || fresh.version !== cutVersions.get(version))
+      return !!fresh && (fresh.gone || folded || fresh.version !== cutVersions.get(version))
     }
     if (!folded && ![...run.rooms.values()].some(changed)) {
       unlockSame(run)
@@ -286,8 +311,8 @@ export function createPipeline(core: PipelineCore) {
     }
     const gone = [...run.rooms.values()].filter(version => reads.get(version)?.gone)
     const name = gone.length && !liveGone ? core.text.iri : undefined
-    const kind: NoticeKind = started.kind === 'publish' || started.kind === 'delete' || started.kind === 'restore' || started.kind === 'keep' ? started.kind : 'outside'
-    const notice = noticeOf(kind, await nameFor(core.text.iri))
+    const kind: NoticeKind = started.kind === 'publish' || started.kind === 'delete' || started.kind === 'restore' || started.kind === 'keep' || started.kind === 'refuse' ? started.kind : 'outside'
+    const notice = noticeOf(kind, kind === 'refuse' ? undefined : await nameFor(core.text.iri))
     if (liveGone) {
       run.rooms.forEach((version, room) => core.send({ type: 'ended', room, name: core.text.iri }))
       gone.forEach(version => core.retire(version))
@@ -332,8 +357,8 @@ export function createPipeline(core: PipelineCore) {
       acting()
       const folded = await cutAndSave(run)
       const cutVersions = new Map([...run.rooms.values()].map(version => [version, version.row?.forVersion ?? version.component.version]))
-      await work(run)
-      const failed = await after(run, cutVersions, folded)
+      const refused = await work(run)
+      const failed = await after(run, cutVersions, folded || refused)
       failed && failStarter(started, failed)
     }
     catch (error) {
@@ -358,12 +383,30 @@ export function createPipeline(core: PipelineCore) {
       return
     }
     seen.add(started.opId)
-    queue.add({ id: started.opId, run: () => run(started), fail: reason => failStarter(started, reason) })
+    queue.add({ id: started.opId, run: () => {
+      started.refused && refusing.delete(started.refused.room)
+      return run(started)
+    }, fail: reason => failStarter(started, reason) })
   }
 
   return {
     start(message: Extract<Op, { type: 'start' }>) {
       add({ opId: message.opId, kind: message.op.kind, op: message.op, server: message.server, conn: message.conn, person: message.person })
+    },
+    refuse(room: string, clientIds: number[], undo: Uint8Array) {
+      const iri = parseRoom(room)?.iri
+      if (!iri) {
+        return
+      }
+      const waiting = refusing.get(room)
+      if (waiting?.refused) {
+        waiting.refused.clientIds = [...new Set([...waiting.refused.clientIds, ...clientIds])]
+        waiting.refused.undo = undo.length ? waiting.refused.undo.length ? Y.mergeUpdates([waiting.refused.undo, undo]) : undo : waiting.refused.undo
+        return
+      }
+      const started: Started = { opId: `${refuseOf(iri)}${core.clock.now()} ${++outsides}`, kind: 'refuse', iri, refused: { room, clientIds, undo } }
+      refusing.set(room, started)
+      add(started)
     },
     outside(iri: string) {
       if (queue.waiting(job => job.id.startsWith(outsideOf(iri)))) {

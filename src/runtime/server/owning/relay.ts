@@ -1,4 +1,4 @@
-// One server's side of every shared text it holds connections to: its presence with each room's epoch, the typing claims it sends the owner, the cookies it keeps for the owner's writes, a refused typist's typing taken back out, its windows' part in each operation, and the lease taken whenever it is free.
+// One server's side of every shared text it holds connections to: its presence with each room's epoch, the typing claims it sends the owner, the cookies it keeps for the owner's writes, a refused typist's undo, sent to each new owner until its op moves the room, its windows' part in each operation, and the lease taken whenever it is free.
 import type * as Y from 'yjs'
 import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
 import type { Messages } from '../../co-editing/protocol'
@@ -32,6 +32,7 @@ interface Held {
   ops: RelayOps
   stop: () => void
   renewal?: () => void
+  refusals: Map<string, Extract<Op, { type: 'refused' }>>
 }
 
 export interface RelayHooks {
@@ -49,7 +50,7 @@ export interface WindowPorts {
 type Op = Messages['op']
 const LOCAL: Op['type'][] = ['ack', 'reply', 'start', 'done']
 
-export async function createRelay({ site, server, bus, redis, clock, apiUrl, fetch, connectionOf, origin, own, toOwner = () => {}, windows = { tell: () => {}, close: () => {}, flush: async () => {}, allowed: async () => true }, hooks = {} }: { site: string, server: string, bus: Bus, redis: Redis, clock: Clock, apiUrl: string, fetch: ApiFetch, connectionOf: (origin: unknown) => string | undefined, origin: unknown, own: (text: Text) => void, toOwner?: (text: Text, message: Op) => void, windows?: WindowPorts, hooks?: RelayHooks }) {
+export async function createRelay({ site, server, bus, redis, clock, apiUrl, fetch, connectionOf, own, toOwner = () => {}, windows = { tell: () => {}, close: () => {}, flush: async () => {}, allowed: async () => true }, hooks = {} }: { site: string, server: string, bus: Bus, redis: Redis, clock: Clock, apiUrl: string, fetch: ApiFetch, connectionOf: (origin: unknown) => string | undefined, own: (text: Text) => void, toOwner?: (text: Text, message: Op) => void, windows?: WindowPorts, hooks?: RelayHooks }) {
   const texts = new Map<string, Held>()
   const conns = new Map<string, Connection>()
   const joining = new Set<string>()
@@ -65,7 +66,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
     held && send(held, { type: 'typed', term: held.highest, server, conn, room })
   }
 
-  const typists = createTypists({ connectionOf, origin, claim })
+  const typists = createTypists({ connectionOf, claim })
   const writes = createRelayWrites({
     apiUrl,
     fetch,
@@ -125,7 +126,14 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
       case 'owner':
         held.highest = message.term
         typists.claims().filter(({ conn }) => held.conns.has(conn)).forEach(({ conn, room }) => claim(conn, room))
+        held.refusals.forEach(refused => send(held, { ...refused, term: held.highest }))
         held.ops.restart()
+        return
+      case 'unlock':
+        held.refusals.forEach((refused, conn) => (message.epochs[refused.room] ?? 0) > (parseRoom(refused.room)?.epoch ?? 0) && held.refusals.delete(conn))
+        return
+      case 'ended':
+        held.refusals.forEach((refused, conn) => refused.room === message.room && held.refusals.delete(conn))
         return
       case 'saved':
         held.highest = message.term
@@ -148,7 +156,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
 
   async function enter(text: Text) {
     const names = namesOf(text)
-    const held: Held = { text, names, conns: new Set(), highest: 0, stop: () => {}, ops: undefined as unknown as RelayOps }
+    const held: Held = { text, names, conns: new Set(), highest: 0, stop: () => {}, ops: undefined as unknown as RelayOps, refusals: new Map() }
     held.ops = createRelayOps({
       server,
       clock,
@@ -277,10 +285,12 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
       if (!conn || !held) {
         return
       }
-      const clientIds = typists.refuse(id)
+      const { clientIds, undo } = typists.refuse(id)
       held.ops.leaving(conn)
       conn.open = false
-      send(held, { type: 'refused', term: held.highest, conn: id, room: conn.room, clientIds })
+      const refused = { type: 'refused' as const, term: held.highest, conn: id, room: conn.room, clientIds, undo }
+      undo.length && held.refusals.set(id, refused)
+      send(held, refused)
       drop(id)
       renew(held)
       hooks.refused?.(id)

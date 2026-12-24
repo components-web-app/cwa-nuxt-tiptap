@@ -1,4 +1,4 @@
-// Keeps, for each connection a relay holds, what it changed since a save covered it: every client id it typed with, what it deleted, and an undo of its own that takes its unsaved changes back out if it is refused.
+// Keeps, for each connection a relay holds, what it changed since a save covered it: every client id it typed with, what it deleted, and its undo stack, from which a refusal builds the update that takes its unsaved changes back out of a copy.
 import * as Y from 'yjs'
 
 type DeleteSet = Y.Snapshot['ds']
@@ -28,7 +28,7 @@ function insertsWithin(snapshot: Y.Snapshot, item: { insertions: DeleteSet }) {
   return [...rangesOf(item.insertions)].every(([client, items]) => items.every(({ clock, len }) => (snapshot.sv.get(client) ?? 0) >= clock + len))
 }
 
-export function createTypists({ connectionOf, origin, claim }: { connectionOf: (origin: unknown) => string | undefined, origin: unknown, claim: (conn: string, room: string) => void }) {
+export function createTypists({ connectionOf, claim }: { connectionOf: (origin: unknown) => string | undefined, claim: (conn: string, room: string) => void }) {
   const typists = new Map<string, Typist>()
   const watched = new WeakSet<Y.Doc>()
 
@@ -93,17 +93,24 @@ export function createTypists({ connectionOf, origin, claim }: { connectionOf: (
     refuse(conn: string) {
       const typist = typists.get(conn)
       if (!typist) {
-        return []
+        return { clientIds: [], undo: new Uint8Array() }
       }
-      typist.doc.transact(() => {
-        while (typist.undo.undoStack.length) {
-          typist.undo.undo()
-        }
-      }, origin)
-      const ids = [...typist.typed.keys()]
+      const copy = new Y.Doc({ gc: false })
+      Y.applyUpdate(copy, Y.encodeStateAsUpdate(typist.doc))
+      const before = Y.encodeStateVector(copy)
+      const undo = new Y.UndoManager(copy, { captureTimeout: 0 })
+      undo.undoStack = typist.undo.undoStack.map(({ insertions, deletions }) => ({ insertions, deletions, meta: new Map() })) as typeof undo.undoStack
+      const was = Y.snapshot(copy)
+      while (undo.undoStack.length) {
+        undo.undo()
+      }
+      const update = Y.equalSnapshots(was, Y.snapshot(copy)) ? new Uint8Array() : Y.encodeStateAsUpdate(copy, before)
+      undo.destroy()
+      copy.destroy()
+      const clientIds = [...typist.typed.keys()]
       typist.undo.destroy()
       typists.delete(conn)
-      return ids
+      return { clientIds, undo: update }
     },
     leaving(conn: string) {
       const typist = typists.get(conn)
