@@ -247,12 +247,12 @@ describe('claims and saved', () => {
     expect([asked.length, site.stored(), site.writes().at(-1)!.request.headers.cookie, site.writes().at(-1)!.request.headers['x-cwa-background']]).toEqual([2, `<p>Start ${words.join(' ')}</p>`, 'alice', '1'])
   })
 
-  test('with nobody on the owner\'s server, a dead relay is still asked no more than twice', async () => {
+  test('with nobody on the owner\'s server, a dead relay is asked only the write and the one re-read it never answered', async () => {
     const site = await createOwnerSite({ servers: ['a', 'b', 'c'] })
     const alice = await site.open('a', 'alice')
     await site.advance(1000)
-    await site.open('c', 'carol')
     const bob = await site.open('b', 'bob')
+    await site.open('c', 'carol')
     await site.advance(1000)
     alice.close()
     await site.advance(1000)
@@ -265,7 +265,7 @@ describe('claims and saved', () => {
     }
     const asked = site.redis.messages.waiting.filter(message => deaf(message) && message.to === 'b:subscriber')
 
-    expect([site.owners(), asked.length, site.stored(), site.writes().at(-1)!.request.headers.cookie]).toEqual([['a'], 2, `<p>Start ${words.join(' ')}</p>`, 'carol'])
+    expect([site.owners(), asked.length, site.stored(), site.writes().at(-1)!.request.headers.cookie]).toEqual([['a'], 3, `<p>Start ${words.join(' ')}</p>`, 'carol'])
   })
 
   test('the base a cut is given is the row\'s stored y and its snapshot after the last write that landed', async () => {

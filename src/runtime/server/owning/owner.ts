@@ -92,6 +92,10 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
   const gone = new Set<string>()
   const unanswered = new Map<string, number>()
   const usable = (conn: string) => !gone.has(conn) && (unanswered.get(conn) ?? 0) < RETRIES
+  const unheard = (conn: string) => {
+    unanswered.set(conn, (unanswered.get(conn) ?? 0) + 1)
+    claims.delete(conn)
+  }
   let term = 0
   let state: 'idle' | 'owning' | 'over' = 'idle'
   let stopListening = () => {}
@@ -115,17 +119,22 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
   }
 
   async function request(build: OwnerRequest, iri?: string): Promise<Answer> {
+    let last: Answer = { status: MISDIRECTED }
     for (const holder of readers(iri)) {
       if (state === 'over' || !lease.acting()) {
         return { status: 0 }
       }
-      const answer = await proxy.send(holder, build, term)
-      if (answer.status !== MISDIRECTED) {
-        return answer
+      last = await proxy.send(holder, build, term)
+      if (last.status === 0 && holder.server !== server) {
+        unheard(holder.conn)
+        continue
       }
-      closed(answer) && gone.add(holder.conn)
+      if (last.status !== MISDIRECTED) {
+        return last
+      }
+      closed(last) && gone.add(holder.conn)
     }
-    return { status: MISDIRECTED }
+    return last
   }
 
   async function readRows(iri: string) {
@@ -342,8 +351,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       return 'saved'
     }
     if (answer.status === 0 && holder.server !== server) {
-      unanswered.set(holder.conn, (unanswered.get(holder.conn) ?? 0) + 1)
-      claims.delete(holder.conn)
+      unheard(holder.conn)
     }
     if (answer.status === 412 || answer.status === 0) {
       return settle(version, takenAt, tries)
@@ -371,8 +379,12 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
 
   async function settle(version: Version, takenAt: number, tries: number): Promise<SaveOutcome> {
     const fresh = await reread(version)
-    if (!fresh || state !== 'owning') {
-      return state === 'owning' ? 'failed' : 'stopped'
+    if (state !== 'owning') {
+      return 'stopped'
+    }
+    if (!fresh) {
+      later(version)
+      return 'failed'
     }
     const found = classify({ term, sent, reread: fresh, held: { version: version.component.version, live: version.live } })
     if ('stop' in found) {
