@@ -13,7 +13,7 @@ export interface Mark { id: string, seen: string, edit: string, theirs: string, 
 export interface Ledger { basedOn?: number, at?: Place, claims: Claim[], outside?: Mark, movedTo?: string, ended?: true }
 export interface Entry { doc: string, pending?: string, ledger: Ledger }
 export type Row = Record<string, Entry>
-export interface Group { html: Html, asked: number[] }
+export interface Group { html: Html, asked: number[], kept?: boolean }
 export interface Replaced { id: string, by: number, htmls: Group[], theirs: string, asked: number[], answered?: number[], until?: number, kept?: boolean }
 
 const KEPT = { source: 'local', kept: 'ledger' }

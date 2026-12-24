@@ -86,7 +86,7 @@ describe('the records a text\'s servers share through Redis', () => {
     const one = createRecordsLink(bus.busFor(), 'one', REDIS)
     const asking = createRecords()
     one.link(NAME, asking, createServerStates(asking))
-    outsideOf(asking).set('replaced', { id: 'l 2', by: asking.clientID, html: '<p>Mine</p>', theirs: 'Restored', asked: [1], until: Date.now() + 120_000 })
+    outsideOf(asking).set('replaced', { id: `${LIVE} 2`, by: asking.clientID, html: '<p>Mine</p>', theirs: 'Restored', asked: [1], until: Date.now() + 120_000 })
     const two = createRecordsLink(bus.busFor(5), 'two', REDIS)
     const loading = createRecords()
     const states = createServerStates(loading)
@@ -120,7 +120,7 @@ describe('the records a text\'s servers share through Redis', () => {
     a.state.down = true
     b.state.down = true
     setMine(mineStates, { holds: { here: { reason: 'publishing', until: Date.now() + 30_000 } } })
-    outsideOf(theirs).set('replaced', { id: 'l 2', by: theirs.clientID, html: '<p>Mine</p>', theirs: 'Restored', asked: [1] })
+    outsideOf(theirs).set('replaced', { id: `${LIVE} 2`, by: theirs.clientID, html: '<p>Mine</p>', theirs: 'Restored', asked: [1] })
     await settle()
     const away = [!!viewOf(theirs, theirStates, LIVE).held, waitsIn(mine, mineStates)]
 
@@ -168,8 +168,8 @@ describe('the records a text\'s servers share through Redis', () => {
     two!.records.clientID = 2
     one!.unlink()
     two!.unlink()
-    setLedger(one!.records, { basedOn: 3, at: { iri: LIVE, version: 3, html: '<p>Three</p>' }, claims: [], kept: [] }, LOCAL)
-    setLedger(two!.records, { basedOn: 2, at: { iri: LIVE, version: 2, html: '<p>Two</p>' }, claims: [], kept: [] }, LOCAL)
+    setLedger(one!.records, { basedOn: 3, at: { iri: LIVE, version: 3, html: '<p>Three</p>' }, claims: [] }, LOCAL)
+    setLedger(two!.records, { basedOn: 2, at: { iri: LIVE, version: 2, html: '<p>Two</p>' }, claims: [] }, LOCAL)
     one!.link.link(NAME, one!.records, one!.states)
     two!.link.link(NAME, two!.records, two!.states)
     await one!.link.catchUp(NAME, one!.records)

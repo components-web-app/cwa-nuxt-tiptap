@@ -481,7 +481,10 @@ export function createCollaboration() {
       const loaded = collaboration.documents.get(documentName)
       loaded === document && storeAs(loaded)
     },
-    back: () => [...collaboration.documents.values()].forEach(document => fields.get(document)?.redisBack()),
+    back: () => [...collaboration.documents.values()].forEach((document) => {
+      fields.get(document)?.redisBack()
+      recordsLink?.catchUp(document.name, recordsOf.get(document)!).then(() => fields.get(document)?.caughtUp())
+    }),
     answeredCatchUp: (name) => {
       const document = collaboration.documents.get(name)
       document && fields.get(document)?.answeredCatchUp()

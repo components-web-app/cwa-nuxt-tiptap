@@ -142,18 +142,14 @@ export function createSharedField(doc: Y.Doc, iri: string, field: string, api: F
     const open = replaced?.id === mark.id && !replaced.kept ? replaced : undefined
     const asked = group.asked.filter(window => !open?.asked.includes(window))
     asked.length && records.transact(() => asking.set('replaced', open
-      ? { ...open, htmls: [...open.htmls, { html: group.html, asked }], asked: [...open.asked, ...asked] }
-      : { id: mark.id, by: states.clientID, htmls: [{ html: group.html, asked }], theirs: mark.theirs, asked, until: mark.until } satisfies Replaced), origin)
+      ? { ...open, htmls: [...open.htmls, { html: group.html, asked }], asked: [...open.asked, ...asked], until: Math.max(open.until ?? 0, Date.now() + ASKING_MS) }
+      : { id: mark.id, by: states.clientID, htmls: [{ html: group.html, asked }], theirs: mark.theirs, asked, until: Math.max(mark.until, Date.now() + ASKING_MS) } satisfies Replaced), origin)
   }
 
-  let cutOff: { held: Y.Snapshot, html: Html, timer: ReturnType<typeof setTimeout> } | undefined
-  function redisBack() {
-    cutOff && clearTimeout(cutOff.timer)
-    const timer = setTimeout(() => cutOff = undefined, CATCH_UP_MS)
-    timer.unref?.()
-    cutOff = { held: Y.snapshot(doc), html: texts.toHtml(doc), timer }
-  }
-  records.getMap(LEDGER).observe(() => cutOff && missedBy(ledger().outside, cutOff.held, cutOff.html)())
+  let cutOff: { held: Y.Snapshot, html: Html } | undefined
+  const redisBack = () => cutOff = { held: Y.snapshot(doc), html: texts.toHtml(doc) }
+  const caughtUp = () => cutOff = undefined
+  records.getMap(LEDGER).observe((_, transaction) => transaction.origin !== origin && missedBy(ledger().outside, cutOff?.held ?? Y.snapshot(doc), cutOff?.html ?? texts.toHtml(doc))())
   const dropMark = (event: Y.YMapEvent<unknown>) => {
     const closed = event.changes.keys.get('replaced')?.oldValue as Replaced | undefined
     const mark = ledger().outside
@@ -184,6 +180,12 @@ export function createSharedField(doc: Y.Doc, iri: string, field: string, api: F
   })
 
   const unsavedErasers = () => statesOf(states).flatMap(({ erased }) => erased).filter(({ ds }) => !Y.snapshotContainsUpdate(savedOf(), decodeUpdate(ds))).map(({ window }) => window)
+
+  asking.observe((event) => {
+    const erased = mineOf(states).erased
+    const unsaved = event.keysChanged.has('saved') ? erased.filter(({ ds }) => !Y.snapshotContainsUpdate(savedOf(), decodeUpdate(ds))) : erased
+    unsaved.length < erased.length && setMine(states, { erased: unsaved })
+  })
 
   function forgetSavedTyping() {
     typedHere && Y.snapshotContainsUpdate(savedOf(), typedHere) && (typedHere = undefined)
@@ -264,9 +266,16 @@ export function createSharedField(doc: Y.Doc, iri: string, field: string, api: F
     if (!replaced || replaced.kept || (id !== undefined && replaced.id !== id) || !clients.some(client => replaced.asked.includes(client))) {
       return false
     }
-    const answered = [...new Set([...replaced.answered ?? [], ...clients.filter(client => replaced.asked.includes(client))])]
-    records.transact(() => replaced.asked.every(window => answered.includes(window)) ? asking.delete('replaced') : asking.set('replaced', { ...replaced, answered }), origin)
+    settle({ ...replaced, answered: answeredBy(replaced, clients) })
     return true
+  }
+
+  const answeredBy = (replaced: Replaced, clients: number[]) => [...new Set([...replaced.answered ?? [], ...clients.filter(client => replaced.asked.includes(client))])]
+
+  function settle(replaced: Replaced) {
+    const open = !replaced.asked.every(window => replaced.answered?.includes(window))
+    const kept = replaced.htmls.some(group => group.kept)
+    records.transact(() => open || kept ? asking.set('replaced', open ? replaced : { ...replaced, kept: true }) : asking.delete('replaced'), origin)
   }
 
   const useTheirs = (id: string, client: number) => answerFor([client], id)
@@ -362,13 +371,17 @@ export function createSharedField(doc: Y.Doc, iri: string, field: string, api: F
   async function keepMine(cookie: string, id: string, windows: number[], by: unknown = origin) {
     for (let tries = 0; tries < TRIES; tries++) {
       const replaced = replacedOf()
-      if (finished || !replaced || replaced.kept || replaced.id !== id || !replaced.asked.some(window => windows.includes(window))) {
+      const at = replaced?.htmls.findIndex(({ asked }) => asked.some(window => windows.includes(window))) ?? -1
+      if (finished || !replaced || replaced.kept || replaced.id !== id || at < 0 || replaced.htmls[at]!.kept || replaced.htmls[at]!.asked.every(window => replaced.answered?.includes(window))) {
         return false
       }
-      const group = replaced.htmls.find(({ asked }) => asked.some(window => windows.includes(window))) ?? replaced.htmls[0]!
+      const group = replaced.htmls[at]!
       if (await writeTaken(cookie, stored!.html, (taken, held) => {
         texts.replace(taken, group.html)
-        return [held, () => asking.set('replaced', { ...replaced, kept: true })]
+        return [held, () => {
+          const now = replacedOf()
+          now?.id === id && settle({ ...now, htmls: now.htmls.map((other, index) => index === at ? { ...other, kept: true } : other), answered: answeredBy(now, group.asked) })
+        }]
       }, by)) {
         return true
       }
@@ -658,5 +671,5 @@ export function createSharedField(doc: Y.Doc, iri: string, field: string, api: F
     return ![stored.html, ...newer() ? [ledger().at!.html] : []].some(html => texts.shows(doc, html))
   }
 
-  return { load, save, refresh, newer, keepMine, useTheirs, left, answeredCatchUp, redisBack, waiting: () => waitsIn(records, states), unsaved, stored: () => stored && withoutWriter(movedItem ?? stored.item), finished: () => finished }
+  return { load, save, refresh, newer, keepMine, useTheirs, left, answeredCatchUp, redisBack, caughtUp, waiting: () => waitsIn(records, states), unsaved, stored: () => stored && withoutWriter(movedItem ?? stored.item), finished: () => finished }
 }

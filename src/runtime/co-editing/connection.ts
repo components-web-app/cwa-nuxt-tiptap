@@ -138,7 +138,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
       refused.value = true
       saver().failed('You can no longer edit this text. Sign in again to go on.')
     }
-    const onClose = ({ event }: { event?: { code?: number } }) => event?.code === FORBIDDEN && onFailed()
+    const onClose = ({ event }: { event?: { code?: number, reason?: string } }) => (event?.code === FORBIDDEN || event?.reason === 'Forbidden') && onFailed()
     const answer = (id: string, keeps: boolean) => {
       provider.sendStateless(JSON.stringify(keeps ? { keep: id } : { theirs: id, client: doc.clientID }))
       keeps || saves.tookTheirs()

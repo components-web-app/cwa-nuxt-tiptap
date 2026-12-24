@@ -36,6 +36,36 @@ There are no module options. If your site turns auto-imports off, import `useCwa
 
 To change the HTML visitors see, such as adding ids to headings, a page template can `provide('transformHtml', html => …)`. The editor never loads or saves that version.
 
+### Buttons
+
+With a mouse, the editor has two menus. Selecting text shows H1, H2, Bold, Italic, Underline, Link and Language. An empty line shows H1, H2 and Bullet List.
+
+On a touch screen, the buttons are in a panel in the manager bar instead, so they don't cover the text. The first names the style of the text you're in, such as **H1**, and opens the others: Text, the headings and the lists. Bold, Italic, Underline, Link and Language follow. Link and Language need some text selected first, or the cursor in a link or a marked passage.
+
+Numbered List and Blockquote are off until you turn them on. Numbered List then shows on an empty line, and Blockquote on an empty line, on selected text and in the panel's styles.
+
+`config` chooses the buttons for the menus and the panel alike, keyed `h1`, `h2`, `bold`, `italic`, `underline`, `link`, `language`, `bulletList`, `orderedList` and `blockquote`. `false` hides a button, and `true` shows an opt-in one:
+
+```vue
+<CwaHtmlField :iri="iri" :config="{ h1: false, orderedList: true, blockquote: true }" />
+```
+
+The menu on an empty line is hidden when none of its buttons shows, and the panel when no button shows. `no-menu` hides them all.
+
+Hiding a button doesn't stop the style. The editor still has all of TipTap's `StarterKit`, so pasting and keyboard shortcuts, such as Ctrl+B or Cmd+B for bold, still apply it. To forbid a style, clean the HTML on the API.
+
+Screen reader users move around a page by its headings, so a page reads best with one H1, usually its title. If your page templates already show the title as an H1, hide the editor's with `:config="{ h1: false }"`.
+
+### Marking a passage's language
+
+A passage in another language, such as a Welsh greeting on an English page, needs its own `lang`, so screen readers read it in that language. Select it and press **Language**. The button shows as on inside a passage that already has one.
+
+With a mouse, **Language** opens `@cwa/nuxt`'s `<CwaUiLanguagePopover>`. Search for a language by name or code, or type any language tag, and choose a direction: Auto, Left to right or Right to left. Choosing a right-to-left language, such as Arabic, sets Right to left. **Apply** marks the selection, and **Remove language** unmarks it.
+
+On a touch screen, **Language** lists common languages to tap, named in the browser's language, with **Remove language** for a passage that has one. Arabic, Hebrew, Persian and Urdu also set right to left. To use any other language, edit the text with a mouse.
+
+The passage is saved as `<span lang="cy">`, with `dir` when a direction is set; Auto writes no `dir`. When the editor reads HTML, it keeps a `lang` only if it has the shape of a language tag, such as `cy` or `fr-CA`, and a `dir` only if it is `ltr`, `rtl` or `auto`.
+
 ### Your own component
 
 Use the editor on its own when you need different markup around it. Always use the `Lazy` tag inside `v-if="$cwa.admin.isEditing"`: without `Lazy`, visitors download the editor. Keep your HTML on screen until the editor says it is ready.
@@ -70,6 +100,26 @@ const html = computed(() => $cwa.resources.getResource(props.iri).value?.data?.i
 const { vCwaHtml } = useCwaHtmlContent(container, html)
 </script>
 ```
+
+`useCwaHtmlField(iri, field)` takes the IRI as a ref, and the field, `html` by default. It returns:
+
+| Returned | What it is |
+|---|---|
+| `resourceModel` | The field's `useCwaResourceModel`, for the editor's `model` |
+| `disableEditor` | `true` outside edit mode, while an earlier version is shown, and until the admin selects this component. A draft and its published version count as one component. For the editor's `disabled` |
+| `editorReady` | Whether the editor is on the page. Set it to `true` on the editor's `ready` event. It goes back to `false` when edit mode turns off or an earlier version is shown |
+
+`<LazyCwaTipTapEditor>` takes:
+
+| Prop | What it does |
+|---|---|
+| `model`, `iri`, `field` | The field to edit. All three are needed |
+| `disabled` | Shows the text without letting anyone type in it |
+| `editor-classes` | Your classes for the text |
+| `config`, `no-menu` | The buttons, as on `<CwaHtmlField>` |
+| `label` | Names the field in the manager bar's save status. Default `Content` |
+
+It emits `ready` once, when its text is on the page.
 
 ### Your own TipTap extensions
 
@@ -118,7 +168,26 @@ Otherwise:
 
 ## Co-editing
 
-Admins share a text through your site's own Nuxt server. The server saves each text to the API as one of the admins who typed in it since its last save, with their cookies, and holds an admin's cookies only while their WebSocket is open. A component not added yet, and the published version of a component with a draft, are edited alone and saved like any other field.
+Admins editing the same text see each other's typing as it happens.
+
+### How the shared text works
+
+Each field of a component has one shared text, held by your site's own Nuxt server (see [Hosting](#hosting)). A draft and its published version share it, so editing goes on through a publish. Typing merges with [Yjs](https://yjs.dev), and Undo only undoes your own typing.
+
+Two are edited alone, and saved like any other field: a component not added yet, and the published version of a component, shown beside its draft.
+
+**When it saves.** Only the server saves a shared text, and only when someone connected typed in it since the last save. It saves about half a second after typing stops, and at least every 2 seconds while someone keeps typing. Someone who leaves with typing not saved yet is saved as at once. The field shows saving, saved or failed, like any other field; a save still saving after 15 seconds shows as failed. **Publish** waits for the text to save, for up to 10 seconds.
+
+The server saves to the API as one of the admins who typed since the last save, with their cookies, and holds an admin's cookies only while their WebSocket is open.
+
+**What other admins see.**
+
+- Who else is in the field, in their colour.
+- Each other caret and selection, in its admin's colour and with their name. Your own other windows show as *You (other window)*.
+- While a Publish, Delete or Add runs, the text is read-only in every window and says why, such as *Publishing…*. What you type goes in once it is done.
+- A restore or other change from outside the editor is applied for everyone, and whoever typed since the last save chooses which text to keep (see [A change made outside the editor](#a-change-made-outside-the-editor)).
+
+What this design accepts, such as two people editing the same spot in the same instant, is in [Known limits](#known-limits).
 
 An admin's access is checked again every 15 seconds while they stay connected. Someone signed out in another browser, or whose access is removed, can keep receiving the text until the next check refuses them, so for up to about 15 seconds. When the API answers with an error instead, the check must fail for about 30 seconds before it closes the connection. One refusal (401 or 403) closes it. Signing out with the admin's own button closes the connection at once.
 
@@ -126,7 +195,7 @@ Each save goes to the API as one admin: the last to change the text since the sa
 
 ### A change made outside the editor
 
-A restore from History, or a write to the API by anything else, replaces the shared text for everyone editing it at once. Whoever typed since the last save is asked, in the save bar, to keep theirs or use the new version; the admin who made the change is not asked, in any of their windows, since their other windows simply show what they did. Until they answer, the text is read-only for them, so nothing is typed into a version they may not keep. Each person answers for themselves: using the new version changes nothing, and keeping theirs puts their text back for everyone, as their next save. Nobody answering leaves the new version in place, and leaving the page without answering drops that person's version. Publishing is not a change made outside: editing goes on in the new draft.
+A restore from History, or a write to the API by anything else, replaces the shared text for everyone editing it at once. Whoever typed since the last save is asked, in the save bar, to keep theirs or use the new version; the admin who made the change is not asked, in any of their windows, since their other windows simply show what they did. Until everyone asked has answered, or 2 minutes pass, the text is read-only in every window, so nothing is typed into a version someone may not keep. Each person answers for themselves: using the new version changes nothing, and keeping theirs puts their text back for everyone, as their next save. Nobody answering leaves the new version in place, and leaving the page without answering drops that person's version. Publishing is not a change made outside: editing goes on in the new draft.
 
 ### Known limits
 

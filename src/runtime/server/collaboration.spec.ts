@@ -1298,7 +1298,7 @@ describe('a shared text whose server keeps its records apart from it', { timeout
     const ledger = ledgerOf(serverRecords())
     a.document.transact(() => {
       a.document.getMap('cwa:hold').set('found', { reason: 'publishing', until: Date.now() + 30_000, flushed: true })
-      a.document.getMap('cwa:outside').set('replaced', { id: 'l 9', html: '<p>Found</p>', theirs: 'Found', asked: [b.document.clientID], until: Date.now() + 120_000 })
+      a.document.getMap('cwa:outside').set('replaced', { id: `${LIVE} 9`, html: '<p>Found</p>', theirs: 'Found', asked: [b.document.clientID], until: Date.now() + 120_000 })
       a.document.getMap('cwa:outside').set('applying', true)
       a.document.getMap('cwa:stored').set(`@${DRAFT} 9`, '<p>Found</p>')
       a.document.getMap('cwa:saving').set('found', Date.now() + 30_000)
