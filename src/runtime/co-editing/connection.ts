@@ -157,7 +157,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     disconnect()
     const after = !!moving || ended.value || again
     ended.value = false
-    keys = focus && !moving ? holdKeys() : undefined
+    keys = focus && !moving && !again ? holdKeys() : undefined
     const target = moving?.name ?? name()
     const { provider, release } = holdText(target, baseURL, moving?.doc)
     moving && provider.document !== moving.doc && Y.applyUpdate(provider.document, Y.encodeStateAsUpdate(moving.doc))

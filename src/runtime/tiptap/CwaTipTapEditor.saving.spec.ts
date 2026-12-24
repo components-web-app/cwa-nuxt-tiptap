@@ -801,6 +801,45 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
     expect(editor().getText()).toBe('Helablo')
   })
 
+  test.each([[[] as string[]], [['Home']], [['End']]])('every key typed while the editor moves from a deleted draft to the published version\'s text goes into it, in order, also after %o', async (first) => {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live() as never })
+    $cwa.resourcesManager.storeResource({ resource: draft(3, '<p>Hello</p>') as never })
+    server.seeds[DRAFT_TEXT] = '<p>Hello</p>'
+    server.seeds[LIVE_TEXT] = '<p>Hello</p>'
+    const { moveTo, editor } = await mountShared(DRAFT, 'me')
+    editor().commands.focus('end')
+    await vi.waitFor(() => expect(editor().isFocused).toBe(true))
+    server.latency.ms = 50
+
+    $cwa.resourcesManager.removeResource({ resource: DRAFT } as never)
+    await moveTo(LIVE)
+    ;[...first, 'a', 'b', 'c'].forEach(key => press(editor(), key))
+    await vi.waitFor(() => expect(server.serverText(LIVE_TEXT)).toContain('abc'))
+
+    expect(editor().getText()).toBe('Helloabc')
+  })
+
+  test('keys typed while the editor moves to another text are held after a shortcut that types nothing', async () => {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live() as never })
+    $cwa.resourcesManager.storeResource({ resource: draft(3, '<p>Hello</p>') as never })
+    server.seeds[DRAFT_TEXT] = '<p>Hello</p>'
+    server.seeds[LIVE_TEXT] = '<p>Hello</p>'
+    const { moveTo, editor } = await mountShared(DRAFT, 'me')
+    editor().commands.focus('end')
+    await vi.waitFor(() => expect(editor().isFocused).toBe(true))
+    server.latency.ms = 50
+
+    $cwa.resourcesManager.removeResource({ resource: DRAFT } as never)
+    await moveTo(LIVE)
+    editor().view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', ctrlKey: true, bubbles: true, cancelable: true }))
+    ;['x', 'y'].forEach(key => press(editor(), key))
+    await vi.waitFor(() => expect(server.serverText(LIVE_TEXT)).toContain('xy'))
+
+    expect(editor().getText()).toContain('xy')
+  })
+
   test('keys typed while another window holds the text go in where the caret was, in order, once the hold is released', async () => {
     const { editor, release } = await heldElsewhere()
 

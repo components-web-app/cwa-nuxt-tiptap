@@ -191,7 +191,7 @@ const editor = shallowRef<Editor>()
 const editorKey = ref(0)
 const signedOut = ref(false)
 let bound = false
-let builtOn: Shared['doc'] | undefined
+const builtOn = shallowRef<Shared['doc']>()
 
 const { alone, name } = useSharedTarget({
   iri: () => props.iri,
@@ -247,9 +247,10 @@ watch(() => !!saver.remoteChange.value, () => (bound || alone.value) && !disable
 watch(() => [waiting.value, holdReason.value, ended.value, shared.value, name.value], () => editor.value && showLock(editor.value), { flush: 'sync' })
 
 let keptKeys: ReturnType<typeof holdKeys> | undefined
-let keysForNext: ReturnType<typeof holdKeys> | undefined
 let releasedKeys: ReturnType<typeof holdKeys> | undefined
-watch(() => !!holdReason.value, (holding) => {
+let keysForCreated: ReturnType<typeof holdKeys> | undefined
+let creating = false
+watch(() => !!holdReason.value || moving(), (holding) => {
   const kept = keptKeys
   const mounted = () => editor.value?.isDestroyed === false ? editor.value : undefined
   keptKeys = holding ? holdKeys(() => !!mounted()?.view.hasFocus(), { limitMs: undefined, throughShortcuts: true }) : undefined
@@ -260,11 +261,11 @@ watch(() => !!holdReason.value, (holding) => {
     }
     releasedKeys = undefined
     const current = mounted()
-    if (current && !locked()) {
-      kept?.typeInto(current.view)
+    if (current && creating) {
+      keysForCreated = kept
     }
-    else if (current && moving()) {
-      keysForNext = kept
+    else if (current && !locked()) {
+      kept?.typeInto(current.view)
     }
     else {
       kept?.stop()
@@ -293,7 +294,8 @@ function editable(with_: boolean) {
 }
 
 function moving() {
-  return bound && (builtOn !== shared.value?.doc || name.value !== heldText.value)
+  const away = builtOn.value !== shared.value?.doc || name.value !== heldText.value
+  return bound && away
 }
 
 function locked() {
@@ -328,8 +330,9 @@ function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof h
   let rendered = !with_
   const isEditable = editable(!!with_)
   bound = !!with_
-  const before = builtOn
-  builtOn = with_?.doc
+  const before = builtOn.value
+  creating = true
+  builtOn.value = with_?.doc
   editor.value = new Editor({
     ...(with_ ? {} : { content: html.value }),
     parseOptions,
@@ -342,14 +345,14 @@ function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof h
     extensions: editorExtensions(with_),
     onCreate: ({ editor: created }) => {
       rendered = true
+      creating = false
       if (focus && !focusTaken(editorElement())) {
         created.commands.setTextSelection(caret ?? created.state.selection)
         created.view.focus()
       }
-      const typed = keysForNext
-      keysForNext = undefined
-      created.view.hasFocus() && typed?.typeInto(created.view)
-      typed?.stop()
+      const typed = keysForCreated
+      keysForCreated = undefined
+      typed?.typeInto(created.view)
       created.view.hasFocus() && pressed?.typeInto(created.view)
       pressed?.stop()
     },
@@ -411,8 +414,8 @@ const stopHooks = [
 onBeforeUnmount(() => {
   keptKeys?.stop()
   keptKeys = undefined
-  keysForNext?.stop()
-  keysForNext = undefined
+  keysForCreated?.stop()
+  keysForCreated = undefined
   stopHooks.forEach(stop => stop())
   releaseHold()
   disconnect()
