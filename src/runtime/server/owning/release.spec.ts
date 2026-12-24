@@ -2,7 +2,6 @@ import { describe, expect, test } from 'vitest'
 import { decodeMessage } from '../../co-editing/protocol'
 import { createOwnerSite, LIVE, SITE } from '../../../../test/utils/owner-site'
 import type { OwnerSite } from '../../../../test/utils/owner-site'
-import type { HeldMessage } from '../../../../test/utils/fake-redis'
 
 const OP = `${SITE}:op:${LIVE}#html`
 const LEASE = `${SITE}:owner:${LIVE}#html`
@@ -22,13 +21,6 @@ async function ready() {
   const bob = await site.open('b', 'bob')
   await site.advance(1000)
   return { site, alice, bob, heard: heardOn(site) }
-}
-
-async function passing(site: OwnerSite, ms: number, held: (message: HeldMessage) => boolean) {
-  for (let at = 0; at < ms; at += 100) {
-    site.redis.messages.deliver(message => !held(message))
-    await site.advance(100)
-  }
 }
 
 describe('leaving and release', () => {
@@ -114,11 +106,11 @@ describe('leaving and release', () => {
   test('an owner never releases while anyone\'s typing is unsaved', async () => {
     const { site, alice, bob } = await ready()
     site.fault(({ request }) => request.method !== 'GET', 503, 1000)
-    site.redis.messages.hold()
-    const here = ({ channel, message, to }: HeldMessage) => to.startsWith('a:') && channel === OP && decodeMessage('op', message)?.type === 'here'
     bob.type('unsaved')
+    await site.advance(1000)
+    bob.close()
     alice.close()
-    await passing(site, 60_000, here)
+    await site.advance(60_000)
 
     expect([site.owners(), (await site.lease())?.startsWith('a:'), site.texts.toHtml(site.owner('a')!.version(LIVE)!.doc)]).toEqual([['a'], true, '<p>Start unsaved</p>'])
   })
