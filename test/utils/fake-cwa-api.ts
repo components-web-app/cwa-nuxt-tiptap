@@ -123,7 +123,7 @@ export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1
       '@id': asDraft ? resource.draft!.iri : published,
       '@type': type,
       [mainField]: at.html,
-      ...(asDraft && { publishedResource: published }),
+      ...(asDraft ? { publishedResource: published } : resource.draft && { draftResource: resource.draft.iri }),
       '_metadata': { version: at.version, ...(resource.publishable && { publishable: { published: !asDraft } }) },
     }
   }
@@ -142,7 +142,8 @@ export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1
 
   function resourceRequest(role: Role, iri: string, method: string, ifMatch: string | undefined, query: Record<string, unknown>, body: Record<string, any> | undefined, request: string) {
     const found = locate(iri)
-    const draftRequest = role === 'admin' && !['true', '1'].includes(String(query.published ?? ''))
+    const publishedRequest = ['true', '1'].includes(String(query.published ?? ''))
+    const draftRequest = role === 'admin' && !publishedRequest
     if (!found || (found.isDraft && !draftRequest)) {
       throw refusedAs(404, request, method)
     }
@@ -182,14 +183,14 @@ export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1
       saved(html)
       return itemOf(published, resource, false)
     }
-    if (!toDraft && resource.publishable) {
+    if (!toDraft && resource.publishable && !publishedRequest) {
       setDraft(resource, published, { iri: draftIri(published, ++resource.drafts), html, version: 1 })
     }
     else {
       Object.assign(current, { html, version: current.version + 1 })
     }
     saved(html)
-    return itemOf(published, resource, toDraft || resource.publishable)
+    return itemOf(published, resource, toDraft || (resource.publishable && !publishedRequest))
   }
 
   function statesRequest(role: Role, iri: string, method: string, ifMatch: string | undefined, query: Record<string, unknown>, body: Record<string, any> | undefined, request: string) {

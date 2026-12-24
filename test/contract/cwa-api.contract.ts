@@ -206,6 +206,25 @@ export function cwaApiContract(name: string, subject: () => Promise<ContractApi>
         expect([item['@id'], item._metadata?.publishable?.published, item.html, 'publishedResource' in item]).toEqual([live, true, '<p>Live</p>', false])
       })
 
+      test('an admin\'s read of the published IRI with published=true names its draft as draftResource, and names none once the draft is gone', async () => {
+        const { api, admin, fields, withDraft } = await arrange()
+        const { live, draft } = await withDraft()
+        const before = await fields.resource(api.admin, live, { published: true })
+        await admin(draft, { method: 'DELETE' })
+
+        expect([before['@id'], before.draftResource, (await fields.resource(api.admin, live, { published: true })).draftResource ?? null]).toEqual([live, draft, null])
+      })
+
+      test('an admin\'s patch of the published IRI with published=true writes the published version and leaves its draft as it was', async () => {
+        const { api, admin, fields, withDraft } = await arrange()
+        const { live, draft } = await withDraft()
+        const version = versionOf(await fields.resource(api.admin, live, { published: true }))
+
+        const written = await fields.write(api.admin, live, version, { html: '<p>Live edited</p>' }, { published: true })
+
+        expect([written['@id'], versionOf(written), written.html, (await admin(draft)).html]).toEqual([live, version! + 1, '<p>Live edited</p>', '<p>Draft</p>'])
+      })
+
       test('test_a_user_with_draft_access_getting_a_draft_resource_with_the_published_true_filter_gets_a_404', async () => {
         const { admin, withDraft } = await arrange()
         const { draft } = await withDraft()

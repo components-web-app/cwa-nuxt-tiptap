@@ -9,11 +9,12 @@ import { CATCH_UP_MS } from '../linking/peer-catch-up'
 import type { ServerStates } from './server-state'
 
 type Html = string | null | undefined
+interface Version { published?: boolean }
 interface Item { '@id': string, '_metadata'?: { version?: number, lastWrite?: { userId?: string } }, [field: string]: any }
 
 export interface FieldApi {
-  resource: (cookie: string, iri: string) => Promise<Item>
-  write: (cookie: string, iri: string, version: number | undefined, body: Record<string, unknown>) => Promise<Item>
+  resource: (cookie: string, iri: string, version?: Version) => Promise<Item>
+  write: (cookie: string, iri: string, version: number | undefined, body: Record<string, unknown>, of?: Version) => Promise<Item>
   state: (cookie: string, iri: string, field: string) => Promise<Item | undefined>
   createState: (cookie: string, iri: string, field: string, body: Record<string, unknown>) => Promise<Item>
 }
