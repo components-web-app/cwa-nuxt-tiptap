@@ -244,7 +244,7 @@ const heldNotice = computed(() => {
 })
 watch(name, () => saves.savedTo.value = undefined)
 watch(() => !!saver.remoteChange.value, () => (bound || alone.value) && !disabled.value && editor.value?.setEditable(editable(bound)))
-watch(() => [waiting.value, holdReason.value, ended.value, shared.value], () => editor.value && showLock(editor.value), { flush: 'sync' })
+watch(() => [waiting.value, holdReason.value, ended.value, shared.value, name.value], () => editor.value && showLock(editor.value), { flush: 'sync' })
 
 let keptKeys: ReturnType<typeof holdKeys> | undefined
 let releasedKeys: ReturnType<typeof holdKeys> | undefined
@@ -284,7 +284,7 @@ function editable(with_: boolean) {
 }
 
 function locked() {
-  return !!holdReason.value || (bound && (waiting.value || ended.value || builtOn !== shared.value?.doc))
+  return !!holdReason.value || (bound && (waiting.value || ended.value || builtOn !== shared.value?.doc || name.value !== heldText.value))
 }
 
 function storedHtml(): string | null | undefined {
@@ -344,6 +344,7 @@ function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof h
     editable: isEditable,
   })
   editorKey.value++
+  previous?.isDestroyed === false && previous.setEditable(false, false)
   previous && nextTick(() => previous.destroy())
 }
 
