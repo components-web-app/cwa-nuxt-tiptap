@@ -126,6 +126,16 @@ describe('classifying a 412', () => {
     expect(site.stored()).toBe('<p>Start one two</p>')
   })
 
+  test('a save whose re-read fails is tried again after 2 s', async () => {
+    const { site, alice } = await ready()
+    site.fault(component, 'hang')
+    site.fault(({ request }) => request.method === 'GET', 503, 4)
+    alice.type('again')
+    await site.advance(30_000)
+
+    expect(site.stored()).toBe('<p>Start again</p>')
+  })
+
   test('a 412 none of these explain is retried twice at once, then after 2 s', async () => {
     const { site, alice } = await ready()
     const from = site.writes().length
