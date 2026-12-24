@@ -780,6 +780,27 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
     await vi.waitFor(() => expect(editor().getHTML()).toBe('<p>Helabo</p>'))
   })
 
+  test('keys typed while a Publish elsewhere holds the draft go into the published version\'s text once the page moves there', async () => {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live() as never })
+    $cwa.resourcesManager.storeResource({ resource: draft(3, '<p>Hello</p>') as never })
+    server.seeds[DRAFT_TEXT] = '<p>Hello</p>'
+    server.seeds[LIVE_TEXT] = '<p>Hello</p>'
+    const { moveTo, editor } = await mountShared(DRAFT, 'me')
+    editor().commands.setTextSelection(4)
+    editor().view.focus()
+    holds(DRAFT_TEXT).set('elsewhere', { reason: 'publishing', until: Date.now() + 30_000 })
+    await nextTick()
+    server.latency.ms = 50
+
+    ;['a', 'b'].forEach(key => press(editor(), key))
+    $cwa.resourcesManager.removeResource({ resource: DRAFT } as never)
+    await moveTo(LIVE)
+    await vi.waitFor(() => expect(server.serverText(LIVE_TEXT)).toContain('Helablo'))
+
+    expect(editor().getText()).toBe('Helablo')
+  })
+
   test('keys typed while another window holds the text go in where the caret was, in order, once the hold is released', async () => {
     const { editor, release } = await heldElsewhere()
 

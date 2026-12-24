@@ -247,6 +247,7 @@ watch(() => !!saver.remoteChange.value, () => (bound || alone.value) && !disable
 watch(() => [waiting.value, holdReason.value, ended.value, shared.value, name.value], () => editor.value && showLock(editor.value), { flush: 'sync' })
 
 let keptKeys: ReturnType<typeof holdKeys> | undefined
+let keysForNext: ReturnType<typeof holdKeys> | undefined
 let releasedKeys: ReturnType<typeof holdKeys> | undefined
 watch(() => !!holdReason.value, (holding) => {
   const kept = keptKeys
@@ -259,7 +260,15 @@ watch(() => !!holdReason.value, (holding) => {
     }
     releasedKeys = undefined
     const current = mounted()
-    current && !locked() ? kept?.typeInto(current.view) : kept?.stop()
+    if (current && !locked()) {
+      kept?.typeInto(current.view)
+    }
+    else if (current && moving()) {
+      keysForNext = kept
+    }
+    else {
+      kept?.stop()
+    }
   })
 }, { flush: 'sync' })
 
@@ -283,8 +292,12 @@ function editable(with_: boolean) {
   return !disabled.value && (with_ || alone.value) && !(with_ && saver.remoteChange.value)
 }
 
+function moving() {
+  return bound && (builtOn !== shared.value?.doc || name.value !== heldText.value)
+}
+
 function locked() {
-  return !!holdReason.value || (bound && (waiting.value || ended.value || builtOn !== shared.value?.doc || name.value !== heldText.value))
+  return !!holdReason.value || (bound && (waiting.value || ended.value)) || moving()
 }
 
 function storedHtml(): string | null | undefined {
@@ -332,6 +345,10 @@ function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof h
         created.commands.setTextSelection(caret ?? created.state.selection)
         created.view.focus()
       }
+      const typed = keysForNext
+      keysForNext = undefined
+      created.view.hasFocus() && typed?.typeInto(created.view)
+      typed?.stop()
       created.view.hasFocus() && pressed?.typeInto(created.view)
       pressed?.stop()
     },
@@ -393,6 +410,8 @@ const stopHooks = [
 onBeforeUnmount(() => {
   keptKeys?.stop()
   keptKeys = undefined
+  keysForNext?.stop()
+  keysForNext = undefined
   stopHooks.forEach(stop => stop())
   releaseHold()
   disconnect()
