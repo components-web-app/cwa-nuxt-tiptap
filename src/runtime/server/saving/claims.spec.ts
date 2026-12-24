@@ -232,10 +232,6 @@ describe('claims and saved', () => {
 
   test('a claim is never retried forever against a dead relay', async () => {
     const { site, bob } = await ready()
-    const asked: string[] = []
-    const client = site.redis.client('test:relay:b')
-    client.on('message', () => asked.push('b'))
-    client.subscribe(`${SITE}:relay:b`)
     site.redis.messages.hold()
     const deaf = ({ channel }: HeldMessage) => channel === `${SITE}:relay:b`
     const words = Array.from({ length: 15 }, (_, at) => `w${at}`)
@@ -244,7 +240,9 @@ describe('claims and saved', () => {
       await passing(site, 20_000, deaf)
     }
 
-    expect([asked.length <= 3, site.stored(), site.writes().at(-1)!.request.headers.cookie, site.writes().at(-1)!.request.headers['x-cwa-background']]).toEqual([true, `<p>Start ${words.join(' ')}</p>`, 'alice', '1'])
+    const asked = site.redis.messages.waiting.filter(message => deaf(message) && message.to === 'b:subscriber')
+
+    expect([asked.length, site.stored(), site.writes().at(-1)!.request.headers.cookie, site.writes().at(-1)!.request.headers['x-cwa-background']]).toEqual([2, true, `<p>Start ${words.join(' ')}</p>`, 'alice', '1'])
   })
 
   test('the base a cut is given is the row\'s stored y and its snapshot after the last write that landed', async () => {
