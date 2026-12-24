@@ -246,7 +246,7 @@ export function createSharedField(doc: Y.Doc, iri: string, field: string, api: F
   const replacedOf = () => asking.get('replaced') as Replaced | undefined
   const questionOpen = () => {
     const replaced = replacedOf()
-    return !!replaced && !replaced.kept && Date.now() < (replaced.until ?? Infinity) && replaced.htmls.some(group => !group.kept && group.asked.some(window => !replaced.answered?.includes(window)))
+    return !!replaced && !replaced.kept && Date.now() < (replaced.until ?? 0) && replaced.htmls.some(group => !group.kept && group.asked.some(window => !replaced.answered?.includes(window)))
   }
   let closing: { id: string, timer: ReturnType<typeof setTimeout> } | undefined
   let loaded = false
