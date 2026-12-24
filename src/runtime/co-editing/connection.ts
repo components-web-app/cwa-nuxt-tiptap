@@ -1,23 +1,25 @@
-// Holds a field's shared text open while it is co-edited, until a save still in flight is answered or fails unanswered, and for a retry asked after, answering it with the save or false: hears its provider and the server's view of the text's records, notes typing here and in other windows, reads whether the text is held or waits or took this window's typing out, and builds the editor once the text and that view arrive.
+// Holds a field's shared text open while it is co-edited, until a save still in flight is answered or fails unanswered, and for a retry asked after, answering it with the save or false: hears its provider and the server's view of the text's records, notes typing here and in other windows, reads whether the text is held or waits or took this window's typing out, builds the editor once the text and that view arrive, goes on with its document to the draft the text moved to, and lets go of a text that ended, asking about this window's text from it on the next.
 import { ref, shallowRef, watch } from 'vue'
 import type { HocuspocusProvider } from '@hocuspocus/provider'
-import type * as Y from 'yjs'
+import * as Y from 'yjs'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
 import { askAboutReplaced } from './replaced'
 import { FLUSH_MS } from './server-saves'
 import type { ConflictSaver, Writer } from './replaced'
-import { FORBIDDEN } from './shared-text'
+import { FORBIDDEN, sharedTextName } from './shared-text'
 import { holdSharedText } from './socket'
 import { heldFor, holdEnds, readRecords } from './records'
 import type { HoldReason, RecordsView } from './records'
 
 export type Shared = { doc: Y.Doc, provider: HocuspocusProvider }
+export const ENDED_MESSAGE = 'This version was published or deleted elsewhere.'
+const STALE_CLOSE = 'provider_initiated'
 
 const views = new WeakMap<HocuspocusProvider, RecordsView>()
 const heard = new WeakSet<HocuspocusProvider>()
 
-function holdText(name: string, baseURL: string) {
-  const hold = holdSharedText(name, baseURL)
+function holdText(name: string, baseURL: string, document?: Y.Doc) {
+  const hold = holdSharedText(name, baseURL, document)
   const { provider } = hold
   if (!heard.has(provider)) {
     heard.add(provider)
@@ -37,11 +39,17 @@ export interface ConnectionDeps<Keys extends { stop: () => void }> {
   writer: { writerOf: (id: string) => Writer | undefined, lastWrite: () => unknown }
   holdKeys: () => Keys
   bound: () => boolean
+  focused: () => boolean
   build: (shared: Shared, focus: boolean, keys: Keys | undefined) => void
+  askMine: (mine: string) => void
 }
 
-export function useConnection<Keys extends { stop: () => void }>({ name, baseURL, saver, saves, writer, holdKeys, bound, build }: ConnectionDeps<Keys>) {
-  type Held = Shared & { quiet: () => void, release: () => void }
+interface Moving { name: string, doc: Y.Doc }
+
+const fieldOf = (name: string) => name.slice(name.lastIndexOf('#') + 1)
+
+export function useConnection<Keys extends { stop: () => void }>({ name, baseURL, saver, saves, writer, holdKeys, bound, focused, build, askMine }: ConnectionDeps<Keys>) {
+  type Held = Shared & { quiet: () => void, release: (options?: { keepDocument?: boolean }) => void }
   const shared = shallowRef<Held>()
   const answering = shallowRef<Held>()
   const refused = ref(false)
@@ -49,6 +57,10 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
   const held = ref<HoldReason>()
   const takenOut = ref(false)
   const records = shallowRef<RecordsView>()
+  const holding = ref<string>()
+  const ended = ref(false)
+  const carried = ref(false)
+  let mine: string | undefined
   let keys: Keys | undefined
   let answered = () => {}
 
@@ -62,6 +74,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     keys = undefined
     const current = shared.value
     shared.value = undefined
+    holding.value = undefined
     held.value = undefined
     takenOut.value = false
     if (!current || refused.value || !saves.busy()) {
@@ -115,14 +128,56 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     })
   }
 
-  function connect(focus: boolean) {
+  function askOnceBuilt() {
+    if (mine !== undefined && shared.value && bound()) {
+      const asked = mine
+      mine = undefined
+      askMine(asked)
+    }
+  }
+
+  function follow(focus: boolean) {
+    const current = shared.value
+    if (!current) {
+      return connect(focus)
+    }
+    keys?.stop()
+    keys = undefined
+    current.release({ keepDocument: true })
+    shared.value = undefined
+    holding.value = undefined
+    connect(focus, { name: name(), doc: current.doc })
+  }
+
+  function keepKeys(pressed: Keys) {
+    keys?.stop()
+    keys = pressed
+  }
+
+  function connect(focus: boolean, moving?: Moving, again = false) {
     disconnect()
-    keys = focus ? holdKeys() : undefined
-    const { provider, release } = holdText(name(), baseURL)
+    const after = !!moving || ended.value || again
+    ended.value = false
+    carried.value = !!moving
+    keys = focus && !moving && !again ? holdKeys() : undefined
+    const target = moving?.name ?? name()
+    const { provider, release } = holdText(target, baseURL, moving?.doc)
+    moving && provider.document !== moving.doc && Y.applyUpdate(provider.document, Y.encodeStateAsUpdate(moving.doc))
     letGo()
     const doc = provider.document
     let viewed = false
+    let rebuilding = after
+    let movedTo: string | undefined
+    let ending = false
     const onStateless = ({ payload }: { payload: string }) => {
+      if (payload.startsWith('{"moved"') || payload.startsWith('{"ended"')) {
+        const told = JSON.parse(payload) as { moved?: unknown, ended?: unknown, mine?: unknown }
+        typeof told.moved === 'string' && (movedTo = told.moved)
+        told.ended === true && (ending = true)
+        typeof told.mine === 'string' && (mine = told.mine)
+        shared.value === current || (ending && askOnceBuilt())
+        return
+      }
       if (payload.startsWith('{"records"')) {
         const view = readRecords(payload)
         view && shared.value === current && heardView(view)
@@ -138,7 +193,40 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
       refused.value = true
       saver().failed('You can no longer edit this text. Sign in again to go on.')
     }
-    const onClose = ({ event }: { event?: { code?: number, reason?: string } }) => (event?.code === FORBIDDEN || event?.reason === 'Forbidden') && onFailed()
+    const moveOn = () => {
+      const focus = focused()
+      current.release({ keepDocument: true })
+      shared.value = undefined
+      holding.value = undefined
+      connect(focus, { name: sharedTextName(movedTo!, fieldOf(target)), doc })
+    }
+    const end = () => {
+      current.release()
+      shared.value = undefined
+      holding.value = undefined
+      held.value = undefined
+      ended.value = true
+      saver().failed(ENDED_MESSAGE)
+    }
+    const onClose = ({ event }: { event?: { code?: number, reason?: string } }) => {
+      if (event?.code === FORBIDDEN || event?.reason === 'Forbidden') {
+        onFailed()
+      }
+      else if (movedTo && shared.value === current) {
+        moveOn()
+      }
+      else if (ending && shared.value === current) {
+        end()
+      }
+      else if (event?.reason === STALE_CLOSE && shared.value === current) {
+        const [pressed, focus] = [keys, focused()]
+        keys = undefined
+        current.release({ keepDocument: !!moving })
+        shared.value = undefined
+        connect(focus, moving && { name: target, doc }, true)
+        pressed && keepKeys(pressed)
+      }
+    }
     const answer = (id: string, keeps: boolean) => {
       provider.sendStateless(JSON.stringify(keeps ? { keep: id } : { theirs: id, client: doc.clientID }))
       keeps || saves.tookTheirs()
@@ -187,19 +275,22 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
         asked.stop()
         stopWriter()
       },
-      release() {
+      release(options) {
         current.quiet()
         provider.off('stateless', onStateless)
-        release()
+        release(options)
       },
     }
     function onSynced() {
-      if (shared.value === current && provider.synced && viewed && !bound()) {
+      if (shared.value === current && provider.synced && viewed && (rebuilding || !bound())) {
+        rebuilding = false
         build(current, focus, keys)
         keys = undefined
+        askOnceBuilt()
       }
     }
     shared.value = current
+    holding.value = target
     onHold()
     provider.on('stateless', onStateless)
     provider.on('authenticationFailed', onFailed)
@@ -210,5 +301,5 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     seen ? heardView(seen) : provider.synced && onSynced()
   }
 
-  return { shared, answering, refused, waiting, held, takenOut, records, connect, disconnect, retry }
+  return { shared, answering, refused, waiting, held, takenOut, records, holding, ended, carried, connect, follow, disconnect, retry }
 }

@@ -96,7 +96,7 @@ function flushed(provider: ReturnType<typeof holdSharedText>['provider']) {
 
 async function settled(reason: 'publishing' | 'deleting', change: (draft: Item) => Promise<unknown>) {
   busy.value = reason
-  const { provider, release } = holdSharedText(sharedTextName(iri, 'html'), baseURL)
+  const { provider, release } = holdSharedText(sharedTextName(current.value, 'html'), baseURL)
   try {
     await flushed(provider)
     const draft = await $fetch<Item>(`/fake${iri}`, { headers: LD })

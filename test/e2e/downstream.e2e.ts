@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { START, control, count, editor, expect, field, fieldState, held, plain, stored, test, text, version } from './fixtures'
+import { START, control, count, editor, expect, field, fieldState, held, keepingMine, plain, stored, test, text, version } from './fixtures'
 import { DELETED_DRAFT, deleteDraft, done, edit, everyStored, expectEditable, inOrder, problems, publishNow, typeAtEnd, watch } from './scenarios'
 
 const STATES = '/editor?states'
@@ -229,11 +229,12 @@ async function keyed(page: Page, word: string, keys: Record<string, boolean[]>, 
   typed.push({ word, from, to: Date.now() })
 }
 
-test('tryCWA round 14: one window publishing while both type, keystroke by keystroke, keeps each typist\'s words whole, once and in their order in either window and the store, split only by the other\'s run typed at once at the same spot, and never takes the other\'s cursor', async ({ site, open }) => {
+test('tryCWA round 14: one window publishing while both type, keystroke by keystroke, keeps each typist\'s words whole once those asked about typing the publish did not take keep theirs, once and in their order in either window and the store, split only by the other\'s run typed at once at the same spot, and never takes the other\'s cursor', async ({ site, open }) => {
   test.setTimeout(180_000)
   await control({ reset: { drafts: true, live: { html: TOPIC } }, set: { reword: 'none' } })
   const [a, b] = [await open(site, { path: STATES }), await open(site, { path: STATES })]
   const errors = [...problems(a), ...problems(b)]
+  const keeping = keepingMine([a, b])
   const keys: Record<string, boolean[]> = {}
   const away: string[] = []
   const typedA: Typed[] = []
@@ -268,6 +269,7 @@ test('tryCWA round 14: one window publishing while both type, keystroke by keyst
   await alpha
 
   await expect.poll(async () => [byTypist(await text(a), typedA, typedB), byTypist(await text(b), typedA, typedB), byTypist(await stored(), typedA, typedB)], { timeout: 30_000 }).toEqual([[], [], []])
+  await keeping()
   const kept = await stored()
   const missing = [placed(kept, typedA, typedB), placed(kept, typedB, typedA)].sort((x, y) => x.length - y.length)[0]!.join(' ')
   const wiped = Object.entries(keys).filter(([word, got]) => got.some(Boolean) && missing.includes(`${word} 0 times`)).map(([word]) => word)

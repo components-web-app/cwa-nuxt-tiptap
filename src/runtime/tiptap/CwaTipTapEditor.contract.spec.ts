@@ -39,7 +39,7 @@ mockNuxtImport<typeof useCwaRealtime>('useCwaRealtime', () => () => ({ peers: re
 
 const LIVE = '/component/html_contents/contract-live'
 const DRAFT = '/component/html_contents/contract-draft'
-const NAME = sharedTextName(LIVE, 'html')
+let NAME = sharedTextName(DRAFT, 'html')
 const texts = createTexts([])
 const withBusy = moduleIsAtLeastAlpha(89)
 const mounted: VueWrapper[] = []
@@ -66,8 +66,9 @@ function contract({ seeded = [live(), draft()], on = DRAFT }: { seeded?: Stored[
   const stored = (iri: string) => $cwa.resources.getResource(iri).value?.data as Stored | undefined
   const versionAt = (iri: string) => stored(iri)?._metadata?.version
   const tellAll = (message: object) => server.providers(NAME).forEach(provider => provider.emit('stateless', { payload: JSON.stringify(message) }))
+  NAME = sharedTextName(on, 'html')
   seeded.forEach(resource => $cwa.resourcesManager.storeResource({ resource: resource as never }))
-  const shown = seeded.find(resource => resource['@id'] === DRAFT) ?? seeded[0]!
+  const shown = seeded.find(resource => resource['@id'] === on)!
   server.seeds[NAME] = shown.html as string
   setLedger(server.serverRecords(NAME), { ...ledgerOf(server.serverRecords(NAME)), at: { iri: shown['@id'], version: shown._metadata.version, html: shown.html as string } }, 'test')
 
@@ -98,6 +99,12 @@ function contract({ seeded = [live(), draft()], on = DRAFT }: { seeded?: Stored[
     calls.push(`server answered ${answer['@id']} v${version}`)
     tellAll({ saved: answer })
     asker && answerFlush(asker.provider, asker.payload, { saved: answer })
+    if (answer['@id'] !== target) {
+      const to = sharedTextName(answer['@id'], 'html')
+      server.moveText(NAME, to)
+      setLedger(server.serverRecords(to), { claims: [], at: { iri: answer['@id'], version, html } }, 'test')
+      NAME = to
+    }
   }
 
   server.answer.stateless = (provider, payload) => {
@@ -131,8 +138,8 @@ function contract({ seeded = [live(), draft()], on = DRAFT }: { seeded?: Stored[
     return { ...live((versionAt(LIVE) ?? 0) + 1, stored(iri)?.html as string), publishedAt: 'now' }
   }) as never)
 
-  const iri = ref(on)
-  const wrapper = mount(defineComponent(() => () => h(Field, { iri: iri.value })), { attachTo: document.body })
+  const iri = ref<string | undefined>(on)
+  const wrapper = mount(defineComponent(() => () => iri.value ? h(Field, { iri: iri.value }) : null), { attachTo: document.body })
   mounted.push(wrapper)
   const editor = () => (wrapper.findComponent(CwaTipTapEditor).vm as unknown as { editor: Editor }).editor
   const shared = () => !!editor()?.extensionManager.extensions.some(extension => extension.name === 'collaboration')
@@ -149,7 +156,7 @@ function contract({ seeded = [live(), draft()], on = DRAFT }: { seeded?: Stored[
       editor().commands.insertContentAt(editor().state.doc.content.size - 1, text)
       await nextTick()
     },
-    moveTo: async (next: string) => {
+    moveTo: async (next: string | undefined) => {
       iri.value = next
       await nextTick()
       await nextTick()
@@ -169,6 +176,15 @@ function contract({ seeded = [live(), draft()], on = DRAFT }: { seeded?: Stored[
     },
     failServer: () => gates.push({ fail: true }),
     neverAnswer: () => gates.push({ never: true }),
+    publishElsewhere(mine?: string) {
+      $cwa.resourcesManager.storeResource({ resource: { ...live(2, stored(DRAFT)!.html as string), draftResource: undefined } as never })
+      $cwa.resourcesManager.removeResource({ resource: DRAFT } as never)
+      const to = sharedTextName(LIVE, 'html')
+      server.seeds[to] = stored(LIVE)!.html as string
+      setLedger(server.serverRecords(to), { claims: [], at: { iri: LIVE, version: 2, html: server.seeds[to] } }, 'test')
+      server.endText(NAME, () => mine)
+      NAME = to
+    },
     changeFromOutside(html: string) {
       const records = server.serverRecords(NAME)
       const doc = server.serverDoc(NAME)
@@ -494,44 +510,39 @@ describe('the server-save contract of @cwa/nuxt, against CwaTipTapEditor, whose 
         'server answered /component/html_contents/contract-draft v3',
       ])
       expect([page.stateAt(DRAFT)?.status, page.stateAt(LIVE)?.status ?? 'idle']).toEqual(['saved', expect.not.stringMatching(/^saving$/)])
-    })
-
-    test('typing waiting when the editor moves to the draft is flushed at the draft before a Publish of it', async () => {
-      const page = contract({ on: LIVE })
-      page.$cwa.admin.resourceStackManager.forcePublishedVersion.value = false
-      await page.ready()
-      await page.type(' typed')
-      await page.moveTo(DRAFT)
-
-      expect(page.stateAt(DRAFT)?.status).toBe('pending')
-      expect(await page.publish()).toMatchObject({ '@id': LIVE })
-      expect(page.calls).toEqual([
-        'flush',
-        'server save /component/html_contents/contract-draft <p>Draft typed</p>',
-        'server answered /component/html_contents/contract-draft v2',
-        'publish /component/html_contents/contract-draft If-Match "2"',
-      ])
+      expect([server.open(), page.editor().getHTML()]).toEqual([[sharedTextName(DRAFT, 'html')], '<p>Live first second</p>'])
     })
   })
 
   describe('another admin publishes the draft this editor is on', () => {
-    test('the editor keeps its typing on the live version, and its server saves it there, with no error or conflict', async () => {
+    test('the editor goes on to the live version, says the draft is gone, and asks once whether to keep the typing the server sent back, which Keep mine puts back as an edit', async () => {
       const page = contract()
       await page.ready()
       await page.type(' typed')
-      const first = page.editor()
 
-      page.$cwa.resourcesManager.storeResource({ resource: { ...live(2, '<p>Draft</p>'), draftResource: undefined } as never })
-      page.$cwa.resourcesManager.removeResource({ resource: DRAFT } as never)
-      const records = server.serverRecords(NAME)
-      setLedger(records, { ...ledgerOf(records), at: { iri: LIVE, version: 2, html: '<p>Draft</p>' } }, 'test')
+      page.publishElsewhere('<p>Draft typed</p>')
+      const failed = page.steps.at(-1)
       await page.moveTo(LIVE)
-      await page.serverSaves()
+      await page.ready()
+      await vi.waitFor(() => expect(page.wrapper.find('[data-testid="remote-change-keep"]').exists()).toBe(true))
+      const before = page.editor().getHTML()
+      await page.wrapper.find('[data-testid="remote-change-keep"]').trigger('click')
       await settled()
 
-      expect([page.editor() === first, page.editor().getHTML()]).toEqual([true, '<p>Draft typed</p>'])
-      expect(page.calls).toEqual(['server save /component/html_contents/contract-live <p>Draft typed</p>', 'server answered /component/html_contents/contract-draft v3'])
-      expect([LIVE, DRAFT].map(iri => page.stateAt(iri)?.status).filter(status => status === 'error' || status === 'conflict')).toEqual([])
+      expect([failed, before, page.editor().getHTML(), server.serverText(NAME)?.includes('typed'), page.wrapper.find('[data-testid="remote-change-keep"]').exists()]).toEqual(['failed', '<p>Draft</p>', '<p>Draft typed</p>', true, false])
+    })
+
+    test('the editor unmounted while the draft is gone holds no text of the gone draft, and opens the live version\'s text once mounted on it', async () => {
+      const page = contract()
+      await page.ready()
+      const held = server.held.length
+
+      page.publishElsewhere()
+      await page.moveTo(undefined)
+      await page.moveTo(LIVE)
+      await page.ready()
+
+      expect([server.held.slice(held), page.editor().getHTML(), server.open()]).toEqual([[sharedTextName(LIVE, 'html')], '<p>Draft</p>', [sharedTextName(LIVE, 'html')]])
     })
   })
 })

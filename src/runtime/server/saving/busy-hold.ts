@@ -1,4 +1,4 @@
-// Holds a shared text read-only for every window while one window's Publish, Delete or Add runs, until that window releases it or closes, or 30 seconds pass on this server, and once flushed keeps it from being saved until then, in this server's state beside the text's records.
+// Holds a shared text read-only for every window while one window's Publish, Delete or Add runs, until that window releases it or closes, or 30 seconds pass on this server, has each other server save its typing once held, and once flushed keeps it from being saved until then, in this server's state beside the text's records.
 import { randomUUID } from 'node:crypto'
 import { mineOf, setMine, statesOf } from '../text/server-state'
 import type { ServerStates } from '../text/server-state'
@@ -6,7 +6,7 @@ import type { HoldReason } from '../../co-editing/records'
 
 export const HOLD_MS = 30_000
 
-export function createBusyHold<Window extends object>(states: ServerStates, { now = () => Date.now(), free = () => {} }: { now?: () => number, free?: () => void } = {}) {
+export function createBusyHold<Window extends object>(states: ServerStates, { now = () => Date.now(), free = () => {}, held = () => {} }: { now?: () => number, free?: () => void, held?: () => void } = {}) {
   const taken = new Map<Window, string>()
   const ends = new Map<string, ReturnType<typeof setTimeout>>()
   const asked = new Map<Window, HoldReason | false>()
@@ -14,11 +14,16 @@ export function createBusyHold<Window extends object>(states: ServerStates, { no
   const all = () => statesOf(states).flatMap(({ holds }) => Object.values(holds))
   const saves = () => !all().some(hold => hold.flushed)
   let saving = saves()
+  const heldElsewhere = () => statesOf(states, { others: true }).some(({ holds }) => Object.keys(holds).length > 0)
+  let holding = heldElsewhere()
 
   function freeOnceSaving() {
     const was = saving
     saving = saves()
     !was && saving && free()
+    const wasHeld = holding
+    holding = heldElsewhere()
+    !wasHeld && holding && held()
   }
 
   states.on('change', freeOnceSaving)

@@ -17,7 +17,7 @@ export function createTyping<Text extends Y.Doc>() {
   let clock = 0
 
   return {
-    watch(text: Text, locked: () => boolean = () => false, windowsOf: (origin: unknown) => number[] = () => [], told: (windows: number[]) => void = () => {}) {
+    watch(text: Text, locked: () => boolean = () => false, told: (origin: unknown) => void = () => {}) {
       const people = new Map<string, { undo: Y.UndoManager, at: number }>()
       texts.set(text, people)
       text.on('beforeTransaction', (transaction: Y.Transaction) => {
@@ -34,7 +34,7 @@ export function createTyping<Text extends Y.Doc>() {
           if ((origin as NonNullable<Origin>)?.source === 'connection' && locked()) {
             takeBack(text, undo)
             undo.clear(false, true)
-            told(windowsOf(origin))
+            told(origin)
             return
           }
           typed.at = ++clock

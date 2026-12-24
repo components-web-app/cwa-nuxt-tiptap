@@ -14,12 +14,12 @@ function window(writers = new Map<string, Writer>()) {
   const saver = { conflict: vi.fn<ConflictSaver['conflict']>(), resolved: vi.fn() }
   const send = vi.fn()
   const waits: boolean[] = []
-  const asker = askAboutReplaced(() => viewOf(records, states, '/live'), doc.clientID, saver, send, id => writers.get(id), on => (waits.at(-1) ?? false) === on || waits.push(on))
+  const asker = askAboutReplaced(() => viewOf(records, states), doc.clientID, saver, send, id => writers.get(id), on => (waits.at(-1) ?? false) === on || waits.push(on))
   const heard = (change: () => void) => {
     change()
     asker.check()
   }
-  const replace = (replaced: Partial<Replaced> | undefined) => heard(() => replaced ? outsideOf(records).set('replaced', { id: 'l 2', htmls: [{ html: '<p>Mine</p>', asked: [doc.clientID] }], theirs: 'Theirs', asked: [doc.clientID], ...replaced }) : outsideOf(records).delete('replaced'))
+  const replace = (replaced: Partial<Replaced> | undefined) => heard(() => replaced ? outsideOf(records).set('replaced', { id: '/component/1 2', htmls: [{ html: '<p>Mine</p>', asked: [doc.clientID] }], theirs: 'Theirs', asked: [doc.clientID], ...replaced }) : outsideOf(records).delete('replaced'))
   const answer = (choice: 'keepMine' | 'loadNew') => saver.conflict.mock.lastCall![0][choice]()
   const keep = { get mock() {
     return { calls: send.mock.calls.filter(([, keeps]) => keeps).map(([id]) => [id]) }
@@ -31,9 +31,9 @@ function window(writers = new Map<string, Writer>()) {
 describe('a window asked about a change from outside that replaced its typing', () => {
   test('is asked only when it typed, with the text of the version from outside and the name of whoever made it, when known', () => {
     const ann = { id: '/_api/users/2', name: 'Ann', isSelf: false }
-    const typed = window(new Map([['l 2', { self: false, user: ann }]]))
+    const typed = window(new Map([['/component/1 2', { self: false, user: ann }]]))
     const other = window()
-    const unknown = window(new Map([['l 2', { self: false }]]))
+    const unknown = window(new Map([['/component/1 2', { self: false }]]))
 
     typed.replace({})
     other.replace({ asked: [typed.doc.clientID] })
@@ -43,14 +43,14 @@ describe('a window asked about a change from outside that replaced its typing', 
   })
 
   test('is not asked about a change its own person made, and stops being asked once it learns that it was', () => {
-    const own = window(new Map([['l 2', { self: true }]]))
+    const own = window(new Map([['/component/1 2', { self: true }]]))
     const writers = new Map<string, Writer>()
     const later = window(writers)
     own.replace({})
     later.replace({})
     const asked = later.asker.asking()
 
-    writers.set('l 2', { self: true })
+    writers.set('/component/1 2', { self: true })
     later.asker.check()
 
     expect([own.saver.conflict.mock.calls.length, asked, later.asker.asking(), later.saver.resolved.mock.calls.length]).toEqual([0, true, false, 1])
@@ -65,15 +65,15 @@ describe('a window asked about a change from outside that replaced its typing', 
     keeping.answer('keepMine')
     loading.answer('loadNew')
 
-    expect([keeping.send.mock.calls, loading.send.mock.calls, keeping.asker.asking(), loading.asker.asking()]).toEqual([[['l 2', true]], [['l 2', false]], false, false])
+    expect([keeping.send.mock.calls, loading.send.mock.calls, keeping.asker.asking(), loading.asker.asking()]).toEqual([[['/component/1 2', true]], [['/component/1 2', false]], false, false])
   })
 
   test('a change its own person made is answered with the new version for it, unasked', () => {
-    const own = window(new Map([['l 2', { self: true }]]))
+    const own = window(new Map([['/component/1 2', { self: true }]]))
     own.replace({})
     own.replace({ answered: [] })
 
-    expect([own.send.mock.calls, own.saver.conflict.mock.calls.length]).toEqual([[['l 2', false]], 0])
+    expect([own.send.mock.calls, own.saver.conflict.mock.calls.length]).toEqual([[['/component/1 2', false]], 0])
   })
 
   test('is not asked again about a change it answered, and is asked again about a newer one', () => {
@@ -82,7 +82,7 @@ describe('a window asked about a change from outside that replaced its typing', 
     answer('loadNew')
 
     replace({ htmls: [{ html: '<p>Mine, later</p>', asked: [1] }] })
-    replace({ id: 'l 3' })
+    replace({ id: '/component/1 3' })
 
     expect(saver.conflict.mock.calls.length).toBe(2)
   })
@@ -91,7 +91,7 @@ describe('a window asked about a change from outside that replaced its typing', 
     const { saver, replace } = window()
     replace({})
 
-    replace({ id: 'l 3', theirs: 'Newer' })
+    replace({ id: '/component/1 3', theirs: 'Newer' })
 
     expect(saver.conflict.mock.calls.map(([options]) => options.value)).toEqual(['Theirs', 'Newer'])
   })
@@ -113,7 +113,7 @@ describe('a window asked about a change from outside that replaced its typing', 
     replace({})
 
     asker.stop()
-    replace({ id: 'l 3' })
+    replace({ id: '/component/1 3' })
 
     expect([saver.resolved.mock.calls.length, saver.conflict.mock.calls.length]).toEqual([1, 1])
   })
@@ -166,11 +166,11 @@ describe('a window on a text that waits on someone\'s answer', () => {
 describe('a window hearing the server\'s view of its text', () => {
   test('is asked only when the view names it, never about the text from before, and is asked again for a new change', () => {
     const { doc, records, states, heard, saver } = window()
-    heard(() => outsideOf(records).set('replaced', { id: 'l 2', html: '<p>Mine</p>', theirs: 'Theirs', asked: [doc.clientID + 1] }))
+    heard(() => outsideOf(records).set('replaced', { id: '/component/1 2', html: '<p>Mine</p>', theirs: 'Theirs', asked: [doc.clientID + 1] }))
     const unnamed = saver.conflict.mock.calls.length
-    heard(() => outsideOf(records).set('replaced', { id: 'l 2', html: '<p>Mine</p>', theirs: 'Theirs', asked: [doc.clientID + 1, doc.clientID] }))
-    heard(() => outsideOf(records).set('replaced', { id: 'l 3', html: '<p>Mine</p>', theirs: 'Newer', asked: [doc.clientID] }))
+    heard(() => outsideOf(records).set('replaced', { id: '/component/1 2', html: '<p>Mine</p>', theirs: 'Theirs', asked: [doc.clientID + 1, doc.clientID] }))
+    heard(() => outsideOf(records).set('replaced', { id: '/component/1 3', html: '<p>Mine</p>', theirs: 'Newer', asked: [doc.clientID] }))
 
-    expect([unnamed, saver.conflict.mock.calls.map(([options]) => options.value), JSON.stringify(viewOf(records, states, '/live')).includes('Mine')]).toEqual([0, ['Theirs', 'Newer'], false])
+    expect([unnamed, saver.conflict.mock.calls.map(([options]) => options.value), JSON.stringify(viewOf(records, states)).includes('Mine')]).toEqual([0, ['Theirs', 'Newer'], false])
   })
 })

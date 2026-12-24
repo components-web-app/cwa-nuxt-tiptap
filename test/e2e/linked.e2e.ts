@@ -1,4 +1,4 @@
-import { START, control, editor, expect, expectEverywhere, test, text, typeWords, version } from './fixtures'
+import { START, control, editor, expect, expectEverywhere, keepingMine, test, text, typeWords, version } from './fixtures'
 import { problems, publishNow, typeAtEnd, watch } from './scenarios'
 
 const STATES = '/editor?states'
@@ -13,7 +13,7 @@ test('two people on two servers linked through Redis typing at once keep every w
   await expectEverywhere([a, b], words, 30_000)
 })
 
-test('template: a Publish on one server while someone on the other types keeps their focus, wipes none of their letters, keeps all their words in both windows, puts their later typing in a new draft, and shows a visitor only what was published', async ({ linked, open, linkedBrowsers }) => {
+test('template: a Publish on one server while someone on the other types keeps their focus, wipes none of their letters, keeps all their words in both windows once those asked keep theirs, puts their later typing in a new draft, and shows a visitor only what was published', async ({ linked, open, linkedBrowsers }) => {
   test.setTimeout(150_000)
   const [a, b] = [await open(linked[0], { path: STATES }), await open(linked[1], { path: STATES })]
   const errors = [...problems(a), ...problems(b)]
@@ -23,6 +23,7 @@ test('template: a Publish on one server while someone on the other types keeps t
   await b.locator('.ProseMirror p').last().click()
   await b.keyboard.press('ControlOrMeta+End')
   const [seenA, seenB] = [await watch(a), await watch(b)]
+  const keeping = keepingMine([a, b])
   const words = ' bravo one two three four five six seven'
   const typing = b.keyboard.type(words, { delay: 90 })
   await expect(editor(b)).toContainText('bravo')
@@ -30,7 +31,8 @@ test('template: a Publish on one server while someone on the other types keeps t
   await typing
 
   await expect(b.locator('.ProseMirror')).toBeFocused()
-  await expect.poll(async () => [await text(a), await text(b)].map(found => found.slice(found.indexOf('pubA'))), { timeout: 20_000 }).toEqual([`pubA${words}`, `pubA${words}`])
+  await expect.poll(async () => [await text(a), await text(b)].map(found => found.slice(found.indexOf('pubA'))), { timeout: 30_000 }).toEqual([`pubA${words}`, `pubA${words}`])
+  await keeping()
   const final = (await text(b)).slice((await text(b)).indexOf('pubA') + 4)
   const statesB = await seenB()
   const tails = statesB.map(state => state.text.includes('pubA') ? state.text.slice(state.text.indexOf('pubA') + 4) : '')

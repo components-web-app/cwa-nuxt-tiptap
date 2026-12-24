@@ -8,6 +8,7 @@ import { createRecords, ledgerOf, viewOf } from '../../src/runtime/server/text/r
 import { createServerStates, setMine } from '../../src/runtime/server/text/server-state'
 import type { ServerStates } from '../../src/runtime/server/text/server-state'
 import type { createTab } from '../../src/runtime/co-editing/socket'
+import { ENDED_REASON, MOVED_REASON } from '../../src/runtime/co-editing/shared-text'
 
 type Listener = (payload: any) => void
 
@@ -46,12 +47,12 @@ export function createFakeCollaboration() {
   const answer: { stateless: (provider: FakeProvider, payload: string) => unknown } = { stateless: savedAsStored }
   let tab = 'me'
 
-  function text(name: string) {
+  function text(name: string, from?: Y.Doc) {
     let found = texts.get(name)
     if (!found) {
       const doc = new Y.Doc()
       const html = seeds[name] ?? null
-      Y.applyUpdate(doc, seedUpdate(html, createDocument(html || '', schema, parseOptions)))
+      Y.applyUpdate(doc, from ? Y.encodeStateAsUpdate(from) : seedUpdate(html, createDocument(html || '', schema, parseOptions)))
       const clients = new Set<FakeProvider>()
       const records = createRecords()
       const states = createServerStates(records)
@@ -67,7 +68,7 @@ export function createFakeCollaboration() {
   const publishedOf = (name: string) => name.replace(/#.*/, '')
 
   function tell(provider: FakeProvider) {
-    provider.emit('stateless', { payload: JSON.stringify({ records: viewOf(text(provider.name).records, text(provider.name).states, publishedOf(provider.name)) }) })
+    provider.emit('stateless', { payload: JSON.stringify({ records: viewOf(text(provider.name).records, text(provider.name).states) }) })
   }
 
   function storedItem(name: string) {
@@ -79,9 +80,8 @@ export function createFakeCollaboration() {
     return { '@id': at.iri, 'html': at.html, '_metadata': { version: at.version } }
   }
 
-  function provide(name: string): FakeProvider {
+  function provide(name: string, document = new Y.Doc()): FakeProvider {
     const listeners = new Map<string, Set<Listener>>()
-    const document = new Y.Doc()
     const provider: FakeProvider = {
       name,
       document,
@@ -120,14 +120,26 @@ export function createFakeCollaboration() {
     return provider
   }
 
+  function closeAll(name: string, message: (client: FakeProvider) => object, reason: string) {
+    const clients = [...text(name).clients]
+    clients.forEach(client => client.emit('stateless', { payload: JSON.stringify(message(client)) }))
+    clients.forEach((client) => {
+      text(name).clients.delete(client)
+      client.emit('close', { event: { code: 1000, reason } })
+    })
+  }
+
   const tabNow = (socket: { createTab: () => Tab }) => tabs.get(tab) ?? tabs.set(tab, socket.createTab()).get(tab)!
 
   const hocuspocus = {
+    WebSocketStatus: { Connected: 'connected', Disconnected: 'disconnected' },
     HocuspocusProviderWebsocket: class {
+      status = 'connected'
+      configuration = { providerMap: new Map() }
       destroy() {}
     },
-    HocuspocusProvider: function ({ name }: { name: string }) {
-      return provide(name.replace(/^[^/]*/, ''))
+    HocuspocusProvider: function ({ name, document }: { name: string, document?: Y.Doc }) {
+      return provide(name.replace(/^[^/]*/, ''), document)
     },
   }
 
@@ -135,7 +147,7 @@ export function createFakeCollaboration() {
     hocuspocus,
     tabbed: <Socket extends { createTab: () => Tab }>(socket: Socket) => ({
       ...socket,
-      holdSharedText: (name: string, baseURL: string) => tabNow(socket).holdSharedText(name, baseURL),
+      holdSharedText: (name: string, baseURL: string, document?: Y.Doc) => tabNow(socket).holdSharedText(name, baseURL, document),
       closeTabSocket: () => {
         tabNow(socket).closeTabSocket()
         tabs.delete(tab)
@@ -160,6 +172,19 @@ export function createFakeCollaboration() {
       text(name).clients.forEach(client => client.synced && tell(client))
     },
     open: () => [...alive].map(provider => provider.name),
+    startFrom(from: string, to: string) {
+      text(to, text(from).doc)
+    },
+    moveText(from: string, to: string) {
+      text(to, text(from).doc)
+      closeAll(from, () => ({ moved: publishedOf(to) }), MOVED_REASON)
+    },
+    endText(name: string, mine: (client: FakeProvider) => string | undefined = () => undefined) {
+      closeAll(name, (client) => {
+        const html = mine(client)
+        return { ended: true, ...html !== undefined && { mine: html } }
+      }, ENDED_REASON)
+    },
     reset() {
       tabs.forEach(open => open.closeTabSocket())
       tabs.clear()

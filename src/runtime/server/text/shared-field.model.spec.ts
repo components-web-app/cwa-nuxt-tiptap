@@ -93,16 +93,27 @@ describe.each([['paragraphs', 'flat', CI_SEEDS], ['nested blocks, block types, m
   }, 60_000)
 })
 
-const DELETED_SEEDS = Array.from({ length: 60 }, (_, index) => index + 1)
+const HANDOFF_RACES: [string, number, number, Mode, Op[]][] = [
+  ['a publish while the live text hands on, before the draft\'s text opens', 97, 3, 'flat', [{ kind: 'type', at: 1, pick: 232 }, { kind: 'save', at: 1, pick: 165 }, { kind: 'apply', at: 0, pick: 292 }, { kind: 'answer', at: 2, pick: 465 }, { kind: 'apply', at: 0, pick: 746 }, { kind: 'publish', at: 2, pick: 428 }]],
+  ['a publish of a draft whose first save added a paragraph', 102, 2, 'flat', [{ kind: 'paragraph', at: 0, pick: 690 }, { kind: 'save', at: 0, pick: 214 }, { kind: 'apply', at: 2, pick: 969 }, { kind: 'apply', at: 1, pick: 298 }, { kind: 'publish', at: 0, pick: 106 }]],
+  ['a server that crashes and loses Redis as another\'s save makes the draft', 109, 3, 'flat', [{ kind: 'type', at: 2, pick: 805 }, { kind: 'deliver', at: 2, pick: 340 }, { kind: 'deliver', at: 0, pick: 418 }, { kind: 'save', at: 1, pick: 57 }, { kind: 'crash', at: 2, pick: 26 }, { kind: 'redisDown', at: 2, pick: 777 }]],
+  ['a publish of a draft made from typing on another server', 126, 2, 'flat', [{ kind: 'type', at: 2, pick: 702 }, { kind: 'save', at: 0, pick: 133 }, { kind: 'apply', at: 2, pick: 483 }, { kind: 'apply', at: 2, pick: 214 }, { kind: 'publish', at: 2, pick: 393 }]],
+  ['a publish of a draft typed into on the server that took it in', 126, 2, 'flat', [{ kind: 'type', at: 2, pick: 702 }, { kind: 'save', at: 0, pick: 133 }, { kind: 'apply', at: 1, pick: 907 }, { kind: 'apply', at: 1, pick: 74 }, { kind: 'type', at: 1, pick: 166 }, { kind: 'publish', at: 2, pick: 393 }]],
+  ['a second save elsewhere while the live text hands on', 106, 2, 'nested', [{ kind: 'type', at: 2, pick: 161 }, { kind: 'save', at: 0, pick: 156 }, { kind: 'apply', at: 0, pick: 657 }, { kind: 'save', at: 1, pick: 100 }, { kind: 'apply', at: 0, pick: 152 }, { kind: 'bold', at: 0, pick: 888 }]],
+]
 
-describe.each([['paragraphs', 'flat, deleted and cold'], ['nested blocks, block types, marks and erasing', 'nested, deleted and cold']] as const)('a field\'s shared text of %s whose draft is permanently deleted, and whose every server unloads and opens it cold, among the same random steps', (_, mode) => {
-  test.each(DELETED_SEEDS)('never brings back a word that existed only in a deleted draft, and keeps every other word once (seed %i)', async (seed) => {
+describe('races between a live text handing on to its draft and a publish, a change from outside, a crash or a save elsewhere', () => {
+  test.each(HANDOFF_RACES)('keep every word once and bring none back: %s (seed %i)', async (_, seed, servers, mode, ops) => {
+    const { found } = await play(seed, servers, ops, mode)
+
+    expect(found).toEqual([])
+  }, 60_000)
+
+  test.each([[97, 'flat'], [102, 'flat'], [109, 'flat'], [126, 'flat'], [97, 'nested'], [106, 'nested']] as const)('keep every word once and bring none back through the whole of seed %i (%s)', async (seed, mode) => {
     const { servers, ops } = opsFor(seed, mode)
     const { found } = await play(seed, servers, ops, mode)
-    if (found.length) {
-      const replay = await play(seed, servers, await shrink(seed, servers, ops, mode), mode)
-      expect({ seed, found, trace: replay.trace }).toEqual({ seed, found: [], trace: [] })
-    }
+
+    expect(found).toEqual([])
   }, 60_000)
 })
 
