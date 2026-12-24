@@ -211,7 +211,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
       await settled()
       return { id, cookie, room, inbox, send: (message: Messages['fromWindow']) => server(at).owning.relay.heard(id, message), close: () => server(at).owning.relay.leave(id) }
     },
-    async open(at: string, cookie = `user-${made + 1}`, { iri = LIVE, canWrite = true, epoch, doc = new Y.Doc() }: { iri?: string, canWrite?: boolean, epoch?: number, doc?: Y.Doc } = {}) {
+    async open(at: string, cookie = `user-${made + 1}`, { iri = LIVE, canWrite = true, epoch, doc = new Y.Doc(), prepare }: { iri?: string, canWrite?: boolean, epoch?: number, doc?: Y.Doc, prepare?: (window: Window) => void } = {}) {
       const id = `${at}-window-${++made}`
       const room = roomName({ site: SITE, iri, field: 'html', epoch: epoch ?? epochOf(iri) })
       const hosted = server(at)
@@ -249,6 +249,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
         reconnect: (to = at) => site.open(to, cookie, { iri, canWrite, doc }),
       }
       stories.set(id, window)
+      prepare?.(window)
       joined.then(({ moved, ended }) => moved === undefined && ended === undefined && !unlinked && (link = connectWindow(doc, hosted.rooms.doc(room), id)))
       await settled()
       return window as Window

@@ -254,11 +254,21 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     const direct = await openRoom(room)
     const doc = direct.document!
     await direct.transact(document => Y.applyUpdate(document, row.y, origin))
-    const version: Version = { iri, room, epoch: row.epoch, published, live, doc, disconnect: () => direct.disconnect(), component: { version: versionOf(item), html: (item[text.field] ?? null) as Html }, row, saved: { y: row.y, snapshot: snapshotOf(row.y) }, queue: Promise.resolve() }
+    const behind = row.forVersion !== versionOf(item)
+    const component = behind ? { version: row.forVersion ?? 0, html: storedHtml(row.y) } : { version: versionOf(item), html: (item[text.field] ?? null) as Html }
+    const version: Version = { iri, room, epoch: row.epoch, published, live, doc, disconnect: () => direct.disconnect(), component, row, saved: { y: row.y, snapshot: snapshotOf(row.y) }, queue: Promise.resolve() }
     versions.set(iri, version)
     watch(version)
     changed(version)
-    row.forVersion !== version.component.version && outside(iri)
+    behind && outside(iri)
+  }
+
+  function storedHtml(y: Uint8Array) {
+    const doc = new Y.Doc({ gc: false })
+    Y.applyUpdate(doc, y)
+    const html = texts.toHtml(doc)
+    doc.destroy()
+    return html
   }
 
   function watch(version: Version) {
@@ -326,7 +336,12 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
         return false
       }
       hooks.log?.('fence', { term, epoch: fenced.row.epoch })
-      await load(iri, item, published, toDraft, fenced.row)
+      const current = await readComponent(iri, iri === text.iri)
+      if (!current || state !== 'owning') {
+        state === 'owning' && await release()
+        return false
+      }
+      await load(iri, current, published, toDraft, fenced.row)
     }
     publish({ type: 'owner', term, server })
     tick()
