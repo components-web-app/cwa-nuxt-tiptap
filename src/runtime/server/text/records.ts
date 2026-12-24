@@ -11,7 +11,7 @@ export interface Place { iri: string, version: number | undefined, html: Html }
 export interface Claim { iri: string, version: number | undefined, hash: string }
 export interface Mark { id: string, seen: string, edit: string, theirs: string, until: number }
 export interface Ledger { basedOn?: number, at?: Place, claims: Claim[], kept: Place[], outside?: Mark }
-export interface Group { html: Html, asked: number[] }
+export interface Group { html: Html, asked: number[], kept?: boolean }
 export interface Replaced { id: string, by: number, htmls: Group[], theirs: string, asked: number[], answered?: number[], until?: number, kept?: boolean }
 
 const KEPT = { source: 'local', kept: 'ledger' }

@@ -916,6 +916,39 @@ describe('what a change from outside replaced', () => {
     expect([replaced?.htmls, replaced?.asked, kept, texts.toHtml(two.doc)]).toEqual([[{ html: '<p>Start one</p><p>Two</p>', asked: [1] }, { html: '<p>Start</p><p>Two mine</p>', asked: [2] }], [1, 2], true, '<p>Start</p><p>Two mine</p>'])
   })
 
+  async function bothAsked() {
+    const { api, fields } = fakeApi('<p>Start</p><p>Two</p>')
+    const [one, two] = [server(fields, [1]), server(fields, [2])]
+    linkRecords(one.doc, two.doc, REDIS)
+    await one.field.load('cookie')
+    await two.field.load('cookie')
+    typeAs(one.doc, 1, ' one')
+    typeInSecond(two.doc, 2, ' mine')
+    api.live = { html: '<p>Start</p>', version: api.live.version + 1 }
+    await one.field.refresh('cookie')
+    await two.field.save('cookie')
+    return { one, two }
+  }
+
+  test('asked of both servers\' windows, lets the second keep its own text once the first kept theirs, and waits until it has answered', async () => {
+    const { one, two } = await bothAsked()
+    await one.field.keepMine('cookie', 'l 2', [1])
+    const [waitsForTwo, keptAgain] = [two.field.waiting(), await one.field.keepMine('cookie', 'l 2', [1])]
+
+    const kept = await two.field.keepMine('cookie', 'l 2', [2])
+
+    expect([waitsForTwo, keptAgain, kept, texts.toHtml(two.doc), two.field.waiting()]).toEqual([true, false, true, '<p>Start</p><p>Two mine</p>', false])
+  })
+
+  test('asked of both servers\' windows, puts back only the first\'s text when the second uses theirs', async () => {
+    const { one, two } = await bothAsked()
+    await one.field.keepMine('cookie', 'l 2', [1])
+
+    two.field.useTheirs('l 2', 2)
+
+    expect([two.field.waiting(), texts.toHtml(one.doc), await two.field.keepMine('cookie', 'l 2', [2]), texts.toHtml(two.doc)]).toEqual([false, '<p>Start one</p><p>Two</p>', false, '<p>Start</p>'])
+  })
+
   test('is not kept by a server that reads the change once its question has closed and the text was saved since', async () => {
     const { api, fields } = fakeApi('<p>Start</p><p>Two</p>')
     const [one, two] = [server(fields, [1]), server(fields, [2])]

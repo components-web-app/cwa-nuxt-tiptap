@@ -252,9 +252,16 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
     if (!replaced || replaced.kept || (id !== undefined && replaced.id !== id) || !clients.some(client => replaced.asked.includes(client))) {
       return false
     }
-    const answered = [...new Set([...replaced.answered ?? [], ...clients.filter(client => replaced.asked.includes(client))])]
-    records.transact(() => replaced.asked.every(window => answered.includes(window)) ? asking.delete('replaced') : asking.set('replaced', { ...replaced, answered }), origin)
+    settle({ ...replaced, answered: answeredBy(replaced, clients) })
     return true
+  }
+
+  const answeredBy = (replaced: Replaced, clients: number[]) => [...new Set([...replaced.answered ?? [], ...clients.filter(client => replaced.asked.includes(client))])]
+
+  function settle(replaced: Replaced) {
+    const open = !replaced.asked.every(window => replaced.answered?.includes(window))
+    const kept = replaced.htmls.some(group => group.kept)
+    records.transact(() => open || kept ? asking.set('replaced', open ? replaced : { ...replaced, kept: true }) : asking.delete('replaced'), origin)
   }
 
   const useTheirs = (id: string, client: number) => answerFor([client], id)
@@ -356,13 +363,17 @@ export function createSharedField(doc: Y.Doc, published: string, field: string, 
   async function keepMine(cookie: string, id: string, windows: number[], by: unknown = origin) {
     for (let tries = 0; tries < TRIES; tries++) {
       const replaced = replacedOf()
-      if (!replaced || replaced.kept || replaced.id !== id || !replaced.asked.some(window => windows.includes(window))) {
+      const at = replaced?.htmls.findIndex(({ asked }) => asked.some(window => windows.includes(window))) ?? -1
+      if (!replaced || replaced.kept || replaced.id !== id || at < 0 || replaced.htmls[at]!.kept || replaced.htmls[at]!.asked.every(window => replaced.answered?.includes(window))) {
         return false
       }
-      const group = replaced.htmls.find(({ asked }) => asked.some(window => windows.includes(window))) ?? replaced.htmls[0]!
+      const group = replaced.htmls[at]!
       if (await writeTaken(cookie, stored!.html, (taken, held) => {
         texts.replace(taken, group.html)
-        return [held, () => asking.set('replaced', { ...replaced, kept: true })]
+        return [held, () => {
+          const now = replacedOf()
+          now?.id === id && settle({ ...now, htmls: now.htmls.map((other, index) => index === at ? { ...other, kept: true } : other), answered: answeredBy(now, group.asked) })
+        }]
       }, by)) {
         return true
       }
