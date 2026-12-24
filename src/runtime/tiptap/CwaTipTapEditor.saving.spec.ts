@@ -190,6 +190,25 @@ describe('CwaTipTapEditor as its resource moves between a draft and the publishe
     expect([meanwhile, isShared(editor()), locked(editor())]).toEqual([[true, 'Hello draft'], true, false])
   })
 
+  test('a window that clicks into its text while its page moves to the published version keeps the focus in the editor built there', async () => {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live() as never })
+    $cwa.resourcesManager.storeResource({ resource: draft(3, '<p>Hello</p>') as never })
+    server.seeds[DRAFT_TEXT] = '<p>Hello</p>'
+    server.seeds[LIVE_TEXT] = '<p>Hello</p>'
+    const { moveTo, editor } = await mountShared(DRAFT, 'me')
+    const before = editor()
+    server.latency.ms = 100
+
+    $cwa.resourcesManager.removeResource({ resource: DRAFT } as never)
+    await moveTo(LIVE)
+    before.commands.focus('end')
+    await vi.waitFor(() => expect(editor() !== before && server.providers(LIVE_TEXT).some(provider => provider.synced) && isShared(editor())).toBe(true))
+    await new Promise(resolve => setTimeout(resolve, 50))
+
+    expect(editor().view.hasFocus()).toBe(true)
+  })
+
   test('a window on the draft whose text ended elsewhere is read-only until the page moves to the published version, then edits its text with the focus and caret kept', async () => {
     const $cwa = useCwa()
     $cwa.resourcesManager.storeResource({ resource: live() as never })

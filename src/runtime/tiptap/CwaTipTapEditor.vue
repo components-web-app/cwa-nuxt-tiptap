@@ -335,7 +335,7 @@ function editorExtensions(with_: Shared | undefined, replaced: () => boolean) {
 
 function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof holdKeys>) {
   const previous = editor.value
-  const focus = wantsFocus && !focusTaken(editorElement()) && !besideClicked(editorElement())
+  const focus = (wantsFocus || (previous?.isDestroyed === false && previous.view.hasFocus())) && !focusTaken(editorElement()) && !besideClicked(editorElement())
   const caret = focus ? caretIn(previous) : undefined
   let rendered = !with_
   const isEditable = editable(!!with_)

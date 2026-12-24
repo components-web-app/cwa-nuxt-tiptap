@@ -194,10 +194,11 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
       saver().failed('You can no longer edit this text. Sign in again to go on.')
     }
     const moveOn = () => {
+      const focus = focused()
       current.release({ keepDocument: true })
       shared.value = undefined
       holding.value = undefined
-      connect(focused(), { name: sharedTextName(movedTo!, fieldOf(target)), doc })
+      connect(focus, { name: sharedTextName(movedTo!, fieldOf(target)), doc })
     }
     const end = () => {
       current.release()
@@ -218,11 +219,11 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
         end()
       }
       else if (event?.reason === STALE_CLOSE && shared.value === current) {
-        const pressed = keys
+        const [pressed, focus] = [keys, focused()]
         keys = undefined
         current.release({ keepDocument: !!moving })
         shared.value = undefined
-        connect(focused(), moving && { name: target, doc }, true)
+        connect(focus, moving && { name: target, doc }, true)
         pressed && keepKeys(pressed)
       }
     }

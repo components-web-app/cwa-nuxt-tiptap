@@ -87,7 +87,7 @@ function connection(options: { synced?: boolean } = {}) {
     writer: { writerOf: () => undefined, lastWrite: () => undefined },
     holdKeys: () => keysMade[keysMade.push({ stop: () => calls.push(['keys stopped']) }) - 1]!,
     bound: () => bound,
-    focused: () => true,
+    focused: (): boolean => !!connected.shared.value,
     build: (shared, focus, keys) => {
       bound = true
       builds.push([shared, focus, keys])
@@ -141,6 +141,17 @@ describe('a field\'s shared text that moves or ends', () => {
     tell(text.provider())
 
     expect([held.names, held.kept, held.released, text.provider() === moved, text.provider().document === first.document, text.provider().document.getText('carried').toString(), text.holding.value]).toEqual([['/component/1#html', `${DRAFT}#html`, `${DRAFT}#html`], ['/component/1#html', `${DRAFT}#html`], [], false, true, 'typed', `${DRAFT}#html`])
+  })
+
+  test('a window focused on its text when a late close lets it go builds the editor opened again with the focus', () => {
+    const { tell } = serverRecords()
+    const text = connection({ synced: true })
+    text.connect(true)
+    tell(text.provider())
+    text.provider().emit('close', { event: { code: 1000, reason: 'provider_initiated' } })
+    tell(text.provider())
+
+    expect(text.builds.map(([, focus]) => focus)).toEqual([true, true])
   })
 
   test('keys pressed before a text is opened again for a late close are typed into the editor built there', () => {
