@@ -48,13 +48,18 @@ describe('the fence', () => {
   test('the owner\'s own reads prefer a cookie on its own server', async () => {
     const site = await createOwnerSite({ state: row(1) })
     await site.redis.client('test').set(`example.com:owner:${LIVE}#html`, 'gone:1', 'PX', 3000)
-    await site.open('b', 'bob')
+    const bob = await site.open('b', 'bob')
     await site.open('a', 'alice')
     await site.advance(3000)
     site.server('a').owning.own(site.text)
-    await site.advance(1000)
+    await site.advance(4000)
+    const load = site.calls.length
+    site.api.conflicts = 1
+    bob.type('more')
+    await site.advance(3000)
+    const reads = [...site.calls.slice(0, load), ...site.calls.slice(load).filter(({ request }) => request.method === 'GET')]
 
-    expect([site.owners(), site.calls.length > 2, site.calls.every(({ request, server }) => server === 'a' && request.headers.cookie === 'alice')]).toEqual([['a'], true, true])
+    expect([site.owners(), reads.length > 4, reads.every(({ request, server }) => server === 'a' && request.headers.cookie === 'alice')]).toEqual([['a'], true, true])
   })
 
   test('a socketless admin\'s open start request counts as an open connection', async () => {
