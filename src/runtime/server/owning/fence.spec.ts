@@ -47,13 +47,14 @@ describe('the fence', () => {
 
   test('the owner\'s own reads prefer a cookie on its own server', async () => {
     const site = await createOwnerSite({ state: row(1) })
+    await site.redis.client('test').set(`example.com:owner:${LIVE}#html`, 'gone:1', 'PX', 3000)
     await site.open('b', 'bob')
     await site.open('a', 'alice')
+    await site.advance(3000)
     site.server('a').owning.own(site.text)
     await site.advance(1000)
-    const owner = site.owners()[0]
 
-    expect(site.calls.map(({ request, server }) => [server, request.headers.cookie])).toEqual(site.calls.map(() => [owner, owner === 'a' ? 'alice' : 'bob']))
+    expect([site.owners(), site.calls.length > 2, site.calls.every(({ request, server }) => server === 'a' && request.headers.cookie === 'alice')]).toEqual([['a'], true, true])
   })
 
   test('a socketless admin\'s open start request counts as an open connection', async () => {
@@ -133,8 +134,11 @@ describe('the fence', () => {
     }
     window.erase(6)
     await site.advance(3000)
+    window.type('x')
+    window.erase(2)
+    await site.advance(3000)
 
-    expect([writes.length, writes.every(([ifMatch, version]) => ifMatch === `"${version}"`)]).toEqual([4, true])
+    expect([writes.length, writes.every(([ifMatch, version]) => ifMatch === `"${version}"`)]).toEqual([5, true])
   })
 
   test('a version with no row is built from its HTML, and its row is created', async () => {
