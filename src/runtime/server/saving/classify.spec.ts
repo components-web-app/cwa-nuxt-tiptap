@@ -107,7 +107,7 @@ describe('classifying a 412', () => {
     const outside = vi.fn()
     const { site, bob } = await ready({ hooks: () => ({ outside }) })
     site.fault(call => component(call) && call.server === 'b', { delay: 20_000, landsAt: 30_000 })
-    site.fault(call => component(call) && call.server === 'b', { delay: 15_000 })
+    site.fault(component, { delay: 15_000 })
     bob.type('one')
     await site.advance(60_000)
     const writes = site.writes().filter(component)
