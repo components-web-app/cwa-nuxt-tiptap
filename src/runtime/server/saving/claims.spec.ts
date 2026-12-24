@@ -190,4 +190,72 @@ describe('claims and saved', () => {
 
     expect([again.typists.saved('room', first), again.typists.claimed('c')]).toEqual([['c'], true])
   })
+
+  test('a relay re-sends `typed` every 5 s until a `saved` snapshot covers its connection', async () => {
+    const { site, bob, heard } = await ready()
+    let down = true
+    site.fault(({ request }) => down && request.method === 'PATCH', () => ({ status: 503, headers: {}, body: {} }), 1000)
+    const typed = () => heard.filter(({ type, conn }) => type === 'typed' && conn === bob.id).length
+    bob.type('waiting')
+    await site.advance(12_000)
+    const unsaved = typed()
+    down = false
+    await site.advance(3000)
+    const covered = typed()
+    await site.advance(15_000)
+
+    expect([unsaved, typed() - covered, site.stored()]).toEqual([3, 0, '<p>Start waiting</p>'])
+  })
+
+  test('an owner whose proxied write gets no answer in 10 s settles it by re-reading and saves with another cookie', async () => {
+    const site = await createOwnerSite({ servers: ['a', 'b', 'c'] })
+    await site.open('a', 'alice')
+    await site.advance(1000)
+    const carol = await site.open('c', 'carol')
+    const bob = await site.open('b', 'bob')
+    await site.advance(1000)
+    site.redis.messages.hold()
+    const deaf = ({ channel }: HeldMessage) => channel === `${SITE}:relay:b`
+    carol.type('carol')
+    await passing(site, 100, deaf)
+    bob.type('bob')
+    let askedAt: number | undefined
+    for (let at = 0; at < 15_000; at += 100) {
+      askedAt ??= site.redis.messages.waiting.some(deaf) ? site.clock.now() : undefined
+      site.redis.messages.deliver(message => !deaf(message))
+      await site.advance(100)
+    }
+    const reread = site.calls.find(({ request, at }) => request.method === 'GET' && at > askedAt!)!
+
+    expect([reread.at - askedAt! >= 9_900 && reread.at - askedAt! <= 10_200, site.writes().at(-1)!.request.headers.cookie, site.stored()]).toEqual([true, 'carol', '<p>Start carol bob</p>'])
+  })
+
+  test('a claim is never retried forever against a dead relay', async () => {
+    const { site, bob } = await ready()
+    const asked: string[] = []
+    const client = site.redis.client('test:relay:b')
+    client.on('message', () => asked.push('b'))
+    client.subscribe(`${SITE}:relay:b`)
+    site.redis.messages.hold()
+    const deaf = ({ channel }: HeldMessage) => channel === `${SITE}:relay:b`
+    bob.type('bob')
+    await passing(site, 5 * 60_000, deaf)
+
+    expect([asked.length <= 3, site.stored(), site.writes().at(-1)!.request.headers.cookie, site.writes().at(-1)!.request.headers['x-cwa-background']]).toEqual([true, '<p>Start bob</p>', 'alice', '1'])
+  })
+
+  test('the base a cut is given is the row\'s stored y and its snapshot after the last write that landed', async () => {
+    const { site, alice } = await ready()
+    alice.type('landed')
+    await site.advance(3000)
+    const landed = site.storedState()!.y
+    site.fault(({ request }) => request.method === 'PATCH', 'lost')
+    alice.type('lost')
+    await site.advance(1000)
+    const { saved } = site.owner('a')!.version(LIVE)!
+    const doc = new Y.Doc()
+    Y.applyUpdate(doc, landed)
+
+    expect([Buffer.from(saved.y).equals(Buffer.from(landed)), Y.equalSnapshots(saved.snapshot, Y.snapshot(doc))]).toEqual([true, true])
+  })
 })

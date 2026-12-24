@@ -83,6 +83,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
     held.renewal = clock.after(RENEW_MS, () => renew(held))
     await redis.set(held.names.here(server), JSON.stringify(open), 'PX', PRESENCE_MS).catch(() => null)
     send(held, { type: 'here', term: held.highest, server, conns: open })
+    typists.claims().filter(({ conn }) => held.conns.has(conn)).forEach(({ conn, room }) => claim(conn, room))
     const owner = await redis.get(held.names.lease).catch(() => undefined)
     owner === null && texts.get(held.names.id) === held && Object.keys(roomsOf(held)).length && own(held.text)
   }

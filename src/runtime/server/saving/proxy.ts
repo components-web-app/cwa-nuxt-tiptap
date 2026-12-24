@@ -6,7 +6,7 @@ import { relayChannel } from '../owning/names'
 import { compressRelay, decompressRelay } from '../linking/relay-write'
 import type { Answer, OwnerRequest } from '../linking/relay-write'
 
-export const ANSWER_MS = 25_000
+export const ANSWER_MS = 10_000
 export const LOST: Answer = { status: 0 }
 
 export interface Holder { server: string, conn: string }

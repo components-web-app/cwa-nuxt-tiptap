@@ -90,6 +90,8 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
   const remote = new Map<string, Record<string, string>>()
   const sent = new Map<string, Sent>()
   const gone = new Set<string>()
+  const unanswered = new Map<string, number>()
+  const usable = (conn: string) => !gone.has(conn) && (unanswered.get(conn) ?? 0) < RETRIES
   let term = 0
   let state: 'idle' | 'owning' | 'over' = 'idle'
   let stopListening = () => {}
@@ -102,12 +104,12 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
 
   const publish = (message: Op) => lease.acting() && bus.publish(names.op, encodeMessage('op', message))
   const local = () => here().filter(({ conn }) => !gone.has(conn))
-  const remoteHolders = () => [...remote].flatMap(([at, conns]) => Object.keys(conns).map(conn => ({ server: at, conn }))).filter(({ conn }) => !gone.has(conn))
+  const remoteHolders = () => [...remote].flatMap(([at, conns]) => Object.keys(conns).map(conn => ({ server: at, conn }))).filter(({ conn }) => usable(conn))
   const present = () => local().length > 0 || remote.size > 0
 
   function readers(iri?: string) {
     const inRoom = ({ server: at, conn }: Holder) => at === server || !iri || parseRoom(remote.get(at)?.[conn] ?? '')?.iri === iri
-    const all = [...local(), ...remoteHolders(), ...[...claims.values()].filter(({ conn }) => !gone.has(conn))]
+    const all = [...local(), ...remoteHolders(), ...[...claims.values()].filter(({ conn }) => usable(conn))]
     const unique = [...new Map(all.map(holder => [`${holder.server} ${holder.conn}`, { server: holder.server, conn: holder.conn }])).values()]
     return [...unique.filter(inRoom), ...unique.filter(holder => !inRoom(holder))]
   }
@@ -267,7 +269,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
   }
 
   function typist(version: Version) {
-    const typed = [...claims.values()].filter(claim => claim.room === version.room && !gone.has(claim.conn) && (claim.server === server ? local().some(({ conn }) => conn === claim.conn) : remote.has(claim.server)))
+    const typed = [...claims.values()].filter(claim => claim.room === version.room && usable(claim.conn) && (claim.server === server ? local().some(({ conn }) => conn === claim.conn) : remote.has(claim.server)))
     return typed.sort((one, other) => Number(other.server === server) - Number(one.server === server) || other.at - one.at)[0]
   }
 
@@ -338,6 +340,10 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       const next = row ?? (version.row ? { ...version.row, version: version.row.version + 1, state: write.state, htmlHash: write.sent.htmlHash, term, forVersion: component?.version ?? version.row.forVersion } : (await readRows(version.iri)).row)
       saved(version, write.sent, takenAt, item, next, component)
       return 'saved'
+    }
+    if (answer.status === 0 && holder.server !== server) {
+      unanswered.set(holder.conn, (unanswered.get(holder.conn) ?? 0) + 1)
+      claims.delete(holder.conn)
     }
     if (answer.status === 412 || answer.status === 0) {
       return settle(version, takenAt, tries)
