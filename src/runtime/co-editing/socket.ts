@@ -10,7 +10,7 @@ export function collaborationUrl(page: Pick<Location, 'protocol' | 'host'>, base
 
 export function createTab() {
   let socket: HocuspocusProviderWebsocket | undefined
-  const texts = new Map<string, { provider: HocuspocusProvider, holders: number }>()
+  const texts = new Map<string, { provider: HocuspocusProvider, holders: number, closed: boolean }>()
 
   function tabSocket(baseURL: string) {
     return socket ??= new HocuspocusProviderWebsocket({
@@ -22,12 +22,20 @@ export function createTab() {
     })
   }
 
+  function forget(provider: HocuspocusProvider) {
+    const providers = socket?.configuration.providerMap
+    providers?.get(provider.effectiveName) === provider && providers.delete(provider.effectiveName)
+  }
+
   function holdSharedText(name: string, baseURL: string, document?: Y.Doc) {
     let held = texts.get(name)
     if (!held) {
       const provider = new HocuspocusProvider({ websocketProvider: tabSocket(baseURL), name: siteTextName(location.host, name), ...document && { document } })
       provider.attach()
-      held = { provider, holders: 0 }
+      const text = { provider, holders: 0, closed: false }
+      provider.on('close', () => text.closed = true)
+      provider.on('authenticated', () => text.closed = false)
+      held = text
       texts.set(name, held)
     }
     held.holders++
@@ -42,6 +50,7 @@ export function createTab() {
         released = true
         if (--held.holders === 0 && texts.get(name) === held) {
           texts.delete(name)
+          held.closed && forget(provider)
           provider.destroy()
           keepDocument || provider.document.destroy()
         }

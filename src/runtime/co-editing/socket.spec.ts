@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from 'vitest'
 import { closeTabSocket, collaborationUrl, createTab, holdSharedText } from './socket'
 
-const made = vi.hoisted(() => ({ providers: [] as { name: string, attached: boolean, destroyed: boolean, document: { destroyed: boolean, destroy: () => void } }[], sockets: [] as { url: string, destroyed: boolean }[] }))
+const made = vi.hoisted(() => ({ providers: [] as { name: string, attached: boolean, destroyed: boolean, closesSent: number, emit: (event: string) => void, document: { destroyed: boolean, destroy: () => void } }[], sockets: [] as { url: string, destroyed: boolean }[] }))
 type Made = (typeof made.providers)[number]
 const fake = (provider: unknown) => provider as Made
 
@@ -9,6 +9,7 @@ vi.mock('@hocuspocus/provider', () => ({
   HocuspocusProviderWebsocket: class {
     url: string
     destroyed = false
+    configuration = { providerMap: new Map<string, unknown>() }
     constructor({ url }: { url: string }) {
       this.url = url
       made.sockets.push(this)
@@ -22,22 +23,43 @@ vi.mock('@hocuspocus/provider', () => ({
     name: string
     attached = false
     destroyed = false
+    closesSent = 0
+    listeners = new Map<string, (() => void)[]>()
+    socket: { configuration: { providerMap: Map<string, unknown> } }
     document = { destroyed: false, destroy() {
       this.destroyed = true
     } }
 
-    constructor({ name, document }: { name: string, document?: Made['document'] }) {
+    constructor({ name, document, websocketProvider }: { name: string, document?: Made['document'], websocketProvider: { configuration: { providerMap: Map<string, unknown> } } }) {
       this.name = name
+      this.socket = websocketProvider
       document && (this.document = document)
       made.providers.push(this)
     }
 
+    get effectiveName() {
+      return this.name
+    }
+
+    on(event: string, listener: () => void) {
+      this.listeners.set(event, [...this.listeners.get(event) ?? [], listener])
+    }
+
+    emit(event: string) {
+      this.listeners.get(event)?.forEach(listener => listener())
+    }
+
     attach() {
       this.attached = true
+      this.socket.configuration.providerMap.set(this.name, this)
     }
 
     destroy() {
       this.destroyed = true
+      if (this.socket.configuration.providerMap.get(this.name) === this) {
+        this.closesSent++
+        this.socket.configuration.providerMap.delete(this.name)
+      }
     }
   },
 }))
@@ -90,6 +112,23 @@ describe('the shared texts a tab holds', () => {
     two.release()
 
     expect([one.provider === two.provider, other.provider === one.provider, fake(one.provider).name, fake(one.provider).attached, afterOne, fake(one.provider).destroyed, fake(one.provider).document.destroyed, fake(other.provider).destroyed, made.sockets.filter(socket => !socket.destroyed).length]).toEqual([true, false, `${location.host}/_api/a#html`, true, false, true, true, false, 1])
+    tab.closeTabSocket()
+  })
+
+  test('a text the server closed is let go without closing it again, as the server would hold that close for the next window to open it on the tab\'s socket', () => {
+    const tab = createTab()
+    const closed = tab.holdSharedText('/_api/a#html', '/')
+    const open = tab.holdSharedText('/_api/b#html', '/')
+    const reopened = tab.holdSharedText('/_api/c#html', '/')
+    fake(closed.provider).emit('close')
+    fake(reopened.provider).emit('close')
+    fake(reopened.provider).emit('authenticated')
+
+    closed.release()
+    open.release()
+    reopened.release()
+
+    expect([closed, open, reopened].map(({ provider }) => [fake(provider).destroyed, fake(provider).closesSent])).toEqual([[true, 0], [true, 1], [true, 1]])
     tab.closeTabSocket()
   })
 
