@@ -642,7 +642,7 @@ describe('a live text whose first save makes a draft', { timeout: 15_000 }, () =
     await until(() => texts.toHtml(b.document) === stored('<p>Start a1</p>'))
     await until(() => b.windows[0]!.heard.some(message => message.includes('"saving":true')))
     type(b.now, '<p>Start a1 b1</p>')
-    await until(() => a.windows.length === 2 && b.windows.length === 2 && a.now.synced && b.now.synced)
+    await until(() => a.windows.length === 2 && b.windows.length === 2 && a.now.synced && b.now.synced && texts.toHtml(a.document) === stored('<p>Start a1 b1</p>'))
     type(a.now, '<p>Start a1 b1 a2</p>')
     await until(() => texts.toHtml(b.document) === stored('<p>Start a1 b1 a2</p>'))
     type(b.now, '<p>Start a1 b1 a2 b2</p>')
@@ -1102,6 +1102,27 @@ describe('a window asking for its text to be saved now', { timeout: 15_000 }, ()
     const flushed = await answered
 
     expect([flushed.saved?._metadata?.version, flushed.saved?.html, Date.now() - asked >= 400]).toEqual([3, stored('<p>Start A, B</p>'), true])
+  })
+
+  test('while another server\'s save of its typing fails, as with the API down, answers once that save has stopped, without waiting for that typing to be saved', async () => {
+    const { open, synced, api, hocuspocus, collaboration } = await start()
+    const a = open('session=a')
+    await synced(a)
+    type(a, '<p>Start A</p>')
+    await until(() => api.live.html === stored('<p>Start A</p>'))
+    await new Promise(resolve => setTimeout(resolve, 600))
+    const doc = [...hocuspocus.documents.values()][0]!
+    const elsewhere = silentServer(collaboration.states(doc)!)
+    elsewhere.set({ typed: [42] })
+    const asked = Date.now()
+    const answered = answerTo(a, 'f-failed-elsewhere')
+    await new Promise(resolve => setTimeout(resolve, 200))
+    elsewhere.set({ typed: [42], saving: true })
+    await new Promise(resolve => setTimeout(resolve, 200))
+    elsewhere.set({ typed: [42], saving: false })
+    const flushed = await answered
+
+    expect([flushed.saved?.html, Date.now() - asked < 2000]).toEqual([stored('<p>Start A</p>'), true])
   })
 
   test('with no save in flight on any server, is answered at once', async () => {

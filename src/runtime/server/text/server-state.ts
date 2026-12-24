@@ -29,6 +29,10 @@ export function setMine(states: ServerStates, patch: Partial<ServerState>) {
   states.getLocalState() && states.setLocalState({ ...mineOf(states), ...patch })
 }
 
+export function serversOf(states: ServerStates) {
+  return [...states.getStates()].filter(([server]) => server !== states.clientID).map(([server, state]) => ({ server, ...filled(state) }))
+}
+
 export function statesOf(states: ServerStates, { others = false } = {}) {
   return [...states.getStates()].filter(([client]) => !others || client !== states.clientID).map(([, state]) => filled(state))
 }

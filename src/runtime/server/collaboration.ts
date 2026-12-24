@@ -20,7 +20,7 @@ import { createBusyHold } from './saving/busy-hold'
 import { HOLD_REASONS } from '../co-editing/records'
 import type { HoldReason } from '../co-editing/records'
 import { createRecords, viewOf, waitsIn } from './text/records'
-import { createServerStates, leave, mineOf, setMine, statesOf, whileSaving } from './text/server-state'
+import { createServerStates, leave, mineOf, serversOf, setMine, whileSaving } from './text/server-state'
 import type { Erased, ServerStates } from './text/server-state'
 import { decodeUpdate, encodeUpdate } from './text/encoded-update'
 import { createJoinThrottle } from './access/join-throttle'
@@ -143,15 +143,25 @@ export function createCollaboration() {
     return collaboration.storeDocumentHooks(document, { instance: collaboration, clientsCount: document.getConnectionsCount(), document, documentName: document.name, lastContext, lastTransactionOrigin: origin }, true)
   }
 
-  function unsavedElsewhere(states: ServerStates) {
-    return statesOf(states, { others: true }).some(({ saving, typed }) => saving || typed.length > 0)
+  function waitingElsewhere(states: ServerStates) {
+    const waited = new Map(serversOf(states).filter(({ saving, typed }) => saving || typed.length > 0).map(({ server, saving, typed }) => [server, { typed, saved: false, saving }]))
+    return () => serversOf(states).some(({ server, saving, typed }) => {
+      const wait = waited.get(server)
+      if (!wait) {
+        return false
+      }
+      wait.saved ||= wait.saving && !saving
+      wait.saving = saving
+      return saving || (!wait.saved && wait.typed.some(window => typed.includes(window)))
+    })
   }
 
   function savedElsewhere(document: Document) {
     const states = statesOfText.get(document)
+    const unsaved = states && waitingElsewhere(states)
     return new Promise<void>((resolve) => {
       const done = () => {
-        if (!states || !unsavedElsewhere(states)) {
+        if (!unsaved || !unsaved()) {
           clearTimeout(timer)
           states?.off('change', done)
           resolve()
