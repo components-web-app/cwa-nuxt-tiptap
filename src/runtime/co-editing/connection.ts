@@ -148,6 +148,11 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     connect(focus, { name: name(), doc: current.doc })
   }
 
+  function keepKeys(pressed: Keys) {
+    keys?.stop()
+    keys = pressed
+  }
+
   function connect(focus: boolean, moving?: Moving, again = false) {
     disconnect()
     const after = !!moving || ended.value || again
@@ -216,10 +221,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
         current.release()
         shared.value = undefined
         connect(focused(), undefined, true)
-        if (pressed) {
-          keys?.stop()
-          keys = pressed
-        }
+        pressed && keepKeys(pressed)
       }
     }
     const answer = (id: string, keeps: boolean) => {
