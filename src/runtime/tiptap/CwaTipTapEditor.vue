@@ -374,7 +374,8 @@ function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof h
   const focus = (wantsFocus || (previous?.isDestroyed === false && previous.view.hasFocus())) && !focusTaken(editorElement()) && !besideClicked(editorElement())
   const caret = focus ? caretIn(previous) : undefined
   const before = builtOn.value
-  const mapped = with_ && before && before !== with_.doc ? relativeCaret(previous, caret) : undefined
+  const selected = previous?.isDestroyed === false ? { from: previous.state.selection.from, to: previous.state.selection.to } : undefined
+  const mapped = with_ && before && before !== with_.doc ? relativeCaret(previous, caret ?? selected) : undefined
   let rendered = !with_
   const isEditable = editable(!!with_)
   bound = !!with_
@@ -415,7 +416,10 @@ function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof h
   previous?.isDestroyed === false && before !== with_?.doc && retired.add(previous)
   previous && nextTick(() => nextTick(() => {
     previous.destroy()
-    focus && made && editor.value === made && takeFocus(made, absoluteCaret(made, mapped) ?? caret)
+    if (made && editor.value === made && !made.isDestroyed) {
+      const at = absoluteCaret(made, mapped)
+      focus ? takeFocus(made, at ?? caret) : at && made.commands.setTextSelection(at)
+    }
   }))
 }
 
