@@ -135,7 +135,7 @@ describe('claims and saved', () => {
 
   test('a claim naming an old room is answered `moved(epoch)` to its relay', async () => {
     const moved = vi.fn()
-    const site = await createOwnerSite({ state: { state: encodeStateBlob({ y: new Y.Doc() && Y.encodeStateAsUpdate(new Y.Doc()), epoch: 2, term: 1 }), htmlHash: 'h', version: 1 }, relayHooks: () => ({ moved }) })
+    const site = await createOwnerSite({ state: { state: encodeStateBlob({ y: Y.encodeStateAsUpdate(new Y.Doc()), epoch: 2, term: 1 }), htmlHash: 'h', version: 1 }, relayHooks: () => ({ moved }) })
     await site.open('a', 'alice')
     await site.advance(1000)
     const stale = await site.open('b', 'bob', { epoch: 1 })
