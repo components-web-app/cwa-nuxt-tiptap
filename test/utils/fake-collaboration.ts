@@ -169,6 +169,9 @@ export function createFakeCollaboration() {
       text(name).clients.forEach(client => client.synced && tell(client))
     },
     open: () => [...alive].map(provider => provider.name),
+    startFrom(from: string, to: string) {
+      text(to, text(from).doc)
+    },
     moveText(from: string, to: string) {
       text(to, text(from).doc)
       closeAll(from, () => ({ moved: publishedOf(to) }), MOVED_REASON)

@@ -680,6 +680,21 @@ describe('a live text whose first save makes a draft', { timeout: 15_000 }, () =
     expect([a.now.heard.map(message => JSON.parse(message)).find(({ ended }) => ended), a.now.closed, api.live.html]).toEqual([{ ended: true, mine: stored('<p>Start one unsaved</p>') }, ENDED_REASON, stored('<p>Start one</p>')])
   })
 
+  test('a window that joins the live text after it moved hears where it moved and is closed as moved', async () => {
+    const { follow, open, synced, api, close } = await start({ drafts: true })
+    const a = follow('session=a')
+    const stays = open('session=c')
+    await synced(a.now)
+    await synced(stays)
+    type(a.now, '<p>Start one</p>')
+    await until(() => api.draft?.html === stored('<p>Start one</p>') && a.windows.length === 2 && a.now.synced && stays.closed !== undefined)
+    const late = open('session=b')
+    await until(() => late.closed !== undefined)
+    await close(a.now)
+
+    expect([late.heard.some(message => message.includes(`"moved":"${DRAFT}"`)), late.closed]).toEqual([true, MOVED_REASON])
+  })
+
   test('a permanently deleted draft never brings its words back to the live text opened again', async () => {
     const { follow, open, synced, api, close } = await start({ drafts: true })
     const a = follow('session=a')

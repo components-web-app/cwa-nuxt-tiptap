@@ -8,7 +8,7 @@ import { ASKING_MS, createSharedField, statusOf, TextEnded } from '../../src/run
 import type { EndedFor, FieldApi } from '../../src/runtime/server/text/shared-field'
 import { createTexts } from '../../src/runtime/server/text/text'
 import { FIELD } from '../../src/runtime/server/text/y-document'
-import { createRecords, outsideOf, viewOf } from '../../src/runtime/server/text/records'
+import { createRecords, outsideOf, readRow, viewOf } from '../../src/runtime/server/text/records'
 import { createServerStates, leave, mineOf, RENEW_MS, statesOf, whileSaving } from '../../src/runtime/server/text/server-state'
 import type { ServerStates } from '../../src/runtime/server/text/server-state'
 import type { Replaced } from '../../src/runtime/server/text/records'
@@ -160,6 +160,7 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
   const onlyInFlight = new Set<string>()
   const unrelayed = new Set<string>()
   const halfSaved = new Set<string>()
+  const mayRepeat = new Set<string>()
   const violations = new Set<string>()
   const retypes: { client: number, clock: number }[] = []
   const missesRetype = (server: Server) => retypes.some(({ client, clock }) => client !== server.window.id && (Y.decodeStateVector(Y.encodeStateVector(server.doc)).get(client) ?? 0) < clock)
@@ -178,6 +179,7 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
   const subscribed = new Map<string, { process: Process, handler: (channel: string, message: string) => unknown }[]>()
   const readies: { process: Process, listener: () => void }[] = []
   const closed = new Set<number>()
+  const dropped = new Set<number>()
   const crashed = new Set<number>()
   const gone = new Set<number>()
   const holders = new Map<string, number>()
@@ -309,6 +311,13 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
       }
       const mine = typed.find(({ window }) => window === old.window.id)?.mine
       const keeps = endedBy.get(old.iri) === 'publish' && world.afterPublish === 'keep' && mine !== undefined
+      if (mine === undefined && !old.loaded) {
+        const stored = new Set(api.history.flatMap(words))
+        const unsaved = words(texts.toHtml(old.window.doc) ?? '').filter(word => !stored.has(word) && !excused.has(word))
+        unsaved.forEach(word => excused.add(word))
+        unsaved.length && dropped.add(old.window.id)
+        unsaved.length && trace.push(`${unsaved.join(' ')} may be lost: typed after the draft's last save in a window that moved to it, and the draft ended before its text opened (Known limits)`)
+      }
       closed.add(old.window.id)
       stopServer(old)
       if (mine !== undefined && !keeps) {
@@ -739,6 +748,11 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
       const window = old.window
       const held = words(texts.toHtml(synced(window, old)))
       crashed.add(window.id)
+      const madeOnly = old.iri === LIVE && !!api.draft && !readRow(api.state?.state)[api.draft.iri]
+      const inPlay = [...words(api.draft?.html ?? ''), ...live().flatMap(server => [...server.words, ...words(texts.toHtml(server.window.doc) ?? '')])]
+      const repeatable = madeOnly ? [...new Set(inPlay)].filter(word => !words(api.live.html).includes(word)) : []
+      repeatable.forEach(word => (mayRepeat.add(word), halfSaved.add(word)))
+      repeatable.length && trace.push(`${repeatable.join(' ')} may be repeated or come back: the server crashed after its save made the draft, before it handed its text on (Known limits)`)
       old.process.dead = true
       stopServer(old)
       trace.push(`server ${at} crashes with ${calls.length} requests in flight, and loads cold again; its window comes back`)
@@ -1133,7 +1147,7 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
       for (const [where, html] of [...live().map(server => [`server ${server.index}`, texts.toHtml(server.doc)] as const), ['stored', stored] as const]) {
         const seen = words(html)
         const lost = [...typed, ...outsideWords].filter(word => !removed.has(word) && !replacedWords.has(word) && !excused.has(word) && !seen.includes(word))
-        const twice = [...new Set(seen)].filter(word => seen.filter(other => other === word).length > 1)
+        const twice = [...new Set(seen)].filter(word => !mayRepeat.has(word) && seen.filter(other => other === word).length > 1)
         const back = [...new Set(seen)].filter(word => removed.has(word) && !halfSaved.has(word) && !leftovers(html, false))
         lost.length && found.push(`${where} lost ${lost.join(' ')}`)
         twice.length && found.push(`${where} repeats ${twice.join(' ')}`)
@@ -1142,7 +1156,8 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
       for (const server of live()) {
         const view = viewOf(server.records, server.states)
         ;(view.waits || view.held) && found.push(`server ${server.index} leaves its windows read-only`)
-        server.doc.store.pendingStructs && found.push(`server ${server.index} holds text it cannot apply`)
+        const waiting = [...server.doc.store.pendingStructs?.missing.keys() ?? []]
+        waiting.some(client => !dropped.has(client)) && found.push(`server ${server.index} holds text it cannot apply`)
         const missing = [...server.records.store.pendingStructs?.missing.keys() ?? []]
         missing.some(client => !gone.has(client)) && found.push(`server ${server.index} holds records it cannot apply`)
       }

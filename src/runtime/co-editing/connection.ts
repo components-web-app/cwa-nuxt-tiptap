@@ -134,6 +134,19 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     }
   }
 
+  function follow(focus: boolean) {
+    const current = shared.value
+    if (!current) {
+      return connect(focus)
+    }
+    keys?.stop()
+    keys = undefined
+    current.release({ keepDocument: true })
+    shared.value = undefined
+    holding.value = undefined
+    connect(focus, { name: name(), doc: current.doc })
+  }
+
   function connect(focus: boolean, moving?: Moving) {
     disconnect()
     const after = !!moving || ended.value
@@ -271,5 +284,5 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     seen ? heardView(seen) : provider.synced && onSynced()
   }
 
-  return { shared, answering, refused, waiting, held, takenOut, records, holding, ended, connect, disconnect, retry }
+  return { shared, answering, refused, waiting, held, takenOut, records, holding, ended, connect, follow, disconnect, retry }
 }

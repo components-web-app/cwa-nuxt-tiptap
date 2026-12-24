@@ -155,6 +155,23 @@ describe('CwaTipTapEditor as its resource moves between a draft and the publishe
     expect([savingAnywhere(), editor().getText(), server.serverText(DRAFT_TEXT)?.includes('Hello a b s2 s3')]).toEqual([[undefined, 'saved'], 'Hello a b s2 s3', true])
   })
 
+  test('a window whose page moves to the draft before the server says its text moved goes on to the draft\'s text with its own document, so its typing since is kept', async () => {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live() as never })
+    server.seeds[LIVE_TEXT] = '<p>Hello</p>'
+    const { moveTo, editor } = await mountShared(LIVE, 'me')
+    editor().commands.insertContentAt(6, ' a')
+    server.startFrom(LIVE_TEXT, DRAFT_TEXT)
+    const window = server.providers(LIVE_TEXT)[0]!.document
+    editor().commands.insertContentAt(end(editor()), ' b')
+    $cwa.resourcesManager.storeResource({ resource: draft(1, '<p>Hello a</p>') as never })
+
+    await moveTo(DRAFT)
+    await vi.waitFor(() => expect(server.providers(DRAFT_TEXT).some(provider => provider.synced) && isShared(editor())).toBe(true))
+
+    expect([server.providers(DRAFT_TEXT)[0]!.document === window, editor().getText(), server.serverText(DRAFT_TEXT)?.includes('Hello a b')]).toEqual([true, 'Hello a b', true])
+  })
+
   test('a window on the draft whose text ended elsewhere is read-only until the page moves to the published version, then edits its text with the focus and caret kept', async () => {
     const $cwa = useCwa()
     $cwa.resourcesManager.storeResource({ resource: live() as never })

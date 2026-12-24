@@ -146,6 +146,7 @@ import { besideClicked, caretIn, focusTaken } from './focus-keep'
 import { useTouchPanel } from './touch-panel'
 import { useSharedTarget } from '../co-editing/shared-target'
 import { closeTabSocket } from '../co-editing/socket'
+import { sharedTextName } from '../co-editing/shared-text'
 import { writerFor } from '../co-editing/writer'
 import { serverSavesFor } from '../co-editing/server-saves'
 import { useConnection } from '../co-editing/connection'
@@ -212,7 +213,7 @@ const saves = serverSavesFor({
   store: resource => $cwa.resourcesManager.storeResource({ resource }),
   reopen: () => retry<CwaResource>(),
 })
-const { shared, answering, refused, waiting, held, takenOut, holding: heldText, ended, connect, disconnect, retry } = useConnection({
+const { shared, answering, refused, waiting, held, takenOut, holding: heldText, ended, connect, follow, disconnect, retry } = useConnection({
   name: () => name.value,
   baseURL,
   saver: () => saver,
@@ -411,6 +412,11 @@ watch([disabled, alone, name, readOnly], ([isDisabled, isAlone, text], [wasDisab
   }
   if (isDisabled === wasDisabled && isAlone === wasAlone && !isDisabled && !isAlone) {
     const focus = !!editor.value?.view.hasFocus()
+    const published = ($cwa.resources.getResource(props.iri).value?.data as CwaResource | undefined)?.publishedResource
+    if (published && sharedTextName(published, props.field) === before) {
+      follow(focus)
+      return
+    }
     disconnect()
     connect(focus)
     return
