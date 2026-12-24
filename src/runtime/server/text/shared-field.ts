@@ -411,9 +411,6 @@ export function createSharedField(doc: Y.Doc, iri: string, field: string, api: F
   }
 
   async function readResource(cookie: string) {
-    if (published) {
-      return api.resource(cookie, iri, { published: true })
-    }
     const item = await api.resource(cookie, iri)
     if (item['@id'] === iri) {
       published = item._metadata?.publishable?.published !== false
@@ -422,7 +419,7 @@ export function createSharedField(doc: Y.Doc, iri: string, field: string, api: F
     }
     published = true
     owner = iri
-    return api.resource(cookie, iri, { published: true })
+    return { ...await api.resource(cookie, iri, { published: true }), draftResource: item['@id'] }
   }
 
   async function read(cookie: string) {

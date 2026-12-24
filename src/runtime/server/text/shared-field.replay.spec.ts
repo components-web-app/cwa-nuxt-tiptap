@@ -126,6 +126,7 @@ describe('a server that saves while another writes the state, then a third that 
     expect(statusOf((await world.handle(1, 'write state'))?.error)).toBe(412)
     await world.handle(1, 'get state')
     await world.handle(1, 'get')
+    await world.handle(1, 'get')
     await world.handle(1, 'get state')
     await world.drain(1)
     await world.drain(0)

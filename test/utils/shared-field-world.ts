@@ -300,7 +300,11 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
       const window = old.window
       stopServer(old)
       trace.push(`server ${old.index}'s text moved to ${to.replace(/.*\//, '')}, and its window goes on there with its document`)
-      startServer(old.index, old.process, window, server => Y.applyUpdate(server.doc, Y.encodeStateAsUpdate(window.doc, Y.encodeStateVector(server.doc)), server.connection), to)
+      startServer(old.index, old.process, window, (server) => {
+        const held = words(texts.toHtml(window.doc) ?? '')
+        Y.applyUpdate(server.doc, Y.encodeStateAsUpdate(window.doc, Y.encodeStateVector(server.doc)), server.connection)
+        held.filter(word => !server.words.includes(word)).forEach(word => world.takenOut(server, word))
+      }, to)
     })
   }
 
@@ -330,6 +334,7 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
 
   function keepAsEdit(server: Server, mine: string) {
     const window = synced(server.window, server)
+    words(texts.toHtml(window) ?? '').filter(word => !words(mine).includes(word)).forEach(word => replacedWords.add(word))
     window.transact(() => updateYFragment(window, window.getXmlFragment(FIELD), texts.parse(mine), { mapping: new Map(), isOMark: new Map() }))
     Y.applyUpdate(server.doc, Y.encodeStateAsUpdate(window, Y.encodeStateVector(server.doc)), server.connection)
     words(mine).forEach(word => (removed.delete(word), replacedWords.delete(word)))
@@ -377,6 +382,7 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
       live().filter(other => other !== server).flatMap(other => other.words).filter(word => !server.words.includes(word) && !replacedWords.has(word)).forEach(word => unheard.add(word))
       fromOutside.has(texts.hash(html)) || server.failures.push(`took ${html}, which nothing outside stored, for a change from outside`)
       words(html).forEach(word => removed.delete(word))
+      question && !question.kept && question.htmls.flatMap(({ html: theirs }) => words(theirs)).filter(word => !words(html).includes(word)).forEach(word => replacedWords.add(word))
     }
     server.field = createSharedField(doc, iri, 'html', apiFor(server), texts, 'server', {
       outside: outsideTaken,
@@ -393,7 +399,7 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
     })
     server.hold = createBusyHold<Window>(states, { now: () => now() + (skew[index] ?? 0), free: () => server.typing.typed(doc).length && world.save(index) })
     server.typing = createTyping<Y.Doc>()
-    server.typing.watch(doc, () => server.field.waiting(), () => [server.window.id], ids => trace.push(`server ${index} tells window ${ids.join(' ')} its typing was taken out`))
+    server.typing.watch(doc, () => server.field.waiting(), () => trace.push(`server ${index} tells window ${server.window.id} its typing was taken out`))
     process.docs.set(nameOf(iri), doc)
     server.unlink = process.link.link(nameOf(iri), records, states)
     servers[index] = server

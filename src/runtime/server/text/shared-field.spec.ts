@@ -790,6 +790,21 @@ describe('a field\'s draft and its live version, each a shared text of its own',
     expect([texts.toHtml(draft.doc), replacedIn(draft.doc)?.asked, replacedIn(draft.doc)?.htmls.map(({ html }) => html)]).toEqual(['<p>A B X</p>', [7], ['<p>A B late</p>']])
   })
 
+  test('the published version\'s own text beside a draft writes the published version, also when its read of it does not name the draft', async () => {
+    const { api, fields } = versionsApi({ live: { html: '<p>A</p>', version: 1 }, draft: { html: '<p>D</p>', version: 1 } })
+    const unnamed: FieldApi = { ...fields, resource: async (...args: Parameters<FieldApi['resource']>) => {
+      const { draftResource: _draft, ...item } = await fields.resource(...args)
+      return args[2]?.published ? item : { ...item, ...(_draft && { draftResource: _draft }) }
+    } }
+    const live = versionText(unnamed, LIVE)
+    await live.field.load('cookie')
+    type(live.doc, ' L')
+
+    await live.field.save('cookie')
+
+    expect([api.live.html, api.draft?.html, live.moved]).toEqual(['<p>A L</p>', '<p>D</p>', []])
+  })
+
   test('a draft holding exactly the live text\'s own save starts from the live text\'s state as it is, so typing taken out since stays out and typing added since stays in', async () => {
     const { fields } = versionsApi({ live: { html: '<p>A</p>', version: 1 } })
     const live = versionText(fields, LIVE)
