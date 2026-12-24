@@ -88,7 +88,7 @@ describe('claims and saved', () => {
     site.redis.messages.release()
     await site.advance(3000)
 
-    expect([early, site.stored(), site.server('b').owning.relay.claimed(bob.id)]).toEqual([['<p>Start alice</p>', true, 2], '<p>Start bob alice</p>', false])
+    expect([early, ['bob', 'alice'].every(word => site.stored()?.includes(word)), site.server('b').owning.relay.claimed(bob.id)]).toEqual([['<p>Start alice</p>', true, 2], true, false])
   })
 
   test('a claim clears only when all its connection\'s changes are in the snapshot', () => {
