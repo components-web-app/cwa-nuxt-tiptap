@@ -67,7 +67,7 @@ export function createFakeCollaboration() {
   const publishedOf = (name: string) => name.replace(/#.*/, '')
 
   function tell(provider: FakeProvider) {
-    provider.emit('stateless', { payload: JSON.stringify({ records: viewOf(text(provider.name).records, text(provider.name).states, publishedOf(provider.name)) }) })
+    provider.emit('stateless', { payload: JSON.stringify({ records: viewOf(text(provider.name).records, text(provider.name).states) }) })
   }
 
   function storedItem(name: string) {

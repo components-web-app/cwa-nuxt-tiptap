@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import type { Extension } from '@hocuspocus/server'
 import { DRAFT, fakeApi, LIVE, reaches, serve, texts, type, until } from '../../../test/utils/site-collaboration'
+import { ENDED_REASON, MOVED_REASON } from '../co-editing/shared-text'
 import { httpError } from '../../../test/utils/http-error'
 import { RECHECK_MS } from './access/access'
 import { heldFor, readRecords } from '../co-editing/records'
@@ -615,178 +616,82 @@ describe('a window that comes back to a text that unloaded', { timeout: 20_000 }
   })
 })
 
-describe('a live text whose draft is permanently deleted', { timeout: 15_000 }, () => {
-  async function typedIntoDraft() {
-    const world = await start({ drafts: true })
-    const a = world.open('session=a')
-    await world.synced(a)
-    type(a, '<p>Start typed</p>')
-    await until(() => world.api.draft?.html === stored('<p>Start typed</p>') && !!a.records?.draft)
-    await new Promise(resolve => setTimeout(resolve, 300))
-    world.api.draft = undefined
-    return { ...world, a }
-  }
+describe('a live text whose first save makes a draft', { timeout: 15_000 }, () => {
+  const moved = (window: { heard: string[] }) => window.heard.some(message => message.includes('"moved"'))
 
-  async function typedIntoDraftAfterAPublish() {
-    const world = await start({ drafts: true })
-    const a = world.open('session=a')
-    await world.synced(a)
-    type(a, '<p>Start, published</p>')
-    await until(() => world.api.draft?.html === stored('<p>Start, published</p>'))
-    await new Promise(resolve => setTimeout(resolve, 300))
-    world.api.publish()
-    type(a, '<p>Start, published, DD0822</p>')
-    await until(() => world.api.draft?.html === stored('<p>Start, published, DD0822</p>') && a.records?.draft?.iri === world.api.draft?.iri)
-    await new Promise(resolve => setTimeout(resolve, 300))
-    const iri = world.api.draft!.iri
-    world.api.draft = undefined
-    return { ...world, a, iri }
-  }
+  test('sends its window on to the draft, and every word typed before, during and after that save is in the draft once', async () => {
+    const { follow, synced, api } = await start({ drafts: true })
+    const a = follow('session=a')
+    await synced(a.now)
+    type(a.now, '<p>Start one</p>')
+    await until(() => a.windows[0]!.heard.some(message => message.includes('"saving":true')))
+    type(a.now, '<p>Start one two</p>')
+    await until(() => a.windows.length === 2 && a.now.synced)
+    type(a.now, '<p>Start one two three</p>')
+    await until(() => api.draft?.html === stored('<p>Start one two three</p>'))
 
-  test('a draft deleted while its window has typing in it not yet saved asks nobody, and the window holds the live version, editable at once', async () => {
-    const { a, api, iri } = await typedIntoDraftAfterAPublish()
-    a.awareness!.setLocalStateField('user', { name: 'A' })
+    expect([api.draft?.iri, api.live.html, texts.toHtml(a.document), a.windows[0]!.closed]).toEqual([DRAFT, '<p>Start</p>', stored('<p>Start one two three</p>'), MOVED_REASON])
+  })
+
+  test('sends both windows on to the draft, and each one\'s typing before, during and after that save is in the draft once, and in both', async () => {
+    const { follow, synced, api } = await start({ drafts: true })
+    const [a, b] = [follow('session=a'), follow('session=b')]
+    await synced(a.now)
+    await synced(b.now)
+    type(a.now, '<p>Start a1</p>')
+    await until(() => texts.toHtml(b.document) === stored('<p>Start a1</p>'))
+    await until(() => b.windows[0]!.heard.some(message => message.includes('"saving":true')))
+    type(b.now, '<p>Start a1 b1</p>')
+    await until(() => a.windows.length === 2 && b.windows.length === 2 && a.now.synced && b.now.synced)
+    type(a.now, '<p>Start a1 b1 a2</p>')
+    await until(() => texts.toHtml(b.document) === stored('<p>Start a1 b1 a2</p>'))
+    type(b.now, '<p>Start a1 b1 a2 b2</p>')
+    await until(() => api.draft?.html === stored('<p>Start a1 b1 a2 b2</p>'))
+
+    expect([texts.toHtml(a.document), texts.toHtml(b.document), api.live.html]).toEqual([stored('<p>Start a1 b1 a2 b2</p>'), stored('<p>Start a1 b1 a2 b2</p>'), '<p>Start</p>'])
+  })
+
+  test('answers a flush that made the draft with the draft, then closes the window as moved', async () => {
+    const { follow, synced } = await start({ drafts: true })
+    const a = follow('session=a')
+    const first = a.now
+    await synced(first)
+    type(first, '<p>Start one</p>')
+    first.sendStateless(JSON.stringify({ flush: 'f' }))
+    await until(() => first.closed !== undefined)
+    const answer = first.heard.map(message => JSON.parse(message) as { flushed?: string, saved?: { '@id': string } }).find(({ flushed }) => flushed === 'f')
+
+    expect([answer?.saved?.['@id'], moved(first), first.closed]).toEqual([DRAFT, true, MOVED_REASON])
+  })
+
+  test('a draft published elsewhere ends its text: the window that typed since its last save hears its text, and the text is closed as ended', async () => {
+    const { follow, synced, api } = await start({ drafts: true })
+    const a = follow('session=a')
+    await synced(a.now)
+    type(a.now, '<p>Start one</p>')
+    await until(() => api.draft?.html === stored('<p>Start one</p>') && a.windows.length === 2 && a.now.synced)
+    a.now.awareness!.setLocalStateField('user', { name: 'A' })
     await new Promise(resolve => setTimeout(resolve, 100))
-    api.draft = { iri, html: stored('<p>Start, published, DD0822</p>'), version: 1 }
-    type(a, '<p>Start, published, DD0822 unsaved</p>')
-    api.draft = undefined
-    a.sendStateless('refresh')
-    await until(() => texts.toHtml(a.document) === stored('<p>Start, published</p>')).catch(() => {})
-    await new Promise(resolve => setTimeout(resolve, 900))
+    api.publish()
+    type(a.now, '<p>Start one unsaved</p>')
+    a.now.sendStateless('refresh')
+    await until(() => a.now.closed !== undefined)
 
-    expect([texts.toHtml(a.document), a.records?.waits, a.records?.question, api.draft]).toEqual([stored('<p>Start, published</p>'), false, undefined, undefined])
+    expect([a.now.heard.map(message => JSON.parse(message)).find(({ ended }) => ended), a.now.closed, api.live.html]).toEqual([{ ended: true, mine: stored('<p>Start one unsaved</p>') }, ENDED_REASON, stored('<p>Start one</p>')])
   })
 
-  test('a refresh after the draft that followed a Publish is deleted holds the live version, and the state saved says so', async () => {
-    const { a, api } = await typedIntoDraftAfterAPublish()
-    a.sendStateless('refresh')
-    await until(() => !a.records?.draft && api.state?.htmlHash === texts.hash(stored('<p>Start, published</p>'))).catch(() => {})
-
-    expect([texts.toHtml(a.document), a.records?.draft, api.state?.htmlHash]).toEqual([stored('<p>Start, published</p>'), undefined, texts.hash(stored('<p>Start, published</p>'))])
-  })
-
-  test('a refresh asked for by the only window just before it closes still saves the state as the live version, so the text opened again holds it', async () => {
-    const { a, api, open, synced, close, hocuspocus } = await typedIntoDraftAfterAPublish()
-    a.sendStateless('refresh')
-    await close(a)
-    await until(() => !hocuspocus.documents.size)
+  test('a permanently deleted draft never brings its words back to the live text opened again', async () => {
+    const { follow, open, synced, api, close } = await start({ drafts: true })
+    const a = follow('session=a')
+    await synced(a.now)
+    type(a.now, '<p>Start gone</p>')
+    await until(() => api.draft?.html === stored('<p>Start gone</p>') && a.windows.length === 2 && a.now.synced)
+    api.discard()
+    await close(a.now)
     const again = open('session=a')
     await synced(again)
 
-    expect([api.state?.htmlHash, texts.toHtml(again.document), again.records?.draft]).toEqual([texts.hash(stored('<p>Start, published</p>')), stored('<p>Start, published</p>'), undefined])
-  })
-
-  test('a window that opens it once it unloaded before the draft that followed a Publish was deleted holds the live version, and nothing of the deleted draft is saved', async () => {
-    const world = await start({ drafts: true })
-    const a = world.open('session=a')
-    await world.synced(a)
-    type(a, '<p>Start, published</p>')
-    await until(() => world.api.draft?.html === stored('<p>Start, published</p>'))
-    await new Promise(resolve => setTimeout(resolve, 300))
-    world.api.publish()
-    type(a, '<p>Start, published, DD0822</p>')
-    await until(() => world.api.draft?.html === stored('<p>Start, published, DD0822</p>') && a.records?.draft?.iri === world.api.draft?.iri)
-    await new Promise(resolve => setTimeout(resolve, 300))
-    await world.close(a)
-    await until(() => !world.hocuspocus.documents.size)
-    world.api.draft = undefined
-    const again = world.open('session=a')
-    await world.synced(again)
-    await new Promise(resolve => setTimeout(resolve, 1500))
-
-    expect([texts.toHtml(again.document), again.records?.draft, world.api.draft, world.api.state?.htmlHash]).toEqual([stored('<p>Start, published</p>'), undefined, undefined, texts.hash(stored('<p>Start, published</p>'))])
-  })
-
-  test('the first save into a published text reads nothing from the API after its HTML is written', async () => {
-    const { open, synced, api } = await start({ drafts: true })
-    const a = open('session=a')
-    await synced(a)
-    type(a, '<p>Start!</p>')
-    await until(() => api.draft?.html === stored('<p>Start!</p>'))
-    await new Promise(resolve => setTimeout(resolve, 1500))
-    const written = api.requests.findIndex(({ method, request }) => method === 'PATCH' && request === LIVE)
-
-    expect(api.requests.slice(written).filter(({ method }) => method === 'GET')).toEqual([])
-  })
-
-  test('a refresh whose read of the published address answers the live version while the draft is still there keeps the draft and the typing', async () => {
-    const { open, synced, api } = await start({ drafts: true })
-    const a = open('session=a')
-    await synced(a)
-    type(a, '<p>Start typed</p>')
-    await until(() => api.draft?.html === stored('<p>Start typed</p>') && !!a.records?.draft)
-    await new Promise(resolve => setTimeout(resolve, 600))
-    api.servesLive = true
-    const outside: string[] = []
-    a.views.length = 0
-    a.sendStateless('refresh')
-    await new Promise(resolve => setTimeout(resolve, 600))
-    type(a, '<p>Start typed more</p>')
-    await until(() => api.draft?.html === stored('<p>Start typed more</p>'), 3000).catch(() => {})
-    await new Promise(resolve => setTimeout(resolve, 600))
-    outside.push(...waited(a))
-
-    expect([outside, texts.toHtml(a.document), api.draft?.html, api.live.html, api.state?.htmlHash]).toEqual([[], stored('<p>Start typed more</p>'), stored('<p>Start typed more</p>'), '<p>Start</p>', texts.hash(stored('<p>Start typed more</p>'))])
-  })
-
-  test('a refresh while the draft the text names is still there changes nothing in the text', async () => {
-    const { open, synced, api, serverDoc, serverRecords, serverStates, handled } = await start({ drafts: true })
-    const a = open('session=a')
-    await synced(a)
-    type(a, '<p>Start typed</p>')
-    await until(() => api.draft?.html === stored('<p>Start typed</p>') && !!a.records?.draft)
-    await new Promise(resolve => setTimeout(resolve, 600))
-    const heard: unknown[] = []
-    serverDoc().on('update', update => heard.push(update))
-    a.sendStateless('refresh')
-    await handled('refresh')
-
-    expect([heard.length, viewOf(serverRecords(), serverStates(), LIVE).draft?.iri]).toEqual([0, DRAFT])
-  })
-
-  test('a window that asks for a refresh holds the live version, and is no longer behind a draft', async () => {
-    const { a } = await typedIntoDraft()
-    a.sendStateless('refresh')
-
-    await until(() => texts.toHtml(a.document) === stored('<p>Start</p>')).catch(() => {})
-    expect([texts.toHtml(a.document), a.records?.draft]).toEqual([stored('<p>Start</p>'), undefined])
-  })
-
-  test('a window that takes its typing back out, and asks for a refresh before that is saved, is no longer behind the deleted draft', async () => {
-    const { a } = await typedIntoDraft()
-    type(a, '<p>Start</p>')
-    a.sendStateless('refresh')
-    await new Promise(resolve => setTimeout(resolve, 1500))
-
-    expect([texts.toHtml(a.document), a.records?.draft]).toEqual([stored('<p>Start</p>'), undefined])
-  })
-
-  test('a window that opens it again after the text unloaded holds the live version, and is no longer behind a draft', async () => {
-    const { a, open, synced, close, hocuspocus } = await typedIntoDraft()
-    a.sendStateless('refresh')
-    await until(() => texts.toHtml(a.document) === stored('<p>Start</p>')).catch(() => {})
-    await close(a)
-    await until(() => !hocuspocus.documents.size)
-    const again = open('session=a')
-    await synced(again)
-
-    expect([texts.toHtml(again.document), again.records?.draft]).toEqual([stored('<p>Start</p>'), undefined])
-  })
-
-  test('a window that opens it once it unloaded before the delete holds the live version at once, and is no longer behind a draft', async () => {
-    const world = await start({ drafts: true })
-    const a = world.open('session=a')
-    await world.synced(a)
-    type(a, '<p>Start typed</p>')
-    await until(() => world.api.draft?.html === stored('<p>Start typed</p>') && !!a.records?.draft)
-    await new Promise(resolve => setTimeout(resolve, 300))
-    await world.close(a)
-    await until(() => !world.hocuspocus.documents.size)
-    world.api.draft = undefined
-    const again = world.open('session=a')
-    await world.synced(again)
-
-    expect([texts.toHtml(again.document), again.records?.draft]).toEqual([stored('<p>Start</p>'), undefined])
+    expect([texts.toHtml(again.document), api.state?.state.includes('gone')]).toEqual([stored('<p>Start</p>'), false])
   })
 })
 
@@ -1086,11 +991,11 @@ describe('a window asking for its text to be saved now', { timeout: 15_000 }, ()
   })
 
   test('while another server saves the text, waits for that save and answers with the version it stored', async () => {
-    const { open, synced, api, hocuspocus, collaboration } = await start({ drafts: true })
+    const { open, synced, api, hocuspocus, collaboration } = await start()
     const a = open('session=a')
     await synced(a)
     type(a, '<p>Start A</p>')
-    await until(() => api.draft?.html === stored('<p>Start A</p>'))
+    await until(() => api.live.html === stored('<p>Start A</p>'))
     await new Promise(resolve => setTimeout(resolve, 600))
     const doc = [...hocuspocus.documents.values()][0]!
     const records = collaboration.records(doc)!
@@ -1100,26 +1005,26 @@ describe('a window asking for its text to be saved now', { timeout: 15_000 }, ()
     const asked = Date.now()
     const answered = answerTo(a, 'f-elsewhere')
     await new Promise(resolve => setTimeout(resolve, 400))
-    api.draft = { iri: DRAFT, html: stored('<p>Start A, B</p>'), version: 2 }
+    api.live = { ...api.live, html: stored('<p>Start A, B</p>'), version: 3 }
     doc.transact(() => texts.replace(doc, '<p>Start A, B</p>'), linked)
-    setLedger(records, { ...ledgerOf(records), at: { iri: DRAFT, version: 2, html: stored('<p>Start A, B</p>') } }, linked)
+    setLedger(records, { ...ledgerOf(records), at: { iri: LIVE, version: 3, html: stored('<p>Start A, B</p>') } }, linked)
     elsewhere.set({ saving: false })
     const flushed = await answered
 
-    expect([flushed.saved?._metadata?.version, flushed.saved?.html, Date.now() - asked >= 400]).toEqual([2, stored('<p>Start A, B</p>'), true])
+    expect([flushed.saved?._metadata?.version, flushed.saved?.html, Date.now() - asked >= 400]).toEqual([3, stored('<p>Start A, B</p>'), true])
   })
 
   test('with no save in flight on any server, is answered at once', async () => {
-    const { open, synced, api } = await start({ drafts: true })
+    const { open, synced, api } = await start()
     const a = open('session=a')
     await synced(a)
     type(a, '<p>Start A</p>')
-    await until(() => api.draft?.html === stored('<p>Start A</p>'))
+    await until(() => api.live.html === stored('<p>Start A</p>'))
     await new Promise(resolve => setTimeout(resolve, 600))
     const asked = Date.now()
     const flushed = await answerTo(a, 'f-alone')
 
-    expect([flushed.saved?._metadata?.version, Date.now() - asked < 300]).toEqual([1, true])
+    expect([flushed.saved?._metadata?.version, Date.now() - asked < 300]).toEqual([api.live.version, true])
   })
 
   test('with nothing new to save, is answered with the stored item', async () => {
@@ -1186,107 +1091,74 @@ describe('a Publish held and flushed by one window', { timeout: 15_000 }, () => 
     window.sendStateless(JSON.stringify({ flush: id }))
     await until(() => window.heard.some(message => message.includes(`"flushed":"${id}"`)))
   }
+  const endedFor = (window: { heard: string[] }) => window.heard.map(message => JSON.parse(message) as { ended?: true }).find(({ ended }) => ended)
 
   async function drafted() {
-    const world = await both({ drafts: true })
-    world.a.awareness!.setLocalStateField('user', { name: 'A' })
-    world.b.awareness!.setLocalStateField('user', { name: 'B' })
-    type(world.b, '<p>Start, B</p>')
-    await until(() => world.api.draft?.html === stored('<p>Start, B</p>'))
-    await new Promise(resolve => setTimeout(resolve, 600))
-    world.api.servesLive = true
-    world.a.views.length = 0
-    return { ...world, replaced: () => waited(world.a), publish: () => world.api.publish() }
+    const world = await start({ drafts: true })
+    const [a, b] = [world.follow('session=a'), world.follow('session=b')]
+    await world.synced(a.now)
+    await world.synced(b.now)
+    type(b.now, '<p>Start, B</p>')
+    await until(() => world.api.draft?.html === stored('<p>Start, B</p>') && a.windows.length === 2 && b.windows.length === 2 && a.now.synced && b.now.synced)
+    a.now.awareness!.setLocalStateField('user', { name: 'A' })
+    b.now.awareness!.setLocalStateField('user', { name: 'B' })
+    await new Promise(resolve => setTimeout(resolve, 300))
+    return { ...world, a, b }
   }
 
-  test('publishes what the publishing window typed just before, and keeps it in its window', async () => {
-    const { a, b, api, publish, replaced } = await drafted()
-    type(a, '<p>Start, B, A</p>')
-    hold(a, 'publishing')
-    await flushed(a, 'f')
-    publish()
-    hold(a, false)
-    a.sendStateless('refresh')
-    await new Promise(resolve => setTimeout(resolve, 1000))
+  test('publishes what the publishing window typed just before, and ends the draft\'s text sending nobody their text', async () => {
+    const { a, b, api } = await drafted()
+    type(a.now, '<p>Start, B, A</p>')
+    hold(a.now, 'publishing')
+    await flushed(a.now, 'f')
+    api.publish()
+    hold(a.now, false)
+    a.now.sendStateless('refresh')
+    await until(() => a.now.closed !== undefined && b.now.closed !== undefined)
 
-    expect([api.live.html, texts.toHtml(a.document), texts.toHtml(b.document), replaced()]).toEqual([stored('<p>Start, B, A</p>'), stored('<p>Start, B, A</p>'), stored('<p>Start, B, A</p>'), []])
+    expect([api.live.html, a.now.closed, b.now.closed, endedFor(a.now), endedFor(b.now)]).toEqual([stored('<p>Start, B, A</p>'), ENDED_REASON, ENDED_REASON, { ended: true }, { ended: true }])
   })
 
-  test.each([['the publishing window', 'a'], ['the typist', 'b']] as const)('keeps typing that came after the flush once %s reads the text again after the publish, and saves it as the typist into the next draft', async (_, who) => {
-    const world = await drafted()
-    const { a, b, api, publish, replaced, writesFrom } = world
-    hold(a, 'publishing')
-    await until(() => heldFor(b.records) === 'publishing')
-    type(b, '<p>Start, B, held</p>')
+  test('sends the typist what they typed after the flush when the draft\'s text ends, and saves none of it', async () => {
+    const { a, b, api } = await drafted()
+    hold(a.now, 'publishing')
+    await until(() => heldFor(b.now.records) === 'publishing')
+    type(b.now, '<p>Start, B, held</p>')
     await until(() => texts.toHtml(a.document) === stored('<p>Start, B, held</p>'))
-    await flushed(a, 'f')
-    type(b, '<p>Start, B, held, after the flush</p>')
+    await flushed(a.now, 'f')
+    type(b.now, '<p>Start, B, held, after the flush</p>')
     await until(() => texts.toHtml(a.document) === stored('<p>Start, B, held, after the flush</p>'))
-    publish()
-    const from = api.requests.length
-    hold(a, false)
-    await until(() => heldFor(b.records) === undefined)
-    type(b, '<p>Start, B, held, after the flush, released</p>')
-    world[who].sendStateless('refresh')
+    api.publish()
+    hold(a.now, false)
+    a.now.sendStateless('refresh')
+    await until(() => b.now.closed !== undefined)
+    await new Promise(resolve => setTimeout(resolve, 300))
 
-    await until(() => api.draft?.html === stored('<p>Start, B, held, after the flush, released</p>'))
-    await new Promise(resolve => setTimeout(resolve, 600))
-    expect([api.live.html, texts.toHtml(a.document), texts.toHtml(b.document), replaced(), [...new Set(writesFrom(from))]]).toEqual([stored('<p>Start, B, held</p>'), stored('<p>Start, B, held, after the flush, released</p>'), stored('<p>Start, B, held, after the flush, released</p>'), [], ['session=b']])
+    expect([api.live.html, api.draft, endedFor(b.now), endedFor(a.now)]).toEqual([stored('<p>Start, B, held</p>'), undefined, { ended: true, mine: stored('<p>Start, B, held, after the flush</p>') }, { ended: true }])
   })
 })
 
-describe('a Publish after which every window closes and opens the text again', { timeout: 20_000 }, () => {
-  test('changes nothing from outside, wipes no word in either window, and saves what each types after it at once', async () => {
-    const { a, b, api, open, synced, close, hocuspocus } = await both({ drafts: true })
-    type(b, '<p>Start, B</p>')
-    await until(() => api.draft?.html === stored('<p>Start, B</p>'))
-    type(a, '<p>Start, B, versionone</p>')
-    await until(() => api.draft?.html === stored('<p>Start, B, versionone</p>'))
-    a.sendStateless(JSON.stringify({ hold: 'publishing' }))
-    a.sendStateless(JSON.stringify({ flush: 'f' }))
-    await until(() => a.heard.some(message => message.includes('"flushed":"f"')))
+describe('a Publish after which every window opens the live text again', { timeout: 20_000 }, () => {
+  test('holds the published version, asks nobody, and the first typing makes the next draft', async () => {
+    const { follow, open, synced, api } = await start({ drafts: true })
+    const a = follow('session=a')
+    await synced(a.now)
+    type(a.now, '<p>Start, versionone</p>')
+    await until(() => api.draft?.html === stored('<p>Start, versionone</p>') && a.windows.length === 2 && a.now.synced)
+    a.now.sendStateless(JSON.stringify({ flush: 'f' }))
+    await until(() => a.now.heard.some(message => message.includes('"flushed":"f"')))
     api.publish()
-    a.sendStateless(JSON.stringify({ hold: false }))
-    b.sendStateless('refresh')
-    a.sendStateless('refresh')
-    await new Promise(resolve => setTimeout(resolve, 300))
-    await close(a)
-    await close(b)
-    await until(() => !hocuspocus.documents.size)
-    const a2 = open('session=a')
-    const b2 = open('session=b')
-    await synced(a2)
-    await synced(b2)
-    const reopened = [texts.toHtml(a2.document), texts.toHtml(b2.document)]
-    type(b2, '<p>Start, B, versionone, after</p>')
-    const typedAt = Date.now()
-    await until(() => api.draft?.html === stored('<p>Start, B, versionone, after</p>'), 6000).catch(() => {})
-    const outside = [a, b, a2, b2].flatMap(waited)
+    a.now.sendStateless('refresh')
+    await until(() => a.now.closed !== undefined)
+    const again = open('session=a')
+    const other = open('session=b')
+    await synced(again)
+    await synced(other)
+    const reopened = [texts.toHtml(again.document), texts.toHtml(other.document)]
+    type(other, '<p>Start, versionone, after</p>')
+    await until(() => api.draft?.html === stored('<p>Start, versionone, after</p>'), 6000).catch(() => {})
 
-    expect([outside, reopened, texts.toHtml(a2.document), api.live.html, api.draft?.html, Date.now() - typedAt < 3000]).toEqual([[], [stored('<p>Start, B, versionone</p>'), stored('<p>Start, B, versionone</p>')], stored('<p>Start, B, versionone, after</p>'), stored('<p>Start, B, versionone</p>'), stored('<p>Start, B, versionone, after</p>'), true])
-  })
-  test('with the publisher closing at once and the other window reopening while it types, changes nothing from outside and wipes no word', async () => {
-    const { a, b, api, open, synced, close } = await both({ drafts: true })
-    type(a, '<p>Start, versionone</p>')
-    await until(() => api.draft?.html === stored('<p>Start, versionone</p>'))
-    a.sendStateless(JSON.stringify({ hold: 'publishing' }))
-    await until(() => heldFor(b.records) === 'publishing')
-    type(b, '<p>Start, versionone, B held</p>')
-    a.sendStateless(JSON.stringify({ flush: 'f' }))
-    await until(() => a.heard.some(message => message.includes('"flushed":"f"')))
-    api.publish()
-    await close(a)
-    b.sendStateless('refresh')
-    type(b, '<p>Start, versionone, B held, B after</p>')
-    await new Promise(resolve => setTimeout(resolve, 100))
-    await close(b)
-    const b2 = open('session=b')
-    await synced(b2)
-    const reopened = texts.toHtml(b2.document)
-    await until(() => api.draft?.html === stored('<p>Start, versionone, B held, B after</p>'), 6000).catch(() => {})
-    const outside = [b, b2].flatMap(waited)
-
-    expect([outside, reopened, texts.toHtml(b2.document), api.live.html, api.draft?.html]).toEqual([[], stored('<p>Start, versionone, B held, B after</p>'), stored('<p>Start, versionone, B held, B after</p>'), stored('<p>Start, versionone, B held</p>'), stored('<p>Start, versionone, B held, B after</p>')])
+    expect([[again, other].flatMap(waited), reopened, api.live.html, api.draft?.html]).toEqual([[], [stored('<p>Start, versionone</p>'), stored('<p>Start, versionone</p>')], stored('<p>Start, versionone</p>'), stored('<p>Start, versionone, after</p>')])
   })
 })
 

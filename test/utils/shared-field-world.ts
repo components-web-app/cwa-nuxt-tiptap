@@ -1062,7 +1062,7 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
       await world.settle()
       check()
     },
-    views: () => live().map(server => JSON.stringify(viewOf(server.records, server.states, LIVE))),
+    views: () => live().map(server => JSON.stringify(viewOf(server.records, server.states))),
     problems() {
       const htmls = live().map(server => texts.toHtml(server.doc))
       const stored = current().html
@@ -1079,7 +1079,7 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
         back.length && found.push(`${where} brings back ${back.join(' ')}`)
       }
       for (const server of live()) {
-        const view = viewOf(server.records, server.states, LIVE)
+        const view = viewOf(server.records, server.states)
         ;(view.waits || view.held) && found.push(`server ${server.index} leaves its windows read-only`)
         server.doc.store.pendingStructs && found.push(`server ${server.index} holds text it cannot apply`)
         const missing = [...server.records.store.pendingStructs?.missing.keys() ?? []]

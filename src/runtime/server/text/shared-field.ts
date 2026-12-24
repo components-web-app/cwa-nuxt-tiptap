@@ -549,9 +549,24 @@ export function createSharedField(doc: Y.Doc, iri: string, field: string, api: F
         seeded.destroy()
       }
     }
-    others = Object.fromEntries(await pruned(cookie))
+    const kept = Object.fromEntries(await pruned(cookie))
+    Object.keys(kept).length < Object.keys(others).length && await dropOthers(cookie, kept)
     draftAtLoad = stored!.item.draftResource
     fresh = false
+  }
+
+  async function dropOthers(cookie: string, kept: Row) {
+    const own = readRow((await api.state(cookie, owner!, field))?.state)[iri]
+    try {
+      const item = await api.write(cookie, state!.iri, state!.version, { state: encodeRow({ ...kept, ...own && { [iri]: own } }), htmlHash: texts.hash(stored?.html) })
+      state = { iri: item['@id'], version: versionOf(item) }
+      others = kept
+    }
+    catch (error) {
+      if (statusOf(error) !== 412) {
+        throw error
+      }
+    }
   }
 
   async function pruned(cookie: string) {

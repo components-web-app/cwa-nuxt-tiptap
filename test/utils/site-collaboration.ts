@@ -16,6 +16,7 @@ export const HOST = 'site.test'
 export const LIVE = '/_api/component/html_contents/1'
 export const TEXT = `${HOST}${LIVE}#html`
 export const DRAFT = '/_api/component/html_contents/1-draft'
+export const textOf = (iri: string) => `${HOST}${iri}#html`
 export const texts = createTexts([])
 
 export function fakeApi(html = '<p>Start</p>', { drafts = false } = {}) {
@@ -35,16 +36,17 @@ export async function serve(collaboration: Collaboration) {
   const url = `ws://127.0.0.1:${(http.address() as AddressInfo).port}`
   const windows: HocuspocusProvider[] = []
 
-  function open(cookie: string, document?: Y.Doc) {
+  function open(cookie: string, document?: Y.Doc, name = TEXT) {
     const Signed = class extends WebSocket {
       constructor(address: string) {
         super(address, { headers: { 'cookie': cookie, 'x-forwarded-host': HOST } })
       }
     }
     const socket = new HocuspocusProviderWebsocket({ url, WebSocketPolyfill: Signed, maxAttempts: 1 })
-    const provider = new HocuspocusProvider({ websocketProvider: socket, name: TEXT, ...document && { document } })
+    const provider = new HocuspocusProvider({ websocketProvider: socket, name, ...document && { document } })
     provider.attach()
-    const window = Object.assign(provider, { heard: [] as string[], views: [] as RecordsView[], records: undefined as RecordsView | undefined, refused: false })
+    const window = Object.assign(provider, { heard: [] as string[], views: [] as RecordsView[], records: undefined as RecordsView | undefined, refused: false, closed: undefined as string | undefined })
+    provider.on('close', ({ event }: { event?: { reason?: string } }) => window.closed = event?.reason)
     provider.on('stateless', ({ payload }: { payload: string }) => {
       const view = readRecords(payload)
       view ? window.views.push(window.records = view) : window.heard.push(payload)
@@ -54,8 +56,34 @@ export async function serve(collaboration: Collaboration) {
     return window
   }
 
+  function follow(cookie: string, first = open(cookie)) {
+    const windows = [first]
+    const watch = (window: ReturnType<typeof open>) => {
+      let to: string | undefined
+      window.on('stateless', ({ payload }: { payload: string }) => {
+        to = (JSON.parse(payload) as { moved?: string }).moved ?? to
+      })
+      window.on('close', () => {
+        if (to && windows.at(-1) === window) {
+          window.destroy()
+          window.configuration.websocketProvider.destroy()
+          const next = open(cookie, window.document, textOf(to))
+          windows.push(next)
+          watch(next)
+        }
+      })
+    }
+    watch(first)
+    return { windows, get now() {
+      return windows.at(-1)!
+    }, get document() {
+      return first.document
+    } }
+  }
+
   return {
     open,
+    follow,
     async synced(window: HocuspocusProvider) {
       await until(() => window.synced)
     },

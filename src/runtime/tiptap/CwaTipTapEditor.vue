@@ -129,6 +129,7 @@ import {
   Editor,
   EditorContent,
 } from '@tiptap/vue-3'
+import { createDocument } from '@tiptap/core'
 import { BubbleMenu, FloatingMenu } from '@tiptap/vue-3/menus'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import type { Ref } from 'vue'
@@ -148,7 +149,6 @@ import { closeTabSocket } from '../co-editing/socket'
 import { writerFor } from '../co-editing/writer'
 import { serverSavesFor } from '../co-editing/server-saves'
 import { useConnection } from '../co-editing/connection'
-import { useBehind } from '../co-editing/behind'
 import type { Shared } from '../co-editing/connection'
 import { HOLD_REASONS } from '../co-editing/records'
 import type { HoldReason } from '../co-editing/records'
@@ -191,10 +191,9 @@ const editorKey = ref(0)
 const signedOut = ref(false)
 let bound = false
 
-const { publishedIri, alone, name } = useSharedTarget({
+const { alone, name } = useSharedTarget({
   iri: () => props.iri,
   field: () => props.field,
-  forcedLive: () => $cwa.admin?.resourceStackManager.forcePublishedVersion?.value === true,
   resources: $cwa.resources,
 })
 const me = computed(() => ({ userId: $cwa.auth?.user?.['@id'] as string | undefined, color: '#a8a29e' }))
@@ -202,7 +201,6 @@ const carets = caretFor({ ownUserId: () => me.value.userId, peer: userId => peer
 const writer = writerFor({
   metadataOf: iri => ($cwa.resources.getResource(iri).value?.data as CwaResource | undefined)?._metadata,
   iri: () => props.iri,
-  liveIri: () => publishedIri(props.iri),
   peers: () => peers.value,
   ownUserId: () => me.value.userId,
 })
@@ -212,10 +210,9 @@ const saves = serverSavesFor({
   provider: () => (shared.value ?? answering.value)?.provider,
   stored: iri => $cwa.resources.getResource(iri).value?.data as CwaResource | undefined,
   store: resource => $cwa.resourcesManager.storeResource({ resource }),
-  draftOf: iri => $cwa.resources.findDraftComponentIri(iri).value,
   reopen: () => retry<CwaResource>(),
 })
-const { shared, answering, refused, waiting, held, takenOut, records, connect, disconnect, retry } = useConnection({
+const { shared, answering, refused, waiting, held, takenOut, holding: heldText, connect, disconnect, retry } = useConnection({
   name: () => name.value,
   baseURL,
   saver: () => saver,
@@ -223,7 +220,10 @@ const { shared, answering, refused, waiting, held, takenOut, records, connect, d
   writer,
   holdKeys: () => holdKeys(() => !focusTaken(editorElement())),
   bound: () => bound,
-  build: bindTo,
+  focused: () => !!editor.value?.view.hasFocus(),
+  build,
+  unbind: () => build(),
+  askMine,
 })
 const disabled = computed(() => props.disabled || readOnly.value || signedOut.value || refused.value)
 function heldSavedTo() {
@@ -232,38 +232,6 @@ function heldSavedTo() {
 }
 const savesTo = computed(() => shared.value || answering.value || ((refused.value || saves.failing.value) && !alone.value) ? heldSavedTo() ?? props.iri : undefined)
 const saver = useCwaFieldSaver(savesTo, props.field, { flush: saves.flush, label: props.label ?? 'Content' })
-const behind = useBehind({
-  draft: () => shared.value ? records.value?.draft : undefined,
-  published: () => publishedIri(props.iri),
-  draftOf: () => $cwa.resources.findDraftComponentIri(publishedIri(props.iri)).value,
-  pageHtml: () => html.value,
-  holds: iri => !!$cwa.resources.getResource(iri).value?.data,
-  holdsCurrent: () => !!$cwa.resources.getResource(props.iri).value?.data,
-  saving: saves.saving,
-  refresh: () => shared.value?.provider.sendStateless('refresh'),
-  failed: (message, retry) => saver.failed(message, retry),
-  recovered: () => saver.saved(),
-})
-let pressedBehind = false
-let behindFromEnd: number | undefined
-function notePress(event: PointerEvent) {
-  pressedBehind = behind.value && !!editorElement()?.contains(event.target as Node)
-}
-watch(behind, (on) => {
-  const current = shared.value
-  if (on && bound && !editor.value?.isFocused) {
-    build()
-  }
-  else if (on && bound && editor.value) {
-    behindFromEnd = editor.value.state.doc.content.size - editor.value.state.selection.head
-  }
-  else if (!on && current && !bound && current.provider.synced) {
-    const pressed = releasedKeys
-    releasedKeys = undefined
-    build(current, pressedBehind || !!editor.value?.view.hasFocus(), pressed)
-  }
-  pressedBehind = false
-})
 const shownChange = computed(() => saver.remoteChange.value ?? remoteChange.value)
 type MaybeBusy = { busy?: Readonly<Ref<false | string>> }
 const busy = computed(() => (saver as MaybeBusy).busy?.value || (props.model as MaybeBusy).busy?.value || false)
@@ -275,14 +243,14 @@ const heldNotice = computed(() => {
 })
 watch(name, () => saves.savedTo.value = undefined)
 watch(() => !!saver.remoteChange.value, () => (bound || alone.value) && !disabled.value && editor.value?.setEditable(editable(bound)))
-watch(() => [waiting.value, holdReason.value, behind.value], () => editor.value && showLock(editor.value))
+watch(() => [waiting.value, holdReason.value], () => editor.value && showLock(editor.value))
 
 let keptKeys: ReturnType<typeof holdKeys> | undefined
 let releasedKeys: ReturnType<typeof holdKeys> | undefined
-watch(() => !!holdReason.value || behind.value, (holding) => {
+watch(() => !!holdReason.value, (holding) => {
   const kept = keptKeys
   const mounted = () => editor.value?.isDestroyed === false ? editor.value : undefined
-  keptKeys = holding ? holdKeys(() => !!mounted()?.view.hasFocus() || (behind.value && pressedBehind && !focusTaken(editorElement())), { limitMs: undefined, throughShortcuts: true }) : undefined
+  keptKeys = holding ? holdKeys(() => !!mounted()?.view.hasFocus(), { limitMs: undefined, throughShortcuts: true }) : undefined
   releasedKeys = holding ? undefined : kept
   holding || nextTick(() => {
     if (releasedKeys !== kept) {
@@ -290,9 +258,6 @@ watch(() => !!holdReason.value || behind.value, (holding) => {
     }
     releasedKeys = undefined
     const current = mounted()
-    const fromEnd = behindFromEnd
-    behindFromEnd = undefined
-    current && fromEnd !== undefined && current.commands.setTextSelection(Math.max(1, current.state.doc.content.size - fromEnd))
     current && !locked() ? kept?.typeInto(current.view) : kept?.stop()
   })
 }, { flush: 'sync' })
@@ -318,7 +283,7 @@ function editable(with_: boolean) {
 }
 
 function locked() {
-  return !!holdReason.value || (bound && (waiting.value || behind.value))
+  return !!holdReason.value || (bound && waiting.value)
 }
 
 function storedHtml(): string | null | undefined {
@@ -340,14 +305,6 @@ function editorExtensions(with_?: Shared) {
     ...site.extensions,
     inputLock(locked),
   ]
-}
-
-function bindTo(with_: Shared, focus: boolean, pressed: ReturnType<typeof holdKeys> | undefined) {
-  if (behind.value) {
-    pressed?.stop()
-    return
-  }
-  build(with_, focus, pressed)
 }
 
 function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof holdKeys>) {
@@ -415,7 +372,6 @@ const stopReady = watch(editor, () => {
 }, { flush: 'post' })
 
 onMounted(() => {
-  document.addEventListener('pointerdown', notePress, true)
   build()
   disabled.value || alone.value || connect(false)
 })
@@ -434,7 +390,6 @@ const stopHooks = [
 onBeforeUnmount(() => {
   keptKeys?.stop()
   keptKeys = undefined
-  document.removeEventListener('pointerdown', notePress, true)
   stopHooks.forEach(stop => stop())
   releaseHold()
   disconnect()
@@ -446,18 +401,19 @@ watch(html, (value) => {
   current && !bound && applyRemoteContent(current, value)
 })
 
-function namesDraftGone() {
-  const draft = shared.value && records.value?.draft
-  return !!draft && !$cwa.resources.getResource(draft.iri).value?.data
-}
-
-watch(() => [props.iri, storedHtml()] as const, ([iri], [before]) => (iri === before || namesDraftGone()) && shared.value?.provider.sendStateless('refresh'))
+watch(() => [props.iri, storedHtml()] as const, ([iri], [before]) => iri === before && shared.value?.provider.sendStateless('refresh'))
 
 watch(me, user => editor.value?.commands.updateUser?.(user))
 watch(peers, () => editor.value && relabel(editor.value.view.dom, carets))
 
 watch([disabled, alone, name, readOnly], ([isDisabled, isAlone, text], [wasDisabled, wasAlone, before, wasViewing]) => {
-  if (isDisabled === wasDisabled && isAlone === wasAlone && text === before) {
+  if (isDisabled === wasDisabled && isAlone === wasAlone && (text === before || text === heldText.value)) {
+    return
+  }
+  if (isDisabled === wasDisabled && isAlone === wasAlone && !isDisabled && !isAlone) {
+    const focus = !!editor.value?.view.hasFocus()
+    disconnect()
+    connect(focus)
     return
   }
   const focus = !!wasDisabled && !isDisabled && !wasViewing
@@ -469,6 +425,22 @@ watch([disabled, alone, name, readOnly], ([isDisabled, isAlone, text], [wasDisab
   wasDisabled || build()
   connect(focus)
 })
+
+function askMine(mine: string) {
+  const current = editor.value
+  if (!current || current.isDestroyed || current.view.state.doc.eq(parsed(current, mine))) {
+    return
+  }
+  const settle = () => saver.resolved()
+  saver.conflict({ value: current.getText(), keepMine: () => {
+    current.isDestroyed || current.commands.setContent(mine, { parseOptions })
+    settle()
+  }, loadNew: settle })
+}
+
+function parsed(current: Editor, html: string) {
+  return createDocument(html, current.schema, parseOptions)
+}
 
 const { at: linkAt, open: linkOpen, attributes: linkShown, show: showLinkManager, apply: applyLink, remove: removeLink } = useMarkPopover(() => editor.value, 'link', {
   read: ({ href, target }) => ({ href: (href ?? null) as string | null, newTab: target === '_blank' }),

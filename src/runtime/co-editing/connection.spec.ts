@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
-import { useConnection } from './connection'
+import { useConnection, ENDED_MESSAGE } from './connection'
 import type { Shared } from './connection'
 import { FLUSH_MS, serverSavesFor } from './server-saves'
+import { ENDED_REASON, MOVED_REASON } from './shared-text'
 import { createRecords, outsideOf, setLedger, viewOf } from '../server/text/records'
 import { createServerStates, setMine } from '../server/text/server-state'
 import type { ServerStates } from '../server/text/server-state'
@@ -10,14 +11,14 @@ import type { Ledger } from '../server/text/records'
 
 type Listener = (payload: any) => void
 
-const held = vi.hoisted(() => ({ providers: [] as any[], released: [] as string[], names: [] as string[], synced: false }))
+const held = vi.hoisted(() => ({ providers: [] as any[], released: [] as string[], kept: [] as string[], names: [] as string[], synced: false }))
 vi.mock('./socket', async () => {
   const { Doc } = await import('yjs')
   return {
-    holdSharedText: (name: string) => {
+    holdSharedText: (name: string, _baseURL: string, document?: InstanceType<typeof Doc>) => {
       const listeners = new Map<string, Set<Listener>>()
       const provider = {
-        document: new Doc(),
+        document: document ?? new Doc(),
         synced: held.synced,
         sent: [] as string[],
         listeners,
@@ -28,7 +29,7 @@ vi.mock('./socket', async () => {
       }
       held.providers.push(provider)
       held.names.push(name)
-      return { provider, release: () => held.released.push(name) }
+      return { provider, release: ({ keepDocument = false } = {}) => (keepDocument ? held.kept : held.released).push(name) }
     },
   }
 })
@@ -37,6 +38,7 @@ afterEach(() => {
   vi.useRealTimers()
   held.providers = []
   held.released = []
+  held.kept = []
   held.names = []
 })
 
@@ -47,12 +49,12 @@ function serverRecords() {
   const states = createServerStates(records)
   const tell = (provider: { emit: (event: string, payload: unknown) => void }, change: (records: ReturnType<typeof createRecords>, states: ServerStates) => void = () => {}) => {
     change(records, states)
-    provider.emit('stateless', { payload: JSON.stringify({ records: viewOf(records, states, LIVE) }) })
+    provider.emit('stateless', { payload: JSON.stringify({ records: viewOf(records, states) }) })
   }
   return { records, tell }
 }
 
-const at = (version: number, claims: Ledger['claims'] = []): Ledger => ({ at: { iri: LIVE, version, html: '<p>A</p>' }, claims, kept: [] })
+const at = (version: number, claims: Ledger['claims'] = []): Ledger => ({ at: { iri: LIVE, version, html: '<p>A</p>' }, claims })
 
 function connection(options: { synced?: boolean } = {}) {
   held.synced = options.synced ?? false
@@ -74,6 +76,7 @@ function connection(options: { synced?: boolean } = {}) {
   const heard = vi.spyOn(saves, 'heard')
   const stopWaiting = vi.spyOn(saves, 'stopWaiting')
   const builds: [Shared, boolean, unknown][] = []
+  const mine: string[] = []
   let bound = false
   const connected = useConnection({
     name: () => '/component/1#html',
@@ -83,14 +86,73 @@ function connection(options: { synced?: boolean } = {}) {
     writer: { writerOf: () => undefined, lastWrite: () => undefined },
     holdKeys: () => ({ stop: () => calls.push(['keys stopped']) }),
     bound: () => bound,
+    focused: () => true,
     build: (shared, focus, keys) => {
       bound = true
       builds.push([shared, focus, keys])
     },
+    unbind: () => {
+      bound = false
+    },
+    askMine: text => mine.push(text),
   })
   const provider = () => held.providers.at(-1)
-  return { ...connected, saves, calls, retries, asked, builds, heard, stopWaiting, provider }
+  return { ...connected, saves, calls, retries, asked, builds, heard, stopWaiting, provider, mine }
 }
+
+const DRAFT = '/component/1-draft'
+
+describe('a field\'s shared text that moves or ends', () => {
+  test('moved to the draft its save made, goes on to the draft\'s text with the same document once the server closes it, and builds the editor again there', () => {
+    const { tell } = serverRecords()
+    const text = connection({ synced: true })
+    text.connect(false)
+    tell(text.provider())
+    const first = text.provider()
+    first.emit('stateless', { payload: JSON.stringify({ moved: DRAFT }) })
+    const beforeClose = held.names.length
+    first.emit('close', { event: { code: 1000, reason: MOVED_REASON } })
+    tell(text.provider())
+
+    expect([beforeClose, held.names, held.kept, text.provider().document === first.document, text.builds.length, text.builds[1]?.[1], text.holding.value]).toEqual([1, ['/component/1#html', `${DRAFT}#html`], ['/component/1#html'], true, 2, true, `${DRAFT}#html`])
+  })
+
+  test('a text that ended is let go and never opened again, says so, and the window\'s own text from it is asked about once the next text is built', () => {
+    const { tell } = serverRecords()
+    const text = connection({ synced: true })
+    text.connect(false)
+    tell(text.provider())
+    text.provider().emit('stateless', { payload: JSON.stringify({ ended: true, mine: '<p>Mine</p>' }) })
+    text.provider().emit('close', { event: { code: 1000, reason: ENDED_REASON } })
+    const after = [held.released, text.shared.value, text.ended.value, text.mine.length]
+    text.connect(false)
+    tell(text.provider())
+
+    expect([after, held.names.length, text.calls.filter(([kind]) => kind === 'failed'), text.mine, text.ended.value]).toEqual([[['/component/1#html'], undefined, true, 0], 2, [['failed', ENDED_MESSAGE]], ['<p>Mine</p>'], false])
+  })
+
+  test('a text that ended with nothing of the window\'s unsaved asks nothing on the next text', () => {
+    const { tell } = serverRecords()
+    const text = connection({ synced: true })
+    text.connect(false)
+    tell(text.provider())
+    text.provider().emit('stateless', { payload: JSON.stringify({ ended: true }) })
+    text.provider().emit('close', { event: { code: 1000, reason: ENDED_REASON } })
+    text.connect(false)
+    tell(text.provider())
+
+    expect(text.mine).toEqual([])
+  })
+
+  test('a close as moved before the server said where to, or any other close, keeps the text', () => {
+    const text = connection({ synced: true })
+    text.connect(false)
+    text.provider().emit('close', { event: { code: 1000, reason: MOVED_REASON } })
+    text.provider().emit('close', { event: { code: 1006 } })
+
+    expect([held.names, held.released, held.kept, text.ended.value]).toEqual([['/component/1#html'], [], [], false])
+  })
+})
 
 describe('the connection to a field\'s shared text', () => {
   test('sends a window\'s answers about a change from outside to the site\'s server, naming the window for the new version, and waits on the text until the question closes', () => {
@@ -98,16 +160,16 @@ describe('the connection to a field\'s shared text', () => {
     const { tell } = serverRecords()
     connect(false)
     const client = provider().document.clientID
-    tell(provider(), records => outsideOf(records).set('replaced', { id: 'l 2', html: '<p>Mine</p>', theirs: 'Theirs', asked: [client] }))
+    tell(provider(), records => outsideOf(records).set('replaced', { id: '/component/1 2', html: '<p>Mine</p>', theirs: 'Theirs', asked: [client] }))
     const whileAsked = waiting.value
     asked.at(-1)!.keepMine()
     const afterKeeping = waiting.value
-    tell(provider(), records => outsideOf(records).set('replaced', { id: 'l 3', html: '<p>Mine</p>', theirs: 'Theirs', asked: [client] }))
+    tell(provider(), records => outsideOf(records).set('replaced', { id: '/component/1 3', html: '<p>Mine</p>', theirs: 'Theirs', asked: [client] }))
     asked.at(-1)!.loadNew()
     const afterLoading = waiting.value
     tell(provider(), records => outsideOf(records).delete('replaced'))
 
-    expect([whileAsked, afterKeeping, afterLoading, waiting.value, provider().sent]).toEqual([false, true, true, false, [JSON.stringify({ keep: 'l 2' }), JSON.stringify({ theirs: 'l 3', client })]])
+    expect([whileAsked, afterKeeping, afterLoading, waiting.value, provider().sent]).toEqual([false, true, true, false, [JSON.stringify({ keep: '/component/1 2' }), JSON.stringify({ theirs: '/component/1 3', client })]])
   })
 
   test('tells its saves when the server\'s view names a newer stored version, and not for a claim, and nothing once disconnected', () => {
