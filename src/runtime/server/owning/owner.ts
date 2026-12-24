@@ -289,7 +289,6 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     claims.forEach((claim, conn) => claim.room === version.room && claim.at <= takenAt && claims.delete(conn))
     publish({ type: 'saved', term, room: version.room, version: version.row?.version ?? 0, snapshot: done.snapshot })
     reportSaved(windowsOf(version), item)
-    changed(version)
   }
 
   async function attempt(version: Version, leaving?: Holder): Promise<SaveOutcome> {
