@@ -91,9 +91,6 @@ function connection(options: { synced?: boolean } = {}) {
       bound = true
       builds.push([shared, focus, keys])
     },
-    unbind: () => {
-      bound = false
-    },
     askMine: text => mine.push(text),
   })
   const provider = () => held.providers.at(-1)

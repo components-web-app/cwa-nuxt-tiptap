@@ -40,7 +40,6 @@ export interface ConnectionDeps<Keys extends { stop: () => void }> {
   bound: () => boolean
   focused: () => boolean
   build: (shared: Shared, focus: boolean, keys: Keys | undefined) => void
-  unbind: () => void
   askMine: (mine: string) => void
 }
 
@@ -48,7 +47,7 @@ interface Moving { name: string, doc: Y.Doc }
 
 const fieldOf = (name: string) => name.slice(name.lastIndexOf('#') + 1)
 
-export function useConnection<Keys extends { stop: () => void }>({ name, baseURL, saver, saves, writer, holdKeys, bound, focused, build, unbind, askMine }: ConnectionDeps<Keys>) {
+export function useConnection<Keys extends { stop: () => void }>({ name, baseURL, saver, saves, writer, holdKeys, bound, focused, build, askMine }: ConnectionDeps<Keys>) {
   type Held = Shared & { quiet: () => void, release: (options?: { keepDocument?: boolean }) => void }
   const shared = shallowRef<Held>()
   const answering = shallowRef<Held>()
@@ -137,6 +136,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
 
   function connect(focus: boolean, moving?: Moving) {
     disconnect()
+    const after = !!moving || ended.value
     ended.value = false
     keys = focus && !moving ? holdKeys() : undefined
     const target = moving?.name ?? name()
@@ -145,7 +145,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     letGo()
     const doc = provider.document
     let viewed = false
-    let rebuilding = !!moving
+    let rebuilding = after
     let movedTo: string | undefined
     let ending = false
     const onStateless = ({ payload }: { payload: string }) => {
@@ -184,7 +184,6 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
       holding.value = undefined
       held.value = undefined
       ended.value = true
-      unbind()
       saver().failed(ENDED_MESSAGE)
     }
     const onClose = ({ event }: { event?: { code?: number, reason?: string } }) => {

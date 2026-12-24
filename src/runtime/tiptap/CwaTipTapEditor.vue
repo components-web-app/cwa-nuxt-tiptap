@@ -212,7 +212,7 @@ const saves = serverSavesFor({
   store: resource => $cwa.resourcesManager.storeResource({ resource }),
   reopen: () => retry<CwaResource>(),
 })
-const { shared, answering, refused, waiting, held, takenOut, holding: heldText, connect, disconnect, retry } = useConnection({
+const { shared, answering, refused, waiting, held, takenOut, holding: heldText, ended, connect, disconnect, retry } = useConnection({
   name: () => name.value,
   baseURL,
   saver: () => saver,
@@ -222,7 +222,6 @@ const { shared, answering, refused, waiting, held, takenOut, holding: heldText, 
   bound: () => bound,
   focused: () => !!editor.value?.view.hasFocus(),
   build,
-  unbind: () => build(),
   askMine,
 })
 const disabled = computed(() => props.disabled || readOnly.value || signedOut.value || refused.value)
@@ -243,7 +242,7 @@ const heldNotice = computed(() => {
 })
 watch(name, () => saves.savedTo.value = undefined)
 watch(() => !!saver.remoteChange.value, () => (bound || alone.value) && !disabled.value && editor.value?.setEditable(editable(bound)))
-watch(() => [waiting.value, holdReason.value], () => editor.value && showLock(editor.value))
+watch(() => [waiting.value, holdReason.value, ended.value], () => editor.value && showLock(editor.value))
 
 let keptKeys: ReturnType<typeof holdKeys> | undefined
 let releasedKeys: ReturnType<typeof holdKeys> | undefined
@@ -283,7 +282,7 @@ function editable(with_: boolean) {
 }
 
 function locked() {
-  return !!holdReason.value || (bound && waiting.value)
+  return !!holdReason.value || (bound && (waiting.value || ended.value))
 }
 
 function storedHtml(): string | null | undefined {

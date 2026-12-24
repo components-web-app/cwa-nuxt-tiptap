@@ -646,9 +646,10 @@ describe('CwaTipTapEditor: a draft and its published version', () => {
       writes.push([iri.value, value])
       stored[iri.value] = value ?? null
     } })
-    server.seeds[sharedTextName(LIVE, 'html')] ??= '<p>Draft</p>'
+    server.seeds[sharedTextName(LIVE, 'html')] ??= '<p>Live</p>'
+    server.seeds[sharedTextName(DRAFT, 'html')] ??= '<p>Draft</p>'
     server.inTab(tab)
-    current.cwa = { ...cwaFor(at => stored[at], { published: () => LIVE, draft: () => DRAFT }), admin: { resourceStackManager: { forcePublishedVersion: ref(true) } } }
+    current.cwa = cwaFor(at => stored[at], { published: () => LIVE, draft: () => DRAFT })
     const wrapper = mount(CwaTipTapEditor, { props: { model: model.field as any, iri: selected, field: 'html' }, attachTo: document.body })
     mounted.push(wrapper)
     const editor = () => editorOf(wrapper)!
@@ -656,29 +657,18 @@ describe('CwaTipTapEditor: a draft and its published version', () => {
     return { stored, writes, wrapper, editor }
   }
 
-  test('the published version of a drafted component, when the admin chose to edit it, is edited on its own, through the model, holding no shared text', async () => {
-    const live = await versionsOf(LIVE)
-    await wait(50)
-
-    live.editor().commands.insertContentAt(5, ' typed')
-
-    expect(live.writes).toEqual([[LIVE, '<p>Live typed</p>']])
-    expect(server.held).toEqual([])
-  })
-
-  test('one person on the draft and one on the published version at once never share a text', async () => {
+  test('one person on the draft and one on the published version at once each hold the text of their own version, and never share one', async () => {
     const draft = await versionsOf(DRAFT, 'drafting')
-    await vi.waitFor(() => expect(isShared(draft.editor())).toBe(true))
     const live = await versionsOf(LIVE, 'publishing')
-    await wait(50)
+    await vi.waitFor(() => expect([isShared(draft.editor()), isShared(live.editor())]).toEqual([true, true]))
 
     draft.editor().commands.insertContentAt(6, ' drafted')
     live.editor().commands.insertContentAt(5, ' typed')
     await wait(50)
 
     expect([draft.editor().getHTML(), live.editor().getHTML()]).toEqual(['<p>Draft drafted</p>', '<p>Live typed</p>'])
-    expect(server.serverText(sharedTextName(LIVE, 'html'))).toBe('<paragraph>Draft drafted</paragraph>')
-    expect([draft.writes, live.writes]).toEqual([[], [[LIVE, '<p>Live typed</p>']]])
+    expect([server.serverText(sharedTextName(DRAFT, 'html')), server.serverText(sharedTextName(LIVE, 'html'))]).toEqual(['<paragraph>Draft drafted</paragraph>', '<paragraph>Live typed</paragraph>'])
+    expect([draft.writes, live.writes]).toEqual([[], []])
   })
 
   test('two people on the same draft share one text', async () => {
