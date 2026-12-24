@@ -5,6 +5,9 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 ## Unreleased
 
 ### Fixed
+- Every second edit after a publish could no longer connect [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+- On a site run on several servers, Publish waits for the other servers' typing to save [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+- Keys typed while the editor moves on to another version's text are kept, with the focus and caret [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - Someone who only erased is asked about a change from outside, and Keep mine puts their erasure back [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - Typing whose save was refused no longer comes back from the saved state after a restart [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - On a site run on several servers, a change from outside asks the people on a server Redis couldn't reach once it hears of it, with each server's people keeping their own text [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
@@ -36,6 +39,8 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 - A save refused for having no version is reported once, not tried again every 15 seconds [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 
 ### Changed
+- Each version of a text is now shared on its own: the first save into the live version moves its windows on to the draft it made [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+- When a draft is published or deleted, anyone with typing not yet saved is asked about it in the live version [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - `@cwa/nuxt`'s edge releases are accepted, as a peer too, as well as `2.0.0-alpha.88` and later [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - The notice that a text is locked, or waits for someone's choice, is a bar under the field, no longer a faded line [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - The site's server keeps its records of a text apart from the text, by version rather than by HTML, in a new state format; linked servers share them on a second Redis channel [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
