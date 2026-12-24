@@ -12,7 +12,10 @@ type Op = Messages['op']
 export function heardOn(site: OwnerSite) {
   const heard: Op[] = []
   const client = site.redis.client(`test:op:${Math.random()}`)
-  client.on('message', (_channel, message) => heard.push(decodeMessage('op', message)!))
+  client.on('message', (_channel, message) => {
+    const decoded = decodeMessage('op', message)
+    decoded && heard.push(decoded)
+  })
   client.subscribe(OP)
   return Object.assign(heard, { of: <T extends Op['type']>(type: T) => heard.filter((message): message is Extract<Op, { type: T }> => message.type === type) })
 }
