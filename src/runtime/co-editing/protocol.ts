@@ -7,6 +7,8 @@ export type Operation
     | { kind: 'handoff', room: string }
     | { kind: 'moved', room: string }
 
+export type RequestKind = 'read' | 'rows' | 'write' | 'writeRow' | 'createRow'
+
 export interface Messages {
   fromWindow:
     | { type: 'locked', opId: string }
@@ -36,14 +38,16 @@ export interface Messages {
     | { type: 'fail', term: number, opId: string, reason: string }
     | { type: 'done', term: number, opId: string, ok: boolean }
     | { type: 'refused', term: number, conn: string, room: string, clientIds: number[] }
+    | { type: 'here', term: number, server: string, conns: Record<string, string> }
+    | { type: 'left', term: number, server: string, conn: string, room: string, update: Uint8Array }
   relay:
-    | { type: 'write', term: number, id: string, conn: string, iri: string, method: 'GET' | 'PATCH' | 'POST', ifMatch?: string, background: boolean, body?: Record<string, unknown> }
+    | { type: 'write', term: number, id: string, server: string, conn: string, kind: RequestKind, iri: string, row?: string, published?: boolean, ifMatch?: string, background: boolean, body?: Record<string, unknown> }
     | { type: 'written', id: string, status: number, etag?: string, body?: unknown }
 }
 
 export type Hop = keyof Messages
 
-type Kind = 'text' | 'count' | 'flag' | 'bytes' | 'texts' | 'counts' | 'countsBy' | 'bytesBy' | 'object' | 'json' | 'method' | 'op'
+type Kind = 'text' | 'count' | 'flag' | 'bytes' | 'texts' | 'counts' | 'textsBy' | 'countsBy' | 'bytesBy' | 'object' | 'json' | 'request' | 'op'
 type Shape = Record<string, Kind | `${Kind}?`>
 
 const shapes: { [H in Hop]: Record<string, Shape> } = {
@@ -77,9 +81,11 @@ const shapes: { [H in Hop]: Record<string, Shape> } = {
     fail: { term: 'count', opId: 'text', reason: 'text' },
     done: { term: 'count', opId: 'text', ok: 'flag' },
     refused: { term: 'count', conn: 'text', room: 'text', clientIds: 'counts' },
+    here: { term: 'count', server: 'text', conns: 'textsBy' },
+    left: { term: 'count', server: 'text', conn: 'text', room: 'text', update: 'bytes' },
   },
   relay: {
-    write: { term: 'count', id: 'text', conn: 'text', iri: 'text', method: 'method', ifMatch: 'text?', background: 'flag', body: 'object?' },
+    write: { term: 'count', id: 'text', server: 'text', conn: 'text', kind: 'request', iri: 'text', row: 'text?', published: 'flag?', ifMatch: 'text?', background: 'flag', body: 'object?' },
     written: { id: 'text', status: 'count', etag: 'text?', body: 'json?' },
   },
 }
@@ -93,6 +99,7 @@ const operations: Record<Operation['kind'], Shape> = {
   moved: { room: 'text' },
 }
 
+const REQUESTS: RequestKind[] = ['read', 'rows', 'write', 'writeRow', 'createRow']
 const BASE64 = /^(?:[A-Z0-9+/]{4})*(?:[A-Z0-9+/]{2}==|[A-Z0-9+/]{3}=)?$/i
 const CHUNK = 0x8000
 
@@ -134,6 +141,8 @@ function convert(kind: Kind, value: unknown, sending: boolean): unknown {
       return Array.isArray(value) ? value.map(textOf) : refuse()
     case 'counts':
       return Array.isArray(value) ? value.map(countOf) : refuse()
+    case 'textsBy':
+      return isRecord(value) ? Object.fromEntries(Object.entries(value).map(([key, text]) => [key, textOf(text)])) : refuse()
     case 'countsBy':
       return isRecord(value) ? Object.fromEntries(Object.entries(value).map(([key, count]) => [key, countOf(count)])) : refuse()
     case 'bytesBy':
@@ -142,8 +151,8 @@ function convert(kind: Kind, value: unknown, sending: boolean): unknown {
       return isRecord(value) ? value : refuse()
     case 'json':
       return value
-    case 'method':
-      return value === 'GET' || value === 'PATCH' || value === 'POST' ? value : refuse()
+    case 'request':
+      return REQUESTS.includes(value as RequestKind) ? value : refuse()
     case 'op': {
       const shape = isRecord(value) && typeof value.kind === 'string' && Object.hasOwn(operations, value.kind) ? operations[value.kind as Operation['kind']] : refuse()
       return { kind: (value as Record<string, unknown>).kind, ...fields(shape, value as Record<string, unknown>, sending) }
