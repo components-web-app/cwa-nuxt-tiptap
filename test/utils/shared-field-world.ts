@@ -190,7 +190,6 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
   let counter = 0
   let generation = 0
   const restarts: (() => void)[] = []
-  const changedWhileMoving = new Set<string>()
   const endedBy = new Map<string, 'publish' | 'delete'>()
   const textNow = () => api.draft?.iri ?? LIVE
 
@@ -297,10 +296,6 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
         return
       }
       const window = old.window
-      const into = words(api.draft?.iri === to ? api.draft.html : '')
-      const unmoved = changedWhileMoving.has(to) ? old.words.filter(word => !into.includes(word) && !excused.has(word)) : []
-      unmoved.forEach(word => excused.add(word))
-      unmoved.length && trace.push(`${unmoved.join(' ')} may be lost: typed into the published version while its first save made the draft, and a change to the draft came before the draft's text opened`)
       stopServer(old)
       trace.push(`server ${old.index}'s text moved to ${to.replace(/.*\//, '')}, and its window goes on there with its document`)
       startServer(old.index, old.process, window, server => Y.applyUpdate(server.doc, Y.encodeStateAsUpdate(window.doc, Y.encodeStateVector(server.doc)), server.connection), to)
@@ -312,7 +307,7 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
       if (old.dead || servers[old.index] !== old) {
         return
       }
-      const mine = typed.find(({ window }) => window === old.window.id)?.mine ?? (old.loaded ? undefined : texts.toHtml(old.window.doc))
+      const mine = typed.find(({ window }) => window === old.window.id)?.mine
       const keeps = endedBy.get(old.iri) === 'publish' && world.afterPublish === 'keep' && mine !== undefined
       closed.add(old.window.id)
       stopServer(old)
@@ -453,7 +448,6 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
 
   function outside(html: string, label: string) {
     const [before, after] = [words(current().html), words(html)]
-    live().some(server => server.iri !== textNow()) && changedWhileMoving.add(textNow())
     before.filter(word => !after.includes(word)).forEach(word => removed.add(word))
     after.filter(word => !before.includes(word)).forEach(word => removed.delete(word))
     const at = current()

@@ -92,7 +92,6 @@ function connection(options: { synced?: boolean } = {}) {
       builds.push([shared, focus, keys])
     },
     askMine: text => mine.push(text),
-    own: () => '<p>Own</p>',
   })
   const provider = () => held.providers.at(-1)
   return { ...connected, saves, calls, retries, asked, builds, heard, stopWaiting, provider, mine }
@@ -129,7 +128,7 @@ describe('a field\'s shared text that moves or ends', () => {
     expect([after, held.names.length, text.calls.filter(([kind]) => kind === 'failed'), text.mine, text.ended.value]).toEqual([[['/component/1#html'], undefined, true, 0], 2, [['failed', ENDED_MESSAGE]], ['<p>Mine</p>'], false])
   })
 
-  test('a draft\'s text that ends before the window it moved into it built there asks about the window\'s own text on the next', () => {
+  test('a draft\'s text that ends before the window it moved into it built there asks nothing on the next, as the server told it nothing of its own', () => {
     const { tell } = serverRecords()
     const text = connection({ synced: true })
     text.connect(false)
@@ -141,7 +140,7 @@ describe('a field\'s shared text that moves or ends', () => {
     text.connect(false)
     tell(text.provider())
 
-    expect(text.mine).toEqual(['<p>Own</p>'])
+    expect(text.mine).toEqual([])
   })
 
   test('a text that ended with nothing of the window\'s unsaved asks nothing on the next text', () => {

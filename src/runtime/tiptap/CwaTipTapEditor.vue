@@ -223,7 +223,6 @@ const { shared, answering, refused, waiting, held, takenOut, holding: heldText, 
   focused: () => !!editor.value?.view.hasFocus(),
   build,
   askMine,
-  own: () => editor.value?.isDestroyed === false ? editor.value.getHTML() : undefined,
 })
 const disabled = computed(() => props.disabled || readOnly.value || signedOut.value || refused.value)
 function heldSavedTo() {
