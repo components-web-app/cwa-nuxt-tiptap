@@ -77,6 +77,7 @@ function connection(options: { synced?: boolean } = {}) {
   const stopWaiting = vi.spyOn(saves, 'stopWaiting')
   const builds: [Shared, boolean, unknown][] = []
   const mine: string[] = []
+  const keysMade: { stop: () => void }[] = []
   let bound = false
   const connected = useConnection({
     name: () => '/component/1#html',
@@ -84,7 +85,7 @@ function connection(options: { synced?: boolean } = {}) {
     saver: () => saver,
     saves,
     writer: { writerOf: () => undefined, lastWrite: () => undefined },
-    holdKeys: () => ({ stop: () => calls.push(['keys stopped']) }),
+    holdKeys: () => keysMade[keysMade.push({ stop: () => calls.push(['keys stopped']) }) - 1]!,
     bound: () => bound,
     focused: () => true,
     build: (shared, focus, keys) => {
@@ -94,7 +95,7 @@ function connection(options: { synced?: boolean } = {}) {
     askMine: text => mine.push(text),
   })
   const provider = () => held.providers.at(-1)
-  return { ...connected, saves, calls, retries, asked, builds, heard, stopWaiting, provider, mine }
+  return { ...connected, saves, calls, retries, asked, builds, heard, stopWaiting, provider, mine, keysMade }
 }
 
 const DRAFT = '/component/1-draft'
@@ -124,6 +125,16 @@ describe('a field\'s shared text that moves or ends', () => {
     tell(text.provider())
 
     expect([held.names, held.released, text.provider() === first, text.builds.length, text.holding.value, text.ended.value]).toEqual([['/component/1#html', '/component/1#html'], ['/component/1#html'], false, 2, '/component/1#html', false])
+  })
+
+  test('keys pressed before a text is opened again for a late close are typed into the editor built there', () => {
+    const { tell } = serverRecords()
+    const text = connection({ synced: true })
+    text.connect(true)
+    text.provider().emit('close', { event: { code: 1000, reason: 'provider_initiated' } })
+    tell(text.provider())
+
+    expect([text.builds.length, text.builds[0]?.[1], text.builds[0]?.[2] === text.keysMade[0]]).toEqual([1, true, true])
   })
 
   test('a text that ended is let go and never opened again, says so, and the window\'s own text from it is asked about once the next text is built', () => {

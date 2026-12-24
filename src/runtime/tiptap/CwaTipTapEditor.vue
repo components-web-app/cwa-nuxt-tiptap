@@ -244,7 +244,7 @@ const heldNotice = computed(() => {
 })
 watch(name, () => saves.savedTo.value = undefined)
 watch(() => !!saver.remoteChange.value, () => (bound || alone.value) && !disabled.value && editor.value?.setEditable(editable(bound)))
-watch(() => [waiting.value, holdReason.value, ended.value, shared.value], () => editor.value && showLock(editor.value))
+watch(() => [waiting.value, holdReason.value, ended.value, shared.value], () => editor.value && showLock(editor.value), { flush: 'sync' })
 
 let keptKeys: ReturnType<typeof holdKeys> | undefined
 let releasedKeys: ReturnType<typeof holdKeys> | undefined
