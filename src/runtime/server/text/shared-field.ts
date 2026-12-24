@@ -100,6 +100,12 @@ export function createSharedField(doc: Y.Doc, iri: string, field: string, api: F
 
   let landed: Uint8Array | undefined
   let unlandedElsewhere: Uint8Array | undefined
+  let typedPast: number[] = []
+
+  function clientsPast(base: Uint8Array, whole: Uint8Array) {
+    const before = Y.decodeStateVector(Y.encodeStateVectorFromUpdate(base))
+    return [...Y.decodeStateVector(Y.encodeStateVectorFromUpdate(whole))].filter(([client, clock]) => clock > (before.get(client) ?? 0)).map(([client]) => client)
+  }
 
   function rowOf(item: Item) {
     const { [iri]: own, ...rest } = readRow(item.state)
@@ -122,6 +128,7 @@ export function createSharedField(doc: Y.Doc, iri: string, field: string, api: F
     const read = { ...entry, basedOn: versionOf(item) }
     const unlanded = !html || (!!read.at && same(read.at, html) && (read.at.html ?? '') === (html.html ?? ''))
     landed = pending && !unlanded ? Y.mergeUpdates([update, pending]) : update
+    typedPast = pending ? clientsPast(update, Y.mergeUpdates([update, pending])) : []
     unlandedElsewhere = pending && unlanded ? pending : undefined
     const missed = missedBy(read.outside, Y.snapshot(doc), texts.toHtml(doc))
     Y.applyUpdate(doc, landed, origin)
@@ -465,7 +472,7 @@ export function createSharedField(doc: Y.Doc, iri: string, field: string, api: F
       const appeared = !fresh && item.draftResource !== draftAtLoad && item.draftResource
       appeared && setLedger(records, { ...ledger(), movedTo: appeared }, origin)
       loading && await dropUnanswerable()
-      if (await takeResource(cookie, item, own)) {
+      if (await takeResource(cookie, item, own, loading && owner !== iri ? typedPast : [])) {
         return { item, stateItem, own }
       }
     }
@@ -531,9 +538,7 @@ export function createSharedField(doc: Y.Doc, iri: string, field: string, api: F
     if (ownSave || texts.shows(seeded, item[field])) {
       return { seeded }
     }
-    const landed = Y.decodeStateVector(Y.encodeStateVectorFromUpdate(update))
-    const typedBeyond = [...Y.decodeStateVector(Y.encodeStateVector(seeded))].filter(([client, clock]) => clock > (landed.get(client) ?? 0)).map(([client]) => client)
-    return { seeded, typedBeyond }
+    return { seeded, typedBeyond: clientsPast(update, Y.encodeStateAsUpdate(seeded)) }
   }
 
   async function load(cookie: string) {
@@ -658,7 +663,7 @@ export function createSharedField(doc: Y.Doc, iri: string, field: string, api: F
 
   async function handOff(cookie: string, item: Item, html: Html, whole: Uint8Array) {
     movedItem = item
-    const draft = { [item['@id']]: encodeEntry(whole, remember(emptyLedger(), placeOf(item))) }
+    const draft = { [item['@id']]: encodeEntry(Y.encodeStateAsUpdate(doc), remember(emptyLedger(), placeOf(item)), whole) }
     for (let again = 0; again < TRIES && !await saveState(cookie, html, whole, undefined, { ...ledger(), movedTo: item['@id'] }, draft); again++);
     setLedger(records, { ...ledger(), movedTo: item['@id'] }, origin)
     forgetSavedTyping()

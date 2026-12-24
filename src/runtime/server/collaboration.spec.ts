@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import type { Extension } from '@hocuspocus/server'
-import { DRAFT, fakeApi, LIVE, reaches, serve, texts, type, until } from '../../../test/utils/site-collaboration'
+import { DRAFT, fakeApi, LIVE, reaches, serve, textOf, texts, type, until } from '../../../test/utils/site-collaboration'
 import { ENDED_REASON, MOVED_REASON } from '../co-editing/shared-text'
 import { httpError } from '../../../test/utils/http-error'
 import { RECHECK_MS } from './access/access'
@@ -693,6 +693,29 @@ describe('a live text whose first save makes a draft', { timeout: 15_000 }, () =
     await close(a.now)
 
     expect([late.heard.some(message => message.includes(`"moved":"${DRAFT}"`)), late.closed]).toEqual([true, MOVED_REASON])
+  })
+
+  test('a draft published elsewhere sends a window\'s text back only to the connection it typed on', async () => {
+    const { follow, open, synced, api } = await start({ drafts: true })
+    const a = follow('session=a')
+    await synced(a.now)
+    type(a.now, '<p>Start one</p>')
+    await until(() => api.draft?.html === stored('<p>Start one</p>') && a.windows.length === 2 && a.now.synced)
+    a.now.awareness!.setLocalStateField('user', { name: 'A' })
+    const same = new Y.Doc()
+    same.clientID = a.now.document.clientID
+    const other = open('session=b', same, textOf(DRAFT))
+    await synced(other)
+    other.awareness!.setLocalStateField('user', { name: 'B' })
+    await new Promise(resolve => setTimeout(resolve, 100))
+    type(a.now, '<p>Start one unsaved</p>')
+    await new Promise(resolve => setTimeout(resolve, 100))
+    api.publish()
+    a.now.sendStateless('refresh')
+    await until(() => a.now.closed !== undefined && other.closed !== undefined)
+    const endedFor = (window: { heard: string[] }) => window.heard.map(message => JSON.parse(message)).find(({ ended }) => ended)
+
+    expect([endedFor(a.now), endedFor(other)]).toEqual([{ ended: true, mine: stored('<p>Start one unsaved</p>') }, { ended: true }])
   })
 
   test('a permanently deleted draft never brings its words back to the live text opened again', async () => {

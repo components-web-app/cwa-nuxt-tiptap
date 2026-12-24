@@ -773,6 +773,23 @@ describe('a field\'s draft and its live version, each a shared text of its own',
     expect([before, kept, api.draft?.html.includes(' B'), live.moved]).toEqual([[undefined, []], true, true, [DRAFT]])
   })
 
+  test('typing that reaches the live text while its save makes the draft goes into the draft\'s entry unsaved, so a change from outside to the draft before its text opens asks the window that typed it', async () => {
+    const { api, fields } = versionsApi({ live: { html: '<p>A</p>', version: 1 } })
+    const live = versionText(htmlWrites(fields, (write) => {
+      typeAs(live.doc, 7, ' late')
+      return write()
+    }), LIVE)
+    await live.field.load('cookie')
+    type(live.doc, ' B')
+    await live.field.save('cookie')
+    api.draft = { ...api.draft!, html: '<p>A B X</p>', version: 2 }
+
+    const draft = versionText(fields, DRAFT)
+    await draft.field.load('cookie')
+
+    expect([texts.toHtml(draft.doc), replacedIn(draft.doc)?.asked, replacedIn(draft.doc)?.htmls.map(({ html }) => html)]).toEqual(['<p>A B X</p>', [7], ['<p>A B late</p>']])
+  })
+
   test('a draft holding exactly the live text\'s own save starts from the live text\'s state as it is, so typing taken out since stays out and typing added since stays in', async () => {
     const { fields } = versionsApi({ live: { html: '<p>A</p>', version: 1 } })
     const live = versionText(fields, LIVE)

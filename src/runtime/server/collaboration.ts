@@ -54,6 +54,8 @@ export function createCollaboration() {
   const warned = new WeakSet<Document>()
   const typing = createTyping<Document>()
   const windowsOf = new WeakMap<Person, Set<number>>()
+  const typedOn = new WeakMap<Document, Map<number, Connection>>()
+  const typedHere = (document: Document, connection: Connection, window: number) => typedOn.get(document)?.get(window) === connection
   const claimed = new WeakMap<Document, Map<number, string>>()
   const outcomes = new WeakMap<Document, { saved?: unknown, failed?: number }>()
   const busy = new WeakMap<Document, ReturnType<typeof createBusyHold<object>>>()
@@ -217,7 +219,7 @@ export function createCollaboration() {
   function ended(document: Document, typed: EndedFor[]) {
     log('ended', { document: document.name })
     sendOn(document, (connection) => {
-      const mine = typed.find(({ window }) => document.getClients(connection).has(window))
+      const mine = typed.find(({ window }) => typedHere(document, connection, window))
       return { ended: true, ...mine && { mine: mine.mine ?? '' } }
     })
     closeIfFinished(document)
@@ -245,10 +247,6 @@ export function createCollaboration() {
     return JSON.stringify({ records: states ? viewOf(recordsOf.get(document)!, states) : { waits: false, typed: [] } })
   }
 
-  function tell(document: Document, windows: number[]) {
-    document.flush().getConnections().filter(connection => windows.some(window => document.getClients(connection).has(window))).forEach(connection => connection.sendStateless(JSON.stringify({ takenOut: true })))
-  }
-
   function merged(entry: Erased | undefined, ds: Uint8Array) {
     return entry ? Y.mergeUpdates([decodeUpdate(entry.ds), ds]) : ds
   }
@@ -274,6 +272,9 @@ export function createCollaboration() {
       const { from, to } = Y.parseUpdateMeta(update)
       const erasing = Y.decodeUpdate(update).ds.clients.size && !waitsIn(records, states) ? [...document.getClients((origin as { connection: Connection }).connection)] as number[] : []
       const typed = [...to].filter(([client, clock]) => clock > (from.get(client) ?? 0)).map(([client]) => client)
+      const on = typedOn.get(document) ?? new Map<number, Connection>()
+      typedOn.set(document, on)
+      typed.forEach(client => on.set(client, (origin as { connection: Connection }).connection))
       const held = mineOf(states)
       const next = [...new Set([...held.typed, ...typed, ...erasing])]
       const ds = erasing.length ? Y.diffUpdate(update, Y.encodeStateVectorFromUpdate(update)) : undefined
@@ -385,8 +386,8 @@ export function createCollaboration() {
       await recordsLink?.catchUp(documentName, records)
       await shared.load((context as Person).cookie)
       busy.set(document, createBusyHold<object>(states, { free: () => typing.typed(document).length && storeAs(document) }))
-      typing.watch(document, () => shared.waiting(), origin => [...windowsOf.get((origin as { connection?: Connection }).connection?.context) ?? []], (windows) => {
-        tell(document, windows)
+      typing.watch(document, () => shared.waiting(), (origin) => {
+        (origin as { connection?: Connection }).connection?.sendStateless(JSON.stringify({ takenOut: true }))
         forgetTypedIfSaved(document)
       })
       fields.set(document, shared)
