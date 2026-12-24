@@ -1,0 +1,227 @@
+// A site of servers that co-edit one text through the owner: the fake Redis on a fake clock, the fake API, each server's rooms, relay and owner, and windows that type into a room.
+import * as Y from 'yjs'
+import { roomName, parseRoom } from '../../src/runtime/co-editing/room-name'
+import { decodeStateBlob } from '../../src/runtime/server/text/state-blob'
+import { createTexts } from '../../src/runtime/server/text/text'
+import { FIELD } from '../../src/runtime/server/text/y-document'
+import { createOwningServer } from '../../src/runtime/server/owning/server'
+import type { OwningServer } from '../../src/runtime/server/owning/server'
+import type { OwnerHooks } from '../../src/runtime/server/owning/owner'
+import type { RelayHooks } from '../../src/runtime/server/owning/relay'
+import type { ApiFetch, ApiRequest, ApiResponse } from '../../src/runtime/server/owning/ports'
+import { createFakeRedis } from './fake-redis'
+import { createFakeClock, settled } from './fake-clock'
+import { createFakeCwaApi } from './fake-cwa-api'
+import type { FakeApiOptions } from './fake-cwa-api'
+import { connectionOf, connectWindow, createFakeRooms } from './fake-rooms'
+
+export const SITE = 'example.com'
+export const API_URL = 'https://api.example.com'
+export const LIVE = '/_api/component/html_contents/1'
+
+export interface Call { server: string, url: string, request: ApiRequest, response?: ApiResponse, at: number }
+
+type Fault = 'lost' | 'hang' | 'lands-late' | number | { delay: number } | ((call: Call) => ApiResponse | undefined)
+
+export interface Window {
+  id: string
+  server: string
+  cookie: string
+  room: string
+  doc: Y.Doc
+  type: (word: string) => void
+  erase: (count: number) => void
+  html: () => string | null
+  text: () => string
+  offline: () => void
+  online: () => void
+  close: () => void
+  refuse: () => void
+}
+
+const texts = createTexts([])
+
+export function paragraphs(doc: Y.Doc) {
+  return doc.getXmlFragment(FIELD)
+}
+
+export function typeInto(doc: Y.Doc, word: string) {
+  const fragment = paragraphs(doc)
+  doc.transact(() => {
+    let last = fragment.get(fragment.length - 1) as Y.XmlElement | undefined
+    if (!last) {
+      last = new Y.XmlElement('paragraph')
+      fragment.insert(0, [last])
+    }
+    let line = last.get(0) as Y.XmlText | undefined
+    if (!line) {
+      line = new Y.XmlText()
+      last.insert(0, [line])
+    }
+    line.insert(line.length, line.length ? ` ${word}` : word)
+  })
+}
+
+export function eraseFrom(doc: Y.Doc, count: number) {
+  const fragment = paragraphs(doc)
+  const line = (fragment.get(fragment.length - 1) as Y.XmlElement | undefined)?.get(0) as Y.XmlText | undefined
+  line && line.length && doc.transact(() => line.delete(Math.max(0, line.length - count), Math.min(count, line.length)))
+}
+
+export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () => ({}), relayHooks = () => ({}), ...options }: FakeApiOptions & { servers?: string[], hooks?: (server: string) => OwnerHooks, relayHooks?: (server: string) => RelayHooks } = {}) {
+  const redis = createFakeRedis()
+  const clock = createFakeClock(redis)
+  const fake = createFakeCwaApi({ iri: LIVE, publishable: false, ...options })
+  const text = { site: SITE, iri: LIVE, field: 'html' }
+  const calls: Call[] = []
+  const faults: { when: (call: Call) => boolean, fault: Fault, times: number }[] = []
+  const stories = new Map<string, Window>()
+  const crashed = new Set<string>()
+  let made = 0
+
+  function answer(call: Call): ApiResponse {
+    const url = new URL(call.url)
+    const query = call.request.query ?? {}
+    try {
+      const body = fake.handle(call.request.headers.cookie ?? '', url.pathname, { method: call.request.method, headers: call.request.headers, body: structuredClone(call.request.body), query })
+      const version = (body as { _metadata?: { version?: number } } | undefined)?._metadata?.version
+      return { status: call.request.method === 'POST' ? 201 : 200, headers: { ...(version !== undefined && { etag: `"${version}"` }) }, body: structuredClone(body) }
+    }
+    catch (error) {
+      const { statusCode, data } = error as { statusCode?: number, data?: unknown }
+      if (!statusCode) {
+        throw error
+      }
+      return { status: statusCode, headers: {}, body: structuredClone(data) }
+    }
+  }
+
+  const fetchOf = (server: string): ApiFetch => async (url, request) => {
+    if (crashed.has(server)) {
+      return new Promise(() => {})
+    }
+    const call: Call = { server, url, request, at: clock.now() }
+    calls.push(call)
+    const at = faults.findIndex(({ when }) => when(call))
+    const fault = at >= 0 ? faults[at]!.fault : undefined
+    if (at >= 0 && --faults[at]!.times <= 0) {
+      faults.splice(at, 1)
+    }
+    if (typeof fault === 'function') {
+      call.response = fault(call) ?? answer(call)
+      return call.response
+    }
+    if (typeof fault === 'object') {
+      return new Promise(resolve => clock.after(fault.delay, () => resolve(call.response = answer(call))))
+    }
+    if (typeof fault === 'number') {
+      call.response = { status: fault, headers: {}, body: { detail: 'fault' } }
+      return call.response
+    }
+    if (fault === 'hang' || fault === 'lost' || fault === 'lands-late') {
+      fault === 'lost' && (call.response = answer(call))
+      return new Promise((_, reject) => clock.after(20_000, () => {
+        fault === 'lands-late' && (call.response = answer(call))
+        reject(new Error('timeout'))
+      }))
+    }
+    call.response = answer(call)
+    return call.response
+  }
+
+  const load = (name: string) => {
+    const room = parseRoom(name)
+    const stored = room && fake.api.stateOf(room.iri)
+    const blob = stored && decodeStateBlob(stored.state)
+    return blob && blob.epoch === room!.epoch ? blob.y : undefined
+  }
+
+  const servers = new Map<string, { owning: OwningServer, rooms: ReturnType<typeof createFakeRooms>, clients: { quit: () => Promise<unknown> }[] }>()
+  for (const name of names) {
+    const rooms = createFakeRooms(redis, name, load)
+    const clients = [redis.client(`${name}:commands`), redis.client(`${name}:subscriber`)] as const
+    const owning = await createOwningServer({ site: SITE, server: name, redis: clients[0], subscriber: clients[1], clock: clock.for(name), apiUrl: API_URL, fetch: fetchOf(name), openRoom: rooms.open, texts, origin: { source: 'local' }, connectionOf, ownerHooks: () => hooks(name), relayHooks: relayHooks(name) })
+    servers.set(name, { owning, rooms, clients: [...clients, { quit: rooms.close }] })
+  }
+
+  const server = (name: string) => servers.get(name)!
+  const epochOf = (iri: string) => decodeStateBlob(fake.api.stateOf(iri)?.state)?.epoch ?? 0
+
+  const site = {
+    redis,
+    clock,
+    fake,
+    api: fake.api,
+    text,
+    texts,
+    calls,
+    writes: () => calls.filter(({ request }) => request.method !== 'GET'),
+    fault(when: (call: Call) => boolean, fault: Fault, times = 1) {
+      faults.push({ when, fault, times })
+    },
+    server,
+    owner: (name: string) => server(name).owning.owner(text),
+    owners: () => names.filter(name => !crashed.has(name) && server(name).owning.owner(text)?.acting()),
+    lease: () => redis.client('test:lease').get(`${SITE}:owner:${LIVE}#html`),
+    async request(at: string, cookie = `admin-${made + 1}`, iri = LIVE) {
+      const id = `${at}-request-${++made}`
+      await server(at).owning.relay.join({ id, text, iri, room: roomName({ site: SITE, iri, field: 'html', epoch: epochOf(iri) }), cookie, canWrite: true })
+      await settled()
+      return { id, cookie, close: () => server(at).owning.relay.leave(id) }
+    },
+    async open(at: string, cookie = `user-${made + 1}`, { iri = LIVE, canWrite = true, epoch }: { iri?: string, canWrite?: boolean, epoch?: number } = {}) {
+      const id = `${at}-window-${++made}`
+      const room = roomName({ site: SITE, iri, field: 'html', epoch: epoch ?? epochOf(iri) })
+      const hosted = server(at)
+      const doc = new Y.Doc()
+      const link = connectWindow(doc, hosted.rooms.doc(room), id)
+      await hosted.owning.relay.join({ id, text, iri, room, doc: hosted.rooms.doc(room), cookie, canWrite })
+      const window: Window = {
+        id,
+        server: at,
+        cookie,
+        room,
+        doc,
+        type: word => typeInto(doc, word),
+        erase: count => eraseFrom(doc, count),
+        html: () => texts.toHtml(doc),
+        text: () => texts.plain(texts.toHtml(doc)),
+        offline: link.offline,
+        online: link.online,
+        close() {
+          link.close()
+          hosted.owning.relay.leave(id)
+        },
+        refuse() {
+          link.close()
+          hosted.owning.relay.refuse(id)
+        },
+      }
+      stories.set(id, window)
+      await settled()
+      return window
+    },
+    stored: () => fake.api.live.html,
+    storedState: (iri = LIVE) => decodeStateBlob(fake.api.stateOf(iri)?.state),
+    projected(iri = LIVE) {
+      const blob = site.storedState(iri)
+      if (!blob) {
+        return undefined
+      }
+      const doc = new Y.Doc()
+      Y.applyUpdate(doc, blob.y)
+      return texts.toHtml(doc)
+    },
+    async crash(name: string) {
+      clock.pause(name)
+      clock.forget(name)
+      crashed.add(name)
+      await Promise.all(server(name).clients.map(client => client.quit().catch(() => {})))
+    },
+    advance: (ms: number) => clock.advance(ms),
+    settle: () => clock.advance(0),
+  }
+  return site
+}
+
+export type OwnerSite = Awaited<ReturnType<typeof createOwnerSite>>

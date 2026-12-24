@@ -1,0 +1,134 @@
+// Runs one API request for a text's owner with the cookie of a connection this server holds, only for that connection's own text, building the URL from the site's own config, and answers with only the status, ETag and body.
+import { gunzipSync, gzipSync } from 'node:zlib'
+import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
+import type { Messages, RequestKind } from '../../co-editing/protocol'
+import { SERVER_CLIENT_ID } from '../saving/api'
+import type { ApiFetch, ApiRequest } from '../owning/ports'
+import type { Bus } from '../owning/bus'
+import { relayChannel } from '../owning/names'
+
+export const MISDIRECTED = 421
+const STATES = '/_/collaboration_states'
+const WRITES: RequestKind[] = ['write', 'writeRow', 'createRow']
+
+export interface OwnerRequest { kind: RequestKind, iri: string, row?: string, published?: boolean, ifMatch?: string, background: boolean, body?: Record<string, unknown> }
+
+export interface Answer { status: number, etag?: string, body?: unknown }
+
+export interface HeldConnection {
+  id: string
+  text: string
+  published: string
+  iri: string
+  field: string
+  cookie: string
+  canWrite: boolean
+  open: boolean
+  leaving: boolean
+}
+
+type Write = Extract<Messages['relay'], { type: 'write' }>
+
+const misdirected: Answer = { status: MISDIRECTED, body: { reason: 'refused' } }
+const closed: Answer = { status: MISDIRECTED, body: { reason: 'closed' } }
+const isPath = (path: string) => path.startsWith('/') && !path.startsWith('//') && !path.includes('\\')
+const ownerOf = (iri: string) => iri.includes('/page_data/') ? 'pageData' : 'component'
+
+export function compressRelay(message: Messages['relay']) {
+  return gzipSync(encodeMessage('relay', message)).toString('base64')
+}
+
+export function decompressRelay(text: string) {
+  try {
+    return decodeMessage('relay', gunzipSync(Buffer.from(text, 'base64')).toString())
+  }
+  catch {
+    return undefined
+  }
+}
+
+export function createRelayWrites({ apiUrl, fetch, connection, highestTerm }: { apiUrl: string, fetch: ApiFetch, connection: (id: string) => HeldConnection | undefined, highestTerm: (text: string, term: number) => boolean }) {
+  const api = new URL(apiUrl)
+  const learned = new Map<string, Set<string>>()
+
+  const named = (text: string) => learned.get(text) ?? learned.set(text, new Set()).get(text)!
+  const allowed = (held: HeldConnection, iri: string) => iri === held.iri || iri === held.published || named(held.text).has(iri)
+
+  function learn(held: HeldConnection, kind: RequestKind, body: unknown) {
+    const item = (body ?? {}) as Record<string, unknown>
+    const known = named(held.text)
+    const add = (value: unknown) => typeof value === 'string' && isPath(value) && known.add(value)
+    if (kind === 'rows') {
+      ((item.member ?? []) as Record<string, unknown>[]).forEach(row => add(row['@id']))
+      return
+    }
+    add(item['@id'])
+    if (kind !== 'createRow') {
+      add(item.draftResource)
+      add(item.publishedResource)
+    }
+  }
+
+  function toApi(held: HeldConnection, request: OwnerRequest): [string, ApiRequest] | undefined {
+    const headers: Record<string, string> = { 'cookie': held.cookie, 'x-cwa-client-id': SERVER_CLIENT_ID, ...(request.background && { 'x-cwa-background': '1' }), ...(request.ifMatch && { 'if-match': request.ifMatch }) }
+    const query: Record<string, string> = request.published ? { published: 'true' } : {}
+    switch (request.kind) {
+      case 'read':
+        return [request.iri, { method: 'GET', headers, query }]
+      case 'write':
+        return [request.iri, { method: 'PATCH', headers: { ...headers, 'content-type': 'application/merge-patch+json' }, query, body: request.body }]
+      case 'rows':
+        return [STATES, { method: 'GET', headers, query: { [ownerOf(request.iri)]: request.iri, field: held.field } }]
+      case 'createRow':
+        return [STATES, { method: 'POST', headers: { ...headers, 'content-type': 'application/ld+json' }, body: { ...request.body, [ownerOf(request.iri)]: request.iri, field: held.field } }]
+      case 'writeRow':
+        return request.row && named(held.text).has(request.row) ? [request.row, { method: 'PATCH', headers: { ...headers, 'content-type': 'application/merge-patch+json' }, body: request.body }] : undefined
+    }
+  }
+
+  return {
+    async run(id: string, request: OwnerRequest, term: number): Promise<Answer> {
+      const held = connection(id)
+      if (!held || (!held.open && (!held.leaving || !WRITES.includes(request.kind)))) {
+        return closed
+      }
+      if (!held.canWrite || !highestTerm(held.text, term) || !isPath(request.iri) || !allowed(held, request.iri)) {
+        return misdirected
+      }
+      if (!held.open) {
+        held.leaving = false
+      }
+      const call = toApi(held, request)
+      if (!call) {
+        return misdirected
+      }
+      const [path, options] = call
+      const url = new URL(path, api)
+      if (url.origin !== api.origin) {
+        return misdirected
+      }
+      try {
+        const { status, headers, body } = await fetch(url.href, options)
+        status < 300 && learn(held, request.kind, body)
+        return { status, ...(headers.etag && { etag: headers.etag }), ...(body !== undefined && { body }) }
+      }
+      catch {
+        return { status: 0 }
+      }
+    },
+  }
+}
+
+export type RelayWrites = ReturnType<typeof createRelayWrites>
+
+export async function serveRelayWrites({ bus, site, server, run }: { bus: Bus, site: string, server: string, run: (id: string, request: OwnerRequest, term: number) => Promise<Answer> }) {
+  return bus.listen(relayChannel(site, server), async (text) => {
+    const message = decompressRelay(text)
+    if (message?.type !== 'write') {
+      return
+    }
+    const { type: _type, term, id, server: from, conn, ...request } = message as Write
+    const answer = await run(conn, request, term)
+    bus.publish(relayChannel(site, from), compressRelay({ type: 'written', id, ...answer }))
+  })
+}
