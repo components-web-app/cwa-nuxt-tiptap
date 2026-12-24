@@ -89,6 +89,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
   const flushed: string[] = []
   const windows = {
     tell(conn: string, message: ToWindow) {
+      site.told.forEach(listener => listener(conn, message))
       const window = stories.get(conn)
       if (!window) {
         asked.get(conn)?.inbox.push(message)
@@ -200,6 +201,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
     lease: () => redis.client('test:lease').get(`${SITE}:owner:${LIVE}#html`),
     flushed,
     allowed: async (_conn: string) => true,
+    told: [] as ((conn: string, message: ToWindow) => void)[],
     async request(at: string, cookie = `admin-${made + 1}`, iri = LIVE) {
       const id = `${at}-request-${++made}`
       const inbox: ToWindow[] = []

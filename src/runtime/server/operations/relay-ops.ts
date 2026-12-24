@@ -143,6 +143,7 @@ export function createRelayOps({ server, clock, conns, send, tell, close, flush,
         ...(message.notice && conn.person !== message.actor && { notice: message.notice }),
       }))
     })
+    conns().filter(conn => conn.open && !conn.doc && !rooms.includes(conn.room)).forEach(conn => tell(conn.id, { type: 'unlock', opId: message.opId, epoch: 0, base: Y.encodeSnapshot(Y.emptySnapshot) }))
     end(message.opId)
   }
 

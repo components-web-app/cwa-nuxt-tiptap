@@ -66,6 +66,7 @@ export interface OwnerHooks {
   released?: () => void
   report?: (room: string, message: string, conn?: string) => void
   failed?: (iri: string, status: number, reason?: string) => void
+  log?: (event: string, fields?: Record<string, string | number | boolean | undefined>) => void
 }
 
 export interface OwnerDeps {
@@ -161,6 +162,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       version.disconnect()
     },
     outside: iri => outside(iri),
+    log: hooks.log,
   })
 
   const publish = (message: Op) => lease.acting() && bus.publish(names.op, encodeMessage('op', message))
@@ -304,6 +306,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     }
     const rows = await Promise.all(found.map(({ iri }) => readRows(iri)))
     term = termAbove(counted, rows.flatMap(({ row }) => row ? [row.term] : []))
+    hooks.log?.('lease', { term, server })
     for (const [at, { iri, item, published, live: toDraft }] of found.entries()) {
       const read = await rowFor(iri, item, rows[at]!)
       if (!read.row) {
@@ -318,6 +321,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       if (state !== 'owning') {
         return false
       }
+      hooks.log?.('fence', { term, epoch: fenced.row.epoch })
       await load(iri, item, published, toDraft, fenced.row)
     }
     publish({ type: 'owner', term, server })
@@ -616,6 +620,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       return
     }
     state = 'over'
+    hooks.log?.('stand-down', { term, server })
     lease.standDown()
     unload()
     hooks.stoodDown?.()
