@@ -29,7 +29,7 @@ type ToWindow = Messages['toWindow']
 export interface Window {
   id: string
   inbox: ToWindow[]
-  joined: Promise<{ moved?: number }>
+  joined: Promise<{ moved?: number, ended?: string }>
   heard?: (message: ToWindow) => void
   send: (message: Messages['fromWindow']) => void
   cut: boolean
@@ -247,7 +247,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
         reconnect: (to = at) => site.open(to, cookie, { iri, canWrite, doc }),
       }
       stories.set(id, window)
-      joined.then(({ moved }) => moved === undefined && !unlinked && (link = connectWindow(doc, hosted.rooms.doc(room), id)))
+      joined.then(({ moved, ended }) => moved === undefined && ended === undefined && !unlinked && (link = connectWindow(doc, hosted.rooms.doc(room), id)))
       await settled()
       return window as Window
     },

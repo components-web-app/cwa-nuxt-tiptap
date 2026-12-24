@@ -283,7 +283,7 @@ export function createPipeline(core: PipelineCore) {
     const gone = [...run.rooms.values()].filter(version => reads.get(version)?.gone)
     const name = gone.length && !liveGone ? core.text.iri : undefined
     const kind: NoticeKind = started.kind === 'publish' || started.kind === 'delete' || started.kind === 'restore' || started.kind === 'keep' ? started.kind : 'outside'
-    const notice = noticeOf(kind, await nameFor(started.op && 'targetIri' in started.op ? started.op.targetIri : [...run.rooms.values()][0]!.iri))
+    const notice = noticeOf(kind, await nameFor(core.text.iri))
     if (liveGone) {
       run.rooms.forEach((version, room) => core.send({ type: 'ended', room, name: core.text.iri }))
       gone.forEach(version => core.retire(version))

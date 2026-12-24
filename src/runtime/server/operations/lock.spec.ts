@@ -92,7 +92,7 @@ describe('lock, ack and reply', () => {
     conns.push({ id: 'w', room: room(LIVE, 1), open: true, person: 'p', doc: new Y.Doc() })
     ops.heard({ type: 'lock', term: 1, opId: 'one', rooms: { [room(LIVE, 1)]: new Uint8Array([0]) }, until: 20_000 })
     let freed: number | undefined | 'waiting' = 'waiting'
-    ops.hold(room(LIVE, 1)).then(epoch => freed = epoch)
+    ops.hold(room(LIVE, 1)).then(next => freed = next && 'epoch' in next ? next.epoch : undefined)
     ops.heard({ type: 'lock', term: 1, opId: 'two', rooms: { [room(LIVE, 2)]: new Uint8Array([0]) }, until: 25_000 })
     await new Promise(resolve => setImmediate(resolve))
 

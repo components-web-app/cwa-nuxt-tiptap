@@ -33,6 +33,7 @@ export function createRelayOps({ server, clock, conns, send, tell, close, flush,
   const locks = new Map<string, Lock>()
   const seen = new Set<string>()
   const epochs = new Map<string, number>()
+  const gone = new Map<string, string>()
   const joins: { room: string, resolve: () => void }[] = []
   const starts = new Map<string, { conn: string, person: string, op: Operation, went: boolean }>()
 
@@ -132,6 +133,7 @@ export function createRelayOps({ server, clock, conns, send, tell, close, flush,
     rooms.forEach((room) => {
       const epoch = message.epochs[room]!
       learn(message.name ?? iriOf(room), epoch)
+      message.name && message.name !== iriOf(room) && gone.set(iriOf(room), message.name)
       openOn(room).forEach(conn => tell(conn.id, {
         type: 'unlock',
         opId: message.opId,
@@ -172,6 +174,7 @@ export function createRelayOps({ server, clock, conns, send, tell, close, flush,
         }
         case 'ended':
           if (once(`ended ${message.room}`)) {
+            gone.set(iriOf(message.room), message.name)
             ;[...locks.values()].filter(held => held.rooms.has(message.room)).forEach(held => end(held.opId))
             openOn(message.room).forEach(conn => tell(conn.id, { type: 'ended', name: message.name }))
           }
@@ -206,12 +209,16 @@ export function createRelayOps({ server, clock, conns, send, tell, close, flush,
       starts.delete(opId)
     },
     resync: (conn: OpConnection, room: string) => resync(room, conn.id),
-    async hold(room: string) {
+    async hold(room: string): Promise<{ epoch: number } | { ended: string } | undefined> {
       if (locking(room)) {
         await new Promise<void>(resolve => joins.push({ room, resolve }))
       }
+      const ended = gone.get(iriOf(room))
+      if (ended) {
+        return { ended }
+      }
       const newer = epochs.get(iriOf(room))
-      return newer !== undefined && newer > epochOfRoom(room) ? newer : undefined
+      return newer !== undefined && newer > epochOfRoom(room) ? { epoch: newer } : undefined
     },
     locking,
     stop() {

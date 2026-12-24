@@ -6,6 +6,7 @@ import { parseRoom } from '../../co-editing/room-name'
 import { personKey } from '../access/access'
 import { readRow } from '../text/state-row'
 import { createRelayOps } from '../operations/relay-ops'
+import { loadRoom } from '../operations/load-room'
 import type { OpConnection, RelayOps } from '../operations/relay-ops'
 import { createRelayWrites, serveRelayWrites } from '../linking/relay-write'
 import type { Answer, HeldConnection, OwnerRequest } from '../linking/relay-write'
@@ -134,14 +135,14 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
     }
   }
 
-  async function epochOfRow(held: Held, iri: string, wanted?: string) {
+  async function rowOf(held: Held, iri: string, wanted?: string) {
     const by = [wanted, ...held.conns].find(id => id && conns.get(id)?.open)
     if (!by) {
       return undefined
     }
     const answer = await writes.run(by, { kind: 'rows', iri, background: true }, held.highest)
     const member = ((answer.body ?? {}) as { member?: unknown[] }).member
-    return answer.status === 200 ? readRow(member?.[0])?.epoch : undefined
+    return answer.status === 200 ? readRow(member?.[0]) : undefined
   }
 
   async function enter(text: Text) {
@@ -158,7 +159,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
         relay.leave(id)
       },
       flush: windows.flush,
-      epochOfRow: (iri, conn) => epochOfRow(held, iri, conn),
+      epochOfRow: async (iri, conn) => (await rowOf(held, iri, conn))?.epoch,
     })
     texts.set(names.id, held)
     held.stop = await bus.listen(names.op, raw => heard(held, raw))
@@ -184,13 +185,17 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
 
   const relay = {
     run,
-    async join({ id, text, iri, room, doc, cookie, canWrite }: Joining): Promise<{ moved?: number }> {
+    async join({ id, text, iri, room, doc, cookie, canWrite }: Joining): Promise<{ moved?: number, ended?: string }> {
       const key = namesOf(text).id
       const held = texts.get(key) ?? await enter(text)
       const newer = doc ? await held.ops.hold(room) : undefined
-      if (newer !== undefined) {
-        windows.tell(id, { type: 'moved', epoch: newer })
-        return { moved: newer }
+      if (newer && 'ended' in newer) {
+        windows.tell(id, { type: 'ended', name: newer.ended })
+        return { ended: newer.ended }
+      }
+      if (newer) {
+        windows.tell(id, { type: 'moved', epoch: newer.epoch })
+        return { moved: newer.epoch }
       }
       const current = texts.get(key) ?? await enter(text)
       conns.set(id, { id, text: key, published: text.iri, iri, field: text.field, cookie, canWrite, open: true, leaving: false, room, key, person: personKey(site, cookie), doc })
@@ -229,6 +234,13 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
         case 'resync':
           return held.ops.resync(conn, message.room)
       }
+    },
+    async load(id: string, room: string) {
+      const held = heldOf(id)
+      if (!held) {
+        throw new Error(`${id} holds no text`)
+      }
+      return loadRoom(room, iri => rowOf(held, iri, id))
     },
     heardLocal(text: Text, message: Op) {
       const held = texts.get(namesOf(text).id)
