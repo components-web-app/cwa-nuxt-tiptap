@@ -704,6 +704,26 @@ describe('a field\'s draft and its live version, each a shared text of its own',
     expect([late.moved, after.moved, after.field.finished()]).toEqual([[DRAFT], [], undefined])
   })
 
+  test.each([false, true])('a live text whose draft was deleted opens again at its own last save, with none of the typing that went into the draft, and its next save carries none of it (state read again: %s)', async (readAgain) => {
+    const { api, fields } = versionsApi({ live: { html: '<p>A</p>', version: 1 } })
+    const first = versionText(fields, LIVE)
+    await first.field.load('cookie')
+    type(first.doc, ' B')
+    await first.field.save('cookie')
+    api.discard()
+
+    const again = versionText(fields, LIVE)
+    await again.field.load('cookie')
+    const opened = texts.toHtml(again.doc)
+    readAgain && await again.field.refresh('cookie')
+    type(again.doc, ' C')
+    await again.field.save('cookie')
+    const next = versionText(fields, api.draft!.iri)
+    await next.field.load('cookie')
+
+    expect([opened, api.draft?.html, texts.toHtml(next.doc)]).toEqual(['<p>A</p>', '<p>A C</p>', '<p>A C</p>'])
+  })
+
   test('a draft changed from outside before its text opens starts from the live text\'s save with that change, repeating none of it', async () => {
     const { api, fields } = versionsApi({ live: { html: '<p>A</p>', version: 1 } })
     const live = versionText(fields, LIVE)

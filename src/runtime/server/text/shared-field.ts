@@ -129,7 +129,7 @@ export function createSharedField(doc: Y.Doc, iri: string, field: string, api: F
     const unlanded = !html || (!!read.at && same(read.at, html) && (read.at.html ?? '') === (html.html ?? ''))
     landed = pending && !unlanded ? Y.mergeUpdates([update, pending]) : update
     typedPast = pending ? clientsPast(update, Y.mergeUpdates([update, pending])) : []
-    unlandedElsewhere = pending && unlanded ? pending : undefined
+    unlandedElsewhere = pending && unlanded && !(goneMove && entry.movedTo === goneMove) ? pending : undefined
     const missed = missedBy(read.outside, Y.snapshot(doc), texts.toHtml(doc))
     Y.applyUpdate(doc, landed, origin)
     adopt(records, read, read.basedOn, origin)
@@ -572,6 +572,7 @@ export function createSharedField(doc: Y.Doc, iri: string, field: string, api: F
     fresh = false
     const { movedTo } = ledger()
     movedTo === draftAtLoad ? movedTo && finish({ movedTo }) : goneMove = movedTo
+    goneMove && (unlandedElsewhere = undefined)
   }
 
   async function dropOthers(cookie: string, kept: Row) {

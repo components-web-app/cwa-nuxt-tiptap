@@ -13,6 +13,7 @@ import type { HoldReason, RecordsView } from './records'
 
 export type Shared = { doc: Y.Doc, provider: HocuspocusProvider }
 export const ENDED_MESSAGE = 'This version was published or deleted elsewhere.'
+const STALE_CLOSE = 'provider_initiated'
 
 const views = new WeakMap<HocuspocusProvider, RecordsView>()
 const heard = new WeakSet<HocuspocusProvider>()
@@ -147,9 +148,9 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     connect(focus, { name: name(), doc: current.doc })
   }
 
-  function connect(focus: boolean, moving?: Moving) {
+  function connect(focus: boolean, moving?: Moving, again = false) {
     disconnect()
-    const after = !!moving || ended.value
+    const after = !!moving || ended.value || again
     ended.value = false
     keys = focus && !moving ? holdKeys() : undefined
     const target = moving?.name ?? name()
@@ -208,6 +209,11 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
       }
       else if (ending && shared.value === current) {
         end()
+      }
+      else if (event?.reason === STALE_CLOSE && shared.value === current) {
+        current.release()
+        shared.value = undefined
+        connect(focused(), undefined, true)
       }
     }
     const answer = (id: string, keeps: boolean) => {

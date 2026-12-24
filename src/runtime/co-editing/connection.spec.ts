@@ -114,6 +114,18 @@ describe('a field\'s shared text that moves or ends', () => {
     expect([beforeClose, held.names, held.kept, text.provider().document === first.document, text.builds.length, text.builds[1]?.[1], text.holding.value]).toEqual([1, ['/component/1#html', `${DRAFT}#html`], ['/component/1#html'], true, 2, true, `${DRAFT}#html`])
   })
 
+  test('a text the server closed only because a close the tab sent before reached it late is opened again afresh and the editor built on it', () => {
+    const { tell } = serverRecords()
+    const text = connection({ synced: true })
+    text.connect(false)
+    tell(text.provider())
+    const first = text.provider()
+    first.emit('close', { event: { code: 1000, reason: 'provider_initiated' } })
+    tell(text.provider())
+
+    expect([held.names, held.released, text.provider() === first, text.builds.length, text.holding.value, text.ended.value]).toEqual([['/component/1#html', '/component/1#html'], ['/component/1#html'], false, 2, '/component/1#html', false])
+  })
+
   test('a text that ended is let go and never opened again, says so, and the window\'s own text from it is asked about once the next text is built', () => {
     const { tell } = serverRecords()
     const text = connection({ synced: true })
