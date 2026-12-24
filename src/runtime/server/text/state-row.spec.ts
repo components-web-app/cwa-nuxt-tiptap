@@ -63,13 +63,14 @@ describe('a version\'s state row', () => {
 
   test('a row is watched against 8 MB and reported before the API refuses it', async () => {
     const report = vi.fn()
-    const site = await createOwnerSite({ hooks: () => ({ report }) })
+    const failed = vi.fn()
+    const site = await createOwnerSite({ hooks: () => ({ report, failed }) })
     const window = await site.open('a')
     await site.advance(1000)
     const writes = site.writes().length
     window.type('x'.repeat(6_500_000))
     await site.advance(3000)
 
-    expect([site.writes().length - writes, report.mock.calls.map(([, event]) => event).filter(event => 'failed' in event)]).toEqual([0, [{ failed: 413, reason: expect.stringContaining('8388608') }]])
+    expect([site.writes().length - writes, report.mock.calls.map(([, message]) => JSON.parse(message)), failed.mock.calls]).toEqual([0, [{ failed: 413 }], [['/_api/component/html_contents/1', 413, expect.stringContaining('8388608')]]])
   })
 })

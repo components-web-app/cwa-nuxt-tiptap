@@ -14,6 +14,9 @@ import { oneSave, snapshotOf } from '../saving/save'
 import type { Projection } from '../saving/save'
 import type { Holder, Proxy } from '../saving/proxy'
 import { createHolding } from '../saving/holding'
+import { invalidReason } from '../saving/api-errors'
+import { reportFailed, reportSaved, reportSaving } from '../saving/reported-save'
+import type { Windows } from '../saving/reported-save'
 import { createStopping } from '../saving/stopping'
 import { createLease, RENEW_MS, termAbove } from './lease'
 import { fenceRow } from './fence'
@@ -28,7 +31,6 @@ export const RETRY_MS = 2000
 
 type Html = string | null
 type Op = Messages['op']
-type Event = { saving: true } | { saved: number } | { failed: number, reason?: string }
 
 export interface OwnerTexts extends Projection { seed: (html: Html) => Uint8Array }
 
@@ -56,7 +58,8 @@ export interface OwnerHooks {
   moved?: (iri: string) => void
   stoodDown?: () => void
   released?: () => void
-  report?: (room: string, event: Event, conn?: string) => void
+  report?: (room: string, message: string, conn?: string) => void
+  failed?: (iri: string, status: number, reason?: string) => void
 }
 
 export interface OwnerDeps {
@@ -267,11 +270,17 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     return typed.sort((one, other) => Number(other.server === server) - Number(one.server === server) || other.at - one.at)[0]
   }
 
-  function report(version: Version, event: Event, conn?: string) {
-    hooks.report?.(version.room, event, conn)
+  function windowsOf(version: Version, conn?: string): Windows {
+    return { all: message => hooks.report?.(version.room, message), own: message => hooks.report?.(version.room, message, conn) }
   }
 
-  function saved(version: Version, done: Sent, takenAt: number, row: Row | undefined, component?: { version: number, html: Html }) {
+  function failed(version: Version, status: number, conn?: string, reason?: string) {
+    version.failed = status
+    reportFailed(windowsOf(version, conn), { status })
+    hooks.failed?.(version.iri, status, reason)
+  }
+
+  function saved(version: Version, done: Sent, takenAt: number, item: unknown, row: Row | undefined, component?: { version: number, html: Html }) {
     version.saved = { y: done.y, snapshot: Y.decodeSnapshot(done.snapshot) }
     row && (version.row = row)
     component && (version.component = component)
@@ -279,7 +288,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     version.failed = undefined
     claims.forEach((claim, conn) => claim.room === version.room && claim.at <= takenAt && claims.delete(conn))
     publish({ type: 'saved', term, room: version.room, version: version.row?.version ?? 0, snapshot: done.snapshot })
-    report(version, { saved: version.row?.version ?? 0 })
+    reportSaved(windowsOf(version), item)
     changed(version)
   }
 
@@ -305,15 +314,14 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     }
     catch (error) {
       if (error instanceof StateTooLarge) {
-        report(version, { failed: 413, reason: error.message })
-        version.failed = 413
+        failed(version, 413, undefined, error.message)
         return 'failed'
       }
       throw error
     }
     sent.set(write.state, write.sent)
     const takenAt = clock.now()
-    report(version, { saving: true })
+    reportSaving(windowsOf(version))
     const answer = await proxy.send(holder, write.request, term)
     if (state !== 'owning') {
       return 'stopped'
@@ -323,7 +331,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       const row = write.request.kind === 'write' ? undefined : readRow(item)
       const component = write.request.kind === 'write' ? { version: versionOf(item), html: write.sent.html } : undefined
       const next = row ?? (version.row ? { ...version.row, version: version.row.version + 1, state: write.state, htmlHash: write.sent.htmlHash, term, forVersion: component?.version ?? version.row.forVersion } : (await readRows(version.iri)).row)
-      saved(version, write.sent, takenAt, next, component)
+      saved(version, write.sent, takenAt, item, next, component)
       return 'saved'
     }
     if (answer.status === 412 || answer.status === 0) {
@@ -334,13 +342,13 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       claims.delete(holder.conn)
       return leaving ? 'unsaved' : attempt(version)
     }
-    report(version, { failed: answer.status, ...(answer.status === 422 && { reason: JSON.stringify(itemOf(answer).violations ?? []) }) }, [401, 403].includes(answer.status) ? holder.conn : undefined)
-    if ([401, 403].includes(answer.status)) {
+    const refused = [401, 403].includes(answer.status)
+    failed(version, answer.status, holder.conn, answer.status === 422 ? invalidReason({ data: answer.body }) : undefined)
+    if (refused) {
       claims.delete(holder.conn)
       gone.add(holder.conn)
     }
-    version.failed = answer.status
-    if (answer.status >= 500 || [401, 403].includes(answer.status)) {
+    if (answer.status >= 500 || refused) {
       version.timer?.()
       version.timer = clock.after(RETRY_MS, () => save(version.iri))
     }
@@ -358,7 +366,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       return 'stopped'
     }
     if ('ours' in found) {
-      saved(version, found.ours, takenAt, found.row, { version: fresh.version, html: found.ours.html })
+      saved(version, found.ours, takenAt, found.row, found.row, { version: fresh.version, html: found.ours.html })
       return 'saved'
     }
     if ('moved' in found) {
