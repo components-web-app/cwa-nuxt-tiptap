@@ -1,0 +1,115 @@
+import { describe, expect, test } from 'vitest'
+import * as Y from 'yjs'
+import { decodeMessage } from '../../co-editing/protocol'
+import { createOwnerSite, LIVE, SITE } from '../../../../test/utils/owner-site'
+import type { OwnerSite } from '../../../../test/utils/owner-site'
+
+function heardOn(site: OwnerSite) {
+  const heard: Record<string, any>[] = []
+  const client = site.redis.client('test:op')
+  client.on('message', (_channel, message) => heard.push(decodeMessage('op', message)!))
+  client.subscribe(`${SITE}:op:${LIVE}#html`)
+  return heard
+}
+
+async function ready(servers = ['a', 'b']) {
+  const site = await createOwnerSite({ servers, live: { html: '<p>alpha beta gamma</p>', version: 1 } })
+  const alice = await site.open('a', 'alice')
+  await site.advance(1000)
+  const bob = await site.open('b', 'bob')
+  await site.advance(1000)
+  return { site, alice, bob, heard: heardOn(site) }
+}
+
+describe('a refused typist', () => {
+  test('a refused typist\'s relay tells the owner `refused(conn, clientIds)`', async () => {
+    const { site, bob, heard } = await ready()
+    bob.type('bad')
+    await site.advance(100)
+    bob.refuse()
+    await site.advance(100)
+
+    expect(heard.filter(({ type }) => type === 'refused')).toEqual([{ type: 'refused', term: 0, conn: bob.id, room: bob.room, clientIds: [bob.doc.clientID] }])
+  })
+
+  test('the owner undoes a refused person\'s unsaved typing with their own UndoManager', async () => {
+    const { site, alice, bob } = await ready()
+    site.fault(({ request }) => request.method === 'PATCH', 503, 3)
+    bob.type('bad')
+    alice.type('good')
+    await site.advance(1000)
+    bob.refuse()
+    await site.advance(10_000)
+
+    expect([site.stored(), alice.html()]).toEqual(['<p>alpha beta gamma good</p>', '<p>alpha beta gamma good</p>'])
+  })
+
+  test('undoing a refused typist after an Enter keeps everyone else\'s saved words', async () => {
+    const { site, alice, bob } = await ready()
+    alice.type('delta')
+    await site.advance(3000)
+    site.texts.replace(bob.doc, '<p>alpha beta</p><p>gamma delta</p>')
+    bob.type('epsilon')
+    await site.advance(100)
+    bob.refuse()
+    await site.advance(5000)
+
+    expect([site.stored(), alice.html()]).toEqual(['<p>alpha beta gamma delta</p>', '<p>alpha beta gamma delta</p>'])
+  })
+
+  test('undoing a refused typist brings back what they erased since the last save', async () => {
+    const { site, alice, bob } = await ready()
+    bob.erase(6)
+    await site.advance(100)
+    bob.refuse()
+    await site.advance(5000)
+
+    expect([site.stored(), alice.html()]).toEqual(['<p>alpha beta gamma</p>', '<p>alpha beta gamma</p>'])
+  })
+
+  test('the undo is the server\'s own edit, so nobody reads it as typing', async () => {
+    const { site, alice, bob, heard } = await ready()
+    alice.type('saved')
+    await site.advance(3000)
+    bob.type('bad')
+    await site.advance(100)
+    const from = site.writes().length
+    heard.length = 0
+    bob.refuse()
+    await site.advance(5000)
+
+    expect([heard.filter(({ type }) => type === 'typed'), site.writes().slice(from).map(({ request }) => [request.headers.cookie, request.headers['x-cwa-background']])]).toEqual([[], [['alice', '1']]])
+  })
+
+  test('a refused typist\'s words never come back on reopen', async () => {
+    const { site, alice, bob } = await ready()
+    bob.type('bad')
+    await site.advance(100)
+    bob.refuse()
+    await site.advance(3000)
+    alice.close()
+    await site.advance(30_000)
+    const again = await site.open('b', 'carol')
+    await site.advance(3000)
+
+    expect([await site.lease() !== null, again.html(), site.stored()]).toEqual([true, '<p>alpha beta gamma</p>', '<p>alpha beta gamma</p>'])
+  })
+
+  test('a refused typist\'s typing never comes back after a crash', async () => {
+    const site = await createOwnerSite({ servers: ['a', 'b'], live: { html: '<p>alpha beta gamma</p>', version: 1 } })
+    await site.open('a', 'carol')
+    await site.advance(1000)
+    const alice = await site.open('b', 'alice')
+    const bob = await site.open('b', 'bob')
+    await site.advance(1000)
+    bob.type('bad')
+    await site.advance(100)
+    bob.refuse()
+    await site.crash('a')
+    await site.advance(30_000)
+    const doc = new Y.Doc()
+    Y.applyUpdate(doc, site.storedState()!.y)
+
+    expect([site.owners(), alice.html(), site.stored(), site.texts.toHtml(doc)]).toEqual([['b'], '<p>alpha beta gamma</p>', '<p>alpha beta gamma</p>', '<p>alpha beta gamma</p>'])
+  })
+})
