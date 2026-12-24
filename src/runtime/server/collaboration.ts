@@ -143,15 +143,15 @@ export function createCollaboration() {
     return collaboration.storeDocumentHooks(document, { instance: collaboration, clientsCount: document.getConnectionsCount(), document, documentName: document.name, lastContext, lastTransactionOrigin: origin }, true)
   }
 
-  function savingElsewhere(states: ServerStates) {
-    return statesOf(states, { others: true }).some(({ saving }) => saving)
+  function unsavedElsewhere(states: ServerStates) {
+    return statesOf(states, { others: true }).some(({ saving, typed }) => saving || typed.length > 0)
   }
 
   function savedElsewhere(document: Document) {
     const states = statesOfText.get(document)
     return new Promise<void>((resolve) => {
       const done = () => {
-        if (!states || !savingElsewhere(states)) {
+        if (!states || !unsavedElsewhere(states)) {
           clearTimeout(timer)
           states?.off('change', done)
           resolve()
@@ -385,7 +385,10 @@ export function createCollaboration() {
       keepRecordsApart(document, records, states)
       await recordsLink?.catchUp(documentName, records)
       await shared.load((context as Person).cookie)
-      busy.set(document, createBusyHold<object>(states, { free: () => typing.typed(document).length && storeAs(document) }))
+      busy.set(document, createBusyHold<object>(states, {
+        free: () => typing.typed(document).length && storeAs(document),
+        held: () => typing.typed(document).length && storeAs(document, undefined, FLUSH),
+      }))
       typing.watch(document, () => shared.waiting(), (origin) => {
         (origin as { connection?: Connection }).connection?.sendStateless(JSON.stringify({ takenOut: true }))
         forgetTypedIfSaved(document)

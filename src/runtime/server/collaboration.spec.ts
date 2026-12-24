@@ -828,6 +828,20 @@ describe('a text held while a window\'s Publish, Delete or Add runs', { timeout:
     expect([...new Set(writesFrom(from))]).toEqual(['session=b'])
   })
 
+  test.each([[false], [true]])('typing not yet saved is saved at once, as whoever typed it, when a linked server holds the text, even when it has flushed already (%s)', async (flushed) => {
+    const { b, api, writesFrom, from, hocuspocus, collaboration } = await both()
+    const doc = [...hocuspocus.documents.values()][0]!
+    const there = silentServer(collaboration.states(doc)!)
+    const typing = setInterval(() => type(b, `<p>Typed by B ${Date.now()}</p>`), 100)
+    await new Promise(resolve => setTimeout(resolve, 300))
+    const before = api.live.html
+    there.set({ holds: { there: { reason: 'publishing', until: Date.now() + 30_000, ...(flushed ? { flushed: true as const } : {}) } } })
+    await new Promise(resolve => setTimeout(resolve, 300))
+    clearInterval(typing)
+
+    expect([before, api.live.html.startsWith('<p>Typed by B'), [...new Set(writesFrom(from))]]).toEqual(['<p>Start</p>', true, ['session=b']])
+  })
+
   test('typing held back by a hold flushed on a linked server is saved, as whoever typed it, once that server releases it', async () => {
     const { b, api, writesFrom, from, hocuspocus, collaboration } = await both()
     const doc = [...hocuspocus.documents.values()][0]!
@@ -1061,6 +1075,30 @@ describe('a window asking for its text to be saved now', { timeout: 15_000 }, ()
     doc.transact(() => texts.replace(doc, '<p>Start A, B</p>'), linked)
     setLedger(records, { ...ledgerOf(records), at: { iri: LIVE, version: 3, html: stored('<p>Start A, B</p>') } }, linked)
     elsewhere.set({ saving: false })
+    const flushed = await answered
+
+    expect([flushed.saved?._metadata?.version, flushed.saved?.html, Date.now() - asked >= 400]).toEqual([3, stored('<p>Start A, B</p>'), true])
+  })
+
+  test('while another server has typing it has not saved, waits for it to be saved and answers with the version stored', async () => {
+    const { open, synced, api, hocuspocus, collaboration } = await start()
+    const a = open('session=a')
+    await synced(a)
+    type(a, '<p>Start A</p>')
+    await until(() => api.live.html === stored('<p>Start A</p>'))
+    await new Promise(resolve => setTimeout(resolve, 600))
+    const doc = [...hocuspocus.documents.values()][0]!
+    const records = collaboration.records(doc)!
+    const linked = { source: 'redis' }
+    const elsewhere = silentServer(collaboration.states(doc)!)
+    elsewhere.set({ typed: [42] })
+    const asked = Date.now()
+    const answered = answerTo(a, 'f-typed-elsewhere')
+    await new Promise(resolve => setTimeout(resolve, 400))
+    api.live = { ...api.live, html: stored('<p>Start A, B</p>'), version: 3 }
+    doc.transact(() => texts.replace(doc, '<p>Start A, B</p>'), linked)
+    setLedger(records, { ...ledgerOf(records), at: { iri: LIVE, version: 3, html: stored('<p>Start A, B</p>') } }, linked)
+    elsewhere.set({ typed: [] })
     const flushed = await answered
 
     expect([flushed.saved?._metadata?.version, flushed.saved?.html, Date.now() - asked >= 400]).toEqual([3, stored('<p>Start A, B</p>'), true])
