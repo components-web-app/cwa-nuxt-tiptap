@@ -28,6 +28,7 @@ import type { Clock, OpenRoom, Redis } from './ports'
 export const DEBOUNCE_MS = 500
 export const MAX_DEBOUNCE_MS = 2000
 export const RETRY_MS = 2000
+const RETRIES = 2
 
 type Html = string | null
 type Op = Messages['op']
@@ -291,7 +292,12 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     reportSaved(windowsOf(version), item)
   }
 
-  async function attempt(version: Version, leaving?: Holder): Promise<SaveOutcome> {
+  function later(version: Version) {
+    version.timer?.()
+    version.timer = clock.after(RETRY_MS, () => save(version.iri))
+  }
+
+  async function attempt(version: Version, leaving?: Holder, tries = 0): Promise<SaveOutcome> {
     if (state !== 'owning') {
       return 'stopped'
     }
@@ -334,12 +340,16 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       return 'saved'
     }
     if (answer.status === 412 || answer.status === 0) {
-      return settle(version, takenAt)
+      return settle(version, takenAt, tries)
     }
     if (answer.status === MISDIRECTED) {
       closed(answer) && gone.add(holder.conn)
       claims.delete(holder.conn)
-      return leaving ? 'unsaved' : attempt(version)
+      if (leaving || tries >= RETRIES) {
+        leaving || later(version)
+        return 'unsaved'
+      }
+      return attempt(version, undefined, tries + 1)
     }
     const refused = [401, 403].includes(answer.status)
     failed(version, answer.status, holder.conn, answer.status === 422 ? invalidReason({ data: answer.body }) : undefined)
@@ -348,13 +358,12 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       gone.add(holder.conn)
     }
     if (answer.status >= 500 || refused) {
-      version.timer?.()
-      version.timer = clock.after(RETRY_MS, () => save(version.iri))
+      later(version)
     }
     return 'failed'
   }
 
-  async function settle(version: Version, takenAt: number): Promise<SaveOutcome> {
+  async function settle(version: Version, takenAt: number, tries: number): Promise<SaveOutcome> {
     const fresh = await reread(version)
     if (!fresh || state !== 'owning') {
       return state === 'owning' ? 'failed' : 'stopped'
@@ -378,7 +387,11 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     }
     fresh.row && (version.row = fresh.row)
     version.component = { version: fresh.version, html: fresh.html }
-    return attempt(version)
+    if (tries >= RETRIES) {
+      later(version)
+      return 'failed'
+    }
+    return attempt(version, undefined, tries + 1)
   }
 
   function save(iri: string, leaving?: Holder): Promise<SaveOutcome> {
