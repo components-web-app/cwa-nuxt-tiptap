@@ -6,7 +6,7 @@ import { connectionOf, connectionOrigin } from '../../../../test/utils/fake-room
 import { createOwnerSite, LIVE, SITE, typeInto } from '../../../../test/utils/owner-site'
 import type { OwnerSite } from '../../../../test/utils/owner-site'
 import type { HeldMessage } from '../../../../test/utils/fake-redis'
-import { encodeStateBlob } from '../text/state-blob'
+import { decodeStateBlob, encodeStateBlob } from '../text/state-blob'
 
 const OP = `${SITE}:op:${LIVE}#html`
 
@@ -69,13 +69,20 @@ describe('claims and saved', () => {
 
   test('`saved` carries the snapshot of the state that was written', async () => {
     const { site, alice, heard } = await ready()
+    site.fault(({ request }) => request.method === 'PATCH', { delay: 2000 })
     alice.type('one')
-    await site.advance(3000)
-    const saved = heard.find(({ type }) => type === 'saved')!
+    await site.advance(1000)
     const stored = new Y.Doc()
     Y.applyUpdate(stored, site.storedState()!.y)
+    const version = site.api.state!.version
+    alice.type('two')
+    await site.advance(1500)
+    const saved = heard.find(({ type }) => type === 'saved')!
 
-    expect([Y.equalSnapshots(Y.decodeSnapshot(saved.snapshot), Y.snapshot(stored)), saved.version, saved.room]).toEqual([true, site.api.state!.version, alice.room])
+    expect([Y.equalSnapshots(Y.decodeSnapshot(saved.snapshot), Y.snapshot(stored)), saved.version, saved.room]).toEqual([false, version + 1, alice.room])
+    const written = new Y.Doc()
+    Y.applyUpdate(written, decodeStateBlob((site.writes().at(-2)!.request.body as { collaborationStates: { html: { state: string } } }).collaborationStates.html.state)!.y)
+    expect(Y.equalSnapshots(Y.decodeSnapshot(saved.snapshot), Y.snapshot(written))).toBe(true)
   })
 
   test('a `saved` that overtakes typing across Redis clears no claim', async () => {
