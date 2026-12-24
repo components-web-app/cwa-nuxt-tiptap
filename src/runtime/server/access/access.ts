@@ -2,7 +2,7 @@
 // no longer an admin or whose session ended stops reading and changing them within a check or two.
 import { createHash } from 'node:crypto'
 import type { Extension } from '@hocuspocus/server'
-import { statusOf } from '../text/shared-field'
+import { statusOf } from '../saving/api-errors'
 
 export const RECHECK_MS = 15_000
 const REFUSED = [401, 403]

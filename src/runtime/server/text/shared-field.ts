@@ -6,6 +6,7 @@ import { adopt, createRecords, decodeEntry, emptyLedger, encodeEntry, encodeRow,
 import type { Group, Ledger, Mark, Place, Replaced, Row } from './records'
 import { createServerStates, mineOf, setMine, statesOf } from './server-state'
 import { CATCH_UP_MS } from '../linking/peer-catch-up'
+import { invalidReason, statusOf } from '../saving/api-errors'
 import type { ServerStates } from './server-state'
 
 type Html = string | null | undefined
@@ -23,9 +24,7 @@ const TRIES = 8
 const ASKED = ['replaced', 'since']
 export const ASKING_MS = 2 * 60_000
 
-export function statusOf(error: unknown) {
-  return (error as { status?: number, response?: { status?: number } })?.response?.status ?? (error as { status?: number })?.status
-}
+export { statusOf }
 
 export function retried(error: unknown) {
   return ![422, 428].includes(statusOf(error)!)
@@ -33,13 +32,6 @@ export function retried(error: unknown) {
 
 function versionOf(item: Item) {
   return item._metadata?.version
-}
-
-const CONFLICTS = ['component', 'pageData']
-
-function invalidReason(error: unknown) {
-  const violations: { propertyPath?: string, message?: string }[] = (error as { data?: { violations?: [] } }).data?.violations ?? []
-  return violations.filter(({ propertyPath }) => !CONFLICTS.includes(propertyPath ?? '')).map(({ propertyPath, message }) => `${propertyPath}: ${message}`).join('; ')
 }
 
 function asInvalid(error: unknown) {
