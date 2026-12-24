@@ -1,5 +1,6 @@
-// The one WebSocket each tab opens to the site's server, and the one shared document each text has in the tab.
+// The one WebSocket each tab opens to the site's server, and the one shared document each text has in the tab, which a text moving to another version takes with it.
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider'
+import type * as Y from 'yjs'
 import { COLLABORATION_ROUTE, siteTextName } from './shared-text'
 
 export function collaborationUrl(page: Pick<Location, 'protocol' | 'host'>, baseURL: string) {
@@ -21,10 +22,10 @@ export function createTab() {
     })
   }
 
-  function holdSharedText(name: string, baseURL: string) {
+  function holdSharedText(name: string, baseURL: string, document?: Y.Doc) {
     let held = texts.get(name)
     if (!held) {
-      const provider = new HocuspocusProvider({ websocketProvider: tabSocket(baseURL), name: siteTextName(location.host, name) })
+      const provider = new HocuspocusProvider({ websocketProvider: tabSocket(baseURL), name: siteTextName(location.host, name), ...document && { document } })
       provider.attach()
       held = { provider, holders: 0 }
       texts.set(name, held)
@@ -34,7 +35,7 @@ export function createTab() {
     let released = false
     return {
       provider,
-      release() {
+      release({ keepDocument = false } = {}) {
         if (released) {
           return
         }
@@ -42,7 +43,7 @@ export function createTab() {
         if (--held.holders === 0 && texts.get(name) === held) {
           texts.delete(name)
           provider.destroy()
-          provider.document.destroy()
+          keepDocument || provider.document.destroy()
         }
       },
     }

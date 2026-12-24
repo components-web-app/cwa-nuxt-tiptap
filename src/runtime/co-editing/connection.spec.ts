@@ -70,7 +70,7 @@ function connection(options: { synced?: boolean } = {}) {
     conflict: (options: { keepMine: () => void, loadNew: () => void }) => calls.push(['conflict']) && asked.push(options),
     resolved: () => calls.push(['resolved']),
   }
-  const saves = serverSavesFor({ iri: () => '/component/1', saver: () => saver, provider: () => (connected.shared.value ?? connected.answering.value)?.provider, stored: () => undefined, store: () => {}, draftOf: () => undefined, reopen: () => connected.retry() })
+  const saves = serverSavesFor({ iri: () => '/component/1', saver: () => saver, provider: () => (connected.shared.value ?? connected.answering.value)?.provider, stored: () => undefined, store: () => {}, reopen: () => connected.retry() })
   const heard = vi.spyOn(saves, 'heard')
   const stopWaiting = vi.spyOn(saves, 'stopWaiting')
   const builds: [Shared, boolean, unknown][] = []

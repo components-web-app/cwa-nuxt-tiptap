@@ -26,8 +26,9 @@ vi.mock('@hocuspocus/provider', () => ({
       this.destroyed = true
     } }
 
-    constructor({ name }: { name: string }) {
+    constructor({ name, document }: { name: string, document?: Made['document'] }) {
       this.name = name
+      document && (this.document = document)
       made.providers.push(this)
     }
 
@@ -58,6 +59,28 @@ describe('the address a tab co-edits at', () => {
 })
 
 describe('the shared texts a tab holds', () => {
+  test('a text another moved to shares the document it moved with, and letting the first one go keeps that document', () => {
+    const tab = createTab()
+    const live = tab.holdSharedText('/live#html', '/')
+    const draft = tab.holdSharedText('/draft#html', '/', live.provider.document)
+
+    live.release({ keepDocument: true })
+
+    expect([draft.provider.document === live.provider.document, fake(live.provider).destroyed, fake(live.provider).document.destroyed]).toEqual([true, true, false])
+    tab.closeTabSocket()
+  })
+
+  test('a text already held keeps its own document when another moves to it', () => {
+    const tab = createTab()
+    const held = tab.holdSharedText('/draft#html', '/')
+    const live = tab.holdSharedText('/live#html', '/')
+
+    const moved = tab.holdSharedText('/draft#html', '/', live.provider.document)
+
+    expect([moved.provider === held.provider, moved.provider.document === live.provider.document]).toEqual([true, false])
+    tab.closeTabSocket()
+  })
+
   test('one text held twice is one provider over the tab\'s one socket, named for the site, kept until both let go', () => {
     const tab = createTab()
     const [one, two] = [tab.holdSharedText('/_api/a#html', '/'), tab.holdSharedText('/_api/a#html', '/')]

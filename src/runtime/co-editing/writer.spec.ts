@@ -9,7 +9,6 @@ function writers(metadata: Record<string, unknown>, peers = [ANN]) {
   return writerFor({
     metadataOf: iri => metadata[iri],
     iri: () => DRAFT,
-    liveIri: () => LIVE,
     peers: () => peers,
     ownUserId: () => '/users/me',
   })
@@ -19,13 +18,13 @@ describe('who made the write a version names', () => {
   test('nobody is known when the version does not match the last write, or nobody wrote', () => {
     const known = writers({ [DRAFT]: { version: 3, lastWrite: { userId: '/users/ann' } }, [LIVE]: { version: 1, lastWrite: {} } })
 
-    expect([known.writerOf(`${DRAFT} 2`), known.writerOf('l 1'), known.writerOf('/elsewhere 1')]).toEqual([undefined, undefined, undefined])
+    expect([known.writerOf(`${DRAFT} 2`), known.writerOf(`${LIVE} 2`), known.writerOf('/elsewhere 1')]).toEqual([undefined, undefined, undefined])
   })
 
-  test('an id starting with l reads the live component\'s last write', () => {
+  test('an id reads the last write of the version whose IRI it names, so the live version and its draft never share one', () => {
     const known = writers({ [LIVE]: { version: 4, lastWrite: { userId: '/users/ann' } }, [DRAFT]: { version: 4, lastWrite: { userId: '/users/me' } } })
 
-    expect(known.writerOf('l 4')).toEqual({ self: false, user: { id: '/users/ann', name: 'Ann', isSelf: false } })
+    expect([known.writerOf(`${LIVE} 4`), known.writerOf(`${DRAFT} 4`)]).toEqual([{ self: false, user: { id: '/users/ann', name: 'Ann', isSelf: false } }, { self: true }])
   })
 
   test('your own write is yours', () => {
@@ -37,13 +36,12 @@ describe('who made the write a version names', () => {
   test('another admin is named from the peers, and left unnamed when not among them', () => {
     const known = writers({ [DRAFT]: { version: 2, lastWrite: { userId: '/users/ann' } }, [LIVE]: { version: 1, lastWrite: { userId: '/users/bob' } } })
 
-    expect([known.writerOf(`${DRAFT} 2`), known.writerOf('l 1')]).toEqual([{ self: false, user: { id: '/users/ann', name: 'Ann', isSelf: false } }, { self: false }])
+    expect([known.writerOf(`${DRAFT} 2`), known.writerOf(`${LIVE} 1`)]).toEqual([{ self: false, user: { id: '/users/ann', name: 'Ann', isSelf: false } }, { self: false }])
   })
 
-  test('the last write is the live component\'s, or the text\'s own when the live one has none', () => {
-    const live = writers({ [LIVE]: { version: 1, lastWrite: { userId: '/users/bob' } }, [DRAFT]: { version: 2, lastWrite: { userId: '/users/ann' } } })
-    const own = writers({ [LIVE]: { version: 1 }, [DRAFT]: { version: 2, lastWrite: { userId: '/users/ann' } } })
+  test('the last write is that of the version the text edits, never the live one beside it', () => {
+    const known = writers({ [LIVE]: { version: 1, lastWrite: { userId: '/users/bob' } }, [DRAFT]: { version: 2, lastWrite: { userId: '/users/ann' } } })
 
-    expect([live.lastWrite(), own.lastWrite()]).toEqual([{ version: 1, userId: '/users/bob' }, { version: 2, userId: '/users/ann' }])
+    expect(known.lastWrite()).toEqual({ version: 2, userId: '/users/ann' })
   })
 })
