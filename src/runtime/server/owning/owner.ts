@@ -166,6 +166,10 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       version.disconnect()
     },
     outside: iri => outside(iri),
+    adopt(opVersion, row, component) {
+      const version = versions.get(opVersion.iri)
+      version && Object.assign(version, { row, component })
+    },
     log: hooks.log,
   })
 
@@ -481,6 +485,10 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     if (answer.status === 412 || answer.status === 0) {
       return settle(version, takenAt, tries, source, epoch)
     }
+    if (answer.status === 404) {
+      outside(version.iri)
+      return 'outside'
+    }
     if (answer.status === MISDIRECTED) {
       closed(answer) && gone.add(holder.conn)
       claims.delete(holder.conn)
@@ -621,6 +629,9 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
         claims.delete(message.conn)
         gone.add(message.conn)
         pipeline.refuse(message.room, message.clientIds, message.undo)
+        return
+      case 'refresh':
+        versions.has(message.iri) && pipeline.outside(message.iri)
         return
       case 'owner':
         message.term > term && standDown()
