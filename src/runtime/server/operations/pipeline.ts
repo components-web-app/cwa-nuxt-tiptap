@@ -85,6 +85,7 @@ export function createPipeline(core: PipelineCore) {
   const queue = createQueue(core.clock)
   const seen = new Set<string>()
   const early = new Map<string, boolean>()
+  let outsides = 0
   let running: Running | undefined
 
   function waitFor(ms: number, ready: () => boolean) {
@@ -198,8 +199,11 @@ export function createPipeline(core: PipelineCore) {
       Y.applyUpdate(doc, version.saved.y)
       core.texts.toHtml(doc) === html || doc.transact(() => core.texts.replace(doc, html))
       acting()
-      await core.save(version, doc, { server: started.server, conn: started.conn })
+      const outcome = await core.save(version, doc, { server: started.server, conn: started.conn })
       doc.destroy()
+      if (outcome !== 'saved' && outcome !== 'nothing') {
+        throw new Aborted(outcome)
+      }
     }
   }
 
@@ -365,7 +369,7 @@ export function createPipeline(core: PipelineCore) {
       if (queue.waiting(job => job.id.startsWith(outsideOf(iri)))) {
         return
       }
-      add({ opId: `${outsideOf(iri)}${core.clock.now()} ${Math.random().toString(36).slice(2, 8)}`, kind: 'outside', iri })
+      add({ opId: `${outsideOf(iri)}${core.clock.now()} ${++outsides}`, kind: 'outside', iri })
     },
     heard(message: Op) {
       const run = running

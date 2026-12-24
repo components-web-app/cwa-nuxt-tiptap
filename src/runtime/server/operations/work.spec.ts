@@ -124,6 +124,26 @@ describe('work', () => {
     expect([write?.server, write?.request.headers.cookie, write?.request.headers['x-cwa-background'], site.stored(), site.projected(), heard.of('unlock').map(({ epochs }) => Object.values(epochs))]).toEqual(['b', 'bob', undefined, '<p>Mine</p>', '<p>Mine</p>', [[1]]])
   })
 
+  test.each([['an outside write', 412], ['a 500', 500]] as const)('a keep whose own write meets %s fails, and keeps nothing', async (_name, status) => {
+    const { site, alice } = await ready()
+    const bob = answersLocks(await site.open('b', 'bob'))
+    const mine = new Y.Doc()
+    site.texts.replace(mine, '<p>Mine</p>')
+    site.fault(({ request }) => {
+      const keeping = request.headers.cookie === 'bob' && !!request.body && 'html' in (request.body as object)
+      keeping && status === 412 && (site.api.live = { html: '<p>Outside</p>', version: site.api.live.version + 1 })
+      return keeping && status === 500
+    }, 500)
+    bob.send({ type: 'start', opId: 'keep-1', op: { kind: 'keep', room: bob.room, update: Y.encodeStateAsUpdate(mine) } })
+    await site.advance(8000)
+
+    const html = status === 412 ? '<p>Outside</p>' : '<p>Start</p>'
+
+    const notices = alice.inbox.flatMap(message => message.type === 'unlock' && message.notice ? [message.notice] : [])
+
+    expect([bob.inbox.filter(({ type }) => type === 'fail').length, site.stored(), site.projected(), notices]).toEqual([1, html, html, status === 412 ? ['Changed outside the editor'] : []])
+  })
+
   test('an outside op sends nothing to the API between its lock and its seed', async () => {
     const { site, alice } = await ready()
     const marks: Record<string, number> = {}
