@@ -10,7 +10,7 @@ import { linkStates, sendOwn } from '../../../../test/utils/linked-states'
 
 const by = (key: string) => ({ source: 'connection', connection: { context: { key } } })
 
-const heldIn = (states: ServerStates) => heldFor(viewOf(createRecords(), states, '/live'))
+const heldIn = (states: ServerStates) => heldFor(viewOf(createRecords(), states))
 
 function linked(docs: readonly [Y.Doc, Y.Doc]) {
   docs.forEach((doc, at) => doc.on('update', (update: Uint8Array, origin: unknown) => {
@@ -111,7 +111,7 @@ test('a hold stays in the view of a server whose clock is 5 seconds ahead of the
   const seen: string[] = []
 
   for (let second = 0; second < 35; second++) {
-    seen.push(viewOf(createRecords(), ahead, '/live').held?.reason ?? 'free')
+    seen.push(viewOf(createRecords(), ahead).held?.reason ?? 'free')
     vi.advanceTimersByTime(1000)
   }
 

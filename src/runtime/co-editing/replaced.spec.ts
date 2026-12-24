@@ -14,7 +14,7 @@ function window(writers = new Map<string, Writer>()) {
   const saver = { conflict: vi.fn<ConflictSaver['conflict']>(), resolved: vi.fn() }
   const send = vi.fn()
   const waits: boolean[] = []
-  const asker = askAboutReplaced(() => viewOf(records, states, '/live'), doc.clientID, saver, send, id => writers.get(id), on => (waits.at(-1) ?? false) === on || waits.push(on))
+  const asker = askAboutReplaced(() => viewOf(records, states), doc.clientID, saver, send, id => writers.get(id), on => (waits.at(-1) ?? false) === on || waits.push(on))
   const heard = (change: () => void) => {
     change()
     asker.check()
@@ -171,6 +171,6 @@ describe('a window hearing the server\'s view of its text', () => {
     heard(() => outsideOf(records).set('replaced', { id: '/component/1 2', html: '<p>Mine</p>', theirs: 'Theirs', asked: [doc.clientID + 1, doc.clientID] }))
     heard(() => outsideOf(records).set('replaced', { id: '/component/1 3', html: '<p>Mine</p>', theirs: 'Newer', asked: [doc.clientID] }))
 
-    expect([unnamed, saver.conflict.mock.calls.map(([options]) => options.value), JSON.stringify(viewOf(records, states, '/live')).includes('Mine')]).toEqual([0, ['Theirs', 'Newer'], false])
+    expect([unnamed, saver.conflict.mock.calls.map(([options]) => options.value), JSON.stringify(viewOf(records, states)).includes('Mine')]).toEqual([0, ['Theirs', 'Newer'], false])
   })
 })

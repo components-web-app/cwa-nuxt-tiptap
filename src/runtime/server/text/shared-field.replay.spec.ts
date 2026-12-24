@@ -49,7 +49,7 @@ test('the replays start from two servers that keep every word through sixteen pu
   expect([world.problems(), world.api.draft?.version, world.api.live.version]).toEqual([[], 5, 36])
 })
 
-test('the first-edit race: two servers save into a published text at once, the loser\'s state is refused, so it never writes the published IRI while the winner\'s draft exists, and takes that draft as a save of its own', async () => {
+test('the first-edit race: two servers save into a published text at once, the loser\'s state is refused, so it never writes the published IRI, and both send their windows on to the winner\'s draft with every word', async () => {
   const world = createWorld()
   world.start(0)
   world.start(1)
@@ -109,28 +109,6 @@ describe('the sequences of CK\'s scaled run on hocus.5, replayed', () => {
 
     expect(world.problems()).toEqual([])
   })
-
-  test('the second-tab round: a server that last knew a published draft and an old state saves, is refused 412, finds the publish as it reads again, and keeps every word', async () => {
-    const world = await twoServersOnADraftAtVersion(4)
-    world.publish()
-    for (let saves = 0; saves < 5; saves++) {
-      world.type(0)
-      world.deliver(1)
-      world.save(0)
-      await world.drain(0)
-    }
-    world.type(1)
-
-    world.save(1)
-    expect(statusOf((await world.handle(1, 'write state'))?.error)).toBe(412)
-    await world.handle(1, 'get state')
-    await world.handle(1, 'get')
-    await world.handle(1, 'get state')
-    await world.drain(1)
-    await world.quiesce()
-
-    expect(world.problems()).toEqual([])
-  })
 })
 
 describe('a server that saves while another writes the state, then a third that loads', () => {
@@ -149,32 +127,13 @@ describe('a server that saves while another writes the state, then a third that 
     await world.handle(1, 'get state')
     await world.handle(1, 'get')
     await world.handle(1, 'get state')
-    await world.handle(1, 'write state')
+    await world.drain(1)
     await world.drain(0)
     world.start(2)
     await world.drain(2)
     world.outsideAdds()
     world.refresh(2)
     await world.drain(2)
-    await world.quiesce()
-
-    expect(world.problems()).toEqual([])
-  })
-})
-
-describe('a server that refreshes between another\'s save making the draft and that server writing the state again', () => {
-  test('knows the draft for that save, and repeats none of its words', async () => {
-    const world = createWorld()
-    world.start(0)
-    world.start(1)
-    await world.settle()
-    world.type(0)
-    world.save(0)
-    await world.handle(0, 'write state')
-    await world.handle(0, 'write 0a4b7c1e-live')
-    world.type(1)
-    world.refresh(1)
-    await world.drain(1)
     await world.quiesce()
 
     expect(world.problems()).toEqual([])
@@ -201,8 +160,9 @@ test('a server applying a change from outside first takes in typing still on its
   expect([words(replaced?.htmls[0]?.html), words(texts.toHtml(world.servers[0]!.doc)), world.problems()]).toEqual([[typed], [typed], []])
 })
 
-test('an API removal published before the server reads it is applied as a change from outside, and the removed word does not come back', async () => {
+test('an API removal published before the draft\'s text reads it ends that text, and a typist who uses theirs leaves the removed word out', async () => {
   const world = createWorld()
+  world.afterPublish = 'theirs'
   world.start(0)
   world.start(1)
   await world.settle()

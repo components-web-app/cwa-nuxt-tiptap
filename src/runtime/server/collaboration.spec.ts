@@ -903,7 +903,7 @@ describe('a text held while a window\'s Publish, Delete or Add runs', { timeout:
     const seen = Date.now()
     const heldUntil = b.records!.held!.until
     const doc = [...hocuspocus.documents.values()][0]!
-    const onServer = () => heldFor(viewOf(collaboration.records(doc)!, collaboration.states(doc)!, LIVE))
+    const onServer = () => heldFor(viewOf(collaboration.records(doc)!, collaboration.states(doc)!))
     await vi.advanceTimersByTimeAsync(heldUntil - Date.now() - 1)
     const before = onServer()
     await vi.advanceTimersByTimeAsync(1)

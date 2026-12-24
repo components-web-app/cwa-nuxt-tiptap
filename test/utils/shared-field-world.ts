@@ -1,11 +1,11 @@
-// Several servers holding one field's shared text over the one fake API and one Redis, each API call, Redis message and stretch of time a step.
+// Several servers holding the shared texts of one field's versions over the one fake API and one Redis, each API call, Redis message and stretch of time a step.
 import * as Y from 'yjs'
 import { vi } from 'vitest'
 import { Transform } from '@tiptap/pm/transform'
 import type { Node } from '@tiptap/pm/model'
 import { updateYFragment } from '@tiptap/y-tiptap'
-import { ASKING_MS, createSharedField, statusOf } from '../../src/runtime/server/text/shared-field'
-import type { FieldApi } from '../../src/runtime/server/text/shared-field'
+import { ASKING_MS, createSharedField, statusOf, TextEnded } from '../../src/runtime/server/text/shared-field'
+import type { EndedFor, FieldApi } from '../../src/runtime/server/text/shared-field'
 import { createTexts } from '../../src/runtime/server/text/text'
 import { FIELD } from '../../src/runtime/server/text/y-document'
 import { createRecords, outsideOf, viewOf } from '../../src/runtime/server/text/records'
@@ -33,7 +33,7 @@ export const NESTED = '<h2>Start</h2><p>Start</p><ul><li><p>Start</p></li><li><p
 export interface Op { kind: Kind, at: number, pick: number }
 
 export const EPOCH = Date.UTC(2026, 11, 23)
-const NAME = 'text'
+const nameOf = (iri: string) => `text ${iri}`
 const ELSEWHERE_MS = 8_000
 const WAITS = [300, 2_100, HOLD_MS + 100, ASKING_MS + 100]
 const FAULTS = [503, undefined, 403, 'lost'] as const
@@ -81,6 +81,7 @@ interface Process { id: string, redis: { source: 'redis' }, dead: boolean, docs:
 interface Window { id: number, doc: Y.Doc }
 interface Server {
   index: number
+  iri: string
   process: Process
   doc: Y.Doc
   records: Y.Doc
@@ -188,8 +189,12 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
   const takeBacks: Uint8Array[] = []
   let counter = 0
   let generation = 0
+  const restarts: (() => void)[] = []
+  const endedBy = new Map<string, 'publish' | 'delete'>()
+  const textNow = () => api.draft?.iri ?? LIVE
 
   const live = () => servers.filter(server => !server.dead)
+  const beside = (server: Server) => live().filter(other => other !== server && other.iri === server.iri)
   const now = () => Date.now()
 
   function busFor(process: Process): Bus {
@@ -236,7 +241,7 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
   function queue(server: Server, label: string, work: () => Promise<unknown>) {
     server.pending++
     server.chain = server.chain.then(work).catch((error) => {
-      if (server.dead) {
+      if (server.dead || error instanceof TextEnded) {
         return
       }
       if (injected.has(error as object)) {
@@ -285,7 +290,43 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
     closeWindow(server, 'is sent away, its unsaved typing taken back out')
   }
 
-  function startServer(index: number, process = startProcess(), window?: Window, loaded: (server: Server) => void = () => {}) {
+  function movedOn(old: Server, to: string) {
+    restarts.push(() => {
+      if (old.dead || servers[old.index] !== old) {
+        return
+      }
+      const window = old.window
+      stopServer(old)
+      trace.push(`server ${old.index}'s text moved to ${to.replace(/.*\//, '')}, and its window goes on there with its document`)
+      startServer(old.index, old.process, window, server => Y.applyUpdate(server.doc, Y.encodeStateAsUpdate(window.doc, Y.encodeStateVector(server.doc)), server.connection), to)
+    })
+  }
+
+  function endedOn(old: Server, typed: EndedFor[]) {
+    restarts.push(() => {
+      if (old.dead || servers[old.index] !== old) {
+        return
+      }
+      const mine = typed.find(({ window }) => window === old.window.id)?.mine
+      const keeps = endedBy.get(old.iri) === 'publish' && world.afterPublish === 'keep' && mine !== undefined
+      closed.add(old.window.id)
+      stopServer(old)
+      if (mine !== undefined && !keeps) {
+        words(mine).forEach(word => removed.add(word))
+      }
+      trace.push(`server ${old.index}'s text ended, so its window opens the live version${mine === undefined ? '' : keeps ? ' and keeps its own text' : ' and uses theirs'}`)
+      startServer(old.index, old.process, undefined, server => keeps && keepAsEdit(server, mine!), LIVE)
+    })
+  }
+
+  function keepAsEdit(server: Server, mine: string) {
+    const window = synced(server.window, server)
+    window.transact(() => updateYFragment(window, window.getXmlFragment(FIELD), texts.parse(mine), { mapping: new Map(), isOMark: new Map() }))
+    Y.applyUpdate(server.doc, Y.encodeStateAsUpdate(window, Y.encodeStateVector(server.doc)), server.connection)
+    words(mine).forEach(word => (removed.delete(word), replacedWords.delete(word)))
+  }
+
+  function startServer(index: number, process = startProcess(), window?: Window, loaded: (server: Server) => void = () => {}, iri = textNow()) {
     const doc = new Y.Doc()
     doc.on('afterTransaction', (transaction: Y.Transaction) => transaction.origin !== servers[index]?.connection && noteExcused(doc))
     const records = createRecords()
@@ -293,6 +334,7 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
     const person = { key: `person ${index}` }
     const server = {
       index,
+      iri,
       process,
       doc,
       records,
@@ -327,11 +369,13 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
       fromOutside.has(texts.hash(html)) || server.failures.push(`took ${html}, which nothing outside stored, for a change from outside`)
       words(html).forEach(word => removed.delete(word))
     }
-    server.field = createSharedField(doc, LIVE, 'html', apiFor(server), texts, 'server', {
+    server.field = createSharedField(doc, iri, 'html', apiFor(server), texts, 'server', {
       outside: outsideTaken,
+      moved: to => movedOn(server, to),
+      ended: typed => endedOn(server, typed),
       windows: () => [server.window.id],
       catchUp: async () => {
-        const windows = await process.catchUp(NAME, doc)
+        const windows = await process.catchUp(nameOf(iri), doc)
         server.reachedAll = holdsAll(server)
         return windows
       },
@@ -341,8 +385,8 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
     server.hold = createBusyHold<Window>(states, { now: () => now() + (skew[index] ?? 0), free: () => server.typing.typed(doc).length && world.save(index) })
     server.typing = createTyping<Y.Doc>()
     server.typing.watch(doc, () => server.field.waiting(), () => [server.window.id], ids => trace.push(`server ${index} tells window ${ids.join(' ')} its typing was taken out`))
-    process.docs.set(NAME, doc)
-    server.unlink = process.link.link(NAME, records, states)
+    process.docs.set(nameOf(iri), doc)
+    server.unlink = process.link.link(nameOf(iri), records, states)
     servers[index] = server
     doc.on('update', (update: Uint8Array, origin: unknown) => {
       const [before, after] = [server.words, words(texts.toHtml(doc))]
@@ -353,19 +397,23 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
       replacing && before.filter(word => !after.includes(word)).forEach(word => replacedWords.add(word))
       if (!isRedis(origin) && !redisDown) {
         const changed = replacing && before.join() !== after.join()
-        live().filter(other => other !== server).forEach(other => deliveries.push({ kind: 'text', from: server, to: other, update, replacing: changed, takingBack }))
+        beside(server).forEach(other => deliveries.push({ kind: 'text', from: server, to: other, update, replacing: changed, takingBack }))
       }
     })
-    redisDown || live().filter(other => other !== server).forEach(other => deliveries.push({ kind: 'text', to: server, update: Y.encodeStateAsUpdate(other.doc) }))
+    redisDown || beside(server).forEach(other => deliveries.push({ kind: 'text', to: server, update: Y.encodeStateAsUpdate(other.doc) }))
     const load = () => queue(server, 'load', async () => {
       try {
-        await process.link.catchUp(NAME, records)
+        await process.link.catchUp(nameOf(iri), records)
         await server.field.load('cookie')
         server.loaded = true
         trace.push(`server ${index} has loaded`)
         loaded(server)
       }
       catch (error) {
+        if (error instanceof TextEnded) {
+          trace.push(`server ${index} finds ${iri.replace(/.*\//, '')} gone as it loads`)
+          return
+        }
         if (!injected.has(error as object) || server.dead) {
           throw error
         }
@@ -378,12 +426,20 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
     return server
   }
 
+  function published() {
+    const draft = api.draft?.iri
+    const done = api.publish()
+    done && draft && endedBy.set(draft, 'publish')
+    done && fromOutside.add(texts.hash(api.live.html))
+    return done
+  }
+
   function stopServer(server: Server) {
     server.dead = true
     gone.add(server.records.clientID)
     server.hold.stop()
     leave(server.states, server.unlink)
-    server.process.docs.get(NAME) === server.doc && server.process.docs.delete(NAME)
+    server.process.docs.get(nameOf(server.iri)) === server.doc && server.process.docs.delete(nameOf(server.iri))
     calls.filter(call => call.server === server).forEach(call => calls.splice(calls.indexOf(call), 1))
     deliveries = deliveries.filter(delivery => delivery.kind !== 'text' || delivery.to !== server)
     server.doc.destroy()
@@ -427,7 +483,7 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
 
   const holdsAll = (server: Server) => {
     const held = Y.decodeStateVector(Y.encodeStateVector(server.doc))
-    return live().every(other => [...Y.decodeStateVector(Y.encodeStateVector(other.doc))].every(([client, clock]) => (held.get(client) ?? 0) >= clock))
+    return beside(server).every(other => [...Y.decodeStateVector(Y.encodeStateVector(other.doc))].every(([client, clock]) => (held.get(client) ?? 0) >= clock))
   }
   const settled = (server: Server) => holdsAll(server) && !deliveries.some(delivery => delivery.kind === 'text' && (delivery.to === server || delivery.from === server))
 
@@ -511,6 +567,7 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
 
   const world = {
     verbose: false,
+    afterPublish: 'keep' as 'keep' | 'theirs',
     api,
     servers,
     trace,
@@ -664,7 +721,7 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
           trace.push(`server ${at}'s flush leaves typing unsaved, so its window does not publish`)
         }
         else {
-          await new Promise((resolve, reject) => calls.push({ from: at, server, label: 'publish', run: () => api.publish(), resolve, reject }))
+          await new Promise((resolve, reject) => calls.push({ from: at, server, label: 'publish', run: () => published(), resolve, reject }))
         }
         server.window === window && world.release(at)
       })
@@ -799,6 +856,9 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
           deliveries.splice(deliveries.indexOf(message), 1)
           deliverOne(message)
         }
+        else if (restarts.length) {
+          restarts.shift()!()
+        }
         else if (!servers[from]!.pending) {
           return
         }
@@ -825,7 +885,7 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
       trace.push('redis restarts and drops what it had')
     },
     publish() {
-      return api.publish() && (trace.push('outside: publish'), true)
+      return published() && (trace.push('outside: publish'), true)
     },
     deleteDraft() {
       if (!api.draft) {
@@ -836,6 +896,7 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
       const unsure = live().filter(server => server.unsure || calls.some(call => call.server === server))
       unsure.flatMap(server => [...server.words, ...words(texts.toHtml(server.window.doc))]).forEach(word => halfSaved.add(word))
       unsure.length && trace.push(`servers ${unsure.map(server => server.index).join(', ')} may save their words again: their save into the draft was on its way, or its answer lost`)
+      endedBy.set(api.draft.iri, 'delete')
       api.discard()
       api.history.push(api.live.html)
       trace.push('outside: delete draft')
@@ -892,11 +953,6 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
     },
     restore(pick: number) {
       const html = api.history[pick % api.history.length]!
-      if (live().some(server => server.lastSaved === texts.hash(html))) {
-        words(html).filter(word => !excused.has(word)).forEach(word => excused.add(word))
-        live().flatMap(server => server.words).forEach(word => halfSaved.add(word))
-        trace.push('the words of this restore may be lost: it puts back the text a server last knew as stored, which that server can take for its own draft being published')
-      }
       outside(html, 'restore')
     },
     reload(at: number) {
@@ -1031,6 +1087,10 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
           deliverOne(deliveries.shift()!)
           continue
         }
+        if (restarts.length) {
+          restarts.shift()!()
+          continue
+        }
         if (live().every(server => !server.pending)) {
           return
         }
@@ -1067,6 +1127,7 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
       const htmls = live().map(server => texts.toHtml(server.doc))
       const stored = current().html
       const found: string[] = [...violations]
+      live().filter(server => server.iri !== textNow()).forEach(server => found.push(`server ${server.index} holds ${server.iri} while ${textNow()} is the version shown`))
       htmls.some(html => html !== htmls[0]) && found.push(`servers differ: ${JSON.stringify(htmls)}`)
       live().some(server => !texts.shows(server.doc, stored)) && found.push(`stored differs: ${stored} vs ${htmls[0]}`)
       for (const [where, html] of [...live().map(server => [`server ${server.index}`, texts.toHtml(server.doc)] as const), ['stored', stored] as const]) {

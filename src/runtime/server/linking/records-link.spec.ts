@@ -75,10 +75,10 @@ describe('the records a text\'s servers share through Redis', () => {
     const window = {}
     busy.ask(window, 'publishing')
     busy.take(window, 'publishing')
-    await vi.waitFor(() => expect(viewOf(two!.records, two!.states, LIVE).held?.reason).toBe('publishing'))
+    await vi.waitFor(() => expect(viewOf(two!.records, two!.states).held?.reason).toBe('publishing'))
     busy.ask(window, false)
 
-    await vi.waitFor(() => expect(viewOf(two!.records, two!.states, LIVE).held).toBeUndefined())
+    await vi.waitFor(() => expect(viewOf(two!.records, two!.states).held).toBeUndefined())
   })
 
   test('a server that loads a text while a question is open on another catches it up before it reads the text, and takes out typing until the question ends', async () => {
@@ -122,12 +122,12 @@ describe('the records a text\'s servers share through Redis', () => {
     setMine(mineStates, { holds: { here: { reason: 'publishing', until: Date.now() + 30_000 } } })
     outsideOf(theirs).set('replaced', { id: `${LIVE} 2`, by: theirs.clientID, html: '<p>Mine</p>', theirs: 'Restored', asked: [1] })
     await settle()
-    const away = [!!viewOf(theirs, theirStates, LIVE).held, waitsIn(mine, mineStates)]
+    const away = [!!viewOf(theirs, theirStates).held, waitsIn(mine, mineStates)]
 
     a.back()
     b.back()
 
-    await vi.waitFor(() => expect([away, !!viewOf(theirs, theirStates, LIVE).held, waitsIn(mine, mineStates)]).toEqual([[false, false], true, true]))
+    await vi.waitFor(() => expect([away, !!viewOf(theirs, theirStates).held, waitsIn(mine, mineStates)]).toEqual([[false, false], true, true]))
   })
 
   test('an update that arrives before one it builds on is healed by asking the others for what is missing', async () => {
@@ -197,7 +197,7 @@ describe('the records a text\'s servers share through Redis', () => {
 
     const [windows] = await Promise.all([catchUp(NAME, content), link.catchUp(NAME, held)])
 
-    expect([windows, content.getText('t').toString(), viewOf(held, heldStates, LIVE).held?.reason]).toEqual([[7], 'held there', 'publishing'])
+    expect([windows, content.getText('t').toString(), viewOf(held, heldStates).held?.reason]).toEqual([[7], 'held there', 'publishing'])
   })
 })
 
@@ -218,7 +218,7 @@ describe('what each of a text\'s linked servers is doing with it, shared beside 
     })
   }
 
-  const viewOn = (server: { records: Y.Doc, states: ServerStates }) => viewOf(server.records, server.states, LIVE)
+  const viewOn = (server: { records: Y.Doc, states: ServerStates }) => viewOf(server.records, server.states)
 
   async function seconds(count: number, each: () => void = () => {}) {
     for (let second = 0; second < count; second++) {
@@ -313,7 +313,7 @@ describe('what each of a text\'s linked servers is doing with it, shared beside 
 
     await link.catchUp(NAME, records)
 
-    expect([viewOf(records, states, LIVE).waits, viewOf(records, states, LIVE).held?.reason]).toEqual([true, 'publishing'])
+    expect([viewOf(records, states).waits, viewOf(records, states).held?.reason]).toEqual([true, 'publishing'])
   })
 
   test('a live server that Redis could not reach for over 30 seconds is dropped by the others, and taken back once Redis is back', async () => {
@@ -329,10 +329,10 @@ describe('what each of a text\'s linked servers is doing with it, shared beside 
     a.state.down = true
 
     await seconds(35)
-    const dropped = viewOf(staying!.records, staying!.states, LIVE).typed
+    const dropped = viewOf(staying!.records, staying!.states).typed
     a.back()
     await vi.advanceTimersByTimeAsync(10)
 
-    expect([dropped, viewOf(staying!.records, staying!.states, LIVE).typed, viewOf(away!.records, away!.states, LIVE).typed]).toEqual([[], [7], [7]])
+    expect([dropped, viewOf(staying!.records, staying!.states).typed, viewOf(away!.records, away!.states).typed]).toEqual([[], [7], [7]])
   })
 })
