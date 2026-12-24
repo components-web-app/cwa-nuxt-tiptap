@@ -908,12 +908,13 @@ describe('CwaTipTapEditor: a lock, its unlock and the conflict message', () => {
     const saved = server.save(textRoom(LIVE))
     await lock()
 
+    server.typeElsewhere(textRoom(LIVE), ', theirs', 10)
     unlock('<p>Hello mine, theirs</p>', undefined, saved)
-    await vi.waitFor(() => expect(server.open()).toEqual([NEXT]))
     await vi.waitFor(() => expect(editor().getText()).toBe('Hello mine, theirs'))
+    await wait(20)
     editor().commands.undo()
 
-    expect(editor().getText()).toBe('Hello mine, theirs')
+    expect([server.open(), editor().getText()]).toEqual([[NEXT], 'Hello mine, theirs'])
   })
 
   test('typing the server never saved, then an unlock into a new room, shows the conflict message with the module\'s buttons, read-only', async () => {
