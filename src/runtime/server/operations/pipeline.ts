@@ -21,6 +21,7 @@ export const LOCK_RENEW_MS = 5000
 export const LOCK_UNTIL_MS = 20_000
 export const WORK_MS = 30_000
 export const CUT_SAVE_MS = 10_000
+export const RETRY_MS = 2000
 const SEED_TRIES = 3
 
 type Html = string | null
@@ -63,7 +64,6 @@ export interface PipelineCore {
   save: (version: OpVersion, source: Y.Doc, holder?: Holder) => Promise<CutOutcome>
   draft: (version: OpVersion, source: Y.Doc, holder?: Holder) => Promise<{ outcome: CutOutcome, made?: { iri: string, y: Uint8Array } }>
   adopt: (iri: string) => Promise<OpVersion | undefined>
-  moved: () => void
   typed: (version: OpVersion) => boolean
   fresh: (version: OpVersion) => Promise<Fresh | undefined>
   request: (build: OwnerRequest, iri: string) => Promise<Answer>
@@ -80,7 +80,7 @@ interface Running {
   replies: Map<string, { room: string, update: Uint8Array }>
   cut: boolean
   priors?: Record<string, Uint8Array>
-  drafted?: Uint8Array
+  drafted?: boolean
   movedTo?: string
   done?: boolean
   poke: () => void
@@ -106,6 +106,7 @@ export function createPipeline(core: PipelineCore) {
   let outsides = 0
   const refusing = new Map<string, Started>()
   const handoffs = new Map<string, { made: Promise<boolean>, settle: (made: boolean) => void }>()
+  const backoff = new Map<Kind, { at: number, timer?: () => void }>()
   let running: Running | undefined
 
   function waitFor(ms: number, ready: () => boolean) {
@@ -223,7 +224,7 @@ export function createPipeline(core: PipelineCore) {
   async function draft(run: Running, version: OpVersion, doc: Y.Doc, holder?: Holder) {
     acting()
     const { outcome, made } = await core.draft(version, doc, holder)
-    run.drafted = made?.y
+    run.drafted = !!made
     if (!['saved', 'nothing', 'drafted', 'moved'].includes(outcome)) {
       throw new Aborted(outcome)
     }
@@ -314,10 +315,12 @@ export function createPipeline(core: PipelineCore) {
     const epoch = Math.max(fresh.row?.epoch ?? 0, live.epoch) + 1
     const y = seedFrom(fresh.row?.y ?? live.saved.y, fresh.html, core.texts)
     const row = await writeSeed(live, fresh, y, epoch, iri)
-    row ? await core.advance(live, { epoch, y, row, component: { version: fresh.version, html: fresh.html }, beside: iri }) : core.moved()
-    const base = run.drafted ? Y.encodeSnapshot(snapshotOf(run.drafted)) : Y.encodeSnapshot(descends(draft.saved.y, before.snapshot) ? draft.saved.snapshot : before.snapshot)
+    if (row) {
+      await core.advance(live, { epoch, y, row, component: { version: fresh.version, html: fresh.html }, beside: iri })
+      run.movedTo = iri
+    }
+    const base = Y.encodeSnapshot(descends(draft.saved.y, before.snapshot) ? draft.saved.snapshot : before.snapshot)
     const notice = started.kind === 'keep' ? noticeOf('keep', await nameFor(iri)) : undefined
-    run.movedTo = iri
     core.send({ type: 'unlock', opId: started.opId, epochs: { [room]: draft.epoch }, bases: { [room]: base }, ...(run.priors && { priors: run.priors }), name: iri, ...(notice && { notice }), ...(started.person && { actor: started.person }) })
     core.log?.('unlock', { op: started.opId })
     return undefined
@@ -442,6 +445,9 @@ export function createPipeline(core: PipelineCore) {
       running = undefined
       versions.forEach(version => core.hold(version, false))
       settleHandoff(started, run.movedTo !== undefined)
+      if (started.kind === 'handoff' || started.kind === 'moved') {
+        run.movedTo === undefined ? backoff.set(started.kind, { at: core.clock.now() }) : backoff.delete(started.kind)
+      }
     }
   }
 
@@ -471,7 +477,16 @@ export function createPipeline(core: PipelineCore) {
   }
 
   function queueOnce(prefix: string, kind: Kind) {
-    queue.waiting(job => job.id.startsWith(prefix)) || add({ opId: `${prefix}${core.clock.now()} ${++outsides}`, kind, iri: core.text.iri })
+    const last = backoff.get(kind)
+    if (queue.waiting(job => job.id.startsWith(prefix)) || last?.timer) {
+      return
+    }
+    const go = () => {
+      last && (last.timer = undefined)
+      add({ opId: `${prefix}${core.clock.now()} ${++outsides}`, kind, iri: core.text.iri })
+    }
+    const wait = (last?.at ?? -Infinity) + RETRY_MS - core.clock.now()
+    wait > 0 ? (last!.timer = core.clock.after(wait, go)) : go()
   }
 
   return {

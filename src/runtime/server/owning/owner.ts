@@ -169,7 +169,6 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       return !!version && (!!typist(version) || !!version.leaver)
     },
     fresh,
-    moved: () => pipeline.moved(),
     request: (build, iri) => request(build, iri),
     advance: (opVersion, next) => advance(versions.get(opVersion.iri)!, next),
     retire(opVersion, to) {

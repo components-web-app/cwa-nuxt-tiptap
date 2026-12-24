@@ -6,7 +6,7 @@ import { snapshotOf } from '../saving/save'
 import { decodeStateBlob } from '../text/state-blob'
 import { createOwnerSite, LIVE, SITE } from '../../../../test/utils/owner-site'
 import type { OwnerSite, Window } from '../../../../test/utils/owner-site'
-import { answersLocks, DRAFT, heardOn, publish, startOp, untilGo } from '../../../../test/utils/owner-ops'
+import { answersLocks, DRAFT, heardOn, publish, restore, runOp, startOp, untilGo } from '../../../../test/utils/owner-ops'
 
 const room = (iri: string, epoch: number) => roomName({ site: SITE, iri, field: 'html', epoch })
 const wordsOf = (html: string | null | undefined) => (html ?? '').replace(/<[^>]+>/g, ' ').split(/\s+/).filter(Boolean)
@@ -68,7 +68,12 @@ describe('handoff', () => {
   })
 
   test('the handoff\'s one write to P creates D with D\'s state at forVersion 1', async () => {
-    const { site, alice } = await ready()
+    const { site } = await ready()
+    await runOp(site, 'a', restore(), () => {
+      site.api.live = { html: '<p>Start</p>', version: site.api.live.version + 1 }
+    })
+    const alice = answersLocks(await site.open('a', 'alice2'))
+    await site.advance(1000)
     alice.type('first')
     await site.advance(3000)
     const [write] = componentWrites(site)
@@ -76,7 +81,7 @@ describe('handoff', () => {
     const doc = new Y.Doc()
     Y.applyUpdate(doc, decodeStateBlob(site.api.draftState?.state)!.y)
 
-    expect([componentWrites(site).length, 'version' in sent, site.api.draftState?.forVersion, decodeStateBlob(site.api.draftState?.state)?.epoch, site.texts.toHtml(doc), write!.request.headers['if-match']]).toEqual([1, false, 1, 0, '<p>Start first</p>', '"1"'])
+    expect([componentWrites(site).length, 'version' in sent, site.api.draftState?.forVersion, decodeStateBlob(site.api.draftState?.state)?.epoch, site.texts.toHtml(doc), write!.request.headers['if-match'], site.storedState()?.epoch]).toEqual([1, false, 1, 0, '<p>Start first</p>', '"2"', 2])
   })
 
   test('the write\'s answer names D, and the unlock names D', async () => {
@@ -154,7 +159,7 @@ describe('handoff', () => {
   })
 
   test('two first edits at once make one draft holding every word', async () => {
-    const { site, alice } = await ready()
+    const { site, alice, heard } = await ready()
     const bob = answersLocks(await site.open('b', 'bob'))
     await site.advance(1000)
     alice.type('one')
@@ -163,7 +168,7 @@ describe('handoff', () => {
     startHandoff(bob)
     await site.advance(5000)
 
-    expect([site.api.draft?.iri, wordsOf(site.api.draft?.html).sort(), componentWrites(site).filter(({ url }) => url.endsWith(LIVE)).length]).toEqual([DRAFT, ['Start', 'one', 'two'], 1])
+    expect([site.api.draft?.iri, wordsOf(site.api.draft?.html).sort(), componentWrites(site).filter(({ url }) => url.endsWith(LIVE)).length, heard.of('lock').length]).toEqual([DRAFT, ['Start', 'one', 'two'], 1, 1])
   })
 
   test('a flush that started a handoff is answered with D', async () => {
@@ -232,6 +237,15 @@ describe('handoff', () => {
     await site.advance(1000)
 
     expect([pat.room, pat.inbox, site.server('a').owning.relay.holds(pat.id)]).toEqual([room(LIVE, 1), [], true])
+  })
+
+  test('a live version whose seed keeps failing after its handoff moves its windows and tries again no faster than every 2 s', async () => {
+    const { site, alice, heard } = await ready()
+    site.fault(({ url, request }) => request.method === 'PATCH' && url.includes('/_/collaboration_states/') && (request.body as Record<string, unknown>).forVersion !== undefined, 500, 100)
+    alice.type('first')
+    await site.advance(10_000)
+
+    expect([unlockOf(alice)?.name, site.api.draft?.html, heard.of('lock').length <= 6]).toEqual([DRAFT, '<p>Start first</p>', true])
   })
 
   test('P\'s room after a handoff never holds the handed-off words', async () => {
