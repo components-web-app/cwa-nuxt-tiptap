@@ -267,7 +267,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
   }
 
   function typist(version: Version) {
-    const typed = [...claims.values()].filter(claim => claim.room === version.room && !gone.has(claim.conn) && (claim.server !== server || local().some(({ conn }) => conn === claim.conn)))
+    const typed = [...claims.values()].filter(claim => claim.room === version.room && !gone.has(claim.conn) && (claim.server === server ? local().some(({ conn }) => conn === claim.conn) : remote.has(claim.server)))
     return typed.sort((one, other) => Number(other.server === server) - Number(one.server === server) || other.at - one.at)[0]
   }
 
@@ -340,6 +340,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       return 'saved'
     }
     if (answer.status === 412 || answer.status === 0) {
+      answer.status === 0 && holder.server !== server && gone.add(holder.conn)
       return settle(version, takenAt, tries)
     }
     if (answer.status === MISDIRECTED) {
