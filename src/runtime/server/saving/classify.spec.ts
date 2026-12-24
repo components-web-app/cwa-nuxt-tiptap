@@ -115,6 +115,17 @@ describe('classifying a 412', () => {
     expect([outside.mock.calls, site.stored(), writes[0]!.server, writes.map(({ response }) => response?.status)]).toEqual([[], '<p>Start one</p>', 'b', [200, 412]])
   })
 
+  test('a lost write whose re-read shows an earlier save of ours is written again', async () => {
+    const { site, alice } = await ready()
+    alice.type('one')
+    await site.advance(3000)
+    site.fault(component, 'hang')
+    alice.type('two')
+    await site.advance(30_000)
+
+    expect(site.stored()).toBe('<p>Start one two</p>')
+  })
+
   test('a 412 none of these explain is retried twice at once, then after 2 s', async () => {
     const { site, alice } = await ready()
     const from = site.writes().length

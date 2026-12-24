@@ -375,6 +375,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     }
     if ('ours' in found) {
       saved(version, found.ours, takenAt, found.row, found.row, { version: fresh.version, html: found.ours.html })
+      changed(version)
       return 'saved'
     }
     if ('moved' in found) {
