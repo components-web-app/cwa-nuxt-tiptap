@@ -4,7 +4,7 @@ import { createBus } from './bus'
 import { createOwner } from './owner'
 import type { Owner, OwnerHooks, OwnerTexts } from './owner'
 import { createRelay } from './relay'
-import type { RelayHooks } from './relay'
+import type { RelayHooks, WindowPorts } from './relay'
 import { namesOf } from './names'
 import type { Text } from './names'
 import type { ApiFetch, Clock, OpenRoom, Redis, Subscriber } from './ports'
@@ -23,9 +23,10 @@ export interface OwningServerDeps {
   connectionOf: (origin: unknown) => string | undefined
   ownerHooks?: (text: Text) => OwnerHooks
   relayHooks?: RelayHooks
+  windows?: WindowPorts
 }
 
-export async function createOwningServer({ site, server, redis, subscriber, clock, apiUrl, fetch, openRoom, texts, origin, connectionOf, ownerHooks = () => ({}), relayHooks }: OwningServerDeps) {
+export async function createOwningServer({ site, server, redis, subscriber, clock, apiUrl, fetch, openRoom, texts, origin, connectionOf, ownerHooks = () => ({}), relayHooks, windows }: OwningServerDeps) {
   const bus = createBus(redis, subscriber)
   const owners = new Map<string, Owner>()
 
@@ -47,6 +48,7 @@ export async function createOwningServer({ site, server, redis, subscriber, cloc
       texts,
       origin,
       here: () => relay.holders(text),
+      local: message => relay.heardLocal(text, message),
       hooks: {
         ...hooks,
         released: () => {
@@ -63,7 +65,7 @@ export async function createOwningServer({ site, server, redis, subscriber, cloc
     owner.take().then(won => won || forget(), forget)
   }
 
-  const relay = await createRelay({ site, server, bus, redis, clock, apiUrl, fetch, connectionOf, origin, own, hooks: relayHooks })
+  const relay = await createRelay({ site, server, bus, redis, clock, apiUrl, fetch, connectionOf, origin, own, toOwner: (text, message) => owners.get(namesOf(text).id)?.heardLocal(message), windows, hooks: relayHooks })
   const proxy = await createProxy({ bus, clock, site, server, local: relay.run })
 
   return {

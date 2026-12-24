@@ -9,6 +9,7 @@ import type { OwningServer } from '../../src/runtime/server/owning/server'
 import type { OwnerHooks } from '../../src/runtime/server/owning/owner'
 import type { RelayHooks } from '../../src/runtime/server/owning/relay'
 import type { ApiFetch, ApiRequest, ApiResponse } from '../../src/runtime/server/owning/ports'
+import type { Messages } from '../../src/runtime/co-editing/protocol'
 import { createFakeRedis } from './fake-redis'
 import { createFakeClock, settled } from './fake-clock'
 import { createFakeCwaApi } from './fake-cwa-api'
@@ -23,8 +24,15 @@ export interface Call { server: string, url: string, request: ApiRequest, respon
 
 type Fault = 'lost' | 'hang' | 'lands-late' | number | { delay: number, landsAt?: number } | ((call: Call) => ApiResponse | undefined)
 
+type ToWindow = Messages['toWindow']
+
 export interface Window {
   id: string
+  inbox: ToWindow[]
+  joined: Promise<{ moved?: number }>
+  heard?: (message: ToWindow) => void
+  send: (message: Messages['fromWindow']) => void
+  cut: boolean
   server: string
   cookie: string
   room: string
@@ -76,7 +84,29 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
   const text = { site: SITE, iri: LIVE, field: 'html' }
   const calls: Call[] = []
   const faults: { when: (call: Call) => boolean, fault: Fault, times: number }[] = []
-  const stories = new Map<string, Window>()
+  const stories = new Map<string, Window & { unlink: () => void }>()
+  const asked = new Map<string, { inbox: ToWindow[] }>()
+  const flushed: string[] = []
+  const windows = {
+    tell(conn: string, message: ToWindow) {
+      const window = stories.get(conn)
+      if (!window) {
+        asked.get(conn)?.inbox.push(message)
+        return
+      }
+      window.inbox.push(message)
+      window.heard?.(message)
+    },
+    close(conn: string) {
+      const window = stories.get(conn)
+      window && (window.cut = true)
+      window?.unlink()
+    },
+    flush: async (room: string) => {
+      flushed.push(room)
+    },
+    allowed: (conn: string) => site.allowed(conn),
+  }
   const crashed = new Set<string>()
   let made = 0
 
@@ -145,7 +175,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
   for (const name of names) {
     const rooms = createFakeRooms(redis, name, load)
     const clients = [redis.client(`${name}:commands`), redis.client(`${name}:subscriber`)] as const
-    const owning = await createOwningServer({ site: SITE, server: name, redis: clients[0], subscriber: clients[1], clock: clock.for(name), apiUrl: API_URL, fetch: fetchOf(name), openRoom: rooms.open, texts, origin: { source: 'local' }, connectionOf, ownerHooks: () => hooks(name), relayHooks: relayHooks(name) })
+    const owning = await createOwningServer({ site: SITE, server: name, redis: clients[0], subscriber: clients[1], clock: clock.for(name), apiUrl: API_URL, fetch: fetchOf(name), openRoom: rooms.open, texts, origin: { source: 'local' }, connectionOf, ownerHooks: () => hooks(name), relayHooks: relayHooks(name), windows })
     servers.set(name, { owning, rooms, clients: [...clients, { quit: rooms.close }] })
   }
 
@@ -168,20 +198,34 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
     owner: (name: string) => server(name).owning.owner(text),
     owners: () => names.filter(name => !crashed.has(name) && server(name).owning.owner(text)?.acting()),
     lease: () => redis.client('test:lease').get(`${SITE}:owner:${LIVE}#html`),
+    flushed,
+    allowed: async (_conn: string) => true,
     async request(at: string, cookie = `admin-${made + 1}`, iri = LIVE) {
       const id = `${at}-request-${++made}`
-      await server(at).owning.relay.join({ id, text, iri, room: roomName({ site: SITE, iri, field: 'html', epoch: epochOf(iri) }), cookie, canWrite: true })
+      const inbox: ToWindow[] = []
+      asked.set(id, { inbox })
+      const room = roomName({ site: SITE, iri, field: 'html', epoch: epochOf(iri) })
+      await server(at).owning.relay.join({ id, text, iri, room, cookie, canWrite: true })
       await settled()
-      return { id, cookie, close: () => server(at).owning.relay.leave(id) }
+      return { id, cookie, room, inbox, send: (message: Messages['fromWindow']) => server(at).owning.relay.heard(id, message), close: () => server(at).owning.relay.leave(id) }
     },
     async open(at: string, cookie = `user-${made + 1}`, { iri = LIVE, canWrite = true, epoch, doc = new Y.Doc() }: { iri?: string, canWrite?: boolean, epoch?: number, doc?: Y.Doc } = {}) {
       const id = `${at}-window-${++made}`
       const room = roomName({ site: SITE, iri, field: 'html', epoch: epoch ?? epochOf(iri) })
       const hosted = server(at)
-      const link = connectWindow(doc, hosted.rooms.doc(room), id)
-      await hosted.owning.relay.join({ id, text, iri, room, doc: hosted.rooms.doc(room), cookie, canWrite })
-      const window: Window = {
+      let link: ReturnType<typeof connectWindow> | undefined
+      let unlinked = false
+      const joined = hosted.owning.relay.join({ id, text, iri, room, doc: hosted.rooms.doc(room), cookie, canWrite })
+      const window: Window & { unlink: () => void } = {
         id,
+        inbox: [],
+        joined,
+        cut: false,
+        send: message => hosted.owning.relay.heard(id, message),
+        unlink() {
+          unlinked = true
+          link?.close()
+        },
         server: at,
         cookie,
         room,
@@ -190,21 +234,22 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
         erase: count => eraseFrom(doc, count),
         html: () => texts.toHtml(doc),
         text: () => texts.plain(texts.toHtml(doc)),
-        offline: link.offline,
-        online: link.online,
+        offline: () => link?.offline(),
+        online: () => link?.online(),
         close() {
-          link.close()
+          window.unlink()
           hosted.owning.relay.leave(id)
         },
         refuse() {
-          link.close()
+          window.unlink()
           hosted.owning.relay.refuse(id)
         },
         reconnect: (to = at) => site.open(to, cookie, { iri, canWrite, doc }),
       }
       stories.set(id, window)
+      joined.then(({ moved }) => moved === undefined && !unlinked && (link = connectWindow(doc, hosted.rooms.doc(room), id)))
       await settled()
-      return window
+      return window as Window
     },
     stored: () => fake.api.live.html,
     storedState: (iri = LIVE) => decodeStateBlob(fake.api.stateOf(iri)?.state),

@@ -8,6 +8,7 @@ export const API = '/_api'
 export const UNIQUE_ENTITY = '23bd9dbf-6b9b-41cd-a99e-4844bcf3077f'
 export const UNRESOLVABLE_RELATION = '5c2e9a7d-3f1b-4e86-a0d4-8b7c6e1f2a93'
 const STATES = `${API}/_/collaboration_states`
+const HISTORY = `${API}/_/change_history_entries`
 
 export interface Version { html: string, version: number }
 export interface Draft extends Version { iri: string }
@@ -92,6 +93,7 @@ export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1
       return states.get(keyOf(ownerOf(iri), iri, field))
     },
     gone: new Set<string>(),
+    history: {} as Record<string, { user: { username: string | null } | null, agent: { name: string | null } | null }[]>,
     requests: [] as Request[],
     roles: {} as Record<string, Role>,
     refuse: {} as Record<string, { writes?: number, all?: number }>,
@@ -338,6 +340,13 @@ export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1
     const asked = { ...Object.fromEntries(new URLSearchParams(search ?? '')), ...query }
     const ifMatch = Object.entries(headers).find(([name]) => name.toLowerCase() === 'if-match')?.[1]
     const role = roleOf(cookie)
+    if (iri === HISTORY && method === 'GET') {
+      if (role !== 'admin') {
+        throw refusedAs(role === 'anonymous' ? 401 : 403, request, method)
+      }
+      const entries = api.history[String(asked.resource)] ?? []
+      return { entries, totalItems: entries.length, itemsPerPage: 30, page: 1 }
+    }
     if (iri.startsWith(STATES)) {
       return statesRequest(role, iri, method, ifMatch, asked, body, request)
     }

@@ -9,6 +9,7 @@ import { relayChannel } from '../owning/names'
 
 export const MISDIRECTED = 421
 const STATES = '/_/collaboration_states'
+const HISTORY = '/_/change_history_entries'
 const WRITES: RequestKind[] = ['write', 'writeRow', 'createRow']
 
 export interface OwnerRequest { kind: RequestKind, iri: string, row?: string, published?: boolean, ifMatch?: string, background: boolean, body?: Record<string, unknown> }
@@ -77,6 +78,8 @@ export function createRelayWrites({ apiUrl, fetch, connection, highestTerm }: { 
         return [request.iri, { method: 'GET', headers, query }]
       case 'write':
         return [request.iri, { method: 'PATCH', headers: { ...headers, 'content-type': 'application/merge-patch+json' }, query, body: request.body }]
+      case 'history':
+        return [HISTORY, { method: 'GET', headers, query: { resource: request.iri, values: 'false' } }]
       case 'rows':
         return [STATES, { method: 'GET', headers, query: { [ownerOf(request.iri)]: request.iri, field: held.field } }]
       case 'createRow':

@@ -7,7 +7,7 @@ export type Operation
     | { kind: 'handoff', room: string }
     | { kind: 'moved', room: string }
 
-export type RequestKind = 'read' | 'rows' | 'write' | 'writeRow' | 'createRow'
+export type RequestKind = 'read' | 'rows' | 'write' | 'writeRow' | 'createRow' | 'history'
 
 export interface Messages {
   fromWindow:
@@ -26,17 +26,17 @@ export interface Messages {
     | { type: 'owner', term: number, server: string }
     | { type: 'typed', term: number, server: string, conn: string, room: string }
     | { type: 'saved', term: number, room: string, version: number, snapshot: Uint8Array }
-    | { type: 'moved', term: number, server: string, room: string, epoch: number }
+    | { type: 'moved', term: number, server: string, room: string, epoch: number, name?: string }
     | { type: 'lock', term: number, opId: string, rooms: Record<string, Uint8Array>, until: number }
     | { type: 'ack', term: number, opId: string, server: string, conns: string[] }
     | { type: 'reply', term: number, opId: string, conn: string, room: string, update: Uint8Array }
     | { type: 'cut', term: number, opId: string, conns: string[] }
-    | { type: 'unlock', term: number, opId: string, epochs: Record<string, number>, bases: Record<string, Uint8Array>, name?: string }
+    | { type: 'unlock', term: number, opId: string, epochs: Record<string, number>, bases: Record<string, Uint8Array>, name?: string, notice?: string, actor?: string }
     | { type: 'ended', term: number, room: string, name: string }
-    | { type: 'start', term: number, server: string, opId: string, op: Operation }
+    | { type: 'start', term: number, server: string, conn: string, person: string, opId: string, op: Operation }
     | { type: 'go', term: number, opId: string }
     | { type: 'fail', term: number, opId: string, reason: string }
-    | { type: 'done', term: number, opId: string, ok: boolean }
+    | { type: 'done', term: number, opId: string, ok: boolean, person: string }
     | { type: 'refused', term: number, conn: string, room: string, clientIds: number[] }
     | { type: 'here', term: number, server: string, conns: Record<string, string> }
     | { type: 'left', term: number, server: string, conn: string, room: string, update: Uint8Array }
@@ -69,17 +69,17 @@ const shapes: { [H in Hop]: Record<string, Shape> } = {
     owner: { term: 'count', server: 'text' },
     typed: { term: 'count', server: 'text', conn: 'text', room: 'text' },
     saved: { term: 'count', room: 'text', version: 'count', snapshot: 'bytes' },
-    moved: { term: 'count', server: 'text', room: 'text', epoch: 'count' },
+    moved: { term: 'count', server: 'text', room: 'text', epoch: 'count', name: 'text?' },
     lock: { term: 'count', opId: 'text', rooms: 'bytesBy', until: 'count' },
     ack: { term: 'count', opId: 'text', server: 'text', conns: 'texts' },
     reply: { term: 'count', opId: 'text', conn: 'text', room: 'text', update: 'bytes' },
     cut: { term: 'count', opId: 'text', conns: 'texts' },
-    unlock: { term: 'count', opId: 'text', epochs: 'countsBy', bases: 'bytesBy', name: 'text?' },
+    unlock: { term: 'count', opId: 'text', epochs: 'countsBy', bases: 'bytesBy', name: 'text?', notice: 'text?', actor: 'text?' },
     ended: { term: 'count', room: 'text', name: 'text' },
-    start: { term: 'count', server: 'text', opId: 'text', op: 'op' },
+    start: { term: 'count', server: 'text', conn: 'text', person: 'text', opId: 'text', op: 'op' },
     go: { term: 'count', opId: 'text' },
     fail: { term: 'count', opId: 'text', reason: 'text' },
-    done: { term: 'count', opId: 'text', ok: 'flag' },
+    done: { term: 'count', opId: 'text', ok: 'flag', person: 'text' },
     refused: { term: 'count', conn: 'text', room: 'text', clientIds: 'counts' },
     here: { term: 'count', server: 'text', conns: 'textsBy' },
     left: { term: 'count', server: 'text', conn: 'text', room: 'text', update: 'bytes' },
@@ -99,7 +99,7 @@ const operations: Record<Operation['kind'], Shape> = {
   moved: { room: 'text' },
 }
 
-const REQUESTS: RequestKind[] = ['read', 'rows', 'write', 'writeRow', 'createRow']
+const REQUESTS: RequestKind[] = ['read', 'rows', 'write', 'writeRow', 'createRow', 'history']
 const BASE64 = /^(?:[A-Z0-9+/]{4})*(?:[A-Z0-9+/]{2}==|[A-Z0-9+/]{3}=)?$/i
 const CHUNK = 0x8000
 
