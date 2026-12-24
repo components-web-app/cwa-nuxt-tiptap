@@ -11,7 +11,8 @@ export async function answer(fake: FakeCwaApi, request: IncomingMessage, respons
   }
   const headers = Object.fromEntries(Object.entries(request.headers).flatMap(([name, value]): [string, string][] => typeof value === 'string' ? [[name, value]] : []))
   const send = (status: number, body?: unknown) => {
-    response.writeHead(status, { 'content-type': 'application/ld+json' })
+    const version = (body as { _metadata?: { version?: number } } | undefined)?._metadata?.version
+    response.writeHead(status, { 'content-type': 'application/ld+json', ...(version !== undefined && { etag: `"${version}"` }) })
     response.end(body === undefined ? undefined : JSON.stringify(body))
   }
   try {

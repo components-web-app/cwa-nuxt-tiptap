@@ -44,7 +44,7 @@ export function cwaApiContract(name: string, subject: () => Promise<ContractApi>
         const draft = await admin(live, { method: 'PATCH', headers: MERGE, body: { html: draftHtml } })
         return { live, draft: draft['@id'] as string }
       }
-      const state = (owner: Record<string, string>, field = 'html', body: Record<string, unknown> = {}) => admin(STATES, { method: 'POST', headers: JSON_LD, body: { ...owner, field, state: 'AQID', htmlHash: 'abc', ...body } })
+      const state = (owner: Record<string, string>, field = 'html', body: Record<string, unknown> = {}) => admin(STATES, { method: 'POST', headers: JSON_LD, body: { ...owner, field, state: 'AQID', htmlHash: 'abc', forVersion: 1, ...body } })
       return { api, admin, fields, published, withDraft, state }
     }
 
@@ -279,9 +279,9 @@ export function cwaApiContract(name: string, subject: () => Promise<ContractApi>
         const { api, fields, published } = await arrange()
         const live = await published()
 
-        const created = await fields.createState(api.admin, live, 'html', { state: 'AQID', htmlHash: 'abc' })
+        const created = await fields.createState(api.admin, live, 'html', { state: 'AQID', htmlHash: 'abc', forVersion: 1 })
 
-        expect([created.component, created.field, created.state, created.htmlHash, versionOf(created), typeof created['@id']]).toEqual([live, 'html', 'AQID', 'abc', 1, 'string'])
+        expect([created.component, created.field, created.state, created.htmlHash, created.forVersion, versionOf(created), typeof created['@id'], 'pageData' in created]).toEqual([live, 'html', 'AQID', 'abc', 1, 1, 'string', false])
       })
 
       test('test_the_collection_filtered_by_component_and_field_returns_that_state', async () => {
@@ -320,7 +320,7 @@ export function cwaApiContract(name: string, subject: () => Promise<ContractApi>
         const component = await published()
         await state({ component }, 'html')
 
-        const created = await fields.createState(api.admin, component, 'title', { state: 'BBBB', htmlHash: 'abc' })
+        const created = await fields.createState(api.admin, component, 'title', { state: 'BBBB', htmlHash: 'abc', forVersion: 1 })
 
         expect(created.field).toBe('title')
       })
@@ -330,7 +330,7 @@ export function cwaApiContract(name: string, subject: () => Promise<ContractApi>
         const component = await published()
         await state({ component }, 'html')
 
-        const { status, data } = await refusal(fields.createState(api.admin, component, 'html', { state: 'BBBB', htmlHash: 'abc' }))
+        const { status, data } = await refusal(fields.createState(api.admin, component, 'html', { state: 'BBBB', htmlHash: 'abc', forVersion: 1 }))
 
         expect([status, data.violations.map(({ propertyPath, code }: { propertyPath: string, code: string }) => [propertyPath, code])]).toEqual([422, [['component', UNIQUE_ENTITY]]])
       })
@@ -343,7 +343,7 @@ export function cwaApiContract(name: string, subject: () => Promise<ContractApi>
         const pageData = await api.pageData()
         await state({ pageData }, 'title')
 
-        const { status, data } = await refusal(fields.createState(api.admin, pageData, 'title', { state: 'BBBB', htmlHash: 'abc' }))
+        const { status, data } = await refusal(fields.createState(api.admin, pageData, 'title', { state: 'BBBB', htmlHash: 'abc', forVersion: 1 }))
 
         expect([status, data.violations.map(({ propertyPath }: { propertyPath: string }) => propertyPath)]).toEqual([422, ['pageData']])
       })
@@ -357,8 +357,8 @@ export function cwaApiContract(name: string, subject: () => Promise<ContractApi>
         api.racesNextState()
 
         const [first, second] = await Promise.allSettled([
-          fields.createState(api.admin, component, 'html', { state: 'AAAA', htmlHash: 'abc' }),
-          fields.createState(api.admin, component, 'html', { state: 'BBBB', htmlHash: 'abc' }),
+          fields.createState(api.admin, component, 'html', { state: 'AAAA', htmlHash: 'abc', forVersion: 1 }),
+          fields.createState(api.admin, component, 'html', { state: 'BBBB', htmlHash: 'abc', forVersion: 1 }),
         ])
 
         expect([first.status, second.status === 'rejected' && statusOf(second.reason), (await fields.state(api.admin, component, 'html'))?.state]).toEqual(['fulfilled', 500, 'AAAA'])
@@ -368,7 +368,7 @@ export function cwaApiContract(name: string, subject: () => Promise<ContractApi>
         const { api, fields } = await arrange()
         const missing = await api.missing()
 
-        const { status, data } = await refusal(fields.createState(api.admin, missing, 'html', { state: 'AQID', htmlHash: 'abc' }))
+        const { status, data } = await refusal(fields.createState(api.admin, missing, 'html', { state: 'AQID', htmlHash: 'abc', forVersion: 1 }))
 
         expect([status, data.violations.map(({ propertyPath, code, message }: Record<string, string>) => [propertyPath, code, message])]).toEqual([422, [['component', UNRESOLVABLE_RELATION, `The item "${missing}" does not exist.`]]])
       })
@@ -377,7 +377,7 @@ export function cwaApiContract(name: string, subject: () => Promise<ContractApi>
         const { api, fields, published } = await arrange()
         const component = await published()
 
-        const { status, data } = await refusal(fields.createState(api.admin, component, 'html', { state: 'A'.repeat(8388609), htmlHash: 'abc' }))
+        const { status, data } = await refusal(fields.createState(api.admin, component, 'html', { state: 'A'.repeat(8388609), htmlHash: 'abc', forVersion: 1 }))
 
         expect([status, data.violations[0].propertyPath]).toEqual([422, 'state'])
       })
@@ -386,16 +386,26 @@ export function cwaApiContract(name: string, subject: () => Promise<ContractApi>
         const { api, fields, published } = await arrange()
         const component = await published()
 
-        const refused = await Promise.all([{ state: 'AQID', htmlHash: null }, { state: '', htmlHash: 'abc' }].map(async body => (await refusal(fields.createState(api.admin, component, 'html', body))).data.violations.map(({ propertyPath }: { propertyPath: string }) => propertyPath)))
+        const refused = await Promise.all([{ state: 'AQID', htmlHash: null, forVersion: 1 }, { state: '', htmlHash: 'abc', forVersion: 1 }].map(async body => (await refusal(fields.createState(api.admin, component, 'html', body))).data.violations.map(({ propertyPath }: { propertyPath: string }) => propertyPath)))
 
         expect(refused).toEqual([['htmlHash'], ['state']])
+      })
+
+      test('test_a_state_of_8_mb_of_base64_is_stored_whole', async () => {
+        const { api, fields, published } = await arrange()
+        const component = await published()
+        const whole = 'A'.repeat(8388608)
+
+        await fields.createState(api.admin, component, 'html', { state: whole, htmlHash: 'abc', forVersion: 1 })
+
+        expect((await fields.state(api.admin, component, 'html'))?.state === whole).toBe(true)
       })
 
       test('test_a_patch_whose_if_match_is_the_current_version_replaces_the_state', async () => {
         const { api, fields, published, state } = await arrange()
         const created = await state({ component: await published() })
 
-        const written = await fields.write(api.admin, created['@id'], 1, { state: 'BBBB', htmlHash: 'def' })
+        const written = await fields.write(api.admin, created['@id'], 1, { state: 'BBBB', htmlHash: 'def', forVersion: 1 })
 
         expect([written.state, written.htmlHash, versionOf(written)]).toEqual(['BBBB', 'def', 2])
       })
@@ -403,59 +413,380 @@ export function cwaApiContract(name: string, subject: () => Promise<ContractApi>
       test('test_a_patch_with_a_stale_if_match_is_412_with_the_current_state', async () => {
         const { api, fields, published, state } = await arrange()
         const created = await state({ component: await published() })
-        await fields.write(api.admin, created['@id'], 1, { state: 'THEIRS', htmlHash: 'abc' })
+        await fields.write(api.admin, created['@id'], 1, { state: 'THEIRS', forVersion: 1 })
 
-        const { status, data } = await refusal(fields.write(api.admin, created['@id'], 1, { state: 'MINE', htmlHash: 'abc' }))
+        const { status, data } = await refusal(fields.write(api.admin, created['@id'], 1, { state: 'MINE', forVersion: 1 }))
 
         expect([status, data['@id'], data.state, versionOf(data)]).toEqual([412, created['@id'], 'THEIRS', 2])
       })
 
-      test('test_a_state_posted_for_a_draft_of_a_published_component_is_stored_under_the_published_component', async () => {
+      test('test_a_delete_removes_the_state', async () => {
+        const { api, admin, fields, published, state } = await arrange()
+        const component = await published()
+        const created = await state({ component })
+
+        await admin(created['@id'], { method: 'DELETE' })
+
+        expect([await fields.state(api.admin, component, 'html'), (await refusal(admin(created['@id']))).status]).toEqual([undefined, 404])
+      })
+
+      test('test_a_state_without_for_version_is_refused', async () => {
+        const { api, fields, published } = await arrange()
+        const component = await published()
+
+        const { status, data } = await refusal(fields.createState(api.admin, component, 'html', { state: 'AQID', htmlHash: 'abc' }))
+
+        expect([status, data.violations[0].propertyPath, await fields.state(api.admin, component, 'html')]).toEqual([422, 'forVersion', undefined])
+      })
+
+      test('test_a_state_created_for_an_older_version_is_refused_and_nothing_is_stored', async () => {
+        const { api, admin, fields } = await arrange()
+        const component = await plainComponent(admin, api)
+        if (!component) {
+          return
+        }
+        await admin(component, { method: 'PATCH', headers: MERGE, body: { html: '<p>Changed</p>' } })
+
+        const { status, data } = await refusal(fields.createState(api.admin, component, 'html', { state: 'AQID', htmlHash: 'abc', forVersion: 1 }))
+
+        expect([status, data.violations[0].propertyPath, await fields.state(api.admin, component, 'html')]).toEqual([422, 'forVersion', undefined])
+      })
+
+      test('test_a_state_patch_for_the_current_version_is_stored', async () => {
+        const { api, fields, published, state } = await arrange()
+        const created = await state({ component: await published() })
+
+        const written = await fields.write(api.admin, created['@id'], 1, { state: 'BBBB', forVersion: 1 })
+
+        expect([written.state, written.forVersion]).toEqual(['BBBB', 1])
+      })
+
+      test('test_a_state_patch_for_an_older_version_than_its_stored_one_or_the_current_one_is_refused_and_changes_nothing', async () => {
+        const { api, admin, fields, state } = await arrange()
+        const component = await plainComponent(admin, api)
+        if (!component) {
+          return
+        }
+        const created = await state({ component })
+        await admin(component, { method: 'PATCH', headers: MERGE, body: { html: '<p>Changed</p>' } })
+        await admin(component, { method: 'PATCH', headers: MERGE, body: { html: '<p>Changed again</p>' } })
+
+        const { status, data } = await refusal(fields.write(api.admin, created['@id'], 1, { state: 'BBBB', forVersion: 2 }))
+
+        expect([status, data.violations[0].propertyPath, (await fields.state(api.admin, component, 'html'))?.state]).toEqual([422, 'forVersion', 'AQID'])
+      })
+
+      test('test_a_state_patch_without_for_version_keeps_the_stored_value_after_an_outside_write', async () => {
+        const { api, admin, fields, state } = await arrange()
+        const component = await plainComponent(admin, api)
+        if (!component) {
+          return
+        }
+        const created = await state({ component })
+        await admin(component, { method: 'PATCH', headers: MERGE, body: { html: '<p>Changed</p>' } })
+
+        const written = await fields.write(api.admin, created['@id'], 1, { state: 'FENCED' })
+
+        expect([written.state, written.forVersion, (await fields.state(api.admin, component, 'html'))?.forVersion]).toEqual(['FENCED', 1, 1])
+      })
+
+      test('test_a_state_patch_resending_its_stored_for_version_keeps_it', async () => {
+        const { api, admin, fields, state } = await arrange()
+        const component = await plainComponent(admin, api)
+        if (!component) {
+          return
+        }
+        const created = await state({ component })
+        await admin(component, { method: 'PATCH', headers: MERGE, body: { html: '<p>Changed</p>' } })
+
+        await fields.write(api.admin, created['@id'], 1, { state: 'FENCED', forVersion: 1 })
+
+        expect((await fields.state(api.admin, component, 'html'))?.forVersion).toBe(1)
+      })
+
+      test('test_after_an_outside_write_a_state_patch_for_the_new_version_is_stored', async () => {
+        const { api, admin, fields, state } = await arrange()
+        const component = await plainComponent(admin, api)
+        if (!component) {
+          return
+        }
+        const created = await state({ component })
+        await admin(component, { method: 'PATCH', headers: MERGE, body: { html: '<p>Changed</p>' } })
+
+        const written = await fields.write(api.admin, created['@id'], 1, { state: 'BBBB', htmlHash: 'changed', forVersion: 2 })
+
+        expect([written.forVersion, (await fields.state(api.admin, component, 'html'))?.forVersion]).toEqual([2, 2])
+      })
+
+      test('test_a_state_patch_never_changes_the_component', async () => {
+        const { api, fields, published, state } = await arrange()
+        const component = await published()
+        const created = await state({ component })
+
+        await fields.write(api.admin, created['@id'], 1, { state: 'BBBB', html: '<p>Sneaked</p>', forVersion: 1 })
+
+        const stored = await fields.resource(api.admin, component)
+        expect([stored.html, versionOf(stored)]).toEqual(['<p>Live</p>', 1])
+      })
+
+      test('test_a_state_posted_for_a_draft_is_stored_on_the_draft', async () => {
         const { api, fields, withDraft } = await arrange()
         const { live, draft } = await withDraft()
 
-        const created = await fields.createState(api.admin, draft, 'html', { state: 'AQID', htmlHash: 'abc' })
+        const created = await fields.createState(api.admin, draft, 'html', { state: 'AQID', htmlHash: 'abc', forVersion: 1 })
 
-        expect([created.component, (await fields.state(api.admin, live, 'html'))?.['@id']]).toEqual([live, created['@id']])
+        expect([created.component, (await fields.state(api.admin, draft, 'html'))?.['@id'], await fields.state(api.admin, live, 'html')]).toEqual([draft, created['@id'], undefined])
       })
 
-      test('test_a_draft_and_its_published_component_share_one_state_per_field', async () => {
+      test('test_a_draft_and_its_published_component_each_hold_their_own_state_per_field', async () => {
         const { api, fields, withDraft, state } = await arrange()
         const { live, draft } = await withDraft()
         await state({ component: live })
 
-        const { status, data } = await refusal(fields.createState(api.admin, draft, 'html', { state: 'BBBB', htmlHash: 'abc' }))
+        const created = await fields.createState(api.admin, draft, 'html', { state: 'BBBB', htmlHash: 'abc', forVersion: 1 })
 
-        expect([status, data.violations[0].propertyPath]).toEqual([422, 'component'])
+        expect([created.component, (await fields.state(api.admin, live, 'html'))?.state]).toEqual([draft, 'AQID'])
       })
 
-      test('test_the_published_components_state_is_found_by_its_iri_while_a_draft_exists', async () => {
+      test('test_each_state_is_found_by_its_own_resources_iri', async () => {
         const { api, fields, withDraft, state } = await arrange()
-        const { live } = await withDraft()
-        const created = await state({ component: live })
+        const { live, draft } = await withDraft()
+        const publishedState = (await state({ component: live }))['@id']
+        const draftState = (await state({ component: draft }))['@id']
 
-        expect((await fields.state(api.admin, live, 'html'))?.['@id']).toBe(created['@id'])
+        expect([(await fields.state(api.admin, live, 'html'))?.['@id'], (await fields.state(api.admin, draft, 'html'))?.['@id']]).toEqual([publishedState, draftState])
       })
 
-      test('test_publishing_a_draft_keeps_the_published_components_state', async () => {
+      test('test_publishing_a_draft_deletes_its_state_and_keeps_the_published_state', async () => {
         const { api, admin, fields, withDraft, state } = await arrange()
         const { live, draft } = await withDraft()
-        const created = await state({ component: live })
+        const publishedState = (await state({ component: live }))['@id']
+        const draftState = (await state({ component: draft }))['@id']
 
         await admin(draft, { method: 'PATCH', headers: MERGE, body: { publishedAt: 'now' } })
 
-        expect((await fields.state(api.admin, live, 'html'))?.['@id']).toBe(created['@id'])
+        expect([(await fields.state(api.admin, live, 'html'))?.['@id'], (await refusal(admin(draftState))).status]).toEqual([publishedState, 404])
       })
 
-      test('deleting a draft keeps the published component\'s state, as the state is stored under the published component and only its own delete cascades', async () => {
+      test('test_a_new_draft_after_a_publish_starts_with_no_state', async () => {
         const { api, admin, fields, withDraft, state } = await arrange()
         const { live, draft } = await withDraft()
-        const created = await state({ component: live })
+        await state({ component: draft })
+        await admin(draft, { method: 'PATCH', headers: MERGE, body: { publishedAt: 'now' } })
+
+        const next = await admin(live, { method: 'PATCH', headers: MERGE, body: { html: '<p>New draft</p>' } })
+
+        expect(await fields.state(api.admin, next['@id'], 'html')).toBeUndefined()
+      })
+
+      test('deleting a draft deletes its states and keeps the published component\'s, as each delete cascades to its own states only', async () => {
+        const { api, admin, fields, withDraft, state } = await arrange()
+        const { live, draft } = await withDraft()
+        const publishedState = (await state({ component: live }))['@id']
+        const draftState = (await state({ component: draft }))['@id']
 
         await admin(draft, { method: 'DELETE' })
 
-        expect((await fields.state(api.admin, live, 'html'))?.['@id']).toBe(created['@id'])
+        expect([(await fields.state(api.admin, live, 'html'))?.['@id'], (await refusal(admin(draftState))).status]).toEqual([publishedState, 404])
+      })
+    })
+
+    describe('CollaborationStateWriteTest', () => {
+      const write = (admin: Fetch, iri: string, body: Record<string, unknown>, version?: number) => admin(iri, { method: 'PATCH', headers: { ...MERGE, ...(version !== undefined && { 'if-match': `"${version}"` }) }, body })
+
+      test('test_a_component_patch_with_a_new_state_creates_it_for_the_version_the_write_leaves', async () => {
+        const { api, admin, fields } = await arrange()
+        const component = await plainComponent(admin, api)
+        if (!component) {
+          return
+        }
+
+        const written = await write(admin, component, { html: '<p>After</p>', collaborationStates: { html: { state: 'AQID', htmlHash: 'after' } } }, 1)
+
+        const stored = await fields.state(api.admin, component, 'html')
+        expect([versionOf(written), written.html, stored?.component, stored?.field, stored?.state, stored?.htmlHash, stored?.forVersion]).toEqual([2, '<p>After</p>', component, 'html', 'AQID', 'after', 2])
+      })
+
+      test('test_a_component_patch_with_a_state_and_its_current_version_replaces_it', async () => {
+        const { api, admin, fields, state } = await arrange()
+        const component = await plainComponent(admin, api)
+        if (!component) {
+          return
+        }
+        await state({ component })
+
+        await write(admin, component, { html: '<p>After</p>', collaborationStates: { html: { state: 'BBBB', htmlHash: 'after', version: 1 } } }, 1)
+
+        const stored = await fields.state(api.admin, component, 'html')
+        expect([stored?.state, stored?.htmlHash, stored?.forVersion, versionOf(stored)]).toEqual(['BBBB', 'after', 2, 2])
+      })
+
+      test('test_a_stale_state_version_refuses_the_whole_write_and_changes_neither', async () => {
+        const { api, admin, fields, state } = await arrange()
+        const component = await plainComponent(admin, api)
+        if (!component) {
+          return
+        }
+        const created = await state({ component })
+        await fields.write(api.admin, created['@id'], 1, { state: 'THEIRS', forVersion: 1 })
+
+        const { status, data } = await refusal(write(admin, component, { html: '<p>Mine</p>', collaborationStates: { html: { state: 'MINE', htmlHash: 'mine', version: 1 } } }, 1))
+
+        expect([status, data['@id'], data.html, versionOf(data), (await fields.resource(api.admin, component)).html, (await fields.state(api.admin, component, 'html'))?.state]).toEqual([412, component, '<p>Theirs</p>', 1, '<p>Theirs</p>', 'THEIRS'])
+      })
+
+      test('test_a_new_state_where_one_already_exists_refuses_the_whole_write', async () => {
+        const { api, admin, fields, state } = await arrange()
+        const component = await plainComponent(admin, api)
+        if (!component) {
+          return
+        }
+        await state({ component })
+
+        const { status } = await refusal(write(admin, component, { html: '<p>Mine</p>', collaborationStates: { html: { state: 'MINE', htmlHash: 'mine' } } }, 1))
+
+        expect([status, (await fields.resource(api.admin, component)).html, (await fields.state(api.admin, component, 'html'))?.state]).toEqual([412, '<p>Theirs</p>', 'AQID'])
+      })
+
+      test('test_a_state_version_for_a_state_that_no_longer_exists_refuses_the_whole_write', async () => {
+        const { api, admin, fields } = await arrange()
+        const component = await plainComponent(admin, api)
+        if (!component) {
+          return
+        }
+
+        const { status } = await refusal(write(admin, component, { html: '<p>Mine</p>', collaborationStates: { html: { state: 'MINE', htmlHash: 'mine', version: 1 } } }, 1))
+
+        expect([status, (await fields.resource(api.admin, component)).html, await fields.state(api.admin, component, 'html')]).toEqual([412, '<p>Theirs</p>', undefined])
+      })
+
+      test('test_a_stale_component_if_match_refuses_the_whole_write_and_changes_neither', async () => {
+        const { api, admin, fields, state } = await arrange()
+        const component = await plainComponent(admin, api)
+        if (!component) {
+          return
+        }
+        await state({ component })
+        await write(admin, component, { html: '<p>Changed</p>' }, 1)
+
+        const { status, data } = await refusal(write(admin, component, { html: '<p>Mine</p>', collaborationStates: { html: { state: 'MINE', htmlHash: 'mine', version: 1 } } }, 1))
+
+        expect([status, data.html, versionOf(data), (await fields.state(api.admin, component, 'html'))?.state]).toEqual([412, '<p>Changed</p>', 2, 'AQID'])
+      })
+
+      test('test_a_state_for_a_field_the_body_does_not_write_is_refused', async () => {
+        const { api, admin, fields } = await arrange()
+        const component = await plainComponent(admin, api)
+        if (!component) {
+          return
+        }
+
+        const { status, data } = await refusal(write(admin, component, { uiComponent: 'Wide', collaborationStates: { html: { state: 'AQID', htmlHash: 'before' } } }, 1))
+
+        expect([status, data.violations[0].propertyPath, await fields.state(api.admin, component, 'html'), versionOf(await fields.resource(api.admin, component))]).toEqual([422, 'collaborationStates[html]', undefined, 1])
+      })
+
+      test('test_a_state_for_a_field_the_class_does_not_have_is_refused', async () => {
+        const { api, admin, fields } = await arrange()
+        const component = await plainComponent(admin, api)
+        if (!component) {
+          return
+        }
+
+        const { status, data } = await refusal(write(admin, component, { html: '<p>After</p>', missing: 'x', collaborationStates: { missing: { state: 'AQID', htmlHash: 'after' } } }, 1))
+
+        expect([status, data.violations[0].propertyPath, await fields.state(api.admin, component, 'missing'), (await fields.resource(api.admin, component)).html]).toEqual([422, 'collaborationStates[missing]', undefined, '<p>Theirs</p>'])
+      })
+
+      test('test_a_state_without_its_state_or_hash_is_refused', async () => {
+        const { api, admin, fields } = await arrange()
+        const component = await plainComponent(admin, api)
+        if (!component) {
+          return
+        }
+
+        const { status, data } = await refusal(write(admin, component, { html: '<p>After</p>', collaborationStates: { html: { state: '' } } }, 1))
+
+        expect([status, data.violations.map(({ propertyPath }: { propertyPath: string }) => propertyPath).sort(), await fields.state(api.admin, component, 'html')]).toEqual([422, ['collaborationStates[html].htmlHash', 'collaborationStates[html].state'], undefined])
+      })
+
+      test('test_a_write_whose_field_is_unchanged_records_the_unchanged_version', async () => {
+        const { api, admin, fields } = await arrange()
+        const component = await plainComponent(admin, api)
+        if (!component) {
+          return
+        }
+
+        const written = await write(admin, component, { html: '<p>Theirs</p>', collaborationStates: { html: { state: 'AQID', htmlHash: 'same' } } }, 1)
+
+        expect([versionOf(written), (await fields.state(api.admin, component, 'html'))?.forVersion]).toEqual([1, 1])
+      })
+
+      test('test_collaboration_states_is_never_read_back, in the write\'s answer or a read', async () => {
+        const { api, admin, fields, published } = await arrange()
+        const component = await published()
+
+        const written = await write(admin, component, { html: '<p>After</p>', collaborationStates: { html: { state: 'SECRETSTATE', htmlHash: 'after' } } }, 1)
+
+        expect([JSON.stringify(written).includes('SECRETSTATE'), 'collaborationStates' in written, 'collaborationStates' in await fields.resource(api.admin, component)]).toEqual([false, false, false])
+      })
+
+      test('test_a_caller_who_may_not_write_the_component_writes_no_state', async () => {
+        const { api, fields, published } = await arrange()
+        if (!api.user) {
+          return
+        }
+        const component = await published()
+
+        const { status } = await refusal(write(api.fetchFor(api.user), component, { html: '<p>After</p>', collaborationStates: { html: { state: 'AQID', htmlHash: 'after' } } }, 1))
+
+        expect([status, await fields.state(api.admin, component, 'html')]).toEqual([403, undefined])
+      })
+
+      test('test_the_first_edit_of_a_published_component_saves_the_state_on_the_new_draft', async () => {
+        const { api, admin, fields, published, state } = await arrange()
+        const live = await published()
+        await state({ component: live })
+
+        const written = await write(admin, live, { html: '<p>Draft text</p>', collaborationStates: { html: { state: 'DRAFT', htmlHash: 'draft' } } }, 1)
+
+        const stored = await fields.state(api.admin, written['@id'], 'html')
+        expect([written['@id'] === live, written.publishedResource, stored?.component, stored?.state, stored?.forVersion, (await fields.state(api.admin, live, 'html'))?.state]).toEqual([false, live, written['@id'], 'DRAFT', 1, 'AQID'])
+      })
+
+      test('the first edit of a published component with a state version is 412, as the new draft has no state yet', async () => {
+        const { api, admin, fields, published, state } = await arrange()
+        const live = await published()
+        await state({ component: live })
+
+        const { status } = await refusal(write(admin, live, { html: '<p>Draft text</p>', collaborationStates: { html: { state: 'DRAFT', htmlHash: 'draft', version: 1 } } }, 1))
+
+        expect([status, (await fields.resource(api.admin, live))['@id']]).toEqual([412, live])
+      })
+
+      test('test_a_write_to_a_published_iri_with_a_draft_saves_the_state_on_the_draft', async () => {
+        const { api, admin, fields, withDraft } = await arrange()
+        const { live, draft } = await withDraft()
+
+        const written = await write(admin, live, { html: '<p>Draft text</p>', collaborationStates: { html: { state: 'AQID', htmlHash: 'draft' } } })
+
+        const stored = await fields.state(api.admin, draft, 'html')
+        expect([written['@id'], stored?.component, stored?.forVersion, await fields.state(api.admin, live, 'html')]).toEqual([draft, draft, 2, undefined])
+      })
+
+      test('a write to the published version beside its draft, with published=true, saves the state on the published version', async () => {
+        const { api, admin, fields, withDraft } = await arrange()
+        const { live, draft } = await withDraft()
+
+        const written = await admin(live, { method: 'PATCH', query: { published: 'true' }, headers: { ...MERGE, 'if-match': '"1"' }, body: { html: '<p>Live edited</p>', collaborationStates: { html: { state: 'LIVE', htmlHash: 'live' } } } })
+
+        const stored = await fields.state(api.admin, live, 'html')
+        expect([written['@id'], stored?.state, stored?.forVersion, await fields.state(api.admin, draft, 'html')]).toEqual([live, 'LIVE', 2, undefined])
       })
     })
   })
+}
+
+async function plainComponent(admin: Fetch, api: ContractApi) {
+  return api.plainComponents ? (await admin(api.plainComponents, { method: 'POST', headers: JSON_LD, body: { html: '<p>Theirs</p>' } }))['@id'] as string : undefined
 }
