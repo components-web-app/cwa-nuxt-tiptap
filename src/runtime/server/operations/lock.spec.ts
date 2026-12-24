@@ -87,6 +87,21 @@ describe('lock, ack and reply', () => {
     expect([held, joined, site.server('b').owning.relay.holds(bob.id)]).toEqual([false, true, true])
   })
 
+  test('a window that closes while its join is held is never connected, and its cookie is never used', async () => {
+    const { site } = await ready()
+    const request = await startOp(site, 'b', restore())
+    await site.advance(2000)
+    const bob = await site.open('b', 'bob')
+    await site.advance(1000)
+    bob.close()
+    request.send({ type: 'done', opId: 'op-1', ok: true })
+    await site.advance(1000)
+    site.api.conflicts++
+    await site.advance(10_000)
+
+    expect([site.server('b').owning.relay.holds(bob.id), site.calls.filter(({ request }) => request.headers.cookie === 'bob').length]).toEqual([false, 0])
+  })
+
   test('a relay takes a lock naming a newer epoch as an unlock of the old room', async () => {
     const { ops, told, conns } = relayOps()
     conns.push({ id: 'w', room: room(LIVE, 1), open: true, person: 'p', doc: new Y.Doc() })

@@ -52,6 +52,7 @@ const LOCAL: Op['type'][] = ['ack', 'reply', 'start', 'done']
 export async function createRelay({ site, server, bus, redis, clock, apiUrl, fetch, connectionOf, origin, own, toOwner = () => {}, windows = { tell: () => {}, close: () => {}, flush: async () => {}, allowed: async () => true }, hooks = {} }: { site: string, server: string, bus: Bus, redis: Redis, clock: Clock, apiUrl: string, fetch: ApiFetch, connectionOf: (origin: unknown) => string | undefined, origin: unknown, own: (text: Text) => void, toOwner?: (text: Text, message: Op) => void, windows?: WindowPorts, hooks?: RelayHooks }) {
   const texts = new Map<string, Held>()
   const conns = new Map<string, Connection>()
+  const joining = new Set<string>()
 
   const heldOf = (conn: string) => texts.get(conns.get(conn)?.key ?? '')
   const send = (held: Held, message: Op) => {
@@ -187,8 +188,12 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
     run,
     async join({ id, text, iri, room, doc, cookie, canWrite }: Joining): Promise<{ moved?: number, ended?: string }> {
       const key = namesOf(text).id
+      joining.add(id)
       const held = texts.get(key) ?? await enter(text)
       const newer = doc ? await held.ops.hold(room) : undefined
+      if (!joining.delete(id)) {
+        return {}
+      }
       if (newer && 'ended' in newer) {
         windows.tell(id, { type: 'ended', name: newer.ended })
         return { ended: newer.ended }
@@ -247,6 +252,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
       held && heardOp(held, message)
     },
     leave(id: string) {
+      joining.delete(id)
       const conn = conns.get(id)
       const held = heldOf(id)
       if (!conn || !held || !conn.open) {
@@ -265,6 +271,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
       clock.after(LEAVING_MS, () => conns.get(id) === conn && drop(id))
     },
     refuse(id: string) {
+      joining.delete(id)
       const conn = conns.get(id)
       const held = heldOf(id)
       if (!conn || !held) {
