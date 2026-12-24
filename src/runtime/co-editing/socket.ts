@@ -1,6 +1,5 @@
-// The one WebSocket each tab opens to the site's server, and the one shared document each text has in the tab, which a text moving to another version takes with it.
+// The one WebSocket each tab opens to the site's server, the provider each room has in the tab, each with a new document, and the newest epoch the tab knows for each text.
 import { HocuspocusProvider, HocuspocusProviderWebsocket, WebSocketStatus } from '@hocuspocus/provider'
-import type * as Y from 'yjs'
 import { COLLABORATION_ROUTE, siteTextName } from './shared-text'
 
 export function collaborationUrl(page: Pick<Location, 'protocol' | 'host'>, baseURL: string) {
@@ -11,6 +10,7 @@ export function collaborationUrl(page: Pick<Location, 'protocol' | 'host'>, base
 export function createTab() {
   let socket: HocuspocusProviderWebsocket | undefined
   const texts = new Map<string, { provider: HocuspocusProvider, holders: number, closed: boolean }>()
+  const epochs = new Map<string, number>()
 
   function tabSocket(baseURL: string) {
     return socket ??= new HocuspocusProviderWebsocket({
@@ -27,10 +27,10 @@ export function createTab() {
     providers?.get(provider.effectiveName) === provider && providers.delete(provider.effectiveName)
   }
 
-  function holdSharedText(name: string, baseURL: string, document?: Y.Doc) {
+  function holdSharedText(name: string, baseURL: string) {
     let held = texts.get(name)
     if (!held) {
-      const provider = new HocuspocusProvider({ websocketProvider: tabSocket(baseURL), name: siteTextName(location.host, name), ...document && { document } })
+      const provider = new HocuspocusProvider({ websocketProvider: tabSocket(baseURL), name: siteTextName(location.host, name) })
       provider.attach()
       const text = { provider, holders: 0, closed: false }
       provider.on('close', () => text.closed = socket?.status === WebSocketStatus.Connected)
@@ -43,6 +43,7 @@ export function createTab() {
     let released = false
     return {
       provider,
+      name: siteTextName(location.host, name),
       release({ keepDocument = false } = {}) {
         if (released) {
           return
@@ -64,11 +65,17 @@ export function createTab() {
       provider.document.destroy()
     })
     texts.clear()
+    epochs.clear()
     socket?.destroy()
     socket = undefined
   }
 
-  return { holdSharedText, closeTabSocket }
+  return {
+    holdSharedText,
+    closeTabSocket,
+    epochOf: (text: string) => epochs.get(text) ?? 0,
+    noteEpoch: (text: string, epoch: number) => epochs.set(text, Math.max(epoch, epochs.get(text) ?? 0)),
+  }
 }
 
-export const { holdSharedText, closeTabSocket } = createTab()
+export const { holdSharedText, closeTabSocket, epochOf, noteEpoch } = createTab()

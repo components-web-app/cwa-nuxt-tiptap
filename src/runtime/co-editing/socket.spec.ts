@@ -32,10 +32,9 @@ vi.mock('@hocuspocus/provider', () => ({
       this.destroyed = true
     } }
 
-    constructor({ name, document, websocketProvider }: { name: string, document?: Made['document'], websocketProvider: { configuration: { providerMap: Map<string, unknown> } } }) {
+    constructor({ name, websocketProvider }: { name: string, websocketProvider: { configuration: { providerMap: Map<string, unknown> } } }) {
       this.name = name
       this.socket = websocketProvider
-      document && (this.document = document)
       made.providers.push(this)
     }
 
@@ -83,25 +82,22 @@ describe('the address a tab co-edits at', () => {
 })
 
 describe('the shared texts a tab holds', () => {
-  test('a text another moved to shares the document it moved with, and letting the first one go keeps that document', () => {
+  test('each new room opens with a new Y.Doc, on the tab\'s one socket, named for the site', () => {
     const tab = createTab()
-    const live = tab.holdSharedText('/live#html', '/')
-    const draft = tab.holdSharedText('/draft#html', '/', live.provider.document)
+    const old = tab.holdSharedText('/_api/a#html@0', '/')
+    const next = tab.holdSharedText('/_api/a#html@1', '/')
 
-    live.release({ keepDocument: true })
-
-    expect([draft.provider.document === live.provider.document, fake(live.provider).destroyed, fake(live.provider).document.destroyed]).toEqual([true, true, false])
+    expect([old.provider === next.provider, old.provider.document === next.provider.document, next.name, made.sockets.filter(socket => !socket.destroyed).length]).toEqual([false, false, `${location.host}/_api/a#html@1`, 1])
     tab.closeTabSocket()
   })
 
-  test('a text already held keeps its own document when another moves to it', () => {
+  test('a room let go with its document kept, as for a conflict message, closes but leaves the document', () => {
     const tab = createTab()
-    const held = tab.holdSharedText('/draft#html', '/')
-    const live = tab.holdSharedText('/live#html', '/')
+    const old = tab.holdSharedText('/_api/a#html@0', '/')
 
-    const moved = tab.holdSharedText('/draft#html', '/', live.provider.document)
+    old.release({ keepDocument: true })
 
-    expect([moved.provider === held.provider, moved.provider.document === live.provider.document]).toEqual([true, false])
+    expect([fake(old.provider).destroyed, fake(old.provider).document.destroyed]).toEqual([true, false])
     tab.closeTabSocket()
   })
 

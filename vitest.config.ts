@@ -5,7 +5,7 @@ import { defineVitestProject } from '@nuxt/test-utils/config'
 
 const isolated = { restoreMocks: true, unstubGlobals: true, unstubEnvs: true } satisfies TestUserConfig
 
-const domSpecs = ['src/runtime/tiptap/**/*.spec.ts', 'src/runtime/co-editing/socket.spec.ts']
+const domSpecs = ['src/runtime/tiptap/**/*.spec.ts', 'src/runtime/co-editing/socket.spec.ts', 'src/runtime/co-editing/connection.spec.ts', 'src/runtime/co-editing/lock.spec.ts', 'src/runtime/co-editing/conflict.spec.ts']
 
 const nuxtSpecs = [
   'src/runtime/html-field/**/*.spec.ts',

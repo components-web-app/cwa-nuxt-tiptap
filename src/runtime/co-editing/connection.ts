@@ -1,82 +1,154 @@
-// Holds a field's shared text open while it is co-edited, until a save still in flight is answered or fails unanswered, and for a retry asked after, answering it with the save or false: hears its provider and the server's view of the text's records, notes typing here and in other windows, reads whether the text is held or waits or took this window's typing out, builds the editor once the text and that view arrive, goes on with its document to the draft the text moved to, and lets go of a text that ended, asking about this window's text from it on the next.
-import { ref, shallowRef, watch } from 'vue'
+// Holds a field's room open while it is co-edited: opens each room with a new document, locks while an operation runs, follows the unlock, `moved` or the page to the next room, shows the conflict message the base rule raises, and keeps a save still in flight until it is answered.
+import { computed, ref, shallowRef } from 'vue'
 import type { HocuspocusProvider } from '@hocuspocus/provider'
 import * as Y from 'yjs'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
-import { askAboutReplaced } from './replaced'
+import { requestLadder } from './ladder'
+import { windowLock } from './lock'
+import { ownChanges } from './own-changes'
+import { decodeMessage, encodeMessage } from './protocol'
+import type { Messages } from './protocol'
 import { FLUSH_MS } from './server-saves'
-import type { ConflictSaver, Writer } from './replaced'
 import { FORBIDDEN, sharedTextName } from './shared-text'
-import { holdSharedText } from './socket'
-import { heldFor, holdEnds, readRecords } from './records'
-import type { HoldReason, RecordsView } from './records'
+import { epochOf, holdSharedText, noteEpoch } from './socket'
 
 export type Shared = { doc: Y.Doc, provider: HocuspocusProvider }
 export const ENDED_MESSAGE = 'This version was published or deleted elsewhere.'
-const STALE_CLOSE = 'provider_initiated'
+export const REFUSED_MESSAGE = 'You can no longer edit this text. Sign in again to go on.'
+export const RELOAD_AFTER_MS = 10_000
 
-const views = new WeakMap<HocuspocusProvider, RecordsView>()
-const heard = new WeakSet<HocuspocusProvider>()
+export interface Conflict { doc: Y.Doc, text: string, notice?: string, copyOnly: boolean }
 
-function holdText(name: string, baseURL: string, document?: Y.Doc) {
-  const hold = holdSharedText(name, baseURL, document)
-  const { provider } = hold
-  if (!heard.has(provider)) {
-    heard.add(provider)
-    provider.on('stateless', ({ payload }: { payload: string }) => {
-      const view = payload.startsWith('{"records"') && readRecords(payload)
-      view && views.set(provider, view)
-    })
-  }
-  return hold
+export function conflictMessage(notice?: string) {
+  return notice ? `This text was changed (${notice}) before your last edits were saved.` : 'This text was changed before your last edits were saved.'
+}
+
+export const roomOf = (text: string, epoch: number) => `${text}@${epoch}`
+
+const fieldOf = (text: string) => text.slice(text.lastIndexOf('#') + 1)
+const iriOf = (text: string) => text.slice(0, text.lastIndexOf('#'))
+
+export interface ConnectionSaves {
+  heard: (payload: string) => boolean
+  typed: () => void
+  tookTheirs: () => void
+  typedElsewhere: () => void
+  flush: (on: { sendStateless: (payload: string) => void }) => Promise<unknown>
+  busy: () => boolean
+  waiting: () => boolean
+  stopWaiting: () => void
+  unanswered: () => void
 }
 
 export interface ConnectionDeps<Keys extends { stop: () => void }> {
   name: () => string
   baseURL: string
-  saver: () => ConflictSaver & Pick<CwaFieldSaver, 'failed'>
-  saves: { heard: (payload: string) => boolean, typed: () => void, tookTheirs: () => void, typedElsewhere: () => void, flush: (on: { sendStateless: (payload: string) => void }) => Promise<unknown>, busy: () => boolean, waiting: () => boolean, stopWaiting: () => void, unanswered: () => void, storedMoved: () => void }
-  writer: { writerOf: (id: string) => Writer | undefined, lastWrite: () => unknown }
+  saver: () => Pick<CwaFieldSaver, 'failed' | 'conflict' | 'resolved'>
+  saves: ConnectionSaves
   holdKeys: () => Keys
-  bound: () => boolean
   focused: () => boolean
   build: (shared: Shared, focus: boolean, keys: Keys | undefined) => void
-  askMine: (mine: string) => void
+  textOf: (doc: Y.Doc) => string
+  handoff: (iri: string) => boolean
+  copy?: (text: string) => Promise<void> | void
 }
 
-interface Moving { name: string, doc: Y.Doc }
+let opCount = 0
+const newOpId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}-${++opCount}`
 
-const fieldOf = (name: string) => name.slice(name.lastIndexOf('#') + 1)
-
-export function useConnection<Keys extends { stop: () => void }>({ name, baseURL, saver, saves, writer, holdKeys, bound, focused, build, askMine }: ConnectionDeps<Keys>) {
-  type Held = Shared & { quiet: () => void, release: (options?: { keepDocument?: boolean }) => void }
+export function useConnection<Keys extends { stop: () => void }>({ name, baseURL, saver, saves, holdKeys, focused, build, textOf, handoff, copy = text => navigator.clipboard?.writeText(text) }: ConnectionDeps<Keys>) {
+  type Lock = ReturnType<typeof windowLock>
+  type Held = Shared & { text: string, epoch: number, room: string, lock: Lock, own: ReturnType<typeof ownChanges>, quiet: () => void, release: (options?: { keepDocument?: boolean }) => void }
   const shared = shallowRef<Held>()
   const answering = shallowRef<Held>()
   const refused = ref(false)
-  const waiting = ref(false)
-  const held = ref<HoldReason>()
-  const takenOut = ref(false)
-  const records = shallowRef<RecordsView>()
-  const holding = ref<string>()
-  const ended = ref(false)
-  const carried = ref(false)
-  let mine: string | undefined
+  const conflict = shallowRef<Conflict>()
+  const keeping = shallowRef<{ opId: string, conflict: Conflict }>()
+  const notice = ref<string>()
+  const ended = ref<string>()
+  const reload = ref(false)
+  const ladder = requestLadder()
+  const lock = computed(() => shared.value?.lock.current.value)
   let keys: Keys | undefined
   let answered = () => {}
+  let reloadTimer: ReturnType<typeof setTimeout> | undefined
+  let handoffOp: string | undefined
 
   function letGo() {
     answered()
     answered = () => {}
   }
 
-  function disconnect() {
+  function send(on: Held, message: Messages['fromWindow']) {
+    on.provider.sendStateless(encodeMessage('fromWindow', message))
+  }
+
+  function dropConflict(copyOnlyToo = true) {
+    const open = conflict.value
+    if (open?.copyOnly && !copyOnlyToo) {
+      return
+    }
+    conflict.value = undefined
+    open && open.doc !== shared.value?.doc && open.doc.destroy()
+    open && saver().resolved()
+  }
+
+  function showConflict(shown: Conflict) {
+    conflict.value = shown
+    shown.copyOnly || saver().conflict({ value: shown.text, keepMine, loadNew: useTheirs })
+  }
+
+  function keepMine() {
+    const open = conflict.value
+    const on = shared.value
+    if (!open || open.copyOnly || !on) {
+      return
+    }
+    const opId = newOpId()
+    conflict.value = undefined
+    keeping.value = { opId, conflict: open }
+    saver().resolved()
+    ladder.begin(`start:${opId}`)
+    send(on, { type: 'start', opId, op: { kind: 'keep', room: on.room, update: Y.encodeStateAsUpdate(open.doc) } })
+  }
+
+  function useTheirs() {
+    if (!conflict.value) {
+      return
+    }
+    dropConflict()
+    saves.tookTheirs()
+  }
+
+  function copyConflict() {
+    const open = conflict.value
+    return open ? Promise.resolve(copy(open.text)) : Promise.resolve()
+  }
+
+  function endKeeping(opId: string, failed: boolean) {
+    const kept = keeping.value
+    if (kept?.opId !== opId) {
+      return
+    }
+    keeping.value = undefined
+    failed ? showConflict(kept.conflict) : kept.conflict.doc.destroy()
+  }
+
+  function stopReload() {
+    clearTimeout(reloadTimer)
+    reload.value = false
+    ended.value = undefined
+  }
+
+  function disconnect({ leaving = false } = {}) {
     keys?.stop()
     keys = undefined
+    ladder.clear()
+    dropConflict(leaving)
+    keeping.value?.conflict.doc.destroy()
+    keeping.value = undefined
     const current = shared.value
     shared.value = undefined
-    holding.value = undefined
-    held.value = undefined
-    takenOut.value = false
     if (!current || refused.value || !saves.busy()) {
       saves.stopWaiting()
       current?.release()
@@ -103,177 +175,195 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
 
   function retry<T>() {
     return new Promise<T | false>((resolve) => {
-      const { provider, release } = holdText(name(), baseURL)
+      const text = name()
+      const { provider, release } = holdSharedText(roomOf(text, epochOf(text)), baseURL)
       let asked = false
       const flush = () => {
         provider.off('synced', flush)
         asked = true
         saves.flush(provider).then(answer => resolve(answer as T | false))
       }
-      const onStateless = ({ payload }: { payload: string }) => saves.heard(payload) && answering.value === current && !saves.waiting() && letGo()
-      const current: Held = {
+      const onStateless = ({ payload }: { payload: string }) => heardSave(payload) && answering.value === current && !saves.waiting() && letGo()
+      const current = {
         doc: provider.document,
         provider,
-        quiet: () => {},
         release() {
           provider.off('synced', flush)
           provider.off('stateless', onStateless)
           release()
           asked || resolve(false)
         },
-      }
+      } as Held
       provider.on('stateless', onStateless)
       waitOn(current)
       provider.synced ? flush() : provider.on('synced', flush)
     })
   }
 
-  function askOnceBuilt() {
-    if (mine !== undefined && shared.value && bound()) {
-      const asked = mine
-      mine = undefined
-      askMine(asked)
+  function heardSave(payload: string) {
+    try {
+      return saves.heard(payload)
+    }
+    catch {
+      return false
     }
   }
 
-  function follow(focus: boolean) {
+  function connect(focus: boolean, again = false) {
+    disconnect({ leaving: true })
+    stopReload()
+    const text = name()
+    open(text, epochOf(text), focus, focus && !again ? holdKeys() : undefined)
+  }
+
+  function switchTo(text: string, epoch: number, carried?: Conflict) {
+    const current = shared.value!
+    carried && showConflict(carried)
+    open(text, epoch, focused(), undefined)
+    current.release({ keepDocument: !!carried })
+  }
+
+  function follow() {
     const current = shared.value
-    if (!current) {
-      return connect(focus)
+    const text = name()
+    if (!current || ended.value) {
+      return connect(focused())
     }
-    keys?.stop()
-    keys = undefined
-    current.release({ keepDocument: true })
-    shared.value = undefined
-    holding.value = undefined
-    connect(focus, { name: name(), doc: current.doc })
+    if (current.text === text || keeping.value || saves.busy()) {
+      return
+    }
+    ladder.end('locked')
+    switchTo(text, epochOf(text))
   }
 
-  function keepKeys(pressed: Keys) {
-    keys?.stop()
-    keys = pressed
-  }
-
-  function connect(focus: boolean, moving?: Moving, again = false) {
-    disconnect()
-    const after = !!moving || ended.value || again
-    ended.value = false
-    carried.value = !!moving
-    keys = focus && !moving && !again ? holdKeys() : undefined
-    const target = moving?.name ?? name()
-    const { provider, release } = holdText(target, baseURL, moving?.doc)
-    moving && provider.document !== moving.doc && Y.applyUpdate(provider.document, Y.encodeStateAsUpdate(moving.doc))
+  function open(text: string, epoch: number, focus: boolean, pressed: Keys | undefined) {
+    keys = pressed ?? keys
+    noteEpoch(text, epoch)
+    const room = roomOf(text, epoch)
+    const { provider, name: siteRoom, release } = holdSharedText(room, baseURL)
     letGo()
     const doc = provider.document
-    let viewed = false
-    let rebuilding = after
-    let movedTo: string | undefined
-    let ending = false
+    const own = ownChanges(doc, origin => origin === provider)
+    let built = false
+    let handedOff = false
+    const lockHere = windowLock({
+      provider,
+      sendLocked: (opId) => {
+        ladder.begin('locked')
+        send(current, { type: 'locked', opId })
+      },
+      answersAtOnce: () => !!conflict.value,
+      typist: opId => opId === handoffOp,
+      expired: () => {
+        ladder.end('locked')
+        send(current, { type: 'resync', room: siteRoom })
+        provider.forceSync()
+      },
+    })
+    const onUnlock = ({ opId, epoch: next, base, name: to, notice: told }: Extract<Messages['toWindow'], { type: 'unlock' }>) => {
+      ladder.end('locked')
+      ladder.end(`start:${opId}`)
+      endKeeping(opId, false)
+      const target = to ? sharedTextName(to, fieldOf(text)) : text
+      if (target === text && next <= epoch) {
+        lockHere.end()
+        provider.hasUnsyncedChanges && provider.forceSync()
+        return
+      }
+      const lost = own.pastBase(base)
+      switchTo(target, next, lost ? { doc, text: textOf(doc), notice: told, copyOnly: false } : undefined)
+      notice.value = lost ? undefined : told
+    }
+    const onMoved = ({ epoch: next, name: to }: Extract<Messages['toWindow'], { type: 'moved' }>) => {
+      const target = to ? sharedTextName(to, fieldOf(text)) : text
+      if (target === text && next <= epoch) {
+        return
+      }
+      const lost = !conflict.value && saves.busy() && own.pastBase(Y.encodeSnapshot(Y.emptySnapshot))
+      ladder.end('locked')
+      switchTo(target, next, lost ? { doc, text: textOf(doc), copyOnly: false } : undefined)
+    }
+    const onEnded = () => {
+      lockHere.end()
+      ladder.clear()
+      current.release()
+      shared.value = undefined
+      ended.value = text
+      saver().failed(ENDED_MESSAGE)
+      clearTimeout(reloadTimer)
+      reloadTimer = setTimeout(() => reload.value = true, RELOAD_AFTER_MS)
+    }
     const onStateless = ({ payload }: { payload: string }) => {
-      if (payload.startsWith('{"moved"') || payload.startsWith('{"ended"')) {
-        const told = JSON.parse(payload) as { moved?: unknown, ended?: unknown, mine?: unknown }
-        typeof told.moved === 'string' && (movedTo = told.moved)
-        told.ended === true && (ending = true)
-        typeof told.mine === 'string' && (mine = told.mine)
-        shared.value === current || (ending && askOnceBuilt())
+      const message = decodeMessage('toWindow', payload)
+      if (!message) {
+        heardSave(payload) && answering.value === current && !saves.waiting() && letGo()
         return
       }
-      if (payload.startsWith('{"records"')) {
-        const view = readRecords(payload)
-        view && shared.value === current && heardView(view)
+      if (shared.value !== current) {
         return
       }
-      if (payload === '{"takenOut":true}') {
-        shared.value === current && (takenOut.value = true)
-        return
+      switch (message.type) {
+        case 'lock':
+          notice.value = undefined
+          lockHere.heard(message.opId)
+          ladder.end(`start:${message.opId}`)
+          return
+        case 'unlock':
+          return onUnlock(message)
+        case 'moved':
+          return onMoved(message)
+        case 'ended':
+          return onEnded()
+        case 'go':
+          return ladder.end(`start:${message.opId}`)
+        case 'fail':
+          ladder.end(`start:${message.opId}`)
+          return endKeeping(message.opId, true)
       }
-      saves.heard(payload) && answering.value === current && !saves.waiting() && letGo()
     }
     const onFailed = () => {
       refused.value = true
-      saver().failed('You can no longer edit this text. Sign in again to go on.')
-    }
-    const moveOn = () => {
-      const focus = focused()
-      current.release({ keepDocument: true })
-      shared.value = undefined
-      holding.value = undefined
-      connect(focus, { name: sharedTextName(movedTo!, fieldOf(target)), doc })
-    }
-    const end = () => {
-      current.release()
-      shared.value = undefined
-      holding.value = undefined
-      held.value = undefined
-      ended.value = true
-      saver().failed(ENDED_MESSAGE)
+      saver().failed(REFUSED_MESSAGE)
+      const typed = saves.busy() && own.pastBase(Y.encodeSnapshot(Y.emptySnapshot))
+      typed && !conflict.value && showConflict({ doc, text: textOf(doc), copyOnly: true })
     }
     const onClose = ({ event }: { event?: { code?: number, reason?: string } }) => {
       if (event?.code === FORBIDDEN || event?.reason === 'Forbidden') {
         onFailed()
       }
-      else if (movedTo && shared.value === current) {
-        moveOn()
-      }
-      else if (ending && shared.value === current) {
-        end()
-      }
-      else if (event?.reason === STALE_CLOSE && shared.value === current) {
-        const [pressed, focus] = [keys, focused()]
-        keys = undefined
-        current.release({ keepDocument: !!moving })
-        shared.value = undefined
-        connect(focus, moving && { name: target, doc }, true)
-        pressed && keepKeys(pressed)
-      }
-    }
-    const answer = (id: string, keeps: boolean) => {
-      provider.sendStateless(JSON.stringify(keeps ? { keep: id } : { theirs: id, client: doc.clientID }))
-      keeps || saves.tookTheirs()
-    }
-    const asked = askAboutReplaced(() => viewed ? records.value : undefined, doc.clientID, saver(), answer, writer.writerOf, on => waiting.value = on)
-    const stopWriter = watch(writer.lastWrite, () => asked.check())
-    let holdTimer: ReturnType<typeof setTimeout> | undefined
-    const onHold = () => {
-      clearTimeout(holdTimer)
-      if (shared.value !== current) {
-        return
-      }
-      held.value = viewed ? heldFor(records.value) : undefined
-      const ends = viewed ? holdEnds(records.value) : Infinity
-      Number.isFinite(ends) && (holdTimer = setTimeout(onHold, ends - Date.now()))
-    }
-    function heardView(view: RecordsView) {
-      const before = records.value
-      records.value = view
-      const first = !viewed
-      viewed = true
-      onHold()
-      asked.check()
-      ;(first || view.stored !== before?.stored) && view.stored && saves.storedMoved()
-      view.typed.some(window => window !== doc.clientID) && saves.typedElsewhere()
-      first && onSynced()
     }
     const onUpdate = (_update: Uint8Array, origin: unknown) => {
-      origin !== provider && (takenOut.value = false)
-      origin !== provider && saves.typed()
+      if (origin === provider) {
+        provider.synced && built && saves.typedElsewhere()
+        return
+      }
+      saves.typed()
+      if (!handedOff && handoff(iriOf(text))) {
+        handedOff = true
+        handoffOp = newOpId()
+        send(current, { type: 'start', opId: handoffOp, op: { kind: 'handoff', room: siteRoom } })
+      }
     }
     let quiet = false
     const current: Held = {
       doc,
       provider,
+      text,
+      epoch,
+      room: siteRoom,
+      lock: lockHere,
+      own,
       quiet() {
         if (quiet) {
           return
         }
         quiet = true
+        lockHere.end()
+        own.stop()
         provider.off('authenticationFailed', onFailed)
         provider.off('close', onClose)
         provider.off('synced', onSynced)
         doc.off('update', onUpdate)
-        clearTimeout(holdTimer)
-        asked.stop()
-        stopWriter()
       },
       release(options) {
         current.quiet()
@@ -282,24 +372,45 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
       },
     }
     function onSynced() {
-      if (shared.value === current && provider.synced && viewed && (rebuilding || !bound())) {
-        rebuilding = false
+      if (shared.value === current && provider.synced && !built) {
+        built = true
         build(current, focus, keys)
         keys = undefined
-        askOnceBuilt()
       }
     }
     shared.value = current
-    holding.value = target
-    onHold()
     provider.on('stateless', onStateless)
     provider.on('authenticationFailed', onFailed)
     provider.on('close', onClose)
     provider.on('synced', onSynced)
     doc.on('update', onUpdate)
-    const seen = views.get(provider)
-    seen ? heardView(seen) : provider.synced && onSynced()
+    provider.synced && onSynced()
   }
 
-  return { shared, answering, refused, waiting, held, takenOut, records, holding, ended, carried, connect, follow, disconnect, retry }
+  return {
+    shared,
+    answering,
+    refused,
+    lock,
+    conflict,
+    keeping,
+    notice,
+    ended,
+    reload,
+    ladder: ladder.stage,
+    holding: computed(() => shared.value?.text),
+    savesTo: computed(() => shared.value && iriOf(shared.value.text)),
+    connect,
+    follow,
+    disconnect,
+    retry,
+    keepMine,
+    useTheirs,
+    copy: copyConflict,
+    flushing: <T>(flush: () => Promise<T>) => {
+      const key = `flush:${newOpId()}`
+      ladder.begin(key)
+      return flush().finally(() => ladder.end(key))
+    },
+  }
 }

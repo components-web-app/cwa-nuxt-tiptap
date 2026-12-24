@@ -1,4 +1,4 @@
-// Refuses what this window types while its text is held, waits or moves, keeping its focus and caret, while changes from others still apply.
+// Refuses what this window types, its undo and redo and its caret keys while its room is locked or moving, keeping its focus and caret, while changes from others still apply.
 import { Extension } from '@tiptap/core'
 import type { Editor } from '@tiptap/core'
 import { isChangeOrigin } from '@tiptap/extension-collaboration'
@@ -6,6 +6,7 @@ import { Plugin, PluginKey } from '@tiptap/pm/state'
 
 const KEY = new PluginKey('cwaInputLock')
 const UNDO = ['z', 'y']
+const MOVES = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown']
 const READ_ONLY = 'aria-readonly'
 
 export function inputLock(locked: () => boolean, shown = locked) {
@@ -28,7 +29,7 @@ export function inputLock(locked: () => boolean, shown = locked) {
             return locked()
           },
         },
-        handleKeyDown: (_, event) => locked() && (event.metaKey || event.ctrlKey) && UNDO.includes(event.key.toLowerCase()),
+        handleKeyDown: (_, event) => locked() && (MOVES.includes(event.key) || ((event.metaKey || event.ctrlKey) && UNDO.includes(event.key.toLowerCase()))),
         handlePaste: () => locked(),
         handleDrop: () => locked(),
       },
