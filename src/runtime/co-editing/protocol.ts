@@ -17,7 +17,7 @@ export interface Messages {
     | { type: 'resync', room: string }
   toWindow:
     | { type: 'lock', opId: string, until: number }
-    | { type: 'unlock', opId: string, epoch: number, base: Uint8Array, name?: string }
+    | { type: 'unlock', opId: string, epoch: number, base: Uint8Array, name?: string, notice?: string }
     | { type: 'moved', epoch: number, name?: string }
     | { type: 'ended', name: string }
     | { type: 'go', opId: string }
@@ -59,7 +59,7 @@ const shapes: { [H in Hop]: Record<string, Shape> } = {
   },
   toWindow: {
     lock: { opId: 'text', until: 'count' },
-    unlock: { opId: 'text', epoch: 'count', base: 'bytes', name: 'text?' },
+    unlock: { opId: 'text', epoch: 'count', base: 'bytes', name: 'text?', notice: 'text?' },
     moved: { epoch: 'count', name: 'text?' },
     ended: { name: 'text' },
     go: { opId: 'text' },
