@@ -5,6 +5,10 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 ## Unreleased
 
 ### Fixed
+- Someone who only erased is asked about a change from outside, and Keep mine puts their erasure back [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+- Typing whose save was refused no longer comes back from the saved state after a restart [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+- On a site run on several servers, a change from outside asks the people on a server Redis couldn't reach once it hears of it, with each server's people keeping their own text [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
+- On a site run on several servers, a window that left another server during a change from outside is no longer left asked [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - A window whose text the server closes as forbidden, as for a message too large, now goes read-only and says so [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - On a site run on several servers, a server that stops no longer leaves its typing, saves and locks on the others until the text closes [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
 - On a site run on several servers, a question about a change from outside stays open for its 2 minutes when the server that asked it stops or loses Redis [#19](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/19)
