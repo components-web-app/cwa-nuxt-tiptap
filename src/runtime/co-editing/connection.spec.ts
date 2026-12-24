@@ -154,18 +154,24 @@ describe('the connection to a field\'s shared text', () => {
     expect(records.value).toBe(before)
   })
 
-  test('is refused when the server turns the sign-in away or closes the socket as forbidden, and not on another close', () => {
+  test('is refused when the server turns the sign-in away or closes its text as forbidden, as the provider passes that on with only its reason, and not on another close', () => {
     const failed = connection()
     failed.connect(false)
     failed.provider().emit('authenticationFailed')
     const forbidden = connection()
     forbidden.connect(false)
-    forbidden.provider().emit('close', { event: { code: 4403 } })
+    forbidden.provider().emit('close', { event: { code: 1000, reason: 'Forbidden' } })
+    const socket = connection()
+    socket.connect(false)
+    socket.provider().emit('close', { event: { code: 4403, reason: '' } })
     const closed = connection()
     closed.connect(false)
-    closed.provider().emit('close', { event: { code: 1006 } })
+    closed.provider().emit('close', { event: { code: 1000, reason: 'Unloaded' } })
+    const dropped = connection()
+    dropped.connect(false)
+    dropped.provider().emit('close', { event: { code: 1006 } })
 
-    expect([failed.refused.value, forbidden.refused.value, closed.refused.value, failed.calls]).toEqual([true, true, false, [['failed', 'You can no longer edit this text. Sign in again to go on.']]])
+    expect([failed.refused.value, forbidden.refused.value, socket.refused.value, closed.refused.value, dropped.refused.value, failed.calls]).toEqual([true, true, true, false, false, [['failed', 'You can no longer edit this text. Sign in again to go on.']]])
   })
 
   test('hears the server\'s messages while connected, and nothing once disconnected', () => {
