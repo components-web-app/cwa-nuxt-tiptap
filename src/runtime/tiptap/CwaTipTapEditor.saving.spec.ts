@@ -172,6 +172,23 @@ describe('CwaTipTapEditor as its resource moves between a draft and the publishe
     expect([server.providers(DRAFT_TEXT)[0]!.document === window, editor().getText(), server.serverText(DRAFT_TEXT)?.includes('Hello a b')]).toEqual([true, 'Hello a b', true])
   })
 
+  test('a window whose page moves from a deleted draft to the published version takes no typing in the draft\'s editor until it is built on the published version\'s text', async () => {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live() as never })
+    $cwa.resourcesManager.storeResource({ resource: draft(3, '<p>Hello draft</p>') as never })
+    server.seeds[DRAFT_TEXT] = '<p>Hello draft</p>'
+    server.seeds[LIVE_TEXT] = '<p>Hello</p>'
+    const { moveTo, editor } = await mountShared(DRAFT, 'me')
+    server.latency.ms = 100
+
+    $cwa.resourcesManager.removeResource({ resource: DRAFT } as never)
+    await moveTo(LIVE)
+    const meanwhile = [locked(editor()), editor().getText()]
+    await vi.waitFor(() => expect(editor().getText()).toBe('Hello'))
+
+    expect([meanwhile, isShared(editor()), locked(editor())]).toEqual([[true, 'Hello draft'], true, false])
+  })
+
   test('a window on the draft whose text ended elsewhere is read-only until the page moves to the published version, then edits its text with the focus and caret kept', async () => {
     const $cwa = useCwa()
     $cwa.resourcesManager.storeResource({ resource: live() as never })

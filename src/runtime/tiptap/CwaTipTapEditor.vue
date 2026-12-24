@@ -191,6 +191,7 @@ const editor = shallowRef<Editor>()
 const editorKey = ref(0)
 const signedOut = ref(false)
 let bound = false
+let builtOn: Shared['doc'] | undefined
 
 const { alone, name } = useSharedTarget({
   iri: () => props.iri,
@@ -243,7 +244,7 @@ const heldNotice = computed(() => {
 })
 watch(name, () => saves.savedTo.value = undefined)
 watch(() => !!saver.remoteChange.value, () => (bound || alone.value) && !disabled.value && editor.value?.setEditable(editable(bound)))
-watch(() => [waiting.value, holdReason.value, ended.value], () => editor.value && showLock(editor.value))
+watch(() => [waiting.value, holdReason.value, ended.value, shared.value], () => editor.value && showLock(editor.value))
 
 let keptKeys: ReturnType<typeof holdKeys> | undefined
 let releasedKeys: ReturnType<typeof holdKeys> | undefined
@@ -283,7 +284,7 @@ function editable(with_: boolean) {
 }
 
 function locked() {
-  return !!holdReason.value || (bound && (waiting.value || ended.value))
+  return !!holdReason.value || (bound && (waiting.value || ended.value || builtOn !== shared.value?.doc))
 }
 
 function storedHtml(): string | null | undefined {
@@ -314,6 +315,7 @@ function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof h
   let rendered = !with_
   const isEditable = editable(!!with_)
   bound = !!with_
+  builtOn = with_?.doc
   editor.value = new Editor({
     ...(with_ ? {} : { content: html.value }),
     parseOptions,
@@ -418,7 +420,7 @@ watch([disabled, alone, name, readOnly], ([isDisabled, isAlone, text], [wasDisab
       return
     }
     disconnect()
-    connect(focus)
+    connect(focus, undefined, true)
     return
   }
   const focus = !!wasDisabled && !isDisabled && !wasViewing
