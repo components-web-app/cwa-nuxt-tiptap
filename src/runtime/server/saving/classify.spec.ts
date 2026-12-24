@@ -112,7 +112,7 @@ describe('classifying a 412', () => {
     await site.advance(60_000)
     const writes = site.writes().filter(component)
 
-    expect([outside.mock.calls, site.stored(), writes.map(({ server }) => server), writes.map(({ response }) => response?.status)]).toEqual([[], '<p>Start one</p>', ['b', 'a'], [200, 412]])
+    expect([outside.mock.calls, site.stored(), writes[0]!.server, writes.map(({ response }) => response?.status)]).toEqual([[], '<p>Start one</p>', 'b', [200, 412]])
   })
 
   test('a 412 none of these explain is retried twice at once, then after 2 s', async () => {

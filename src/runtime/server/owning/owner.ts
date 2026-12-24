@@ -340,7 +340,6 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       return 'saved'
     }
     if (answer.status === 412 || answer.status === 0) {
-      answer.status === 0 && holder.server !== server && gone.add(holder.conn)
       return settle(version, takenAt, tries)
     }
     if (answer.status === MISDIRECTED) {
