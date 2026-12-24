@@ -179,7 +179,7 @@ describe('whose cookie the site\'s server saves a text with', { timeout: 15_000 
     expect([texts.toHtml(b.document), api.live.html]).toEqual([stored('<p>Saved by A</p>'), stored('<p>Saved by A</p>')])
   })
 
-  test.fails('typing of somebody refused after their save stored the text\'s state, but before its HTML, does not come back once the text unloads and opens again (fails: who stores the text once their typing is taken back out is a design change)', async () => {
+  test('typing of somebody refused after their save stored the text\'s state, but before its HTML, does not come back once the text unloads and opens again', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const world = await start()
@@ -456,6 +456,61 @@ describe('a change from outside that replaced typing', { timeout: 15_000 }, () =
 
     expect(replaced()).toEqual(expect.objectContaining({ asked: [b.document.clientID] }))
     expect(replaced()!.answered).toBeUndefined()
+  })
+
+  async function erasedByB() {
+    const world = await both()
+    world.b.awareness!.setLocalStateField('user', { name: 'B' })
+    type(world.b, '<p>Typed by B</p>')
+    await until(() => world.api.live.html === stored('<p>Typed by B</p>'))
+    await new Promise(resolve => setTimeout(resolve, 600))
+    const clock = () => Y.decodeStateVector(Y.encodeStateVector(world.b.document)).get(world.b.document.clientID)
+    const before = clock()
+    type(world.b, '<p>Typed</p>')
+    await until(() => texts.toHtml(world.a.document) === stored('<p>Typed</p>'))
+    expect(clock()).toBe(before)
+    return world
+  }
+
+  test('a window that only erased is asked on a change from outside, and Keep mine puts its erasure back', async () => {
+    const { a, b, api } = await erasedByB()
+    api.live = { html: stored('<p>Restored</p>'), version: api.live.version + 1 }
+    a.sendStateless('refresh')
+    await until(() => !!b.records?.question)
+
+    b.sendStateless(JSON.stringify({ keep: b.records!.question!.id }))
+    await until(() => api.live.html === stored('<p>Typed</p>'))
+  })
+
+  test('a window that only erased is named among those who typed since the last save', async () => {
+    const { a, b } = await erasedByB()
+
+    await until(() => !!a.records?.typed.includes(b.document.clientID), 400)
+  })
+
+  test('a window whose erasing was taken out while the text waited is not asked by the next change from outside', async () => {
+    const { a, b, api, replaced } = await restored()
+    type(a, '<p>Rest</p>')
+    await until(() => a.heard.includes('{"takenOut":true}') && texts.toHtml(a.document) === stored('<p>Restored</p>'))
+    b.sendStateless(JSON.stringify({ keep: replaced()!.id }))
+    await until(() => texts.toHtml(a.document) === stored('<p>Typed by B, unsaved</p>'))
+
+    api.live = { html: stored('<p>Again</p>'), version: api.live.version + 1 }
+    a.sendStateless('refresh')
+    await until(() => texts.toHtml(a.document) === stored('<p>Again</p>'))
+    await new Promise(resolve => setTimeout(resolve, 300))
+
+    expect(replaced()?.asked ?? []).not.toContain(a.document.clientID)
+  })
+
+  test('a window that only erased is saved as its typist', async () => {
+    const { a, api, writesFrom } = await erasedByB()
+    const from = api.requests.length
+    a.sendStateless(JSON.stringify({ flush: 'f' }))
+
+    await until(() => api.live.html === stored('<p>Typed</p>'))
+    await new Promise(resolve => setTimeout(resolve, 300))
+    expect(new Set(writesFrom(from))).toEqual(new Set(['session=b']))
   })
 
   test('the asked window closing without an answer closes the question at once, and the text is everyone\'s to type in again', async () => {

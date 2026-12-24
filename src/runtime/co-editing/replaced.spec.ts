@@ -19,7 +19,7 @@ function window(writers = new Map<string, Writer>()) {
     change()
     asker.check()
   }
-  const replace = (replaced: Partial<Replaced> | undefined) => heard(() => replaced ? outsideOf(records).set('replaced', { id: 'l 2', html: '<p>Mine</p>', theirs: 'Theirs', asked: [doc.clientID], ...replaced }) : outsideOf(records).delete('replaced'))
+  const replace = (replaced: Partial<Replaced> | undefined) => heard(() => replaced ? outsideOf(records).set('replaced', { id: 'l 2', htmls: [{ html: '<p>Mine</p>', asked: [doc.clientID] }], theirs: 'Theirs', asked: [doc.clientID], ...replaced }) : outsideOf(records).delete('replaced'))
   const answer = (choice: 'keepMine' | 'loadNew') => saver.conflict.mock.lastCall![0][choice]()
   const keep = { get mock() {
     return { calls: send.mock.calls.filter(([, keeps]) => keeps).map(([id]) => [id]) }
@@ -81,7 +81,7 @@ describe('a window asked about a change from outside that replaced its typing', 
     replace({})
     answer('loadNew')
 
-    replace({ html: '<p>Mine, later</p>' })
+    replace({ htmls: [{ html: '<p>Mine, later</p>', asked: [1] }] })
     replace({ id: 'l 3' })
 
     expect(saver.conflict.mock.calls.length).toBe(2)

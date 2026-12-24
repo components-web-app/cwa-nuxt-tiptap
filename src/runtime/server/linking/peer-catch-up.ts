@@ -1,4 +1,4 @@
-// Asks the site's other servers, through Redis, for what they hold of a text and which windows they hold it for before a change from outside is applied to it, and waits for every answer or 2 s.
+// Asks the site's other servers, through Redis, for what they hold of a text and which windows they hold it for before a change from outside is applied to it, and waits for every answer or 2 s; tells its own text when it answered another's.
 import * as Y from 'yjs'
 import type { Document } from '@hocuspocus/server'
 
@@ -16,7 +16,7 @@ const repliesTo = (id: string) => `${REQUESTS}:${id}`
 const encoded = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64')
 const decoded = (text: string) => new Uint8Array(Buffer.from(text, 'base64'))
 
-export function createCatchUp(bus: Bus, id: string, docOf: (name: string) => Document | undefined, origin: unknown, wait = CATCH_UP_MS) {
+export function createCatchUp(bus: Bus, id: string, docOf: (name: string) => Document | undefined, origin: unknown, wait = CATCH_UP_MS, answered: (name: string) => void = () => {}) {
   const waiting = new Map<string, { doc: Y.Doc, windows: Set<number>, left: number, done: () => void }>()
   let asked = 0
 
@@ -24,6 +24,7 @@ export function createCatchUp(bus: Bus, id: string, docOf: (name: string) => Doc
     const data = JSON.parse(message) as { from?: string, nonce: string, name?: string, vector?: string, update?: string, windows?: number[] }
     if (channel === REQUESTS) {
       const doc = data.from === id ? undefined : docOf(data.name!)
+      doc && answered(data.name!)
       data.from !== id && bus.publish(repliesTo(data.from!), JSON.stringify({ nonce: data.nonce, update: doc ? encoded(Y.encodeStateAsUpdate(doc, decoded(data.vector!))) : '', windows: doc ? [...doc.awareness.getStates().keys()] : [] })).catch(() => {})
       return
     }

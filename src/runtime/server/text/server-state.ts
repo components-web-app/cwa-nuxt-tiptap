@@ -1,15 +1,16 @@
-// Keeps what each of a text's servers is doing with it now beside its records, never in them: the windows whose typing it has not saved, its save, its applying of a change from outside and its holds; each server renews its own every 5 seconds, and one silent for 30 seconds drops out.
+// Keeps what each of a text's servers is doing with it now beside its records, never in them: the windows whose typing it has not saved, those of them that only erased, its save, its applying of a change from outside and its holds; each server renews its own every 5 seconds, and one silent for 30 seconds drops out.
 import { Awareness, removeAwarenessStates } from 'y-protocols/awareness'
 import type * as Y from 'yjs'
 import type { HoldReason } from '../../co-editing/records'
 
 export interface Hold { reason: HoldReason, until: number, flushed?: true }
-export interface ServerState { typed: number[], saving: boolean, applying: boolean, holds: Record<string, Hold> }
+export interface Erased { window: number, ds: string }
+export interface ServerState { typed: number[], erased: Erased[], saving: boolean, applying: boolean, holds: Record<string, Hold> }
 export type ServerStates = Awareness
 
 export const RENEW_MS = 5000
 export const LEAVING = 'unload'
-const IDLE: ServerState = { typed: [], saving: false, applying: false, holds: {} }
+const IDLE: ServerState = { typed: [], erased: [], saving: false, applying: false, holds: {} }
 
 export function createServerStates(records: Y.Doc): ServerStates {
   const states = new Awareness(records)

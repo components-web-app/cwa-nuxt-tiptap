@@ -10,10 +10,11 @@ import { FIELD } from './y-document'
 import { createFakeCwaApi } from '../../../../test/utils/fake-cwa-api'
 import type { FakeCwaApi } from '../../../../test/utils/fake-cwa-api'
 import { hub, lossyHub } from '../../../../test/utils/catch-up-bus'
-import { createCatchUp } from '../linking/peer-catch-up'
+import { CATCH_UP_MS, createCatchUp } from '../linking/peer-catch-up'
 import { createRecordsLink } from '../linking/records-link'
 import { createTyping } from '../saving/typing'
-import { createServerStates, leave, whileSaving } from './server-state'
+import { createServerStates, leave, mineOf, setMine, whileSaving } from './server-state'
+import { encodeUpdate } from './encoded-update'
 import type { ServerStates } from './server-state'
 import { linkStates, sendOwn } from '../../../../test/utils/linked-states'
 
@@ -94,6 +95,10 @@ function type(doc: Y.Doc, words: string) {
   const paragraph = doc.getXmlFragment(FIELD).get(0) as Y.XmlElement
   const text = paragraph.get(0) as Y.XmlText
   text.insert(text.length, words)
+}
+
+function htmlWrites(fields: FieldApi, held: (write: () => Promise<unknown>) => Promise<unknown>) {
+  return { ...fields, write: async (...args: Parameters<FieldApi['write']>) => 'html' in args[3] ? held(() => fields.write(...args)) as never : fields.write(...args) }
 }
 
 describe('a field\'s shared text on the site\'s server', () => {
@@ -351,7 +356,7 @@ describe('a field\'s shared text on the site\'s server', () => {
 
     await field.save('cookie')
 
-    expect([texts.toHtml(doc), api.live.html, replacedIn(doc)]).toEqual(['<p>Start other</p>', '<p>Start other</p>', { id: 'l 3', html: '<p>Start typed</p>', theirs: 'Start other', asked: [1], by: expect.any(Number), until: expect.any(Number) }])
+    expect([texts.toHtml(doc), api.live.html, replacedIn(doc)]).toEqual(['<p>Start other</p>', '<p>Start other</p>', { id: 'l 3', htmls: [{ html: '<p>Start typed</p>', asked: [1] }], theirs: 'Start other', asked: [1], by: expect.any(Number), until: expect.any(Number) }])
   })
 
   test('a server loading while another\'s save is refused by a change from outside applies that change once, and neither repeats that save\'s typing', async () => {
@@ -399,7 +404,7 @@ describe('a field\'s shared text on the site\'s server', () => {
 
     await two.field.save('cookie')
 
-    expect([api.live.html, texts.toHtml(two.doc), replacedIn(two.doc)?.html]).toEqual(['<p>Start</p>', '<p>Start</p>', '<p>Start typed o1</p>'])
+    expect([api.live.html, texts.toHtml(two.doc), replacedIn(two.doc)?.htmls[0]?.html]).toEqual(['<p>Start</p>', '<p>Start</p>', '<p>Start typed o1</p>'])
   })
 
   test('its own save coming back is not taken as a change from outside', async () => {
@@ -445,6 +450,123 @@ describe('a field\'s shared text on the site\'s server', () => {
 
     const missing = (html: string | null) => typed.filter(word => (html ?? '').split(` ${word}`).length !== 2)
     expect([missing(texts.toHtml(one.doc)), missing(texts.toHtml(two.doc)), missing(api.live.html)]).toEqual([[], [], []])
+  })
+
+  test('a state read while another server\'s HTML write is in flight loses nothing once Redis carries it', async () => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    let land = () => {}
+    let landing = false
+    const one = server(htmlWrites(fields, async (write) => {
+      landing = true
+      await new Promise<void>(resolve => land = resolve)
+      return write()
+    }))
+    await one.field.load('cookie')
+    type(one.doc, ' typed')
+    const saving = one.field.save('cookie')
+    await vi.waitFor(() => expect(landing).toBe(true))
+    const two = server(fields)
+    await two.field.load('cookie')
+
+    link(one.doc, two.doc)
+    Y.applyUpdate(two.doc, Y.encodeStateAsUpdate(one.doc), REDIS)
+    land()
+    await saving
+    type(two.doc, ' more')
+    await two.field.save('cookie')
+
+    expect([texts.toHtml(one.doc), texts.toHtml(two.doc), api.live.html]).toEqual(['<p>Start typed more</p>', '<p>Start typed more</p>', '<p>Start typed more</p>'])
+  })
+
+  test('a window that still holds typing whose HTML never landed brings it back to a server that loads the text after a crash', async () => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    const one = server(htmlWrites(fields, async () => {
+      throw Object.assign(new Error('crashed'), { status: 503 })
+    }))
+    await one.field.load('cookie')
+    const window = new Y.Doc()
+    window.clientID = 7
+    Y.applyUpdate(window, Y.encodeStateAsUpdate(one.doc))
+    type(window, ' typed')
+    Y.applyUpdate(one.doc, Y.encodeStateAsUpdate(window, Y.encodeStateVector(one.doc)))
+    await expect(one.field.save('cookie')).rejects.toThrow('crashed')
+    const two = server(fields)
+    await two.field.load('cookie')
+    const loaded = texts.toHtml(two.doc)
+
+    Y.applyUpdate(two.doc, Y.encodeStateAsUpdate(window, Y.encodeStateVector(two.doc)))
+    await two.field.save('cookie')
+
+    expect([loaded, api.live.html]).toEqual(['<p>Start</p>', '<p>Start typed</p>'])
+  })
+
+  test('a save whose HTML never landed leaves every word whose HTML did to a server that loads the text after a crash', async () => {
+    const { fields } = fakeApi('<p>Start</p>')
+    let crashing = false
+    const one = server(htmlWrites(fields, async (write) => {
+      if (crashing) {
+        throw Object.assign(new Error('crashed'), { status: 503 })
+      }
+      return write()
+    }))
+    await one.field.load('cookie')
+    type(one.doc, ' one')
+    await one.field.save('cookie')
+    type(one.doc, ' two')
+    crashing = true
+    await expect(one.field.save('cookie')).rejects.toThrow('crashed')
+    const two = server(fields)
+
+    await two.field.load('cookie')
+
+    expect(texts.toHtml(two.doc)).toBe('<p>Start one</p>')
+  })
+
+  test('a save whose HTML never landed after a change from outside leaves that change, taken in, to a server that loads the text after a crash', async () => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    let crashing = false
+    const one = server(htmlWrites(fields, async (write) => {
+      if (crashing) {
+        throw Object.assign(new Error('crashed'), { status: 503 })
+      }
+      return write()
+    }))
+    await one.field.load('cookie')
+    api.live = { html: '<p>Restored</p>', version: api.live.version + 1 }
+    await one.field.refresh('cookie')
+    type(one.doc, ' two')
+    crashing = true
+    await expect(one.field.save('cookie')).rejects.toThrow('crashed')
+    const doc = new Y.Doc()
+    const outside: string[] = []
+    const two = sharedOn(doc, LIVE, 'html', fields, texts, 'server', { outside: html => outside.push(html!) })
+
+    await two.load('cookie')
+
+    expect([texts.toHtml(doc), outside]).toEqual(['<p>Restored</p>', []])
+  })
+
+  test('typing that reaches the text after a save\'s state write and before its HTML lands, from someone then refused, does not come back to a server that loads the text after a crash', async () => {
+    const { fields } = fakeApi('<p>Start</p>')
+    let land = () => {}
+    let landing = false
+    const one = server(htmlWrites(fields, async (write) => {
+      landing = true
+      await new Promise<void>(resolve => land = resolve)
+      return write()
+    }))
+    await one.field.load('cookie')
+    type(one.doc, ' typed')
+    const saving = one.field.save('cookie')
+    await vi.waitFor(() => expect(landing).toBe(true))
+    typeAs(one.doc, 7, ' refused')
+    land()
+    await saving
+    const two = server(fields)
+
+    await two.field.load('cookie')
+
+    expect(texts.toHtml(two.doc)).toBe('<p>Start typed</p>')
   })
 
   test('a refused save is tried again with the stored text, and typing is never dropped', async () => {
@@ -565,7 +687,7 @@ describe('a field\'s shared text kept in a draft', () => {
     await one.field.refresh('cookie')
     await two.field.refresh('cookie')
 
-    expect([outside, two.outside, texts.toHtml(one.doc), replacedIn(one.doc)?.html, replacedIn(one.doc)?.asked]).toEqual([['<p>A B</p>'], [], '<p>A B</p>', '<p>A B C D E</p>', [one.doc.clientID]])
+    expect([outside, two.outside, texts.toHtml(one.doc), replacedIn(one.doc)?.htmls[0]?.html, replacedIn(one.doc)?.asked]).toEqual([['<p>A B</p>'], [], '<p>A B</p>', '<p>A B C D E</p>', [one.doc.clientID]])
   })
 })
 
@@ -692,7 +814,7 @@ describe('the hash a shared text keeps with its state', () => {
       await field.refresh('cookie')
     }
 
-    expect([ledgerOf(recordsOf.get(doc)!), [...doc.share.keys()], replacedIn(doc)]).toEqual([{ at: { iri: LIVE, version: api.live.version, html: '<p>Changed 11</p>' }, claims: [], kept: [], basedOn: api.state!.version }, ['default'], undefined])
+    expect([ledgerOf(recordsOf.get(doc)!), [...doc.share.keys()], replacedIn(doc)]).toEqual([{ at: { iri: LIVE, version: api.live.version, html: '<p>Changed 11</p>' }, claims: [], kept: [], outside: expect.objectContaining({ id: `l ${api.live.version}` }), basedOn: api.state!.version }, ['default'], undefined])
   })
 })
 
@@ -714,27 +836,211 @@ describe('what a change from outside replaced', () => {
       '<p>Restored</p>',
       false,
       '<p>Restored</p>',
-      { id: 'l 3', html: '<p>Start saved one two</p>', theirs: 'Restored', asked: [1, 2], by: expect.any(Number), until: expect.any(Number) },
+      { id: 'l 3', htmls: [{ html: '<p>Start saved one two</p>', asked: [1, 2] }], theirs: 'Restored', asked: [1, 2], by: expect.any(Number), until: expect.any(Number) },
     ])
   })
 
-  test.fails('is kept for a window whose server Redis could not reach while another server applied the change, once that server reads it (fails: asking a window the applying server could not reach is a design change)', async () => {
+  function typeInSecond(doc: Y.Doc, client: number, words: string) {
+    const window = new Y.Doc()
+    window.clientID = client
+    Y.applyUpdate(window, Y.encodeStateAsUpdate(doc))
+    const text = (window.getXmlFragment(FIELD).get(1) as Y.XmlElement).get(0) as Y.XmlText
+    text.insert(text.length, words)
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(window, Y.encodeStateVector(doc)))
+  }
+
+  test('is kept for a window whose server Redis could not reach while another server applied the change, once that server reads it', async () => {
     const { api, fields } = fakeApi('<p>Start</p><p>Two</p>')
     const [one, two] = [server(fields, [1]), server(fields, [2])]
     await one.field.load('cookie')
     await two.field.load('cookie')
-    const window = new Y.Doc()
-    window.clientID = 2
-    Y.applyUpdate(window, Y.encodeStateAsUpdate(two.doc))
-    const text = (window.getXmlFragment(FIELD).get(1) as Y.XmlElement).get(0) as Y.XmlText
-    text.insert(text.length, ' mine')
-    Y.applyUpdate(two.doc, Y.encodeStateAsUpdate(window, Y.encodeStateVector(two.doc)))
+    typeInSecond(two.doc, 2, ' mine')
     api.live = { html: '<p>Start</p>', version: api.live.version + 1 }
     await one.field.refresh('cookie')
 
     await two.field.save('cookie')
 
-    expect([texts.toHtml(two.doc), replacedIn(two.doc)]).toEqual(['<p>Start</p>', { id: 'l 2', html: '<p>Start</p><p>Two mine</p>', theirs: 'Start', asked: [2], by: expect.any(Number), until: expect.any(Number) }])
+    expect([texts.toHtml(two.doc), replacedIn(two.doc)]).toEqual(['<p>Start</p>', { id: 'l 2', htmls: [{ html: '<p>Start</p><p>Two mine</p>', asked: [2] }], theirs: 'Start', asked: [2], by: expect.any(Number), until: expect.any(Number) }])
+  })
+
+  test('is kept for a window whose server Redis could not reach while another server applied a change that only adds, once that server reads it', async () => {
+    const { api, fields } = fakeApi('<p>Start</p><p>Two</p>')
+    const [one, two] = [server(fields, [1]), server(fields, [2])]
+    await one.field.load('cookie')
+    await two.field.load('cookie')
+    typeInSecond(two.doc, 2, ' mine')
+    api.live = { html: '<p>Start</p><p>Two</p><p>Three</p>', version: api.live.version + 1 }
+    await one.field.refresh('cookie')
+
+    await two.field.save('cookie')
+
+    expect([replacedIn(two.doc)?.htmls, replacedIn(two.doc)?.asked]).toEqual([[{ html: '<p>Start</p><p>Two mine</p>', asked: [2] }], [2]])
+  })
+
+  async function cutOffWhileApplied() {
+    const { api, fields } = fakeApi('<p>Start</p><p>Two</p>')
+    const [one, two] = [server(fields, [1]), server(fields, [2])]
+    let cut = false
+    const carry = (from: Y.Doc, to: Y.Doc) => from.on('update', (update: Uint8Array, origin: unknown) => origin !== REDIS && !cut && Y.applyUpdate(to, update, REDIS))
+    ;[[one.doc, two.doc], [two.doc, one.doc], [recordsOf.get(one.doc)!, recordsOf.get(two.doc)!], [recordsOf.get(two.doc)!, recordsOf.get(one.doc)!]].forEach(([from, to]) => carry(from!, to!))
+    await one.field.load('cookie')
+    await two.field.load('cookie')
+    cut = true
+    api.live = { html: '<p>Start</p>', version: api.live.version + 1 }
+    await one.field.refresh('cookie')
+    typeInSecond(two.doc, 2, ' mine')
+    return {
+      two,
+      text: () => {
+        cut = false
+        Y.applyUpdate(two.doc, Y.encodeStateAsUpdate(one.doc), REDIS)
+      },
+      records: () => Y.applyUpdate(recordsOf.get(two.doc)!, Y.encodeStateAsUpdate(recordsOf.get(one.doc)!), REDIS),
+    }
+  }
+
+  const askedOnTwo = (two: { doc: Y.Doc }) => [texts.toHtml(two.doc), replacedIn(two.doc)?.htmls, replacedIn(two.doc)?.asked]
+  const ASKED_ON_TWO = ['<p>Start</p>', [{ html: '<p>Start</p><p>Two mine</p>', asked: [2] }], [2]]
+
+  test('is kept for a window that typed on a server cut off from Redis while another applied the change, once Redis is back, and for no other window', async () => {
+    const { two, text, records } = await cutOffWhileApplied()
+
+    two.field.redisBack()
+    text()
+    records()
+
+    expect(askedOnTwo(two)).toEqual(ASKED_ON_TWO)
+  })
+
+  test('is kept for 2 minutes from when a server cut off from Redis for longer learns of it', async () => {
+    const { two, text, records } = await cutOffWhileApplied()
+    const now = Date.now()
+    vi.spyOn(Date, 'now').mockImplementation(() => now + 3 * 60_000)
+
+    two.field.redisBack()
+    text()
+    records()
+    await settle()
+
+    expect(askedOnTwo(two)).toEqual(ASKED_ON_TWO)
+  })
+
+  test('is kept for a window on a server cut off from Redis when the records arrive before it hears Redis is back', async () => {
+    const { two, text, records } = await cutOffWhileApplied()
+
+    records()
+    two.field.redisBack()
+    text()
+
+    expect(askedOnTwo(two)).toEqual(ASKED_ON_TWO)
+  })
+
+  test('is kept for a window on a server cut off from Redis however long the records take after Redis is back, until they are caught up', async () => {
+    const { two, text, records } = await cutOffWhileApplied()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    two.field.redisBack()
+    vi.advanceTimersByTime(10_000)
+    vi.useRealTimers()
+
+    text()
+    records()
+
+    expect(askedOnTwo(two)).toEqual(ASKED_ON_TWO)
+  })
+
+  test('is not kept by a server back on Redis whose records were caught up before the change\'s records arrived', async () => {
+    const { two, text, records } = await cutOffWhileApplied()
+    two.field.redisBack()
+    two.field.caughtUp()
+
+    text()
+    records()
+
+    expect(replacedIn(two.doc)).toBeUndefined()
+  })
+
+  test('is kept once for each server\'s windows when both ask, and Keep mine puts back the keeper\'s own text', async () => {
+    const { api, fields } = fakeApi('<p>Start</p><p>Two</p>')
+    const [one, two] = [server(fields, [1]), server(fields, [2])]
+    linkRecords(one.doc, two.doc, REDIS)
+    await one.field.load('cookie')
+    await two.field.load('cookie')
+    typeAs(one.doc, 1, ' one')
+    typeInSecond(two.doc, 2, ' mine')
+    api.live = { html: '<p>Start</p>', version: api.live.version + 1 }
+    await one.field.refresh('cookie')
+    await two.field.save('cookie')
+    const replaced = replacedIn(two.doc)
+
+    const kept = await two.field.keepMine('cookie', 'l 2', [2])
+
+    expect([replaced?.htmls, replaced?.asked, kept, texts.toHtml(two.doc)]).toEqual([[{ html: '<p>Start one</p><p>Two</p>', asked: [1] }, { html: '<p>Start</p><p>Two mine</p>', asked: [2] }], [1, 2], true, '<p>Start</p><p>Two mine</p>'])
+  })
+
+  async function bothAsked() {
+    const { api, fields } = fakeApi('<p>Start</p><p>Two</p>')
+    const [one, two] = [server(fields, [1]), server(fields, [2])]
+    linkRecords(one.doc, two.doc, REDIS)
+    await one.field.load('cookie')
+    await two.field.load('cookie')
+    typeAs(one.doc, 1, ' one')
+    typeInSecond(two.doc, 2, ' mine')
+    api.live = { html: '<p>Start</p>', version: api.live.version + 1 }
+    await one.field.refresh('cookie')
+    await two.field.save('cookie')
+    return { one, two }
+  }
+
+  test('asked of both servers\' windows, lets the second keep its own text once the first kept theirs, and waits until it has answered', async () => {
+    const { one, two } = await bothAsked()
+    await one.field.keepMine('cookie', 'l 2', [1])
+    const [waitsForTwo, keptAgain] = [two.field.waiting(), await one.field.keepMine('cookie', 'l 2', [1])]
+
+    const kept = await two.field.keepMine('cookie', 'l 2', [2])
+
+    expect([waitsForTwo, keptAgain, kept, texts.toHtml(two.doc), two.field.waiting()]).toEqual([true, false, true, '<p>Start</p><p>Two mine</p>', false])
+  })
+
+  test('asked of both servers\' windows, puts back only the first\'s text when the second uses theirs', async () => {
+    const { one, two } = await bothAsked()
+    await one.field.keepMine('cookie', 'l 2', [1])
+
+    two.field.useTheirs('l 2', 2)
+
+    expect([two.field.waiting(), texts.toHtml(one.doc), await two.field.keepMine('cookie', 'l 2', [2]), texts.toHtml(two.doc)]).toEqual([false, '<p>Start one</p><p>Two</p>', false, '<p>Start</p>'])
+  })
+
+  test('is not kept by a server that reads the change once its question has closed and the text was saved since', async () => {
+    const { api, fields } = fakeApi('<p>Start</p><p>Two</p>')
+    const [one, two] = [server(fields, [1]), server(fields, [2])]
+    await one.field.load('cookie')
+    await two.field.load('cookie')
+    typeAs(one.doc, 1, ' one')
+    typeInSecond(two.doc, 2, ' mine')
+    api.live = { html: '<p>Start</p>', version: api.live.version + 1 }
+    await one.field.refresh('cookie')
+    one.field.useTheirs('l 2', 1)
+    typeAs(one.doc, 1, ' again')
+    await one.field.save('cookie')
+
+    await two.field.save('cookie')
+
+    expect(replacedIn(two.doc)).toBeUndefined()
+  })
+
+  test('is not kept again by a server that reads the change for a window whose typing the applying server already held', async () => {
+    const { api, fields } = fakeApi('<p>Start</p><p>Two</p>')
+    const [one, two] = [server(fields, [1]), server(fields, [2])]
+    await one.field.load('cookie')
+    await two.field.load('cookie')
+    typeInSecond(two.doc, 2, ' mine')
+    Y.applyUpdate(one.doc, Y.encodeStateAsUpdate(two.doc), REDIS)
+    api.live = { html: '<p>Start</p>', version: api.live.version + 1 }
+    await one.field.refresh('cookie')
+
+    await two.field.save('cookie')
+
+    expect([texts.toHtml(two.doc), replacedIn(two.doc)]).toEqual(['<p>Start</p>', undefined])
   })
 
   test('is not kept when nobody typed since the last save', async () => {
@@ -764,6 +1070,46 @@ describe('what a change from outside replaced', () => {
     await field.save('cookie')
 
     expect([kept, edits[0], texts.toHtml(doc), api.live, replacedIn(doc)]).toEqual([true, 'keeper', '<p>Start typed</p>', { html: '<p>Start typed</p>', version: 3 }, undefined])
+  })
+
+  test('kept by someone refused before the next save does not come back to a server that loads the text after a crash', async () => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    const { doc, field } = server(fields, [1])
+    await field.load('cookie')
+    typeAs(doc, 1, ' typed')
+    api.live = { html: '<p>Restored</p>', version: api.live.version + 1 }
+    await field.refresh('cookie')
+    await field.keepMine('cookie', 'l 2', [1], 'keeper')
+    const two = server(fields)
+
+    await two.field.load('cookie')
+
+    expect(texts.toHtml(two.doc)).toBe('<p>Restored</p>')
+  })
+
+  test('kept, then saved with an HTML write that never lands, does not come back to a server that loads the text after a crash', async () => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    let crashing = false
+    const crashy = htmlWrites(fields, async (write) => {
+      if (crashing) {
+        throw Object.assign(new Error('crashed'), { status: 503 })
+      }
+      return write()
+    })
+    const doc = new Y.Doc()
+    const field = sharedOn(doc, LIVE, 'html', crashy, texts, 'server', { windows: () => [1] })
+    await field.load('cookie')
+    typeAs(doc, 1, ' typed')
+    api.live = { html: '<p>Restored</p>', version: api.live.version + 1 }
+    await field.refresh('cookie')
+    await field.keepMine('cookie', 'l 2', [1], 'keeper')
+    crashing = true
+    await expect(field.save('cookie')).rejects.toThrow('crashed')
+    const two = server(fields)
+
+    await two.field.load('cookie')
+
+    expect(texts.toHtml(two.doc)).toBe('<p>Restored</p>')
   })
 
   test('is put back once: keeping theirs for a change already kept, or no longer the newest, changes nothing', async () => {
@@ -801,8 +1147,8 @@ describe('what a change from outside replaced', () => {
     await field.refresh('cookie')
 
     expect([quiet, replacedIn(doc)]).toEqual([
-      { id: 'l 3', html: '<p>Start one</p>', theirs: 'Second', asked: [1], by: expect.any(Number), until: expect.any(Number) },
-      { id: 'l 4', html: '<p>Second two</p>', theirs: 'Third', asked: [1, 2], by: expect.any(Number), until: expect.any(Number) },
+      { id: 'l 3', htmls: [{ html: '<p>Start one</p>', asked: [1] }], theirs: 'Second', asked: [1], by: expect.any(Number), until: expect.any(Number) },
+      { id: 'l 4', htmls: [{ html: '<p>Second two</p>', asked: [1, 2] }], theirs: 'Third', asked: [1, 2], by: expect.any(Number), until: expect.any(Number) },
     ])
   })
 
@@ -819,7 +1165,7 @@ describe('what a change from outside replaced', () => {
 
     await field.refresh('cookie')
 
-    expect([texts.toHtml(doc), replacedIn(doc)]).toEqual(['<p>Second</p>', { id: 'l 2', html: '<p>Start one</p>', theirs: 'First', asked: [1], by: expect.any(Number), until: expect.any(Number) }])
+    expect([texts.toHtml(doc), replacedIn(doc)]).toEqual(['<p>Second</p>', { id: 'l 2', htmls: [{ html: '<p>Start one</p>', asked: [1] }], theirs: 'First', asked: [1], by: expect.any(Number), until: expect.any(Number) }])
   })
 
   test('is kept for a linked server\'s window that typed since the last save when a server loads the text fresh to apply the change, and keeping theirs puts those words back everywhere', async () => {
@@ -840,7 +1186,7 @@ describe('what a change from outside replaced', () => {
     await two.field.save('cookie')
 
     expect([replaced, kept, texts.toHtml(one.doc), texts.toHtml(two.doc), api.live.html]).toEqual([
-      { id: 'l 3', html: '<p>Start saved b1 b2</p>', theirs: 'Restored', asked: [2], by: expect.any(Number), until: expect.any(Number) },
+      { id: 'l 3', htmls: [{ html: '<p>Start saved b1 b2</p>', asked: [2] }], theirs: 'Restored', asked: [2], by: expect.any(Number), until: expect.any(Number) },
       true,
       '<p>Start saved b1 b2</p>',
       '<p>Start saved b1 b2</p>',
@@ -881,7 +1227,7 @@ describe('what a change from outside replaced', () => {
     await restarted.field.load('cookie')
     const kept = await restarted.field.keepMine('cookie', 'l 2', [1])
 
-    expect([replacedIn(linked.doc)?.html, texts.toHtml(linked.doc), kept, texts.toHtml(restarted.doc)]).toEqual(['<p>Start typed</p>', '<p>Restored</p>', true, '<p>Start typed</p>'])
+    expect([replacedIn(linked.doc)?.htmls[0]?.html, texts.toHtml(linked.doc), kept, texts.toHtml(restarted.doc)]).toEqual(['<p>Start typed</p>', '<p>Restored</p>', true, '<p>Start typed</p>'])
   })
 })
 
@@ -1179,6 +1525,190 @@ describe('a text while its server applies a change from outside', () => {
     await refreshed
 
     expect([replacedIn(doc), field.waiting(), texts.toHtml(doc)]).toEqual([undefined, false, '<p>Restored</p>'])
+  })
+
+  function gatedWrites(fields: FieldApi, api: FakeCwaApi['api']) {
+    const gate = { writing: false, written: () => {} }
+    const write = async (...args: Parameters<FieldApi['write']>) => {
+      if ('state' in args[3] && api.live.html.startsWith('<p>Restored')) {
+        gate.writing = true
+        await new Promise<void>(resolve => gate.written = resolve)
+        gate.writing = false
+      }
+      return fields.write(...args)
+    }
+    return { gate, gated: { ...fields, write } }
+  }
+
+  test('asks nobody about typing that reaches the applying server while it writes the change, which the change does not replace', async () => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    const { gate, gated } = gatedWrites(fields, api)
+    const { doc, field } = server(gated, [1])
+    await field.load('cookie')
+    api.live = { html: '<p>Restored</p>', version: api.live.version + 1 }
+    const refreshed = field.refresh('cookie')
+    await vi.waitFor(() => expect(gate.writing).toBe(true))
+
+    typeAs(doc, 1, ' typed')
+    gate.written()
+    await refreshed
+
+    expect([texts.toHtml(doc)?.includes('typed'), replacedIn(doc)]).toEqual([true, undefined])
+  })
+
+  async function leavingLinked({ onOne = [] as number[], elsewhereOfTwo = [] as number[] } = {}) {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    const { gate, gated } = gatedWrites(fields, api)
+    const seenOnTwo = [7]
+    const one = server(gated, onOne, [7])
+    const two = { doc: new Y.Doc() }
+    const twoField = sharedOn(two.doc, LIVE, 'html', gated, texts, 'server', { windows: () => [...seenOnTwo], catchUp: async () => elsewhereOfTwo })
+    link(one.doc, two.doc)
+    await one.field.load('cookie')
+    await twoField.load('cookie')
+    const restore = async (html: string, during: () => void = () => {}) => {
+      api.live = { html, version: api.live.version + 1 }
+      const refreshed = one.field.refresh('cookie')
+      await vi.waitFor(() => expect(gate.writing).toBe(true))
+      during()
+      gate.written()
+      await refreshed
+      await settle()
+    }
+    const leaves = (stillSeen = false) => {
+      stillSeen || seenOnTwo.splice(0)
+      twoField.left([7])
+    }
+    return { api, one, two: { ...two, field: twoField }, restore, leaves }
+  }
+
+  test('a window that leaves a linked server while another server writes a change from outside is not left asked, so the text stops waiting once it is applied', async () => {
+    const { one, two, restore, leaves } = await leavingLinked()
+    typeAs(two.doc, 7, ' typed')
+
+    await restore('<p>Restored</p>', leaves)
+
+    expect([replacedIn(one.doc), one.field.waiting(), two.field.waiting()]).toEqual([undefined, false, false])
+  })
+
+  test('a window that leaves a linked server while another server writes a change from outside, and is open on a third, is still asked', async () => {
+    const { two, restore, leaves } = await leavingLinked({ elsewhereOfTwo: [7] })
+    typeAs(two.doc, 7, ' typed')
+
+    await restore('<p>Restored</p>', leaves)
+
+    expect([replacedIn(two.doc)?.asked, replacedIn(two.doc)?.answered]).toEqual([[7], undefined])
+  })
+
+  test('a window that leaves a linked server while another server writes a change from outside, and is open on it again, is still asked', async () => {
+    const { two, restore, leaves } = await leavingLinked()
+    typeAs(two.doc, 7, ' typed')
+
+    await restore('<p>Restored</p>', () => leaves(true))
+
+    expect([replacedIn(two.doc)?.asked, replacedIn(two.doc)?.answered]).toEqual([[7], undefined])
+  })
+
+  test('a window that leaves a linked server while a second change from outside is written, as someone answers an older question, is not left asked by the second', async () => {
+    const { one, two, restore, leaves } = await leavingLinked({ onOne: [1, 2] })
+    typeAs(one.doc, 1, ' one')
+    typeAs(one.doc, 2, ' two')
+    await restore('<p>Restored</p>')
+    const older = replacedIn(one.doc)!.id
+    typeAs(two.doc, 7, ' typed')
+
+    await restore('<p>Restored again</p>', () => {
+      leaves()
+      one.field.useTheirs(older, 1)
+    })
+
+    const replaced = replacedIn(two.doc)
+    expect([replaced?.id !== older, replaced?.asked.includes(7), replaced?.answered?.includes(7)]).toEqual([true, true, true])
+  })
+
+  test('a window that left while a change from outside that asked nobody was applied is still asked by a later question', async () => {
+    const { one, two, restore, leaves } = await leavingLinked()
+    await restore('<p>Restored</p>', leaves)
+    typeAs(one.doc, 7, ' typed')
+
+    await restore('<p>Restored again</p>')
+
+    expect([replacedIn(two.doc)?.asked, replacedIn(two.doc)?.answered]).toEqual([[7], undefined])
+  })
+
+  test('a window that leaves a linked server after it answered a catch-up for the change, before it hears the change is being applied, is not left asked', async () => {
+    const { api, fields } = fakeApi('<p>Start</p>')
+    const { gate, gated } = gatedWrites(fields, api)
+    const [peers, slow] = [hub(), hub()]
+    const one = { doc: new Document('text') }
+    const two = { doc: new Document('text') }
+    two.doc.awareness.states.set(7, {})
+    const answering = { field: undefined as undefined | ReturnType<typeof sharedOn> }
+    const catchUps = [createCatchUp(peers.busFor(), '1', () => one.doc, REDIS), createCatchUp(peers.busFor(), '2', () => two.doc, REDIS, CATCH_UP_MS, () => answering.field?.answeredCatchUp())]
+    const [oneField, twoField] = [one, two].map(({ doc }, at) => sharedOn(doc, LIVE, 'html', gated, texts, 'server', { windows: () => [...doc.awareness.getStates().keys()], catchUp: () => catchUps[at]!('text', doc) }))
+    answering.field = twoField
+    ;[one, two].forEach(({ doc }, at) => createRecordsLink(slow.busFor(150), `${at}`, REDIS).link('text', recordsOf.get(doc)!, statesOf.get(doc)!))
+    await oneField!.load('cookie')
+    await twoField!.load('cookie')
+    typeAs(two.doc, 7, ' typed')
+    api.live = { html: '<p>Restored</p>', version: api.live.version + 1 }
+    const refreshed = oneField!.refresh('cookie')
+    await vi.waitFor(() => expect(gate.writing).toBe(true))
+
+    two.doc.awareness.states.delete(7)
+    twoField!.left([7])
+    gate.written()
+    await refreshed
+    await new Promise(resolve => setTimeout(resolve, 600))
+
+    const replaced = replacedIn(two.doc)
+    expect(!replaced || replaced.answered?.includes(7)).toBe(true)
+  })
+
+  test('a server drops from what it shares the erasing of its windows that another server saved', async () => {
+    const { fields } = fakeApi('<p>Start more words</p>')
+    const [one, two] = linkedServers(fields)
+    await one.field.load('cookie')
+    await two.field.load('cookie')
+    const window = new Y.Doc()
+    window.clientID = 7
+    Y.applyUpdate(window, Y.encodeStateAsUpdate(two.doc))
+    const before = Y.encodeStateVector(window)
+    ;((window.getXmlFragment(FIELD).get(0) as Y.XmlElement).get(0) as Y.XmlText).delete(10, 6)
+    const update = Y.encodeStateAsUpdate(window, before)
+    Y.applyUpdate(two.doc, update)
+    setMine(statesOf.get(two.doc)!, { erased: [{ window: 7, ds: encodeUpdate(Y.diffUpdate(update, Y.encodeStateVectorFromUpdate(update))) }] })
+
+    await one.field.save('cookie')
+
+    expect(mineOf(statesOf.get(two.doc)!).erased).toEqual([])
+  })
+
+  test('a window whose erasing another server already saved is not asked, while one whose erasing is unsaved is', async () => {
+    const { api, fields } = fakeApi('<p>Start more words</p>')
+    const [one, two] = [server(fields, [], [7, 8]), server(fields)]
+    link(one.doc, two.doc)
+    await one.field.load('cookie')
+    await two.field.load('cookie')
+    const erase = (client: number, at: number, length: number) => {
+      const window = new Y.Doc()
+      window.clientID = client
+      Y.applyUpdate(window, Y.encodeStateAsUpdate(two.doc))
+      const before = Y.encodeStateVector(window)
+      ;((window.getXmlFragment(FIELD).get(0) as Y.XmlElement).get(0) as Y.XmlText).delete(at, length)
+      const update = Y.encodeStateAsUpdate(window, before)
+      Y.applyUpdate(two.doc, update)
+      return { window: client, ds: encodeUpdate(Y.diffUpdate(update, Y.encodeStateVectorFromUpdate(update))) }
+    }
+    const saved = erase(7, 10, 6)
+    await one.field.save('cookie')
+    const unsaved = erase(8, 5, 5)
+    setMine(statesOf.get(two.doc)!, { erased: [saved, unsaved] })
+    api.live = { html: '<p>Restored</p>', version: api.live.version + 1 }
+
+    await one.field.refresh('cookie')
+
+    expect(replacedIn(one.doc)?.asked).toEqual([8])
   })
 
   test('stops waiting when applying the change fails', async () => {

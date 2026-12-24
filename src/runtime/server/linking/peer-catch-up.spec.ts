@@ -17,6 +17,23 @@ function server(bus: Bus, id: string, doc: Document) {
 
 afterEach(() => vi.useRealTimers())
 
+describe('a server answering another\'s catch-up', () => {
+  test('says which text it answered for, only for a text it holds and a request from another server', async () => {
+    const { busFor } = hub()
+    const [a, b] = [text('a'), text('b')]
+    const answered = vi.fn()
+    const catchUp = createCatchUp(busFor(), 'a', name => name === 'text' ? a : undefined, 'redis', 2000, answered)
+    server(busFor(), 'b', b)
+    const other = createCatchUp(busFor(), 'b2', () => undefined, 'redis')
+
+    await catchUp('text', a)
+    await other('unloaded', b)
+    await createCatchUp(busFor(), 'b3', () => b, 'redis')('text', b)
+
+    expect(answered.mock.calls).toEqual([['text']])
+  })
+})
+
 describe('a server asking the others what they hold of a text before it applies a change from outside', () => {
   test('takes in what every other server holds, with three servers', async () => {
     const { busFor } = hub()

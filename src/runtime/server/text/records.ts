@@ -1,4 +1,4 @@
-// Keeps a shared text's records on its server apart from the text, in a doc no window holds: the ledger of the stored version, saved beside the text in its state, and the question a change from outside asks; reads them with what each server is doing as a window's view, and turns a state into the text and its ledger and back.
+// Keeps a shared text's records on its server apart from the text, in a doc no window holds: the ledger of the stored version and the mark of the last change from outside, saved beside the text in its state, and the question a change from outside asks; reads them with what each server is doing as a window's view, and turns a state into the text whose HTML landed, the typing whose HTML is on its way, and its ledger, and back.
 import * as Y from 'yjs'
 import { decodeUpdate, encodeUpdate } from './encoded-update'
 import { statesOf } from './server-state'
@@ -9,12 +9,14 @@ type Html = string | null | undefined
 
 export interface Place { iri: string, version: number | undefined, html: Html }
 export interface Claim { iri: string, version: number | undefined, hash: string }
-export interface Ledger { basedOn?: number, at?: Place, claims: Claim[], kept: Place[] }
-export interface Replaced { id: string, by: number, html: Html, theirs: string, asked: number[], answered?: number[], until?: number, kept?: boolean }
+export interface Mark { id: string, seen: string, edit: string, theirs: string, until: number }
+export interface Ledger { basedOn?: number, at?: Place, claims: Claim[], kept: Place[], outside?: Mark }
+export interface Group { html: Html, asked: number[], kept?: boolean }
+export interface Replaced { id: string, by: number, htmls: Group[], theirs: string, asked: number[], answered?: number[], until?: number, kept?: boolean }
 
 const KEPT = { source: 'local', kept: 'ledger' }
 
-const LEDGER = 'ledger'
+export const LEDGER = 'ledger'
 const STATE_FORM = 2
 
 export const emptyLedger = (): Ledger => ({ claims: [], kept: [] })
@@ -75,11 +77,12 @@ export function adopt(records: Y.Doc, ledger: Ledger, basedOn: number | undefine
   return true
 }
 
-export function encodeState(doc: Y.Doc, { at, claims, kept }: Ledger) {
-  return JSON.stringify({ cwa: STATE_FORM, doc: encodeUpdate(Y.encodeStateAsUpdate(doc)), ledger: { at, claims, kept } })
+export function encodeState(doc: Y.Doc, { at, claims, kept, outside }: Ledger, landed?: Uint8Array) {
+  const pending = landed && Y.encodeStateAsUpdate(doc, Y.encodeStateVectorFromUpdate(landed))
+  return JSON.stringify({ cwa: STATE_FORM, doc: encodeUpdate(landed ?? Y.encodeStateAsUpdate(doc)), ...pending && { pending: encodeUpdate(pending) }, ledger: { at, claims, kept, ...outside && { outside } } })
 }
 
-export function decodeState(text: string): { update: Uint8Array, ledger: Ledger } {
-  const { doc, ledger } = JSON.parse(text) as { doc: string, ledger: Ledger }
-  return { update: decodeUpdate(doc), ledger: { at: ledger.at, claims: ledger.claims ?? [], kept: ledger.kept ?? [] } }
+export function decodeState(text: string): { update: Uint8Array, pending?: Uint8Array, ledger: Ledger } {
+  const { doc, pending, ledger } = JSON.parse(text) as { doc: string, pending?: string, ledger: Ledger }
+  return { update: decodeUpdate(doc), ...pending !== undefined && { pending: decodeUpdate(pending) }, ledger: { at: ledger.at, claims: ledger.claims ?? [], kept: ledger.kept ?? [], ...ledger.outside && { outside: ledger.outside } } }
 }

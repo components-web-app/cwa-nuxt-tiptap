@@ -1,7 +1,7 @@
 // Links the site's servers through Redis when NUXT_CWA_REDIS_URL is set, so typing crosses between them at once; without it, or while Redis is away, each server carries on and saves still merge through the API.
 import { randomUUID } from 'node:crypto'
 import type { Extension, Hocuspocus } from '@hocuspocus/server'
-import { createCatchUp } from './peer-catch-up'
+import { CATCH_UP_MS, createCatchUp } from './peer-catch-up'
 import { createRecordsLink } from './records-link'
 import type { Bus } from './peer-catch-up'
 
@@ -78,7 +78,8 @@ function isSkip(error: unknown) {
   return (error as Error | undefined)?.name === 'SkipFurtherHooksError'
 }
 
-export function keepEditingWithoutRedis(redis: RedisLike & Partial<Record<typeof HOOKS[number] | 'onStoreDocument', Hook>>, { warn, retryStore, isLoaded, alone }: {
+export function keepEditingWithoutRedis(redis: RedisLike & Partial<Record<typeof HOOKS[number] | 'onStoreDocument', Hook>>, { warn, retryStore, isLoaded, alone, back = () => {} }: {
+  back?: () => void
   warn: (message: string) => void
   retryStore: (payload: Payload) => void
   isLoaded: (documentName: string, document: object) => boolean
@@ -131,6 +132,7 @@ export function keepEditingWithoutRedis(redis: RedisLike & Partial<Record<typeof
 
   redis.pub.on('error', lost)
   redis.pub.on('ready', async () => {
+    back()
     away && warn('Redis is back: the servers share typing again.')
     away = false
     const waiting = [...unlinked.values()]
@@ -143,7 +145,7 @@ export function keepEditingWithoutRedis(redis: RedisLike & Partial<Record<typeof
   return redis
 }
 
-export async function linkServers(collaboration: Hocuspocus, setting: RedisSetting, { warn, retryStore }: { warn: (message: string) => void, retryStore: (payload: Payload) => void }) {
+export async function linkServers(collaboration: Hocuspocus, setting: RedisSetting, { warn, retryStore, answeredCatchUp = () => {}, back = () => {} }: { warn: (message: string) => void, retryStore: (payload: Payload) => void, answeredCatchUp?: (name: string) => void, back?: () => void }) {
   const connection = redisConnection(setting)
   if (!connection) {
     return undefined
@@ -155,11 +157,12 @@ export async function linkServers(collaboration: Hocuspocus, setting: RedisSetti
     retryStore,
     isLoaded: (documentName, document) => collaboration.documents.get(documentName) === document,
     alone: document => !(document as { getConnectionsCount: () => number }).getConnectionsCount(),
+    back,
   })
   const extensions: Extension[] = collaboration.configuration.extensions
   extensions.unshift(redis as unknown as Extension)
   await redis.onConfigure({ instance: collaboration } as never)
   const bus = busOf((redis as unknown as { pub: RedisClient }).pub)
   const [id, origin] = [randomUUID(), { source: 'redis' }]
-  return { catchUp: createCatchUp(bus, id, name => collaboration.documents.get(name), origin), records: createRecordsLink(bus, id, origin) }
+  return { catchUp: createCatchUp(bus, id, name => collaboration.documents.get(name), origin, CATCH_UP_MS, answeredCatchUp), records: createRecordsLink(bus, id, origin) }
 }

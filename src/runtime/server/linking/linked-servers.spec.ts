@@ -63,9 +63,18 @@ describe('editing carries on while Redis is away', () => {
     const warn = vi.fn()
     const retryStore = vi.fn()
     const loaded = new Map<string, object>()
-    keepEditingWithoutRedis(redis as never, { warn, retryStore, isLoaded: (name, document) => loaded.get(name) === document, alone: () => false })
-    return { redis, original, warn, retryStore, loaded }
+    const back = vi.fn()
+    keepEditingWithoutRedis(redis as never, { warn, retryStore, isLoaded: (name, document) => loaded.get(name) === document, alone: () => false, back })
+    return { redis, original, warn, retryStore, loaded, back }
   }
+
+  test('Redis being back is told at once, in the same turn, before anything it resyncs can land', () => {
+    const { redis, back } = linked()
+
+    redis.pub.emit('ready')
+
+    expect(back).toHaveBeenCalledTimes(1)
+  })
 
   test('a Redis failure in any step is not the editor\'s failure, and is reported once until Redis is back', async () => {
     const { redis, original, warn } = linked()
