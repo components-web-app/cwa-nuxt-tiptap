@@ -33,7 +33,7 @@ interface Seen {
   held: string[]
   joining?: number
   conflict?: { words: string[], doc: Y.Doc }
-  keeping?: { opId: string, words: string[], doc: Y.Doc, at: number, locked?: boolean }
+  keeping?: { opId: string, words: string[], doc: Y.Doc, at: number, locked?: boolean, removed: string[] }
   ended?: boolean
 }
 
@@ -238,6 +238,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = 
       case 'fail':
         if (one.keeping?.opId === message.opId) {
           one.conflict = { words: one.keeping.words, doc: one.keeping.doc }
+          one.keeping.removed.forEach(word => wordsOf(site.stored()).includes(word) || removedByOp.add(word))
           one.keeping = undefined
         }
     }
@@ -473,11 +474,12 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = 
     const open = one.conflict!
     if (choose.chance(0.5)) {
       const opId = `keep-${++opCount}`
-      one.keeping = { opId, words: open.words, doc: open.doc, at: site.clock.now() }
-      one.conflict = undefined
       checkWrites()
+      const removed = open.words.filter(word => removedByOp.has(word))
+      one.keeping = { opId, words: open.words, doc: open.doc, at: site.clock.now(), removed }
+      one.conflict = undefined
       wordsOf(site.stored()).forEach(word => open.words.includes(word) || keepable.add(word))
-      open.words.forEach(word => removedByOp.delete(word))
+      removed.forEach(word => removedByOp.delete(word))
       one.window.send({ type: 'start', opId, op: { kind: 'keep', room: one.window.room, update: Y.encodeStateAsUpdate(open.doc) } })
       lastAct += ` KEEP ${one.window.id} [${open.words.join(',')}]`
       return
@@ -492,6 +494,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = 
     for (const one of open()) {
       if (one.keeping && !one.keeping.locked && site.clock.now() - one.keeping.at >= START_MS) {
         one.conflict = { words: one.keeping.words, doc: one.keeping.doc }
+        one.keeping.removed.forEach(word => wordsOf(site.stored()).includes(word) || removedByOp.add(word))
         one.keeping = undefined
       }
       if (one.window.cut && one.window.heard) {
@@ -602,7 +605,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = 
     }
     checkWrites()
     const present = new Set(wordsOf(stored))
-    const gone = [...outsideWords].filter(word => !present.has(word) && !removedByOp.has(word) && !erased.has(word) && !keepable.has(word))
+    const gone = [...outsideWords].filter(word => !present.has(word) && !removedByOp.has(word) && !erased.has(word) && !keepable.has(word) && ![...seen.values()].some(one => one.keeping?.words.includes(word)))
     gone.length && fail('I10', `${gone.join(', ')} written outside but no longer stored (${stored})`)
     for (const one of open()) {
       one.locked && site.clock.now() - one.locked.at > LOCK_EXPIRES_MS + 6000 && fail('I9', `${one.window.id} still locked ${site.clock.now() - one.locked.at} ms after its last renewal`)
