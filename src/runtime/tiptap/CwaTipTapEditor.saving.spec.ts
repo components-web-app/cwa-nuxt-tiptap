@@ -183,6 +183,7 @@ describe('CwaTipTapEditor as its resource moves between a draft and the publishe
 
     $cwa.resourcesManager.removeResource({ resource: DRAFT } as never)
     await moveTo(LIVE)
+    type(editor(), ' typed')
     const meanwhile = [locked(editor()), editor().getText()]
     await vi.waitFor(() => expect(editor().getText()).toBe('Hello'))
 
@@ -801,6 +802,34 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
     expect(editor().getText()).toBe('Helablo')
   })
 
+  test.each([['the page moves first', false], ['its server hands the text over first', true]])('a window whose text moves to a new draft\'s text is never shown read-only, and keeps its focus to type into the draft, when %s', async (_, handed) => {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live() as never })
+    server.seeds[LIVE_TEXT] = '<p>Hello</p>'
+    server.seeds[DRAFT_TEXT] = '<p>Hello</p>'
+    const { moveTo, editor } = await mountShared(LIVE, 'me')
+    editor().commands.focus('end')
+    await vi.waitFor(() => expect(editor().isFocused).toBe(true))
+    server.latency.ms = 50
+    const seen: boolean[] = []
+    const observer = new MutationObserver(() => seen.push([...document.querySelectorAll('.ProseMirror')].some(text => text.getAttribute('aria-readonly') === 'true')))
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true })
+
+    if (handed) {
+      handedOff(1, '<p>Hello</p>')
+      await vi.waitFor(() => expect(server.providers(DRAFT_TEXT).some(provider => provider.synced) && isShared(editor())).toBe(true))
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+    $cwa.resourcesManager.storeResource({ resource: draft(handed ? 1 : 3, '<p>Hello</p>') as never })
+    await moveTo(DRAFT)
+    await vi.waitFor(() => expect(server.providers(DRAFT_TEXT).some(provider => provider.synced) && editor().view.hasFocus()).toBe(true))
+    type(editor(), 'abc')
+    await vi.waitFor(() => expect(server.serverText(DRAFT_TEXT)).toContain('abc'))
+    observer.disconnect()
+
+    expect([seen.filter(Boolean).length, editor().getText()]).toEqual([0, 'Helloabc'])
+  })
+
   test.each([[[] as string[]], [['Home']], [['End']]])('every key typed while the editor moves from a deleted draft to the published version\'s text goes into it, in order, also after %o', async (first) => {
     const $cwa = useCwa()
     $cwa.resourcesManager.storeResource({ resource: live() as never })
@@ -838,6 +867,36 @@ describe('CwaTipTapEditor while a Publish, Delete or Add runs', () => {
     await vi.waitFor(() => expect(server.serverText(LIVE_TEXT)).toContain('xy'))
 
     expect(editor().getText()).toContain('xy')
+  })
+
+  test.each([['ends first', true], ['only moves', false]])('a window typing on a draft a Publish elsewhere holds keeps its focus and caret in the published version\'s editor at every moment when the draft %s', async (_, ends) => {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live() as never })
+    $cwa.resourcesManager.storeResource({ resource: draft(3, '<p>Hello</p>') as never })
+    server.seeds[DRAFT_TEXT] = '<p>Hello</p>'
+    server.seeds[LIVE_TEXT] = '<p>Hello</p>'
+    const { moveTo, editor } = await mountShared(DRAFT, 'me')
+    editor().commands.setTextSelection(3)
+    editor().view.focus()
+    holds(DRAFT_TEXT).set('elsewhere', { reason: 'publishing', until: Date.now() + 30_000 })
+    await nextTick()
+    server.latency.ms = 50
+    const seen: boolean[] = []
+    const read = () => seen.push(!!document.querySelector('.ProseMirror')?.contains(document.activeElement) && [...document.querySelectorAll('.ProseMirror')].every(text => text.getAttribute('contenteditable') === 'true'))
+    const observer = new MutationObserver(read)
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true })
+    document.addEventListener('focusout', read)
+
+    ends && server.endText(DRAFT_TEXT)
+    await nextTick()
+    $cwa.resourcesManager.removeResource({ resource: DRAFT } as never)
+    await moveTo(LIVE)
+    await vi.waitFor(() => expect(server.providers(LIVE_TEXT).some(provider => provider.synced) && isShared(editor()) && !locked(editor()) && editor().view.hasFocus()).toBe(true))
+
+    observer.disconnect()
+    document.removeEventListener('focusout', read)
+
+    expect([seen.filter(focused => !focused).length, editor().view.hasFocus(), editor().state.selection.from]).toEqual([0, true, 3])
   })
 
   test('keys typed while another window holds the text go in where the caret was, in order, once the hold is released', async () => {

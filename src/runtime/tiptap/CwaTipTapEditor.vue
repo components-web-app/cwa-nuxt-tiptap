@@ -192,6 +192,7 @@ const editorKey = ref(0)
 const signedOut = ref(false)
 let bound = false
 const builtOn = shallowRef<Shared['doc']>()
+let builtName: string | undefined
 
 const { alone, name } = useSharedTarget({
   iri: () => props.iri,
@@ -214,7 +215,7 @@ const saves = serverSavesFor({
   store: resource => $cwa.resourcesManager.storeResource({ resource }),
   reopen: () => retry<CwaResource>(),
 })
-const { shared, answering, refused, waiting, held, takenOut, holding: heldText, ended, connect, follow, disconnect, retry } = useConnection({
+const { shared, answering, refused, waiting, held, takenOut, holding: heldText, ended, carried, connect, follow, disconnect, retry } = useConnection({
   name: () => name.value,
   baseURL,
   saver: () => saver,
@@ -250,6 +251,7 @@ let keptKeys: ReturnType<typeof holdKeys> | undefined
 let releasedKeys: ReturnType<typeof holdKeys> | undefined
 let keysForCreated: ReturnType<typeof holdKeys> | undefined
 let creating = false
+const retired = new WeakSet<Editor>()
 watch(() => !!holdReason.value || moving(), (holding) => {
   const kept = keptKeys
   const mounted = () => editor.value?.isDestroyed === false ? editor.value : undefined
@@ -299,14 +301,22 @@ function moving() {
 }
 
 function locked() {
-  return !!holdReason.value || (bound && (waiting.value || ended.value)) || moving()
+  return shownLocked() || moving()
+}
+
+function shownLocked() {
+  return !!holdReason.value || (bound && (waiting.value || ended.value)) || (moving() && !carried.value && !(name.value !== builtName && onDraft()))
+}
+
+function onDraft() {
+  return !!($cwa.resources.getResource(props.iri).value?.data as CwaResource | undefined)?.publishedResource
 }
 
 function storedHtml(): string | null | undefined {
   return $cwa.resources.getResource(props.iri).value?.data?.[props.field]
 }
 
-function editorExtensions(with_?: Shared) {
+function editorExtensions(with_: Shared | undefined, replaced: () => boolean) {
   return [
     ...textExtensions(!!with_, [Placeholder.configure({
       placeholder: 'Write something …',
@@ -319,7 +329,7 @@ function editorExtensions(with_?: Shared) {
         ]
       : []),
     ...site.extensions,
-    inputLock(locked),
+    inputLock(() => replaced() || locked(), () => replaced() || shownLocked()),
   ]
 }
 
@@ -332,8 +342,11 @@ function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof h
   bound = !!with_
   const before = builtOn.value
   creating = true
+  builtName = name.value
   builtOn.value = with_?.doc
-  editor.value = new Editor({
+  let made: Editor | undefined
+  const replaced = () => !!made && retired.has(made)
+  editor.value = made = new Editor({
     ...(with_ ? {} : { content: html.value }),
     parseOptions,
     editorProps: {
@@ -342,14 +355,11 @@ function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof h
         class: props.editorClasses || '',
       },
     },
-    extensions: editorExtensions(with_),
+    extensions: editorExtensions(with_, replaced),
     onCreate: ({ editor: created }) => {
       rendered = true
       creating = false
-      if (focus && !focusTaken(editorElement())) {
-        created.commands.setTextSelection(caret ?? created.state.selection)
-        created.view.focus()
-      }
+      focus && !created.view.hasFocus() && takeFocus(created, caret)
       const typed = keysForCreated
       keysForCreated = undefined
       typed?.typeInto(created.view)
@@ -365,8 +375,22 @@ function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof h
     editable: isEditable,
   })
   editorKey.value++
-  previous?.isDestroyed === false && before !== with_?.doc && previous.setEditable(false, false)
-  previous && nextTick(() => previous.destroy())
+  if (previous?.isDestroyed === false && before !== with_?.doc) {
+    retired.add(previous)
+    showLock(previous)
+  }
+  previous && nextTick(() => nextTick(() => {
+    previous.destroy()
+    focus && made && editor.value === made && takeFocus(made, caret)
+  }))
+}
+
+function takeFocus(made: Pick<Editor, 'isDestroyed' | 'view' | 'commands' | 'state'>, caret: ReturnType<typeof caretIn>) {
+  if (made.isDestroyed || focusTaken(made.view.dom)) {
+    return
+  }
+  made.commands.setTextSelection(caret ?? made.state.selection)
+  made.view.focus()
 }
 
 function editorElement() {

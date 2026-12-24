@@ -1,4 +1,4 @@
-// Refuses what this window types while its text is held or waits, keeping its focus and caret, while changes from others still apply.
+// Refuses what this window types while its text is held, waits or moves, keeping its focus and caret, while changes from others still apply.
 import { Extension } from '@tiptap/core'
 import type { Editor } from '@tiptap/core'
 import { isChangeOrigin } from '@tiptap/extension-collaboration'
@@ -8,20 +8,20 @@ const KEY = new PluginKey('cwaInputLock')
 const UNDO = ['z', 'y']
 const READ_ONLY = 'aria-readonly'
 
-export function inputLock(locked: () => boolean) {
+export function inputLock(locked: () => boolean, shown = locked) {
   return Extension.create({
     name: 'cwaInputLock',
     priority: 10_000,
     addProseMirrorPlugins: () => [new Plugin({
       key: KEY,
       view(view) {
-        const kept = new MutationObserver(() => locked() && !view.dom.hasAttribute(READ_ONLY) && view.dom.setAttribute(READ_ONLY, 'true'))
+        const kept = new MutationObserver(() => shown() && !view.dom.hasAttribute(READ_ONLY) && view.dom.setAttribute(READ_ONLY, 'true'))
         kept.observe(view.dom, { attributes: true, attributeFilter: [READ_ONLY] })
         return { destroy: () => kept.disconnect() }
       },
       filterTransaction: transaction => !transaction.docChanged || !locked() || isChangeOrigin(transaction) || !!transaction.getMeta('preventUpdate'),
       props: {
-        attributes: (): Record<string, string> => locked() ? { [READ_ONLY]: 'true' } : {},
+        attributes: (): Record<string, string> => shown() ? { [READ_ONLY]: 'true' } : {},
         handleDOMEvents: {
           beforeinput: (_, event) => {
             locked() && event.preventDefault()

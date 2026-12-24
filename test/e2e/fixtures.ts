@@ -145,7 +145,7 @@ interface Fixtures {
   site: SiteServer
   linked: [SiteServer, SiteServer]
   open: (on: SiteServer, options?: OpenOptions) => Promise<Page>
-  siteClient: (site: string, named?: string, on?: SiteServer) => ReturnType<typeof clientOf>
+  siteClient: (site: string, named?: string, on?: SiteServer, iri?: string) => ReturnType<typeof clientOf>
 }
 
 interface WorkerFixtures {
@@ -153,7 +153,7 @@ interface WorkerFixtures {
   linkedBrowsers: [Browser, Browser]
 }
 
-function clientOf(port: number, site: string, named: string) {
+function clientOf(port: number, site: string, named: string, iri = '/_api/component/html_contents/1') {
   const headers = { 'origin': `http://${site}`, 'x-forwarded-host': site, 'cookie': 'user=admin' }
   const Socket = class extends WebSocket {
     constructor(url: string) {
@@ -162,7 +162,7 @@ function clientOf(port: number, site: string, named: string) {
   }
   const websocketProvider = new HocuspocusProviderWebsocket({ url: `ws://127.0.0.1:${port}/_cwa/collaboration`, WebSocketPolyfill: Socket })
   let refused = false
-  const provider = new HocuspocusProvider({ websocketProvider, name: `${named}/_api/component/html_contents/1#html`, onAuthenticationFailed: () => refused = true })
+  const provider = new HocuspocusProvider({ websocketProvider, name: `${named}${iri}#html`, onAuthenticationFailed: () => refused = true })
   provider.attach()
   const fragment = provider.document.getXmlFragment('default')
   return {
@@ -273,8 +273,8 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
 
   siteClient: async ({}, use) => {
     const clients: ReturnType<typeof clientOf>[] = []
-    await use((site, named = site, on) => {
-      const client = clientOf(on?.port ?? SITE_PORTS[0], site, named)
+    await use((site, named = site, on, iri) => {
+      const client = clientOf(on?.port ?? SITE_PORTS[0], site, named, iri)
       clients.push(client)
       return client
     })

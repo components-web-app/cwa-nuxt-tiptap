@@ -362,12 +362,12 @@ test('a change from outside while a save is refused asks the typist, makes every
   }
 })
 
-test('a Publish held and flushed by one window while two others type keeps every word they type, published or in the next draft once those asked keep theirs', async ({ site, open, siteClient }) => {
+test('a Publish held and flushed on the draft\'s text while two windows type keeps every word they type, published or in the next draft once those asked keep theirs', async ({ site, open, siteClient }) => {
   await control({ reset: { drafts: true, live: { html: START } }, set: { reword: 'none' } })
   const [a, b] = [await open(site), await open(site)]
   const first = await typeWords(a, 'f', 2, 'end')
   await expectEverywhere([a, b], first)
-  const publishing = siteClient(`127.0.0.1:${site.port}`)
+  const publishing = siteClient(`127.0.0.1:${site.port}`, undefined, undefined, (await control()).draft.iri)
   await publishing.synced()
   const keeping = keepingMine([a, b])
   const typing = Promise.all([typeWords(a, 'a', 24, 'end', 150), typeWords(b, 'b', 24, 'start', 150)])

@@ -59,6 +59,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
   const records = shallowRef<RecordsView>()
   const holding = ref<string>()
   const ended = ref(false)
+  const carried = ref(false)
   let mine: string | undefined
   let keys: Keys | undefined
   let answered = () => {}
@@ -157,6 +158,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     disconnect()
     const after = !!moving || ended.value || again
     ended.value = false
+    carried.value = !!moving
     keys = focus && !moving && !again ? holdKeys() : undefined
     const target = moving?.name ?? name()
     const { provider, release } = holdText(target, baseURL, moving?.doc)
@@ -298,5 +300,5 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     seen ? heardView(seen) : provider.synced && onSynced()
   }
 
-  return { shared, answering, refused, waiting, held, takenOut, records, holding, ended, connect, follow, disconnect, retry }
+  return { shared, answering, refused, waiting, held, takenOut, records, holding, ended, carried, connect, follow, disconnect, retry }
 }

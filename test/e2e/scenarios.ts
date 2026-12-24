@@ -25,7 +25,7 @@ export async function watch(page: Page) {
     }
     new MutationObserver(read).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true })
     document.addEventListener('focusin', read)
-    document.addEventListener('focusout', read)
+    document.addEventListener('focusout', () => queueMicrotask(read))
     read()
   })
   return () => page.evaluate(() => (window as unknown as { __seen: Seen[] }).__seen)
