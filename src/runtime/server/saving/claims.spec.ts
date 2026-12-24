@@ -238,10 +238,13 @@ describe('claims and saved', () => {
     client.subscribe(`${SITE}:relay:b`)
     site.redis.messages.hold()
     const deaf = ({ channel }: HeldMessage) => channel === `${SITE}:relay:b`
-    bob.type('bob')
-    await passing(site, 5 * 60_000, deaf)
+    const words = Array.from({ length: 15 }, (_, at) => `w${at}`)
+    for (const word of words) {
+      bob.type(word)
+      await passing(site, 20_000, deaf)
+    }
 
-    expect([asked.length <= 3, site.stored(), site.writes().at(-1)!.request.headers.cookie, site.writes().at(-1)!.request.headers['x-cwa-background']]).toEqual([true, '<p>Start bob</p>', 'alice', '1'])
+    expect([asked.length <= 3, site.stored(), site.writes().at(-1)!.request.headers.cookie, site.writes().at(-1)!.request.headers['x-cwa-background']]).toEqual([true, `<p>Start ${words.join(' ')}</p>`, 'alice', '1'])
   })
 
   test('the base a cut is given is the row\'s stored y and its snapshot after the last write that landed', async () => {
