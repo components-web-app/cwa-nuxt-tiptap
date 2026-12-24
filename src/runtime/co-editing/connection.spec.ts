@@ -127,6 +127,22 @@ describe('a field\'s shared text that moves or ends', () => {
     expect([held.names, held.released, text.provider() === first, text.builds.length, text.holding.value, text.ended.value]).toEqual([['/component/1#html', '/component/1#html'], ['/component/1#html'], false, 2, '/component/1#html', false])
   })
 
+  test('a text the window moved into with its document, closed only for a late close, is opened again with that document, keeping what was carried', () => {
+    const { tell } = serverRecords()
+    const text = connection({ synced: true })
+    text.connect(false)
+    tell(text.provider())
+    const first = text.provider()
+    first.emit('stateless', { payload: JSON.stringify({ moved: DRAFT }) })
+    first.emit('close', { event: { code: 1000, reason: MOVED_REASON } })
+    const moved = text.provider()
+    moved.document.getText('carried').insert(0, 'typed')
+    moved.emit('close', { event: { code: 1000, reason: 'provider_initiated' } })
+    tell(text.provider())
+
+    expect([held.names, held.kept, held.released, text.provider() === moved, text.provider().document === first.document, text.provider().document.getText('carried').toString(), text.holding.value]).toEqual([['/component/1#html', `${DRAFT}#html`, `${DRAFT}#html`], ['/component/1#html', `${DRAFT}#html`], [], false, true, 'typed', `${DRAFT}#html`])
+  })
+
   test('keys pressed before a text is opened again for a late close are typed into the editor built there', () => {
     const { tell } = serverRecords()
     const text = connection({ synced: true })

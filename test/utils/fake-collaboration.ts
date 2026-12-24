@@ -132,7 +132,9 @@ export function createFakeCollaboration() {
   const tabNow = (socket: { createTab: () => Tab }) => tabs.get(tab) ?? tabs.set(tab, socket.createTab()).get(tab)!
 
   const hocuspocus = {
+    WebSocketStatus: { Connected: 'connected', Disconnected: 'disconnected' },
     HocuspocusProviderWebsocket: class {
+      status = 'connected'
       configuration = { providerMap: new Map() }
       destroy() {}
     },

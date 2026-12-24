@@ -1,5 +1,5 @@
 // The one WebSocket each tab opens to the site's server, and the one shared document each text has in the tab, which a text moving to another version takes with it.
-import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider'
+import { HocuspocusProvider, HocuspocusProviderWebsocket, WebSocketStatus } from '@hocuspocus/provider'
 import type * as Y from 'yjs'
 import { COLLABORATION_ROUTE, siteTextName } from './shared-text'
 
@@ -33,7 +33,7 @@ export function createTab() {
       const provider = new HocuspocusProvider({ websocketProvider: tabSocket(baseURL), name: siteTextName(location.host, name), ...document && { document } })
       provider.attach()
       const text = { provider, holders: 0, closed: false }
-      provider.on('close', () => text.closed = true)
+      provider.on('close', () => text.closed = socket?.status === WebSocketStatus.Connected)
       provider.on('authenticated', () => text.closed = false)
       held = text
       texts.set(name, held)

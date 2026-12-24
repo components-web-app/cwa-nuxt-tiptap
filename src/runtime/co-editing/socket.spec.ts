@@ -6,9 +6,11 @@ type Made = (typeof made.providers)[number]
 const fake = (provider: unknown) => provider as Made
 
 vi.mock('@hocuspocus/provider', () => ({
+  WebSocketStatus: { Connected: 'connected', Disconnected: 'disconnected' },
   HocuspocusProviderWebsocket: class {
     url: string
     destroyed = false
+    status = 'connected'
     configuration = { providerMap: new Map<string, unknown>() }
     constructor({ url }: { url: string }) {
       this.url = url
@@ -129,6 +131,20 @@ describe('the shared texts a tab holds', () => {
     reopened.release()
 
     expect([closed, open, reopened].map(({ provider }) => [fake(provider).destroyed, fake(provider).closesSent])).toEqual([[true, 0], [true, 1], [true, 1]])
+    tab.closeTabSocket()
+  })
+
+  test('a text whose socket dropped and came back is closed on the server when let go before it is open again, as only the server\'s own close is held back', () => {
+    const tab = createTab()
+    const dropped = tab.holdSharedText('/_api/a#html', '/')
+    const socket = made.sockets.at(-1) as unknown as { status: string }
+    socket.status = 'disconnected'
+    fake(dropped.provider).emit('close')
+    socket.status = 'connected'
+
+    dropped.release()
+
+    expect([fake(dropped.provider).destroyed, fake(dropped.provider).closesSent]).toEqual([true, 1])
     tab.closeTabSocket()
   })
 

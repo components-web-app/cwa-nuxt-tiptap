@@ -220,9 +220,9 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
       else if (event?.reason === STALE_CLOSE && shared.value === current) {
         const pressed = keys
         keys = undefined
-        current.release()
+        current.release({ keepDocument: !!moving })
         shared.value = undefined
-        connect(focused(), undefined, true)
+        connect(focused(), moving && { name: target, doc }, true)
         pressed && keepKeys(pressed)
       }
     }
