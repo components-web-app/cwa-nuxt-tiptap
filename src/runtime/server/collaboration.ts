@@ -1,11 +1,12 @@
-// Makes the site's own Hocuspocus: holds each open text, and saves it only as somebody connected who typed in it, holding each cookie no longer than its connection.
+// Makes the site's own Hocuspocus: holds each open text, saves it only as somebody connected who typed in it, holding each cookie no longer than its connection, and sends its windows on once its version moved to a draft or ended.
 import { Hocuspocus } from '@hocuspocus/server'
 import { Logger } from '@hocuspocus/extension-logger'
 import type { Connection, Document } from '@hocuspocus/server'
 import { useNitroApp, useRuntimeConfig } from '#imports'
 import type { $Fetch } from 'ofetch'
 import { createFieldApi } from './saving/api'
-import { createSharedField, retried, statusOf } from './text/shared-field'
+import { createSharedField, retried, statusOf, TextEnded } from './text/shared-field'
+import type { EndedFor } from './text/shared-field'
 import { createTexts } from './text/text'
 import configs from '#tiptap-server-config'
 import { createCwaServerFetch } from '@cwa/nuxt/server'
@@ -30,7 +31,7 @@ import { linkServers } from './linking/linked-servers'
 import type { createRecordsLink } from './linking/records-link'
 import { textFor } from './access/site-host'
 import type { CwaCollaborationRequest } from './access/site-host'
-import { readSharedTextName } from '../co-editing/shared-text'
+import { ENDED, ENDED_REASON, MOVED_REASON, readSharedTextName } from '../co-editing/shared-text'
 import { refuse } from './access/refuse'
 import { limitMessages } from './text/message-limit'
 import { coalesce } from './text/coalesce'
@@ -60,6 +61,7 @@ export function createCollaboration() {
   const statesOfText = new WeakMap<Document, ServerStates>()
   const leaving = new WeakMap<Document, () => void>()
   const refreshes = new WeakMap<Document, (connection: Connection) => Promise<void>>()
+  const flushing = new WeakSet<Connection>()
 
   const stopping = createStopping<Document>({ name: document => document.name, unsaved: document => !!fields.get(document)?.unsaved() })
   const settings = useRuntimeConfig().cwa
@@ -164,12 +166,61 @@ export function createCollaboration() {
 
   async function flushFor(document: Document, connection: Connection, id: string) {
     outcomes.delete(document)
-    await storeAs(document, connection.context, FLUSH)
-    await savedElsewhere(document)
-    const field = fields.get(document)
-    field?.newer() && await document.saveMutex.runExclusive(() => asThem(connection.context as Person, cookie => field.refresh(cookie)))
-    const outcome = outcomes.get(document) ?? (field?.unsaved() ? { failed: 0 } : { saved: field?.stored() })
-    connection.sendStateless(JSON.stringify({ flushed: id, ...outcome }))
+    flushing.add(connection)
+    try {
+      await storeAs(document, connection.context, FLUSH)
+      await savedElsewhere(document)
+      const field = fields.get(document)
+      field?.newer() && !field.finished() && await document.saveMutex.runExclusive(() => asThem(connection.context as Person, cookie => field.refresh(cookie))).catch(ignoreEnded)
+      const outcome = outcomes.get(document) ?? (field?.unsaved() ? { failed: 0 } : { saved: field?.stored() })
+      connection.sendStateless(JSON.stringify({ flushed: id, ...outcome }))
+    }
+    finally {
+      flushing.delete(connection)
+      closeIfFinished(document)
+    }
+  }
+
+  function ignoreEnded(error: unknown) {
+    if (!(error instanceof TextEnded)) {
+      throw error
+    }
+  }
+
+  function reasonOf(document: Document) {
+    return fields.get(document)?.finished()?.movedTo ? MOVED_REASON : ENDED_REASON
+  }
+
+  function closeIfFinished(document: Document) {
+    const states = statesOfText.get(document)
+    if (!fields.get(document)?.finished() || (states && mineOf(states).saving)) {
+      return
+    }
+    const reason = reasonOf(document)
+    document.getConnections().filter(connection => !flushing.has(connection)).forEach(connection => connection.close({ code: ENDED, reason }))
+    document.getConnectionsCount() || collaboration.unloadDocument(document)
+  }
+
+  function sendOn(document: Document, message: (connection: Connection) => Record<string, unknown>) {
+    document.flush().getConnections().forEach((connection) => {
+      connection.readOnly = true
+      connection.sendStateless(JSON.stringify(message(connection)))
+    })
+  }
+
+  function moved(document: Document, to: string) {
+    log('moved', { document: document.name, to })
+    sendOn(document, () => ({ moved: to }))
+    closeIfFinished(document)
+  }
+
+  function ended(document: Document, typed: EndedFor[]) {
+    log('ended', { document: document.name })
+    sendOn(document, (connection) => {
+      const mine = typed.find(({ window }) => document.getClients(connection).has(window))
+      return { ended: true, ...mine && { mine: mine.mine ?? '' } }
+    })
+    closeIfFinished(document)
   }
 
   function nobodyToSaveAs(document: Document) {
@@ -190,9 +241,8 @@ export function createCollaboration() {
   }
 
   function viewFor(document: Document) {
-    const { iri } = readSharedTextName(document.name)!
     const states = statesOfText.get(document)
-    return JSON.stringify({ records: states ? viewOf(recordsOf.get(document)!, states, iri) : { waits: false, typed: [] } })
+    return JSON.stringify({ records: states ? viewOf(recordsOf.get(document)!, states) : { waits: false, typed: [] } })
   }
 
   function tell(document: Document, windows: number[]) {
@@ -267,6 +317,13 @@ export function createCollaboration() {
     async connected({ documentName, context, connection }) {
       log('opened', { document: documentName, redis })
       const document = collaboration.documents.get(documentName)
+      const finished = document && fields.get(document)?.finished()
+      if (document && finished) {
+        connection.readOnly = true
+        connection.sendStateless(JSON.stringify(finished.movedTo ? { moved: finished.movedTo } : { ended: true }))
+        connection.close({ code: ENDED, reason: reasonOf(document) })
+        return
+      }
       document && connection.sendStateless(viewFor(document))
       document && typing.typed(document).includes((context as Person).key) && storeAs(document, context as Person)
     },
@@ -285,7 +342,7 @@ export function createCollaboration() {
       if (!document) {
         return
       }
-      if (!collaboration.isShuttingDown && (retries.has(document) || (typing.typed(document).length && holding.holds(document)))) {
+      if (!collaboration.isShuttingDown && !fields.get(document)?.finished() && (retries.has(document) || (typing.typed(document).length && holding.holds(document)))) {
         throw new Error()
       }
       holding.forget(document)
@@ -321,6 +378,8 @@ export function createCollaboration() {
         catchUp: async () => await catchUp?.(documentName, document) ?? [],
         records,
         states,
+        moved: to => moved(document, to),
+        ended: typed => ended(document, typed),
       })
       keepRecordsApart(document, records, states)
       await recordsLink?.catchUp(documentName, records)
@@ -347,8 +406,15 @@ export function createCollaboration() {
         retries.delete(document)
         reasons.delete(document)
         warned.delete(document)
+        closeIfFinished(document)
       }
       catch (error) {
+        if (error instanceof TextEnded) {
+          retries.delete(document)
+          outcomes.set(document, { failed: 404 })
+          closeIfFinished(document)
+          return
+        }
         if (error instanceof NobodyToSaveAs) {
           retries.delete(document)
           nobodyToSaveAs(document)
@@ -382,7 +448,7 @@ export function createCollaboration() {
     async onStateless({ payload, document, connection }) {
       try {
         if (payload === 'refresh') {
-          refreshes.has(document) || refreshes.set(document, coalesce(asker => document.saveMutex.runExclusive(() => asThem(asker.context as Person, cookie => fields.get(document)!.refresh(cookie))).then(() => {}), REFRESH_GAP_MS, asker => !!(asker.context as Person).cookie))
+          refreshes.has(document) || refreshes.set(document, coalesce(asker => document.saveMutex.runExclusive(() => asThem(asker.context as Person, cookie => fields.get(document)!.refresh(cookie))).then(() => {}, ignoreEnded), REFRESH_GAP_MS, asker => !!(asker.context as Person).cookie))
           await refreshes.get(document)!(connection)
         }
         else {
