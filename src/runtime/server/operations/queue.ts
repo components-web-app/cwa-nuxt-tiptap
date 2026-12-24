@@ -42,6 +42,12 @@ export function createQueue(clock: Clock) {
       next()
     },
     waiting: (which: (job: Job) => boolean) => waiting.some(({ job }) => which(job)),
+    drop(which: (job: Job) => boolean) {
+      waiting.filter(({ job }) => which(job)).forEach((entry) => {
+        entry.cancel()
+        waiting.splice(waiting.indexOf(entry), 1)
+      })
+    },
     get running() {
       return running
     },

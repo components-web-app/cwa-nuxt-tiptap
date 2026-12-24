@@ -187,7 +187,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
     async join({ id, text, iri, room, doc, cookie, canWrite }: Joining): Promise<{ moved?: number }> {
       const key = namesOf(text).id
       const held = texts.get(key) ?? await enter(text)
-      const newer = await held.ops.hold(room)
+      const newer = doc ? await held.ops.hold(room) : undefined
       if (newer !== undefined) {
         windows.tell(id, { type: 'moved', epoch: newer })
         return { moved: newer }

@@ -79,6 +79,7 @@ interface Running {
 class Aborted extends Error {}
 
 const ok = (answer: Answer) => answer.status >= 200 && answer.status < 300
+const outsideOf = (iri: string) => `outside ${iri} `
 
 export function createPipeline(core: PipelineCore) {
   const queue = createQueue(core.clock)
@@ -273,6 +274,7 @@ export function createPipeline(core: PipelineCore) {
         core.outside(version.iri)
         continue
       }
+      queue.drop(job => job.id.startsWith(outsideOf(version.iri)))
       epochs[version.room] = epoch
       bases[version.room] = Y.encodeSnapshot(snapshotOf(stored))
       core.log?.('seed', { op: started.opId, epoch })
@@ -360,10 +362,10 @@ export function createPipeline(core: PipelineCore) {
       add({ opId: message.opId, kind: message.op.kind, op: message.op, server: message.server, conn: message.conn, person: message.person })
     },
     outside(iri: string) {
-      if (queue.waiting(job => job.id.startsWith(`outside ${iri} `))) {
+      if (queue.waiting(job => job.id.startsWith(outsideOf(iri)))) {
         return
       }
-      add({ opId: `outside ${iri} ${core.clock.now()} ${Math.random().toString(36).slice(2, 8)}`, kind: 'outside', iri })
+      add({ opId: `${outsideOf(iri)}${core.clock.now()} ${Math.random().toString(36).slice(2, 8)}`, kind: 'outside', iri })
     },
     heard(message: Op) {
       const run = running
