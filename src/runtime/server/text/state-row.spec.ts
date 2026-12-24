@@ -1,0 +1,75 @@
+import { describe, expect, test, vi } from 'vitest'
+import * as Y from 'yjs'
+import { readRow } from './state-row'
+import { encodeStateBlob } from './state-blob'
+import { createOwnerSite, typeInto } from '../../../../test/utils/owner-site'
+
+function yOf(word: string) {
+  const doc = new Y.Doc()
+  typeInto(doc, word)
+  return Y.encodeStateAsUpdate(doc)
+}
+
+const item = (state: unknown, more: Record<string, unknown> = {}) => ({ '@id': '/_api/_/collaboration_states/4', '@type': 'CollaborationState', 'component': '/_api/component/html_contents/1', 'field': 'html', state, 'htmlHash': 'abc', 'forVersion': 2, '_metadata': { version: 5 }, ...more })
+
+describe('a version\'s state row', () => {
+  test('the blob {y, epoch, term} round-trips beside htmlHash, version and forVersion', () => {
+    const y = yOf('Hello')
+    const state = encodeStateBlob({ y, epoch: 3, term: 9 })
+
+    expect(readRow(item(state))).toEqual({ iri: '/_api/_/collaboration_states/4', version: 5, forVersion: 2, htmlHash: 'abc', state, y, epoch: 3, term: 9 })
+  })
+
+  test('the row holds no op, so nothing in it can lock a text', () => {
+    const state = JSON.stringify({ ...JSON.parse(encodeStateBlob({ y: yOf('A'), epoch: 0, term: 1 })), op: { kind: 'publish', until: 9e15 } })
+
+    expect(Object.keys(readRow(item(state))!).sort()).toEqual(['epoch', 'forVersion', 'htmlHash', 'iri', 'state', 'term', 'version', 'y'])
+  })
+
+  test('the state holds no window ids, people or awareness', async () => {
+    const site = await createOwnerSite()
+    const window = await site.open('a', 'alice')
+    window.type('Hello')
+    await site.advance(3000)
+    const doc = new Y.Doc()
+    Y.applyUpdate(doc, site.storedState()!.y)
+
+    expect([Object.keys(JSON.parse(site.api.state!.state)).sort(), [...doc.share.keys()], site.api.state!.state.includes('alice'), site.api.state!.state.includes(window.id)]).toEqual([['epoch', 'term', 'y'], ['default'], false, false])
+  })
+
+  test('the draft and the live version each have their own row', async () => {
+    const draft = '/_api/component/html_contents/1-draft-1'
+    const site = await createOwnerSite({ publishable: true, draft: { iri: draft, html: '<p>Draft</p>', version: 1 } })
+    const onDraft = await site.open('a', 'alice', { iri: draft })
+    onDraft.type('typed')
+    await site.advance(3000)
+    const doc = (iri: string) => {
+      const made = new Y.Doc()
+      Y.applyUpdate(made, site.storedState(iri)!.y)
+      return site.texts.toHtml(made)
+    }
+
+    expect([site.api.state?.iri !== site.api.draftState?.iri, doc(draft), doc('/_api/component/html_contents/1')]).toEqual([true, '<p>Draft typed</p>', '<p>Start</p>'])
+  })
+
+  test.each([
+    ['no state', null],
+    ['an empty state', ''],
+    ['state of the earlier form, an entry per version', JSON.stringify({ doc: 'AAA=', ledger: { at: {} } })],
+    ['state that is not JSON', '{"y":'],
+  ])('a row of %s reads as none', (_name, state) => {
+    expect(readRow(item(state))).toBeUndefined()
+  })
+
+  test('a row is watched against 8 MB and reported before the API refuses it', async () => {
+    const report = vi.fn()
+    const site = await createOwnerSite({ hooks: () => ({ report }) })
+    const window = await site.open('a')
+    await site.advance(1000)
+    const writes = site.writes().length
+    window.type('x'.repeat(6_500_000))
+    await site.advance(3000)
+
+    expect([site.writes().length - writes, report.mock.calls.map(([, event]) => event).filter(event => 'failed' in event)]).toEqual([0, [{ failed: 413, reason: expect.stringContaining('8388608') }]])
+  })
+})
