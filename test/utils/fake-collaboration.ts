@@ -133,6 +133,7 @@ export function createFakeCollaboration() {
 
   const hocuspocus = {
     HocuspocusProviderWebsocket: class {
+      configuration = { providerMap: new Map() }
       destroy() {}
     },
     HocuspocusProvider: function ({ name, document }: { name: string, document?: Y.Doc }) {
