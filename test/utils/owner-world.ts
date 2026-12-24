@@ -207,7 +207,8 @@ export async function runOwnerWorld(seed: number, steps = 120) {
       const before = wordsOf(site.texts.toHtml(room))
       one.window.refuse()
       const after = new Set(wordsOf(site.texts.toHtml(room)))
-      before.filter(word => !after.has(word) && typed.get(word) !== one.window.cookie).forEach((word) => {
+      const inTheirParagraph = (word: string) => (beside.get(word) ?? []).some(neighbour => moved.get(neighbour)?.has(one.window.id))
+      before.filter(word => !after.has(word) && typed.get(word) !== one.window.cookie && inTheirParagraph(word)).forEach((word) => {
         undoneOthers.add(word)
         excused.add(word)
       })
