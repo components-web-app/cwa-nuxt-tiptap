@@ -195,7 +195,7 @@ Each save goes to the API as one admin: the last to change the text since the sa
 
 ### A change made outside the editor
 
-A restore from History, or a write to the API by anything else, replaces the shared text for everyone editing it at once. Whoever typed since the last save is asked, in the save bar, to keep theirs or use the new version; the admin who made the change is not asked, in any of their windows, since their other windows simply show what they did. Until they answer, the text is read-only for them, so nothing is typed into a version they may not keep. Each person answers for themselves: using the new version changes nothing, and keeping theirs puts their text back for everyone, as their next save. Nobody answering leaves the new version in place, and leaving the page without answering drops that person's version. Publishing is not a change made outside: editing goes on in the new draft.
+A restore from History, or a write to the API by anything else, replaces the shared text for everyone editing it at once. Whoever typed since the last save is asked, in the save bar, to keep theirs or use the new version; the admin who made the change is not asked, in any of their windows, since their other windows simply show what they did. Until everyone asked has answered, or 2 minutes pass, the text is read-only in every window, so nothing is typed into a version someone may not keep. Each person answers for themselves: using the new version changes nothing, and keeping theirs puts their text back for everyone, as their next save. Nobody answering leaves the new version in place, and leaving the page without answering drops that person's version. Publishing is not a change made outside: editing goes on in the new draft.
 
 ### Known limits
 
