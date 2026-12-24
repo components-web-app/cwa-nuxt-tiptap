@@ -242,7 +242,7 @@ describe('claims and saved', () => {
 
     const asked = site.redis.messages.waiting.filter(message => deaf(message) && message.to === 'b:subscriber')
 
-    expect([asked.length, site.stored(), site.writes().at(-1)!.request.headers.cookie, site.writes().at(-1)!.request.headers['x-cwa-background']]).toEqual([2, true, `<p>Start ${words.join(' ')}</p>`, 'alice', '1'])
+    expect([asked.length, site.stored(), site.writes().at(-1)!.request.headers.cookie, site.writes().at(-1)!.request.headers['x-cwa-background']]).toEqual([2, `<p>Start ${words.join(' ')}</p>`, 'alice', '1'])
   })
 
   test('the base a cut is given is the row\'s stored y and its snapshot after the last write that landed', async () => {
