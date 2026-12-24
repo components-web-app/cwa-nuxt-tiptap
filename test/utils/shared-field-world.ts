@@ -381,7 +381,7 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
       }
       live().filter(other => other !== server).flatMap(other => other.words).filter(word => !server.words.includes(word) && !replacedWords.has(word)).forEach(word => unheard.add(word))
       fromOutside.has(texts.hash(html)) || server.failures.push(`took ${html}, which nothing outside stored, for a change from outside`)
-      words(html).forEach(word => removed.delete(word))
+      words(html).filter(word => words(current().html).includes(word)).forEach(word => removed.delete(word))
       question && !question.kept && question.htmls.flatMap(({ html: theirs }) => words(theirs)).filter(word => !words(html).includes(word)).forEach(word => replacedWords.add(word))
     }
     server.field = createSharedField(doc, iri, 'html', apiFor(server), texts, 'server', {

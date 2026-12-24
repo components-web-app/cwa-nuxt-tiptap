@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import type { Extension } from '@hocuspocus/server'
-import { DRAFT, fakeApi, LIVE, reaches, serve, textOf, texts, type, until } from '../../../test/utils/site-collaboration'
+import { DRAFT, fakeApi, LIVE, reaches, serve, TEXT, textOf, texts, type, until } from '../../../test/utils/site-collaboration'
 import { ENDED_REASON, MOVED_REASON } from '../co-editing/shared-text'
 import { httpError } from '../../../test/utils/http-error'
 import { RECHECK_MS } from './access/access'
@@ -678,6 +678,20 @@ describe('a live text whose first save makes a draft', { timeout: 15_000 }, () =
     await until(() => a.now.closed !== undefined)
 
     expect([a.now.heard.map(message => JSON.parse(message)).find(({ ended }) => ended), a.now.closed, api.live.html]).toEqual([{ ended: true, mine: stored('<p>Start one unsaved</p>') }, ENDED_REASON, stored('<p>Start one</p>')])
+  })
+
+  test('a live text that moved is let go as soon as its last window is closed, so a window joining later loads it afresh', async () => {
+    const { follow, open, synced, api, close, hocuspocus } = await start({ drafts: true })
+    const a = follow('session=a')
+    const stays = open('session=c')
+    await synced(a.now)
+    await synced(stays)
+    type(a.now, '<p>Start one</p>')
+    await until(() => api.draft?.html === stored('<p>Start one</p>') && a.windows.length === 2 && a.now.synced && stays.closed !== undefined)
+    const held = hocuspocus.documents.has(TEXT)
+    await close(a.now)
+
+    expect(held).toBe(false)
   })
 
   test('a window that joins the live text after it moved hears where it moved and is closed as moved', async () => {
