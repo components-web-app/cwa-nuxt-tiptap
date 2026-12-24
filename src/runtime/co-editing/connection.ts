@@ -41,13 +41,14 @@ export interface ConnectionDeps<Keys extends { stop: () => void }> {
   focused: () => boolean
   build: (shared: Shared, focus: boolean, keys: Keys | undefined) => void
   askMine: (mine: string) => void
+  own: () => string | undefined
 }
 
 interface Moving { name: string, doc: Y.Doc }
 
 const fieldOf = (name: string) => name.slice(name.lastIndexOf('#') + 1)
 
-export function useConnection<Keys extends { stop: () => void }>({ name, baseURL, saver, saves, writer, holdKeys, bound, focused, build, askMine }: ConnectionDeps<Keys>) {
+export function useConnection<Keys extends { stop: () => void }>({ name, baseURL, saver, saves, writer, holdKeys, bound, focused, build, askMine, own }: ConnectionDeps<Keys>) {
   type Held = Shared & { quiet: () => void, release: (options?: { keepDocument?: boolean }) => void }
   const shared = shallowRef<Held>()
   const answering = shallowRef<Held>()
@@ -154,6 +155,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
         typeof told.moved === 'string' && (movedTo = told.moved)
         told.ended === true && (ending = true)
         typeof told.mine === 'string' && (mine = told.mine)
+        told.ended === true && told.mine === undefined && rebuilding && (mine = own())
         shared.value === current || (ending && askOnceBuilt())
         return
       }

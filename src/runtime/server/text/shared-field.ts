@@ -73,6 +73,7 @@ export function createSharedField(doc: Y.Doc, iri: string, field: string, api: F
   let others: Row = {}
   let finished: { movedTo?: string, ended?: true } | undefined
   let draftAtLoad: string | undefined
+  let goneMove: string | undefined
   let fresh = true
 
   type At = { iri: string, version: number | undefined }
@@ -510,7 +511,7 @@ export function createSharedField(doc: Y.Doc, iri: string, field: string, api: F
     if (fresh) {
       return
     }
-    movedTo && finish({ movedTo })
+    movedTo && movedTo !== goneMove && finish({ movedTo })
     gone && finish({ ended: true })
   })
 
@@ -570,7 +571,7 @@ export function createSharedField(doc: Y.Doc, iri: string, field: string, api: F
     draftAtLoad = stored!.item.draftResource
     fresh = false
     const { movedTo } = ledger()
-    movedTo && movedTo === draftAtLoad && finish({ movedTo })
+    movedTo === draftAtLoad ? movedTo && finish({ movedTo }) : goneMove = movedTo
   }
 
   async function dropOthers(cookie: string, kept: Row) {

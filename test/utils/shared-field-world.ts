@@ -312,7 +312,7 @@ export function createWorld(start: Start = {}, { lossy, skew = {} }: Faults = {}
       if (old.dead || servers[old.index] !== old) {
         return
       }
-      const mine = typed.find(({ window }) => window === old.window.id)?.mine
+      const mine = typed.find(({ window }) => window === old.window.id)?.mine ?? (old.loaded ? undefined : texts.toHtml(old.window.doc))
       const keeps = endedBy.get(old.iri) === 'publish' && world.afterPublish === 'keep' && mine !== undefined
       closed.add(old.window.id)
       stopServer(old)

@@ -92,6 +92,7 @@ function connection(options: { synced?: boolean } = {}) {
       builds.push([shared, focus, keys])
     },
     askMine: text => mine.push(text),
+    own: () => '<p>Own</p>',
   })
   const provider = () => held.providers.at(-1)
   return { ...connected, saves, calls, retries, asked, builds, heard, stopWaiting, provider, mine }
@@ -126,6 +127,21 @@ describe('a field\'s shared text that moves or ends', () => {
     tell(text.provider())
 
     expect([after, held.names.length, text.calls.filter(([kind]) => kind === 'failed'), text.mine, text.ended.value]).toEqual([[['/component/1#html'], undefined, true, 0], 2, [['failed', ENDED_MESSAGE]], ['<p>Mine</p>'], false])
+  })
+
+  test('a draft\'s text that ends before the window it moved into it built there asks about the window\'s own text on the next', () => {
+    const { tell } = serverRecords()
+    const text = connection({ synced: true })
+    text.connect(false)
+    tell(text.provider())
+    text.provider().emit('stateless', { payload: JSON.stringify({ moved: DRAFT }) })
+    text.provider().emit('close', { event: { code: 1000, reason: MOVED_REASON } })
+    text.provider().emit('stateless', { payload: JSON.stringify({ ended: true }) })
+    text.provider().emit('close', { event: { code: 1000, reason: ENDED_REASON } })
+    text.connect(false)
+    tell(text.provider())
+
+    expect(text.mine).toEqual(['<p>Own</p>'])
   })
 
   test('a text that ended with nothing of the window\'s unsaved asks nothing on the next text', () => {

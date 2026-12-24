@@ -93,6 +93,8 @@ describe.each([['paragraphs', 'flat', CI_SEEDS], ['nested blocks, block types, m
   }, 60_000)
 })
 
+const LOSSY_SEEDS = Array.from({ length: 40 }, (_, index) => index + 1)
+
 describe('three linked servers on a Redis that loses messages at random, one killed while it applies a change from outside, and one whose clock runs 5 seconds ahead', () => {
   test.each(LOSSY_SEEDS)('end with every server holding the same view of the text, and no window read-only (seed %i)', async (seed) => {
     seedRandom(seed)
