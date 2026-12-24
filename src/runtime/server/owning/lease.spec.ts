@@ -26,10 +26,15 @@ function rowOf(text: string, epoch: number, term: number) {
 describe('the lease', () => {
   test('a server with a connection takes a free lease, and only one server wins', async () => {
     const site = await createOwnerSite()
+    const heard = spy(site)
+    await site.redis.client('test').set(LEASE, 'gone:1', 'PX', 3000)
     await Promise.all([site.open('a'), site.open('b')])
-    await site.advance(1000)
+    await site.advance(3000)
+    site.server('a').owning.own(site.text)
+    site.server('b').owning.own(site.text)
+    await site.advance(500)
 
-    expect([site.owners().length, (await site.lease())?.split(':')[0]]).toEqual([1, site.owners()[0]])
+    expect([site.owners().length, (await site.lease())?.split(':')[0], heard.filter(({ type }) => type === 'owner').length]).toEqual([1, site.owners()[0], 1])
   })
 
   test('a server with an op to run takes a free lease with no windows open', async () => {
@@ -78,17 +83,21 @@ describe('the lease', () => {
   test('an owner whose last renewal is over 10 s old sends and writes nothing', async () => {
     const site = await createOwnerSite()
     const heard = spy(site)
-    const window = await site.open('a')
+    await site.open('a')
+    const window = await site.open('b')
     await site.advance(1000)
-    site.redis.down = true
-    await site.advance(10_000)
-    const calls = site.calls.length
-    site.redis.down = false
+    site.fault(({ request }) => request.method === 'PATCH', { delay: 11_000 })
+    window.type('early')
+    await site.advance(600)
+    site.clock.pause('a')
     heard.length = 0
+    await site.advance(11_000)
+    const calls = site.writes().length
     window.type('late')
-    await site.advance(3000)
+    window.close()
+    await site.advance(10)
 
-    expect([site.owner('a')?.acting() ?? false, site.calls.slice(calls).filter(({ server }) => server === 'a').length, heard.filter(({ server }) => server !== 'a')]).toEqual([false, 0, []])
+    expect([site.writes().length - calls, heard.filter(({ type }) => type !== 'here' && type !== 'left' && type !== 'typed')]).toEqual([0, []])
   })
 
   test('an owner standing down fails every queued op at once', async () => {
