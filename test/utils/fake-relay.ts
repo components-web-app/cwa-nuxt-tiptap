@@ -215,7 +215,7 @@ export function createFakeRelay() {
       epochOf: (text: string) => tabNow(socket).epochOf(text),
       noteEpoch: (text: string, epoch: number) => tabNow(socket).noteEpoch(text, epoch),
       knownTexts: () => tabNow(socket).knownTexts(),
-      syncedProvider: (text: string) => tabNow(socket).syncedProvider(text),
+      holdSynced: (text: string) => tabNow(socket).holdSynced(text),
       closeTabSocket: () => {
         tabNow(socket).closeTabSocket()
         tabs.delete(tab)

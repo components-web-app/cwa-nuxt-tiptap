@@ -38,24 +38,23 @@ export function createTab() {
       held = text
       texts.set(name, held)
     }
+    return { provider: held.provider, name: siteTextName(location.host, name), release: holding(name, held) }
+  }
+
+  function holding(name: string, held: { provider: HocuspocusProvider, holders: number, closed: boolean }) {
     held.holders++
-    const { provider } = held
     let released = false
-    return {
-      provider,
-      name: siteTextName(location.host, name),
-      release({ keepDocument = false } = {}) {
-        if (released) {
-          return
-        }
-        released = true
-        if (--held.holders === 0 && texts.get(name) === held) {
-          texts.delete(name)
-          held.closed && forget(provider)
-          provider.destroy()
-          keepDocument || provider.document.destroy()
-        }
-      },
+    return ({ keepDocument = false } = {}) => {
+      if (released) {
+        return
+      }
+      released = true
+      if (--held.holders === 0 && texts.get(name) === held) {
+        texts.delete(name)
+        held.closed && forget(held.provider)
+        held.provider.destroy()
+        keepDocument || held.provider.document.destroy()
+      }
     }
   }
 
@@ -75,12 +74,13 @@ export function createTab() {
     closeTabSocket,
     epochOf: (text: string) => epochs.get(text) ?? 0,
     knownTexts: () => [...epochs.keys()],
-    syncedProvider(text: string) {
-      const provider = texts.get(`${text}@${epochs.get(text) ?? 0}`)?.provider
-      return provider?.synced ? provider : undefined
+    holdSynced(text: string) {
+      const name = `${text}@${epochs.get(text) ?? 0}`
+      const held = texts.get(name)
+      return held?.provider.synced ? { provider: held.provider, release: holding(name, held) } : undefined
     },
     noteEpoch: (text: string, epoch: number) => epochs.set(text, Math.max(epoch, epochs.get(text) ?? 0)),
   }
 }
 
-export const { holdSharedText, closeTabSocket, epochOf, noteEpoch, knownTexts, syncedProvider } = createTab()
+export const { holdSharedText, closeTabSocket, epochOf, noteEpoch, knownTexts, holdSynced } = createTab()

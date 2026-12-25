@@ -2,7 +2,7 @@
 import { decodeMessage, encodeMessage } from './protocol'
 import type { Messages, Operation } from './protocol'
 import { OP_ROUTE } from './shared-text'
-import { epochOf, knownTexts, syncedProvider } from './socket'
+import { epochOf, holdSynced, knownTexts } from './socket'
 
 export const GO_MS = 15_000
 
@@ -17,7 +17,7 @@ export interface Room {
   heard: (listener: (message: Messages['toWindow']) => void) => () => void
 }
 
-export interface Target { iri: string, field: string, epoch: number, room?: Room }
+export interface Target { iri: string, field: string, epoch: number, room?: Room, release?: () => void }
 
 export type OpBody = Extract<Messages['fromWindow'], { type: 'start' | 'done' }>
 export interface OpRequest { iri: string, field: string, epoch: number, body: OpBody }
@@ -87,11 +87,14 @@ export function createActionWrapper({ targets, post, newId }: WrapperDeps) {
       return next()
     }
     const op = operationOf(action as Exclude<Action, { name: 'add' }>)
-    const started = await Promise.allSettled(targets(action).map(target => target.room ? overRoom(target.room, op) : overRequest(target, op)))
+    const chosen = targets(action)
+    const letGo = () => chosen.forEach(target => target.release?.())
+    const started = await Promise.allSettled(chosen.map(target => target.room ? overRoom(target.room, op) : overRequest(target, op)))
     const went = started.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
     const failed = started.find(result => result.status === 'rejected')
     if (failed) {
       went.forEach(one => one.done(false))
+      letGo()
       throw failed.reason
     }
     let ok = false
@@ -102,6 +105,7 @@ export function createActionWrapper({ targets, post, newId }: WrapperDeps) {
     }
     finally {
       went.forEach(one => one.done(ok))
+      letGo()
     }
   }
 }
@@ -129,10 +133,12 @@ export function tabTargets(published: (iri: string) => string | undefined) {
     const chosen = new Map<string, Target>()
     for (const text of knownTexts().filter(known => belongs(iriOf(known)))) {
       const key = `${published(iriOf(text)) ?? iriOf(text)}#${fieldOf(text)}`
-      const provider = syncedProvider(text)
-      const target: Target = { iri: iriOf(text), field: fieldOf(text), epoch: epochOf(text), ...(provider && { room: roomOver(provider) }) }
+      const synced = holdSynced(text)
+      const target: Target = { iri: iriOf(text), field: fieldOf(text), epoch: epochOf(text), ...(synced && { room: roomOver(synced.provider), release: () => synced.release() }) }
       const held = chosen.get(key)
-      held?.room || chosen.set(key, target.room || !held ? target : held)
+      const kept = held?.room ? held : target.room || !held ? target : held
+      ;[held, target].forEach(one => one && one !== kept && one.release?.())
+      chosen.set(key, kept)
     }
     return [...chosen.values()]
   }
