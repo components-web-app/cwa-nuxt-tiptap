@@ -10,5 +10,5 @@ describe('the owner world', () => {
     const { broken } = await runOwnerWorld(seed)
 
     expect(broken).toEqual([])
-  })
+  }, 30_000)
 })

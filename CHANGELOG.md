@@ -4,7 +4,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
-## [0.1.0-alpha.12] - 2026-12-25
+## [0.1.0-alpha.13] - 2026-12-25
 
 ### Changed
 
