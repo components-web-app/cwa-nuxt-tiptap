@@ -4,6 +4,27 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
+## [0.1.0-alpha.12] - 2026-12-25
+
+### Changed
+
+- Co-editing is rebuilt: one server looks after each text and is the only one that saves it, and a Publish, Delete, Restore, Keep mine or change from outside locks the text for a moment, saves everyone's latest typing, does its one piece of work, then reopens every window on the new text with a notice [#21](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/21)
+- Needs `@cwa/nuxt` 2.0.0-beta.2 or later, or an `@cwa/nuxt-edge` build, and the API Components Bundle 2.0.0-beta.2 or later: each save stores the text and its shared state together [#21](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/21)
+- Publish, Delete and Restore are joined through `@cwa/nuxt`'s events, also when no editor is open on the text [#21](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/21)
+- A change from outside no longer holds the text read-only for everyone: only someone whose unsaved words it removes is shown them, with Keep mine, Use theirs and Copy [#21](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/21)
+- Each version of a text is shared on its own: the first save into the live version makes its draft and moves its windows there [#21](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/21)
+- A proxy must also pass `POST /_cwa/collaboration/op` through [#21](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/21)
+- The notice that a text is locked is a bar under the field, no longer a faded line [#21](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/21)
+- The README's Known limits are rewritten for the new design [#21](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/21)
+
+### Fixed
+
+- Nobody's unsaved words are lost without being shown, also when someone loses edit access while others type in their words, or a window is cut off during a Publish [#21](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/21)
+- A save is never sent without the version last read, so it can never write over someone else's save [#21](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/21)
+- Keys pressed while the editor starts, or while a Publish or Restore starts, are kept [#21](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/21)
+- A heading id, `lang` or `dir` is stored only if the editor would read it from HTML [#21](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/21)
+- The menus' formatting buttons say whether they are on, with `aria-pressed` [#21](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/21)
+
 ## [0.1.0-alpha.11] - 2026-12-23
 
 ### Fixed

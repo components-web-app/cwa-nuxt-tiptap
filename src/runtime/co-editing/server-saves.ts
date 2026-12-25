@@ -1,4 +1,4 @@
-// Hears the site's server report each save of a shared text, stores each saved resource in the page unless the page holds a newer version or a draft of it, ends a save another server never answered (as saved once the text names a newer stored version, as failed after 15 s), and asks it to save, answering a Retry with the save or false and joining one still asking, and opening the text again when this tab no longer holds it.
+// Hears the site's server report each save of a shared text, stores each saved resource in the page unless the page holds a newer version of it, ends a save another server never answered (as saved once the text names a newer stored version, as failed after 15 s), and asks it to save, answering a Retry with the save or false and joining one still asking, and opening the text again when this tab no longer holds it.
 import { ref } from 'vue'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
 
@@ -15,13 +15,12 @@ export interface ServerSavesDeps {
   provider: () => { sendStateless: (payload: string) => void } | undefined
   stored: (iri: string) => CwaResource | undefined
   store: (resource: CwaResource) => void
-  draftOf: (iri: string) => string | undefined
   reopen: () => Promise<CwaResource | false>
 }
 
 const versionOf = (resource: CwaResource | undefined) => (resource?._metadata as { version?: number } | undefined)?.version ?? -1
 
-export function serverSavesFor({ iri, saver, provider, stored, store, draftOf, reopen }: ServerSavesDeps) {
+export function serverSavesFor({ iri, saver, provider, stored, store, reopen }: ServerSavesDeps) {
   const savedTo = ref<string>()
   let unsaved = false
   let othersUnsaved = false
@@ -46,12 +45,7 @@ export function serverSavesFor({ iri, saver, provider, stored, store, draftOf, r
   }
 
   function pageCopyOver(answer: CwaResource) {
-    const at = answer['@id']
-    const draft = draftOf(at)
-    if (draft && draft !== at && !answer.draftResource) {
-      return stored(draft)
-    }
-    const held = stored(at)
+    const held = stored(answer['@id'])
     return held && versionOf(held) > versionOf(answer) ? held : undefined
   }
 
@@ -123,6 +117,11 @@ export function serverSavesFor({ iri, saver, provider, stored, store, draftOf, r
     }
   }
 
+  function tookTheirs() {
+    unsaved = false
+    othersUnsaved || flying.value || flushes.size || saver().saved()
+  }
+
   function typedElsewhere() {
     if (!unsaved && !othersUnsaved) {
       othersUnsaved = true
@@ -152,6 +151,7 @@ export function serverSavesFor({ iri, saver, provider, stored, store, draftOf, r
     failing,
     heard,
     typed,
+    tookTheirs,
     typedElsewhere,
     flush,
     unanswered,

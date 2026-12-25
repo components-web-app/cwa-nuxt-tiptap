@@ -2,7 +2,7 @@
 
 The rich-text editor for [Components Web App](https://github.com/components-web-app/components-web-app) sites: [TipTap](https://tiptap.dev), edited on the page, with live co-editing. Visitors get plain HTML and never load the editor.
 
-It needs [`@cwa/nuxt`](https://github.com/components-web-app/cwa-nuxt-module) 2.0.0-alpha.88 or later. With alpha.88 it works, but Publish, Delete and Add don't lock the text and a failed save shows no toast: use alpha.89 or later for the locks and the toast. Co-editing keeps its state in the API from `api-components-bundle` 2.0.0-alpha.37. During the alpha, any release may have breaking changes: read the [changelog](./CHANGELOG.md).
+It needs [`@cwa/nuxt`](https://github.com/components-web-app/cwa-nuxt-module) 2.0.0-beta.2 or later, and an API on the [API Components Bundle](https://github.com/components-web-app/api-components-bundle) 2.0.0-beta.2 or later. Until those are released, it runs only with an `@cwa/nuxt-edge` build and the bundle built from its dev branch.
 
 ## Install
 
@@ -168,27 +168,59 @@ Otherwise:
 
 ## Co-editing
 
-Admins share a text through your site's own Nuxt server. The server saves each text to the API as one of the admins who typed in it since its last save, with their cookies, and holds an admin's cookies only while their WebSocket is open. A component not added yet, and the published version of a component with a draft, are edited alone and saved like any other field.
+Admins editing the same text see each other's typing as it happens.
 
-An admin's access is checked again every 15 seconds while they stay connected. Someone signed out in another browser, or whose access is removed, can keep receiving the text until the next check refuses them, so for up to about 15 seconds. When the API answers with an error instead, the check must fail for about 30 seconds before it closes the connection. One refusal (401 or 403) closes it. Signing out with the admin's own button closes the connection at once.
+### How the shared text works
 
-Each save goes to the API as one admin: the last to change the text since the save before. So History names that admin for everything saved then, including what others typed in the same couple of seconds.
+Each version of a component's field has its own shared text, held by your site's own Nuxt server (see [Hosting](#hosting)): its draft has one, and its published version another. Typing merges with [Yjs](https://yjs.dev), and Undo only undoes your own typing. On a site run on several servers, one server looks after each text at a time, and takes over from another that stops.
+
+The first save into a published version makes its draft, and every window editing it goes on in the draft's text with what it typed, caret and all. Publishing the draft, or deleting it permanently, ends the draft's text: its windows go on in the published version.
+
+A component not added yet is edited alone, and saved like any other field.
+
+**When it saves.** Only the server saves a shared text, and only when someone connected typed in it since the last save. It saves about half a second after typing stops, and at least every 2 seconds while someone keeps typing. Someone who leaves with typing not saved yet is saved at once. The field shows saving, saved or failed, like any other field; a save still saving after 15 seconds shows as failed. **Publish** waits for the text to save, for up to 10 seconds, and so does signing out.
+
+Each save goes to the API as one admin: one who typed since the save before. So History names that admin for everything saved then, including what others typed in the same couple of seconds.
+
+**Publish, Delete and Restore.** While one runs, the text is read-only in every window for a moment and says why, such as *Publishing…*. Each window's latest typing is saved first, so History has everyone's work, and what you type meanwhile goes in once it is done. Moving a component to Trash closes its editor, which saves at once; restoring it from Trash and Add don't lock the text.
+
+**What other admins see.**
+
+- Who else is in the field, in their colour.
+- Each other caret and selection, in its admin's colour and with their name. Your own other windows show as *You (other window)*.
+- A notice when someone else publishes, deletes, restores or changes the text, such as *Published by Sam*. The name comes from History; with no entry there, it says *Changed outside the editor*.
+
+What this design accepts, such as two people editing the same spot in the same instant, is in [Known limits](#known-limits).
+
+An admin's access is checked again every 15 seconds while they stay connected. Someone signed out in another browser, or whose access is removed, can keep receiving the text until the next check refuses them, so for up to about 15 seconds. When the API answers with an error instead, the check must fail for about 30 seconds before it closes the connection. One refusal (401 or 403) closes it, and what they typed since the last save is taken back out. Signing out with the admin's own button saves first, then closes the connection.
 
 ### A change made outside the editor
 
-A restore from History, or a write to the API by anything else, replaces the shared text for everyone editing it at once. Whoever typed since the last save is asked, in the save bar, to keep theirs or use the new version; the admin who made the change is not asked, in any of their windows, since their other windows simply show what they did. Until they answer, the text is read-only for them, so nothing is typed into a version they may not keep. Each person answers for themselves: using the new version changes nothing, and keeping theirs puts their text back for everyone, as their next save. Nobody answering leaves the new version in place, and leaving the page without answering drops that person's version. Publishing is not a change made outside: editing goes on in the new draft.
+A restore from History, or a write to the API by anything else, replaces the shared text for everyone editing it. If you had typed something not saved yet, the editor tells you the text was changed, such as *Restored by Sam*, and offers:
+
+- **Keep mine** puts your version back, replacing changes made since; History keeps both.
+- **Use theirs** keeps the new text and drops yours.
+- **Copy** copies your version, so you can paste what you need.
+
+The text stays read-only in your window until you choose. Anyone who had nothing unsaved just sees the new text.
 
 ### Known limits
 
-- Two people editing the same spot in the same instant can garble a word: one erasing a word while the other types right beside it, or one turning a paragraph into a heading while the other types in it. This is a limit of TipTap's co-editing.
-- On a site run on several servers, a server that crashes in the instant after sending typing to the others, just as a restore lands, can lose that typing. A normal stop or deploy saves first.
+- Two people editing the same spot in the same instant can garble a word: one erasing a word while the other types right beside it, or one turning a paragraph into a heading while the other types in it. Nothing is lost or doubled. This is a limit of TipTap's co-editing.
+- Leaving the page before your words show as saved can lose them, most of all during a Publish or Restore. Wait for *saved*.
+- A server that crashes can lose up to the last moments of typing on it. A normal stop or deploy saves first. On a site run on several servers, typing pauses for up to 15 seconds while another server takes over the text.
+- **Keep mine** replaces what others typed since the change, and they are told who kept their version. History keeps both.
+- Closing the page, or moving away, before you answer **Keep mine** or **Use theirs** loses your unsaved words.
+- Typing pauses for up to 1.5 seconds when a Publish, Delete, Restore or Keep mine starts, and when the first save into a published version makes its draft. Keys you press meanwhile are kept and go in once it is done.
+- Keys pressed while a Publish or Restore is starting go in at the nearest place in the new text, which can be inside a word.
+- Undo can't reach back past a Publish, Delete, Restore, Keep mine or a change made outside the editor.
+- A save is made as one admin, even when it carries others' words, so History names that admin for all of it.
+- The published version of a component with a draft has a text of its own, and nothing shows that someone is editing the draft meanwhile. Its edits aren't carried into the draft, so publishing the draft later replaces them; whoever typed there since its last save is shown their words and can keep them ([cwa-nuxt-module#855](https://github.com/components-web-app/cwa-nuxt-module/issues/855)).
 - A server that stops while the API is down can't save what was typed since the last save. It warns, naming each text; on a site run on several servers, another server where someone is still editing saves it.
+- A save that fails while nobody is left editing, as while the API is down, is kept by the server for 10 minutes, so it saves when someone comes back to the text or uses the field's Retry; after that the typing is lost, and the server warns, naming the text.
+- Someone signed out or refused has what they typed since the last save taken back out, so a word typed in the second before signing out can go. Anyone whose unsaved words that removes is shown them and can keep them.
+- On a site run on several servers, typing on a server that can't reach Redis may not reach the other servers, or be saved, until Redis is back. The server warns when Redis goes and when it is back.
 - A single change over 1 MB, such as a very large paste, is refused.
-- The published version of a component with a draft is edited alone, and nothing shows that someone is editing the draft meanwhile. Its edit isn't carried into the draft, so publishing the draft later replaces it ([cwa-nuxt-module#855](https://github.com/components-web-app/cwa-nuxt-module/issues/855)).
-- Typing is saved as the admin who typed it as they leave. If that save fails, as while the API is down, the server keeps the text for 10 minutes, holding no cookie, so it saves when that admin comes back, as their field's Retry does, or someone else types there; after that the typing is lost, and the server warns, naming the text.
-- Someone signed out or refused has what they typed since the last save taken back out of the text, so a word typed in the second before signing out can go.
-- A text is read-only in every window while it is locked; each window keeps its caret but refuses new typing. While someone who typed is asked whether to keep their text after a change from outside, until each window asked has answered or closed, for up to 2 minutes (nobody answering by then keeps the change from outside), typing that reaches the server meanwhile is taken back out, and the window it came from says so. While a Publish, Delete or Add runs, for up to 30 seconds, also when a server stopped mid-action, typing that reaches the server is kept: the action's own save carries what came before it, and what came after is saved once the action ends.
-- Permanently deleting a draft asks nobody: the text becomes the published version in every window, and typing that reached the draft after its last save goes with it.
 - With WebSocket support on, Nitro's Node server accepts a WebSocket upgrade on any path. Only `/_cwa/collaboration` does anything with it.
 
 ### Hosting
@@ -203,9 +235,9 @@ The Nuxt server holds each shared text and each admin's WebSocket, so co-editing
 
 ### Your proxy
 
-The module adds a WebSocket route at `/_cwa/collaboration`. A proxy in front of the Nuxt server must:
+The module adds a WebSocket route at `/_cwa/collaboration`, and a plain `POST` route at `/_cwa/collaboration/op` that a Publish, Delete or Restore uses when no editor is open on the text. A proxy in front of the Nuxt server must:
 
-- pass WebSocket upgrades on that path through, with long idle timeouts and no buffering;
+- pass both through, and WebSocket upgrades with long idle timeouts and no buffering;
 - set `X-Forwarded-For` to the visitor's address, and `X-Forwarded-Host` to the host they reached, overwriting whatever the visitor sent, never adding to it.
 
 The server checks a connection's `Origin` against `X-Forwarded-Host`. It counts failed joins by the last `X-Forwarded-For` address, or by the connection's own address when there is no such header, and once an address has failed 300 times in a minute, refuses its new joins without asking the API until the minute has room again; a signed-in admin already connected to this server still gets in. Behind a proxy that passes the visitor's own headers through, neither check holds, so don't run co-editing behind one. The CWA template's Caddy does both.
@@ -241,8 +273,9 @@ pnpm test
 pnpm test:types
 pnpm build
 pnpm test:fresh-app
+pnpm test:e2e
 ```
 
-`test:fresh-app` installs the packed module in a new app, then type-checks, builds and serves it.
+`test:fresh-app` installs the packed module in a new app, then type-checks, builds and serves it. `test:e2e` builds the test app and runs the browser tests in Chromium; CI runs them on every pull request and before a release, keeping a trace of any test that fails.
 
 To release, rename **Unreleased** in the changelog to the version, set the same version in `package.json`, and push a `v` tag for it. CI stages the release on npm, where a maintainer approves it.

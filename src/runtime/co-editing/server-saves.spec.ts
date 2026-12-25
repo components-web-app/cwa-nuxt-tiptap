@@ -26,8 +26,7 @@ function saves(options: { shared?: boolean, stored?: Record<string, unknown> } =
     provider: () => options.shared === false ? undefined : provider,
     stored: () => options.stored as never,
     store: () => {},
-    draftOf: () => undefined,
-    reopen: () => {},
+    reopen: async () => false,
   })
   const tell = (message: unknown) => server.heard(JSON.stringify(message))
   return { ...server, calls, sent, tell, retry: () => retry?.() }

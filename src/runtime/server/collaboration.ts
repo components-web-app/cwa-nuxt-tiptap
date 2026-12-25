@@ -1,62 +1,85 @@
-// Makes the site's own Hocuspocus: holds each open text, and saves it only as somebody connected who typed in it, holding each cookie no longer than its connection.
-import { Hocuspocus } from '@hocuspocus/server'
-import { Logger } from '@hocuspocus/extension-logger'
-import type { Connection, Document } from '@hocuspocus/server'
-import { useNitroApp, useRuntimeConfig } from '#imports'
-import type { $Fetch } from 'ofetch'
-import { createFieldApi } from './saving/api'
-import { createSharedField, retried, statusOf } from './text/shared-field'
-import { createTexts } from './text/text'
-import configs from '#tiptap-server-config'
-import { createCwaServerFetch } from '@cwa/nuxt/server'
-import { createAccess, personKey, RECHECK_MS } from './access/access'
-import { reportedSave, reportFailed } from './saving/reported-save'
-import { actAs, NobodyToSaveAs, saveAs, whoTyped } from './saving/save-as'
-import { createTyping } from './saving/typing'
-import { createStopping } from './saving/stopping'
-import { createHolding } from './saving/holding'
-import { createBusyHold } from './saving/busy-hold'
-import { HOLD_REASONS } from '../co-editing/held'
-import type { HoldReason } from '../co-editing/held'
-import { createJoinThrottle } from './access/join-throttle'
-import { hostname } from 'node:os'
+// Makes the site's own Hocuspocus for co-editing: this server's relay for the windows it holds and an owner for each text whose lease it takes, linked to the other servers through Redis, each window let in, checked again and sent away by its own cookie, and an admin's plain request to start or finish an action.
 import { randomUUID } from 'node:crypto'
-import { SAVING } from '../co-editing/server-maps'
-import { collaborationLogOn, createCollaborationLog } from './collaboration-log'
-import { linkServers } from './linking/linked-servers'
-import { textFor } from './access/site-host'
-import type { CwaCollaborationRequest } from './access/site-host'
-import { readSharedTextName } from '../co-editing/shared-text'
-import { refuse } from './access/refuse'
+import { hostname } from 'node:os'
+import { Hocuspocus } from '@hocuspocus/server'
+import type { Connection, Extension } from '@hocuspocus/server'
+import { Logger } from '@hocuspocus/extension-logger'
+import type { $Fetch } from 'ofetch'
+import { useNitroApp, useRuntimeConfig } from '#imports'
+import { createCwaServerFetch } from '@cwa/nuxt/server'
+import configs from '#tiptap-server-config'
+import { decodeMessage, encodeMessage } from '../co-editing/protocol'
+import type { Messages } from '../co-editing/protocol'
+import { parseRoom } from '../co-editing/room-name'
+import { createTexts } from './text/text'
 import { limitMessages } from './text/message-limit'
+import { createOwningServer } from './owning/server'
+import type { OwningServer } from './owning/server'
+import type { Text } from './owning/names'
+import { namesOf } from './owning/names'
+import { storeNothing } from './owning/hocuspocus'
+import type { ApiFetch, Clock } from './owning/ports'
+import { createOpEntry } from './operations/entry'
+import { RoomNotReady } from './operations/load-room'
+import type { EntryAnswer, OpRequest } from './operations/entry'
+import { API_ORIGIN, createApiFetch } from './saving/api'
+import { createAccess, personKey, RECHECK_MS } from './access/access'
+import { createJoinThrottle } from './access/join-throttle'
+import { refuse } from './access/refuse'
+import { siteHost } from './access/site-host'
+import type { CwaCollaborationRequest } from './access/site-host'
+import { linkServers } from './linking/linked-servers'
+import { createLoneRedis } from './linking/lone-redis'
+import { collaborationLogOn, createCollaborationLog } from './collaboration-log'
 
-const SAVING_MARK_MS = 30_000
-const ELSEWHERE_MS = 8_000
+interface Person { id: string, key: string, cookie: string, site: string, text: Text, iri: string, room: string }
+type Site = { owning: OwningServer, entry: ReturnType<typeof createOpEntry>, fetch: ApiFetch }
 
-interface Person { key: string, cookie: string, host: string, iri: string, field: string }
+const OWNER = { owner: true }
+const LOAD_TRIES = 50
+const LOAD_RETRY_MS = 200
+const STATES = '/_/collaboration_states'
+const ownerOf = (iri: string) => iri.includes('/page_data/') ? 'pageData' : 'component'
+const isPerson = (context: unknown): context is Person => typeof (context as Person | undefined)?.id === 'string'
 
-export type Collaboration = ReturnType<typeof createCollaboration>
+function readFlush(payload: string) {
+  try {
+    const { flush } = JSON.parse(payload) as { flush?: unknown }
+    return typeof flush === 'string' ? flush : undefined
+  }
+  catch {
+    return undefined
+  }
+}
 
-export function createCollaboration() {
+class Refused extends Error {
+  constructor(public status?: number) {
+    super('Refused')
+  }
+}
+
+export const clock: Clock = {
+  now: Date.now,
+  after(ms, run) {
+    const timer = setTimeout(run, ms)
+    timer.unref?.()
+    return () => clearTimeout(timer)
+  },
+}
+
+export type Collaboration = Awaited<ReturnType<typeof createCollaboration>>
+
+export async function createCollaboration() {
   const texts = createTexts(configs)
-  const ORIGIN = { source: 'local' as const }
-  const SERVER = randomUUID()
-  const FLUSH = { source: 'local' as const }
-  const LEAVING = { source: 'local' as const }
-  const fields = new WeakMap<Document, ReturnType<typeof createSharedField>>()
-  const retries = new WeakMap<Document, number>()
-  const reasons = new WeakMap<Document, string>()
-  const warned = new WeakSet<Document>()
-  const typing = createTyping<Document>()
-  const windowsOf = new WeakMap<Person, Set<number>>()
-  const outcomes = new WeakMap<Document, { saved?: unknown, failed?: number }>()
-  const busy = new WeakMap<Document, ReturnType<typeof createBusyHold<object>>>()
-
-  const stopping = createStopping<Document>({ name: document => document.name, unsaved: document => !!fields.get(document)?.unsaved() })
+  const server = randomUUID()
   const settings = useRuntimeConfig().cwa
   const log = createCollaborationLog({ enabled: collaborationLogOn(settings?.collaborationLog), host: hostname() })
-  let redis = false
-  let catchUp: ((name: string, doc: Document) => Promise<number[]>) | undefined
+  const connections = new Map<string, Connection>()
+  const people = new Map<string, Person>()
+  const stale = new Map<string, number>()
+  const owned = new Map<string, { site: string, text: Text }>()
+  const sites = new Map<string, Promise<Site>>()
+  let requests = 0
 
   async function siteHeaders(host: string) {
     const request: CwaCollaborationRequest = { host, headers: {} }
@@ -64,297 +87,244 @@ export function createCollaboration() {
     return request.headers
   }
 
-  function apiFor(host: string) {
-    return createFieldApi(cookie => createCwaServerFetch({ cookie }) as $Fetch, () => siteHeaders(host))
+  const linked = await linkServers(settings ?? {}, {
+    warn: (message) => {
+      console.warn(`[@cwa/nuxt-tiptap] ${message}`)
+      log(message.startsWith('Redis is back') ? 'redis-back' : 'redis-lost')
+    },
+    isLoaded: (name, document) => hocuspocus.documents.get(name) === document,
+  }).catch((error) => {
+    console.warn('[@cwa/nuxt-tiptap] Redis could not be set up; this server carries on alone.', (error as Error).message)
+    return undefined
+  })
+  const { redis, subscriber, extension }: Awaited<ReturnType<typeof linkServers>> = linked ?? createLoneRedis()
+
+  function siteOf(site: string) {
+    let known = sites.get(site)
+    if (!known) {
+      const fetch = createApiFetch(cookie => createCwaServerFetch({ cookie }) as $Fetch, () => siteHeaders(site))
+      known = (async () => {
+        const made: { entry?: ReturnType<typeof createOpEntry> } = {}
+        const owning = await createOwningServer({
+          site,
+          server,
+          redis,
+          subscriber,
+          clock,
+          apiUrl: API_ORIGIN,
+          fetch,
+          async openRoom(name) {
+            const direct = await hocuspocus.openDirectConnection(name, OWNER)
+            return { document: direct.document, transact: change => direct.transact(change), disconnect: () => direct.disconnect() }
+          },
+          texts,
+          origin: { source: 'local' },
+          connectionOf: (origin) => {
+            const { source, connection } = (origin ?? {}) as { source?: string, connection?: Connection }
+            return source === 'connection' && isPerson(connection?.context) ? connection.context.id : undefined
+          },
+          ownerHooks(text) {
+            const id = namesOf(text).id
+            owned.set(id, { site, text })
+            return {
+              report: (room, message, conn) => conn ? connections.get(conn)?.sendStateless(message) : hocuspocus.documents.get(room)?.broadcastStateless(message),
+              log,
+              failed: (_iri, status) => log('failed', { status }),
+              released: () => owned.delete(id),
+              stoodDown: () => owned.delete(id),
+            }
+          },
+          relayHooks: { moved: conns => log('moved', { windows: conns.length }), refused: () => log('refused') },
+          windows: {
+            tell: (conn, message) => made.entry?.tell(conn, message) || connections.get(conn)?.sendStateless(encodeMessage('toWindow', message)),
+            close: (conn, refused) => {
+              const connection = connections.get(conn)
+              connection && (refused ? refuse(connection) : connection.close())
+            },
+            flush: async (room) => {
+              hocuspocus.documents.get(room)?.flush()
+            },
+            allowed: async (conn) => {
+              const who = people.get(conn)
+              return who ? access.confirm(who, true) : true
+            },
+          },
+        })
+        made.entry = createOpEntry({ relay: owning.relay, clock, newId: () => `${server}:request:${++requests}` })
+        return { owning, entry: made.entry, fetch }
+      })()
+      sites.set(site, known)
+    }
+    return known
   }
 
-  function connected(): Person[] {
-    return [...collaboration.documents.values()].flatMap(document => document.getConnections().map(connection => connection.context as Person))
+  async function allowedStatus(site: string, cookie: string, iri: string, field: string) {
+    const { fetch } = await siteOf(site)
+    return (await fetch(`${API_ORIGIN}${STATES}`, { method: 'GET', headers: { cookie, 'x-cwa-background': '1' }, query: { [ownerOf(iri)]: iri, field } })).status
   }
 
-  function connectionsOf(document: Document, key: string) {
-    return document.getConnections().filter(connection => connection.context.key === key)
+  async function textOf(site: string, cookie: string, iri: string, field: string): Promise<Text> {
+    const allowed = await allowedStatus(site, cookie, iri, field)
+    if (allowed !== 200) {
+      throw new Refused(allowed)
+    }
+    const { fetch } = await siteOf(site)
+    const answer = await fetch(`${API_ORIGIN}${iri}`, { method: 'GET', headers: { cookie, 'x-cwa-background': '1' } })
+    if (answer.status !== 200) {
+      throw new Refused(answer.status)
+    }
+    const published = (answer.body as { publishedResource?: unknown } | undefined)?.publishedResource
+    return { site, iri: typeof published === 'string' ? published : iri, field }
+  }
+
+  async function loadWhenSeeded(relay: OwningServer['relay'], id: string, room: string) {
+    for (let tries = 1; ; tries++) {
+      try {
+        return await relay.load(id, room)
+      }
+      catch (error) {
+        if (!(error instanceof RoomNotReady) || tries >= LOAD_TRIES) {
+          throw error
+        }
+        await new Promise(resolve => clock.after(LOAD_RETRY_MS, () => resolve(undefined)))
+      }
+    }
   }
 
   function sendAway(key: string) {
-    for (const document of collaboration.documents.values()) {
-      connectionsOf(document, key).forEach(refuse)
-      document.saveMutex.runExclusive(() => typing.drop(key, document))
-    }
+    ;[...people.values()].filter(person => person.key === key).forEach(async (person) => {
+      const connection = connections.get(person.id)
+      ;(await siteOf(person.site)).owning.relay.refuse(person.id)
+      connection && refuse(connection)
+    })
   }
 
-  // Each person is asked about again with their own cookie, for a text they joined, so the API answers for them as it
-  // did when they joined: refused once they are signed out, no longer an admin or their session has ended.
   const access = createAccess<Person>({
-    check: ({ cookie, host, iri, field }) => apiFor(host).state(cookie, iri, field),
+    async check({ site, cookie, iri, text }) {
+      const status = await allowedStatus(site, cookie, iri, text.field)
+      if (status !== 200) {
+        throw Object.assign(new Error('Refused'), { status })
+      }
+    },
     refuse: sendAway,
   })
-
-  function here(document: Document) {
-    return document.getConnections().map(connection => connection.context as Person)
-  }
-
-  async function asThem<T>(person: Person, act: (cookie: string) => Promise<T>) {
-    return person.cookie ? actAs(person, { confirm: who => access.confirm(who), sendAway }, act) : undefined
-  }
-
-  async function saveAsTypist(document: Document, last: Partial<Person> | undefined) {
-    const all = (message: string) => document.broadcastStateless(message)
-    await access.confirmAll(whoTyped(typing.typed(document), here(document), last)).catch((error) => {
-      reportFailed({ all, own: all }, error)
-      throw error
-    })
-    const report = <R>(person: Person, save: () => Promise<R>) => reportedSave({
-      all,
-      own: message => connectionsOf(document, person.key).forEach(connection => connection.sendStateless(message)),
-    }, save)
-    return saveAs(typing.typed(document), here(document), last, { confirm: person => access.confirm(person), sendAway, report }, async (cookie) => {
-      const saved = typing.saving(document)
-      const marks = document.getMap<number>(SAVING)
-      document.transact(() => marks.set(SERVER, Date.now() + SAVING_MARK_MS), ORIGIN)
-      try {
-        const item = await fields.get(document)!.save(cookie)
-        saved()
-        return item
-      }
-      finally {
-        document.transact(() => marks.delete(SERVER), ORIGIN)
-      }
-    })
-  }
-
-  function storeAs(document: Document, lastContext?: Person, origin: typeof ORIGIN = ORIGIN) {
-    return collaboration.storeDocumentHooks(document, { instance: collaboration, clientsCount: document.getConnectionsCount(), document, documentName: document.name, lastContext, lastTransactionOrigin: origin }, true)
-  }
-
-  function savingElsewhere(document: Document) {
-    return [...document.getMap<number>(SAVING).values()].some(until => until > Date.now())
-  }
-
-  function savedElsewhere(document: Document) {
-    const saving = document.getMap<number>(SAVING)
-    return new Promise<void>((resolve) => {
-      const done = () => {
-        if (!savingElsewhere(document)) {
-          clearTimeout(timer)
-          saving.unobserve(done)
-          resolve()
-        }
-      }
-      const timer = setTimeout(() => {
-        saving.unobserve(done)
-        resolve()
-      }, ELSEWHERE_MS)
-      saving.observe(done)
-      done()
-    })
-  }
-
-  async function flushFor(document: Document, connection: Connection, id: string) {
-    outcomes.delete(document)
-    await storeAs(document, connection.context, FLUSH)
-    await savedElsewhere(document)
-    const field = fields.get(document)
-    field?.newer() && await document.saveMutex.runExclusive(() => asThem(connection.context as Person, cookie => field.refresh(cookie)))
-    const outcome = outcomes.get(document) ?? (field?.unsaved() ? { failed: 0 } : { saved: field?.stored() })
-    connection.sendStateless(JSON.stringify({ flushed: id, ...outcome }))
-  }
-
-  function nobodyToSaveAs(document: Document) {
-    const field = fields.get(document)
-    if (!field?.unsaved()) {
-      const stored = field?.stored()
-      stored && document.broadcastStateless(JSON.stringify({ saved: stored }))
-      log('unchanged', { document: document.name })
-      return
-    }
-    log('unsaved', { document: document.name })
-    warned.has(document) || !document.getConnectionsCount() || console.warn(`[@cwa/nuxt-tiptap] Nobody who typed in ${document.name} is still connected to save it as: the typing stays in the text for the next save of somebody who types there.`)
-    warned.add(document)
-  }
-
-  function letGo(document: Document) {
-    fields.get(document)?.unsaved() && console.warn(`[@cwa/nuxt-tiptap] Nobody who typed in ${document.name} came back to save it as: the typing is lost as the text unloads.`)
-  }
-
-  const holding = createHolding<Document>({ idle: document => !document.getConnectionsCount(), unload: document => collaboration.unloadDocument(document) })
 
   // Each field on a page joins once over the tab's socket, so an office behind one address whose admins were signed
   // out needs room: 300 failed joins a minute is about ten of them reloading a thirty-field page each minute.
   const joins = createJoinThrottle({ limit: 300, windowMs: 60_000 })
 
-  const collaboration = new Hocuspocus({
+  const hocuspocus: Hocuspocus = new Hocuspocus({
     quiet: true,
-    extensions: [limitMessages(), access.extension, ...(import.meta.dev ? [new Logger()] : [])],
-    debounce: 500,
-    maxDebounce: 2000,
-    async onAuthenticate({ requestHeaders, documentName, context }) {
-      const text = textFor(documentName, requestHeaders)
-      const cookie = requestHeaders.get('cookie')
-      const key = text && cookie ? personKey(text.host, cookie) : ''
+    extensions: [limitMessages(), access.extension, ...(extension ? [extension] : []), ...(import.meta.dev ? [new Logger() as Extension] : [])],
+    ...storeNothing,
+    async onAuthenticate({ requestHeaders, documentName, context, socketId }) {
+      const room = parseRoom(documentName)
+      const site = siteHost(requestHeaders)
+      const cookie = requestHeaders.get('cookie') ?? ''
+      const key = site && cookie ? personKey(site, cookie) : ''
       try {
-        return await joins.join((context as { address: string }).address, async () => {
-          if (!text || !cookie) {
-            throw new Error('Refused')
+        return await joins.join((context as { address?: string }).address ?? '', async () => {
+          if (!room || !site || room.site.toLowerCase() !== site || !cookie) {
+            throw new Refused()
           }
-          await apiFor(text.host).state(cookie, text.iri, text.field)
-          const person: Person = { key, cookie, ...text }
+          const person: Person = { id: `${socketId}:${documentName}`, key, cookie, site, text: await textOf(site, cookie, room.iri, room.field), iri: room.iri, room: documentName }
           access.letIn(person)
           return person
-        }, connected().some(person => person.key === key))
+        }, [...people.values()].some(person => person.key === key))
       }
       catch (error) {
-        const cause = (error as Error).cause
-        log('refused', { document: documentName, status: statusOf(cause), then: cause ? 'not let in' : 'not let in after too many failed joins from its address' })
+        log('refused', { status: (error as Refused).status ?? 0 })
         throw error
       }
     },
-    async connected({ documentName, context }) {
-      log('opened', { document: documentName, redis })
-      const document = collaboration.documents.get(documentName)
-      document && typing.typed(document).includes((context as Person).key) && storeAs(document, context as Person)
-    },
-    async onDisconnect({ document, documentName, context }) {
-      const person = context as Person
-      busy.get(document)?.close(person)
-      const windows = [...windowsOf.get(person) ?? []]
-      windows.length && fields.get(document)?.left(windows)
-      !connectionsOf(document, person.key).length && typing.typed(document).includes(person.key) && await storeAs(document, person, LEAVING)
-      connected().some(other => other.key === person.key) || access.forget(person.key)
-      person.cookie = ''
-      log('closed', { document: documentName, redis })
-    },
-    async beforeUnloadDocument({ documentName }) {
-      const document = collaboration.documents.get(documentName)
-      if (!document) {
+    async onLoadDocument({ documentName, context }) {
+      if (!isPerson(context)) {
         return
       }
-      if (!collaboration.isShuttingDown && (retries.has(document) || (typing.typed(document).length && holding.holds(document)))) {
-        throw new Error()
-      }
-      holding.forget(document)
-      busy.get(document)?.stop()
-      collaboration.isShuttingDown ? stopping.unloading(document) : letGo(document)
-      typing.forget(document)
-    },
-    async afterUnloadDocument({ documentName }) {
-      log('unloaded', { document: documentName, held: access.size() })
-    },
-    async onLoadDocument({ document, documentName, context }) {
-      const { host, iri, field } = readSharedTextName(documentName)!
-      const shared = createSharedField(document, iri, field, apiFor(host), texts, ORIGIN, {
-        refused: status => log('refused', { document: documentName, status, then: 'read again and retried' }),
-        outside: () => log('outside-change', { document: documentName }),
-        windows: () => [...document.awareness.getStates().keys()],
-        catchUp: async () => await catchUp?.(documentName, document) ?? [],
-      })
-      await shared.load((context as Person).cookie)
-      busy.set(document, createBusyHold<object>(document, ORIGIN, { free: () => typing.typed(document).length && storeAs(document) }))
-      typing.watch(document, () => shared.waiting(), origin => [...windowsOf.get((origin as { connection?: Connection }).connection?.context) ?? []])
-      fields.set(document, shared)
-    },
-    async onStoreDocument(payload) {
-      const { document, lastContext, lastTransactionOrigin } = payload
-      const held = busy.get(document)
-      if (held && !held.saves() && lastTransactionOrigin !== FLUSH && lastTransactionOrigin !== LEAVING) {
-        return
-      }
-      lastTransactionOrigin === FLUSH && held?.flushed()
-      log('saving', { document: document.name })
+      const { relay } = (await siteOf(context.site)).owning
+      await relay.join({ id: context.id, text: context.text, iri: context.iri, room: documentName, cookie: context.cookie, canWrite: true })
       try {
-        const saved = await saveAsTypist(document, lastContext as Partial<Person> | undefined)
-        outcomes.set(document, { saved })
-        log('saved', { document: document.name, version: saved._metadata?.version })
-        retries.delete(document)
-        reasons.delete(document)
-        warned.delete(document)
-      }
-      catch (error) {
-        if (error instanceof NobodyToSaveAs) {
-          retries.delete(document)
-          nobodyToSaveAs(document)
+        const loaded = await loadWhenSeeded(relay, context.id, documentName)
+        if ('moved' in loaded) {
+          stale.set(documentName, loaded.moved)
           return
         }
-        outcomes.set(document, { failed: statusOf(error) ?? 0 })
-        const tries = (retries.get(document) ?? 0) + 1
-        retries.set(document, tries)
-        const reason = (error as { reason?: string }).reason
-        log('failed', { document: document.name, status: statusOf(error) ?? 0, tries, reason: reason !== reasons.get(document) ? reason : undefined })
-        reason && reasons.set(document, reason)
-        retried(error) && setTimeout(() => {
-          !collaboration.isShuttingDown && collaboration.documents.get(document.name) === document && collaboration.storeDocumentHooks(document, payload, true)
-        }, Math.min(500 * 2 ** tries, 15_000)).unref()
+        return loaded.y
+      }
+      catch (error) {
+        relay.leave(context.id)
         throw error
       }
     },
-    async onAwarenessUpdate({ connection, added, updated }) {
-      const context = connection?.context as Person | undefined
-      if (context) {
-        const windows = windowsOf.get(context) ?? new Set<number>()
-        windowsOf.set(context, windows)
-        ;[...added, ...updated].forEach(client => windows.add(client))
+    async connected({ connection, context, documentName }) {
+      if (!isPerson(context)) {
+        return
+      }
+      connections.set(context.id, connection)
+      people.set(context.id, context)
+      log('opened', { document: documentName })
+      const moved = stale.get(documentName)
+      if (moved !== undefined) {
+        connection.sendStateless(encodeMessage('toWindow', { type: 'moved', epoch: moved }))
+        return
+      }
+      await (await siteOf(context.site)).owning.relay.join({ id: context.id, text: context.text, iri: context.iri, room: documentName, doc: connection.document, cookie: context.cookie, canWrite: true })
+    },
+    async onDisconnect({ context, documentName }) {
+      if (!isPerson(context)) {
+        return
+      }
+      log('closed', { document: documentName })
+      connections.delete(context.id)
+      people.delete(context.id)
+      ;(await siteOf(context.site)).owning.relay.leave(context.id)
+      ;[...people.values()].some(person => person.key === context.key) || access.forget(context.key)
+      context.cookie = ''
+    },
+    async afterUnloadDocument({ documentName }) {
+      log('unloaded', { document: documentName })
+      stale.delete(documentName)
+    },
+    async onStateless({ payload, connection }) {
+      const person = connection.context
+      if (!isPerson(person)) {
+        return
+      }
+      const { relay } = (await siteOf(person.site)).owning
+      const message = decodeMessage('fromWindow', payload)
+      if (message) {
+        relay.heard(person.id, message as Messages['fromWindow'])
+        return
+      }
+      const flush = readFlush(payload)
+      if (flush) {
+        const saved = await relay.flush(person.id)
+        connection.sendStateless(JSON.stringify(saved ? { flushed: flush, saved } : { flushed: flush, failed: 0 }))
       }
     },
-    async onStateless({ payload, document, connection }) {
-      try {
-        if (payload === 'refresh') {
-          await document.saveMutex.runExclusive(() => asThem(connection.context as Person, cookie => fields.get(document)!.refresh(cookie)))
-        }
-        else {
-          const { keep, theirs, client, hold, flush } = JSON.parse(payload) as { keep?: string, theirs?: string, client?: number, hold?: unknown, flush?: unknown }
-          theirs && typeof client === 'number' && document.getClients(connection).has(client) && fields.get(document)!.useTheirs(theirs, client)
-          if (typeof flush === 'string') {
-            await flushFor(document, connection, flush)
-          }
-          else if (hold === false || HOLD_REASONS.includes(hold as HoldReason)) {
-            busy.get(document)?.ask(connection.context, hold as HoldReason | false)
-            hold && await access.confirm(connection.context as Person, true) && busy.get(document)?.take(connection.context, hold as HoldReason)
-          }
-          const kept = keep && await document.saveMutex.runExclusive(() => asThem(connection.context as Person, cookie => fields.get(document)!.keepMine(cookie, keep, { source: 'local', context: connection.context })))
-          kept && log('outside-kept', { document: document.name })
-        }
-      }
-      catch (error) {
-        console.warn(`[@cwa/nuxt-tiptap] What a window asked of ${document.name} could not be done (${statusOf(error) ?? (error as Error).message}).`)
-      }
-    },
-  })
-
-  const linked = linkServers(collaboration, settings ?? {}, {
-    warn: (message) => {
-      console.warn(`[@cwa/nuxt-tiptap] ${message}`)
-      log(message.startsWith('Redis is back') ? 'redis-back' : 'redis-lost')
-    },
-    retryStore: ({ documentName, document }) => {
-      const loaded = collaboration.documents.get(documentName)
-      loaded === document && storeAs(loaded)
-    },
-  }).then((on) => {
-    redis = !!on
-    catchUp = on
-    on && log('redis-on')
-  }, (error) => {
-    console.warn('[@cwa/nuxt-tiptap] Redis could not be set up; each server carries on alone.', (error as Error).message)
   })
 
   const rechecks = setInterval(() => {
-    access.recheck(connected())
+    access.recheck([...people.values()])
   }, RECHECK_MS / 3)
   rechecks.unref()
 
   return {
-    hocuspocus: collaboration,
-    linked,
+    hocuspocus,
+    async operate({ site, cookie, iri, field, body, closed }: OpRequest & { site: string, cookie: string, closed: Promise<unknown> }): Promise<EntryAnswer> {
+      const text = await textOf(site, cookie, iri, field).catch(() => undefined)
+      if (!text) {
+        return { fail: 'refused' }
+      }
+      return (await siteOf(site)).entry.handle({ text, iri, cookie, body, closed })
+    },
     async stop() {
       clearInterval(rechecks)
       const nitroWaits = Number.parseInt(process.env.NITRO_SHUTDOWN_TIMEOUT || '', 10) || 30_000
-      await stopping.stop(() => {
-        const destroyed = collaboration.destroy()
-        collaboration.documents.forEach(document => collaboration.unloadDocument(document))
-        return destroyed
-      }, () => [...collaboration.documents.values()], nitroWaits * 2 / 3, (names) => {
-        console.warn(`[@cwa/nuxt-tiptap] The server stopped before saving what was typed in ${names.join(', ')}${redis ? '; a linked server where someone still edits a text saves it' : ''}.`)
-      })
+      await Promise.all([...owned.values()].map(async ({ site, text }) => (await siteOf(site)).owning.owner(text)?.shutdown(nitroWaits * 2 / 3, (names) => {
+        console.warn(`[@cwa/nuxt-tiptap] The server stopped before saving what was typed in ${names.join(', ')}${extension ? '; the server that takes the text over saves what the others hold' : ''}.`)
+      })))
+      await hocuspocus.destroy()
     },
   }
 }

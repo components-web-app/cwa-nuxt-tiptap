@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { nextTick, shallowRef } from 'vue'
 import { Editor } from '@tiptap/core'

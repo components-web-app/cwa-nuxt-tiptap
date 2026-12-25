@@ -1,20 +1,28 @@
-import { Document, Hocuspocus } from '@hocuspocus/server'
 import { EventEmitter } from 'node:events'
-import { describe, expect, test, vi } from 'vitest'
-import { busOf, keepEditingWithoutRedis, redisConnection } from './linked-servers'
-import { createCatchUp } from './peer-catch-up'
+import { afterEach, describe, expect, test, vi } from 'vitest'
+import { keepEditingWithoutRedis, linkServers, redisConnection } from './linked-servers'
 
-const skipped = () => Object.assign(new (class extends Error {})('Another instance is already storing this document'), { name: 'SkipFurtherHooksError' })
+const clients = vi.hoisted(() => [] as (import('node:events').EventEmitter & { status: string })[])
+vi.mock('@hocuspocus/extension-redis', async () => {
+  const { EventEmitter: Emitter } = await import('node:events')
+  const client = () => {
+    const made = Object.assign(new Emitter(), { status: 'connecting', duplicate: client })
+    clients.push(made)
+    return made
+  }
+  return { Redis: class { pub = client() } }
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 function fakeRedis() {
   const pub = Object.assign(new EventEmitter(), { status: 'ready' })
   const extension = {
-    configuration: { lockTimeout: 1000 },
     pub,
     onLoadDocument: vi.fn(async (_: unknown) => {}),
     afterLoadDocument: vi.fn(async (_: unknown) => {}),
-    onStoreDocument: vi.fn(async (_: unknown) => {}),
-    afterStoreDocument: vi.fn(async (_: unknown) => {}),
     onChange: vi.fn(async (_: unknown) => {}),
     onAwarenessUpdate: vi.fn(async (_: unknown) => {}),
     beforeUnloadDocument: vi.fn(async (_: unknown) => {}),
@@ -57,15 +65,23 @@ describe('editing carries on while Redis is away', () => {
     const redis = fakeRedis()
     const original = { ...redis }
     const warn = vi.fn()
-    const retryStore = vi.fn()
     const loaded = new Map<string, object>()
-    keepEditingWithoutRedis(redis as never, { warn, retryStore, isLoaded: (name, document) => loaded.get(name) === document, alone: () => false })
-    return { redis, original, warn, retryStore, loaded }
+    const back = vi.fn()
+    keepEditingWithoutRedis(redis as never, { warn, isLoaded: (name, document) => loaded.get(name) === document, back })
+    return { redis, original, warn, loaded, back }
   }
+
+  test('Redis being back is told at once, in the same turn, before anything it resyncs can land', () => {
+    const { redis, back } = linked()
+
+    redis.pub.emit('ready')
+
+    expect(back).toHaveBeenCalledTimes(1)
+  })
 
   test('a Redis failure in any step is not the editor\'s failure, and is reported once until Redis is back', async () => {
     const { redis, original, warn } = linked()
-    for (const hook of ['onLoadDocument', 'afterLoadDocument', 'onStoreDocument', 'afterStoreDocument', 'onChange', 'onAwarenessUpdate', 'beforeUnloadDocument', 'afterUnloadDocument', 'beforeBroadcastStateless'] as const) {
+    for (const hook of ['onLoadDocument', 'afterLoadDocument', 'onChange', 'onAwarenessUpdate', 'beforeUnloadDocument', 'afterUnloadDocument', 'beforeBroadcastStateless'] as const) {
       original[hook].mockRejectedValueOnce(down)
       await expect(redis[hook]({ documentName: 'a', document: {} } as never)).resolves.toBeUndefined()
     }
@@ -94,53 +110,29 @@ describe('editing carries on while Redis is away', () => {
 
     expect([original.onLoadDocument.mock.calls.map(([payload]) => payload), original.afterLoadDocument.mock.calls.map(([payload]) => payload)]).toEqual([[open], [open]])
   })
-
-  test('a save another server is already making is skipped, as Hocuspocus asks even from a minified build, and tried again once its lock has run out', async () => {
-    vi.useFakeTimers()
-    const { redis, original, retryStore } = linked()
-    const payload = { documentName: 'a', document: {} }
-    const skip = skipped()
-    original.onStoreDocument.mockRejectedValueOnce(skip)
-
-    await expect(redis.onStoreDocument(payload)).rejects.toBe(skip)
-    expect(retryStore).not.toHaveBeenCalled()
-    vi.advanceTimersByTime(1200)
-    vi.useRealTimers()
-
-    expect(retryStore).toHaveBeenCalledWith(payload)
-  })
 })
 
-test('a save skipped while another server holds the lock, with nobody left on the text, waits for the lock and is made before the text unloads', async () => {
-  const redis = fakeRedis()
-  redis.configuration.lockTimeout = 50
-  redis.onStoreDocument.mockRejectedValueOnce(skipped())
-  const saved: string[] = []
-  const hocuspocus = new Hocuspocus({ quiet: true, extensions: [redis as never], async onStoreDocument({ document }) {
-    saved.push(document.getText('t').toString())
-  } })
-  keepEditingWithoutRedis(redis as never, {
-    warn: () => {},
-    retryStore: ({ documentName, document }) => hocuspocus.documents.get(documentName) === document && hocuspocus.storeDocumentHooks(document as Document, { document } as never, true),
-    isLoaded: (documentName, document) => hocuspocus.documents.get(documentName) === document,
-    alone: document => !(document as Document).getConnectionsCount(),
-  })
-  const connection = await hocuspocus.openDirectConnection('text')
-  await connection.transact(doc => doc.getText('t').insert(0, 'typed'))
-  await connection.disconnect()
-  await vi.waitFor(() => expect(hocuspocus.documents.size).toBe(0))
-  await new Promise(resolve => setTimeout(resolve, 200))
+test('with no Redis set, the servers are not linked and a lone server keeps its leases and channels in its own process', async () => {
+  const lone = await linkServers({}, { warn: () => {}, isLoaded: () => false })
+  const heard: string[] = []
+  lone.subscriber.on('message', (_channel, message) => heard.push(message))
+  await lone.subscriber.subscribe('site:op')
+  await lone.redis.publish('site:op', 'hello')
+  await new Promise(resolve => setTimeout(resolve, 0))
 
-  expect(saved).toEqual(['typed'])
+  expect([lone.extension, heard, await lone.redis.set('lease', 'a', 'PX', 1000, 'NX'), await lone.redis.set('lease', 'b', 'PX', 1000, 'NX')]).toEqual([undefined, ['hello'], 'OK', null])
 })
 
-test('a server asking the others for a text while Redis is down waits for nothing', async () => {
-  const refused = () => Promise.reject(new Error('Connection is closed.'))
-  const client = { duplicate: () => client, publish: refused, subscribe: refused, pubsub: refused, on: () => client }
-  const doc = new Document('text')
-  const started = Date.now()
+test.each([['is ready', 'ready'], ['cannot be reached', 'error']])('with Redis set, the servers are linked only once each of its clients is ready or Redis cannot be reached, so no channel is asked for too soon, when Redis %s', async (_, event) => {
+  clients.length = 0
+  let linked = false
+  const linking = linkServers({ redisUrl: 'redis://127.0.0.1:6390' }, { warn: () => {}, isLoaded: () => false }).then(() => linked = true)
+  await vi.waitFor(() => expect(clients.length).toBe(3))
+  clients[1]!.emit(event)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  const early = linked
+  clients[2]!.emit(event)
+  await linking
 
-  await createCatchUp(busOf(client as never), 'a', () => doc, 'redis')('text', doc)
-
-  expect(Date.now() - started).toBeLessThan(500)
+  expect([early, linked]).toEqual([false, true])
 })

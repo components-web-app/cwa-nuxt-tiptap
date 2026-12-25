@@ -24,6 +24,7 @@
           :key="button.style"
           class="cwa-tiptap-button"
           :class="{ 'cwa-tiptap-active': button.isOn(editor) }"
+          :aria-pressed="button.isOn(editor) ? 'true' : 'false'"
           @click="press(editor, button)"
         >
           {{ button.label }}
@@ -66,6 +67,7 @@
           :key="button.style"
           class="cwa-tiptap-button"
           :class="{ 'cwa-tiptap-active': button.isOn(editor) }"
+          :aria-pressed="button.isOn(editor) ? 'true' : 'false'"
           @click="press(editor, button)"
         >
           {{ button.label }}
@@ -96,30 +98,89 @@
       @apply="applyLanguage"
       @remove="removeLanguage"
     />
+    <div
+      v-if="conflict"
+      class="cwa-tiptap-conflict"
+      role="group"
+      :aria-label="conflictText"
+    >
+      <p class="cwa-tiptap-conflict-text">
+        {{ conflictText }}
+      </p>
+      <button
+        v-if="!conflict.copyOnly"
+        type="button"
+        class="cwa-tiptap-conflict-button"
+        @click="keepMine"
+      >
+        Keep mine
+      </button>
+      <button
+        v-if="!conflict.copyOnly"
+        type="button"
+        class="cwa-tiptap-conflict-button"
+        @click="useTheirs"
+      >
+        Use theirs
+      </button>
+      <button
+        type="button"
+        class="cwa-tiptap-conflict-button"
+        @click="copyConflict"
+      >
+        Copy
+      </button>
+    </div>
     <CwaUiRemoteChangeConflict
-      v-if="shownChange"
-      :change="shownChange"
+      v-else-if="remoteChange"
+      :change="remoteChange"
       class="cwa-tiptap-conflict"
     />
     <p
-      v-else-if="holdReason"
+      v-else-if="ended"
       class="cwa-tiptap-held"
       role="status"
     >
-      {{ HELD[holdReason] }}
+      {{ ENDED_MESSAGE }}
+      <button
+        v-if="reload"
+        type="button"
+        class="cwa-tiptap-conflict-button"
+        @click="reloadPage"
+      >
+        Reload
+      </button>
     </p>
     <p
-      v-else-if="(waiting && shared) || takenOut"
+      v-else-if="lockShown"
+      class="cwa-tiptap-held"
+      role="status"
+    >
+      {{ HELD }}
+    </p>
+    <p
+      v-else-if="notice"
+      class="cwa-tiptap-notice"
+      role="status"
+    >
+      {{ notice }}
+    </p>
+    <p
+      v-if="ladder !== 'none'"
       class="cwa-tiptap-waiting"
       role="status"
     >
-      {{ [waiting && shared ? 'Waiting for someone to choose which text to keep…' : '', takenOut ? 'Your last change was taken out while the text was locked.' : ''].filter(Boolean).join(' ') }}
+      <span
+        class="cwa-tiptap-loader"
+        aria-label="Loading"
+      />
+      {{ ladder === 'waiting' ? WAITING_TEXT : '' }}
     </p>
   </CwaUiFieldPresence>
 </template>
 
 <script lang="ts" setup>
-// A field's rich-text editor: builds the TipTap editor, alone or on the shared text it co-edits, with its menus and popovers.
+// A field's rich-text editor: builds the TipTap editor, alone or on the room it co-edits, with its menus, popovers and the co-editing messages.
 import { Placeholder } from '@tiptap/extensions'
 import { Collaboration } from '@tiptap/extension-collaboration'
 import { CollaborationCaret } from '@tiptap/extension-collaboration-caret'
@@ -127,9 +188,11 @@ import {
   Editor,
   EditorContent,
 } from '@tiptap/vue-3'
+import { getSchema } from '@tiptap/core'
+import { yXmlFragmentToProseMirrorRootNode } from '@tiptap/y-tiptap'
 import { BubbleMenu, FloatingMenu } from '@tiptap/vue-3/menus'
+import type * as Y from 'yjs'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import type { Ref } from 'vue'
 import { BLOCKS, SELECTION_MENU, STYLES, press, shown, shows } from './buttons'
 import type { EditorButtons } from './buttons'
 import { applyRemoteContent } from './remote-content'
@@ -140,25 +203,27 @@ import { holdKeys } from './held-keys'
 import { inputLock, showLock } from './input-lock'
 import { useMarkPopover } from './mark-popover'
 import { besideClicked, caretIn, focusTaken } from './focus-keep'
+import type { Caret } from './focus-keep'
+import { absoluteCaret, relativeCaret } from './mapped-caret'
+import type { RelativeCaret } from './mapped-caret'
 import { useTouchPanel } from './touch-panel'
 import { useSharedTarget } from '../co-editing/shared-target'
 import { closeTabSocket } from '../co-editing/socket'
-import { writerFor } from '../co-editing/writer'
 import { serverSavesFor } from '../co-editing/server-saves'
-import { useConnection } from '../co-editing/connection'
-import { useBehind } from '../co-editing/behind'
-import { storedDraft } from '../co-editing/stored'
+import { conflictMessage, ENDED_MESSAGE, useConnection } from '../co-editing/connection'
 import type { Shared } from '../co-editing/connection'
-import type { HoldReason } from '../co-editing/held'
+import { WAITING_TEXT } from '../co-editing/ladder'
+import { encodeMessage } from '../co-editing/protocol'
 import { caretFor, relabel } from './caret'
 import siteConfigs from '#build/cwa-tiptap-config'
-import { useCwa, useCwaFieldSaver, useCwaInlineEditor, useCwaRealtime, useNuxtApp, useRuntimeConfig } from '#imports'
+import { useCwa, useCwaEvents, useCwaFieldSaver, useCwaInlineEditor, useCwaRealtime, useRuntimeConfig } from '#imports'
 import { CwaUiFieldPresence, CwaUiLanguagePopover, CwaUiLinkPopover, CwaUiRemoteChangeConflict } from '#components'
 import type { HtmlEditorProps } from '../html-field/html-editor'
 
 type CwaResource = NonNullable<Parameters<ReturnType<typeof useCwaFieldSaver>['saved']>[0]>
+type Publishable = { publishable?: { published?: boolean } }
 
-const HELD: Record<HoldReason, string> = { publishing: 'Publishing…', deleting: 'Deleting…', adding: 'Adding…' }
+const HELD = 'Locked while a change elsewhere runs… What you type goes in once it is done.'
 
 const props = defineProps<HtmlEditorProps & {
   label?: string
@@ -176,6 +241,7 @@ const emit = defineEmits<{ ready: [] }>()
 const appendToBody = () => document.body
 
 const site = mergeConfigs(siteConfigs)
+const textSchema = getSchema([...textExtensions(true), ...site.extensions])
 
 const { model: html, remoteChange, focusListeners, readOnly } = props.model
 const $cwa = useCwa()
@@ -187,111 +253,109 @@ const editor = shallowRef<Editor>()
 const editorKey = ref(0)
 const signedOut = ref(false)
 let bound = false
+const builtOn = shallowRef<Shared['doc']>()
 
-const { publishedIri, alone, name } = useSharedTarget({
+const { alone, name } = useSharedTarget({
   iri: () => props.iri,
   field: () => props.field,
-  forcedLive: () => $cwa.admin?.resourceStackManager.forcePublishedVersion?.value === true,
   resources: $cwa.resources,
 })
 const me = computed(() => ({ userId: $cwa.auth?.user?.['@id'] as string | undefined, color: '#a8a29e' }))
 const carets = caretFor({ ownUserId: () => me.value.userId, peer: userId => peers.value.find(peer => peer.user.id === userId) })
-const writer = writerFor({
-  metadataOf: iri => ($cwa.resources.getResource(iri).value?.data as CwaResource | undefined)?._metadata,
-  iri: () => props.iri,
-  liveIri: () => publishedIri(props.iri),
-  peers: () => peers.value,
-  ownUserId: () => me.value.userId,
-})
 const saves = serverSavesFor({
   iri: () => props.iri,
   saver: () => saver,
   provider: () => (shared.value ?? answering.value)?.provider,
   stored: iri => $cwa.resources.getResource(iri).value?.data as CwaResource | undefined,
   store: resource => $cwa.resourcesManager.storeResource({ resource }),
-  draftOf: iri => $cwa.resources.findDraftComponentIri(iri).value,
   reopen: () => retry<CwaResource>(),
 })
-const { shared, answering, refused, waiting, held, takenOut, connect, disconnect, retry } = useConnection({
+const connection = useConnection({
   name: () => name.value,
   baseURL,
   saver: () => saver,
   saves,
-  writer,
   holdKeys: () => holdKeys(() => !focusTaken(editorElement())),
-  bound: () => bound,
-  build: bindTo,
+  focused: () => !!editor.value?.view.hasFocus(),
+  build,
+  textOf,
+  handoff,
 })
+const { shared, answering, refused, lock, conflict, keeping, notice, ended, reload, ladder, holding: heldText, connect, follow, disconnect, retry, keepMine, useTheirs, copy: copyConflict } = connection
 const disabled = computed(() => props.disabled || readOnly.value || signedOut.value || refused.value)
 function heldSavedTo() {
   const to = saves.savedTo.value
   return to && $cwa.resources.getResource(to).value?.data ? to : undefined
 }
-const savesTo = computed(() => shared.value || answering.value || ((refused.value || saves.failing.value) && !alone.value) ? heldSavedTo() ?? props.iri : undefined)
-const saver = useCwaFieldSaver(savesTo, props.field, { flush: saves.flush, label: props.label ?? 'Content' })
-const behind = useBehind({
-  doc: () => shared.value?.doc,
-  published: () => publishedIri(props.iri),
-  draftOf: () => $cwa.resources.findDraftComponentIri(publishedIri(props.iri)).value,
-  pageHtml: () => html.value,
-  holds: iri => !!$cwa.resources.getResource(iri).value?.data,
-  holdsCurrent: () => !!$cwa.resources.getResource(props.iri).value?.data,
-  saving: saves.saving,
-  refresh: () => shared.value?.provider.sendStateless('refresh'),
-  failed: (message, retry) => saver.failed(message, retry),
-  recovered: () => saver.saved(),
-})
-let pressedBehind = false
-function notePress(event: PointerEvent) {
-  pressedBehind = behind.value && !!editorElement()?.contains(event.target as Node)
-}
-watch(behind, (on) => {
-  const current = shared.value
-  if (on && bound && !editor.value?.isFocused) {
-    build()
-  }
-  else if (!on && current && !bound && current.provider.synced) {
-    build(current, pressedBehind || !!editor.value?.view.hasFocus())
-  }
-  pressedBehind = false
-})
-const shownChange = computed(() => saver.remoteChange.value ?? remoteChange.value)
-type MaybeBusy = { busy?: Readonly<Ref<false | HoldReason>> }
-const busy = computed(() => (saver as MaybeBusy).busy?.value || (props.model as MaybeBusy).busy?.value || false)
-const holdReason = computed(() => busy.value || held.value)
+const savesTo = computed(() => shared.value || answering.value || ((refused.value || saves.failing.value) && !alone.value) ? heldSavedTo() ?? connection.savesTo.value ?? props.iri : undefined)
+const saver = useCwaFieldSaver(savesTo, props.field, { flush: () => connection.flushing(saves.flush), label: props.label ?? 'Content' })
+const conflictText = computed(() => conflictMessage(conflict.value?.notice))
+const lockShown = computed(() => !!lock.value && !lock.value.typist)
 watch(name, () => saves.savedTo.value = undefined)
-watch(() => !!saver.remoteChange.value, () => (bound || alone.value) && !disabled.value && editor.value?.setEditable(editable(bound)))
-watch(() => [waiting.value, holdReason.value], () => editor.value && showLock(editor.value))
+watch(() => [lock.value, conflict.value, keeping.value, ended.value, shared.value, refused.value], () => editor.value && showLock(editor.value), { flush: 'sync' })
 
-let holdingOn: Shared['provider'] | undefined
-watch(busy, (reason) => {
-  const provider = (shared.value ?? answering.value)?.provider
-  if (reason) {
-    holdingOn = provider
-    provider?.sendStateless(JSON.stringify({ hold: reason }))
-    return
-  }
-  releaseHold()
+let keptKeys: ReturnType<typeof holdKeys> | undefined
+let releasedKeys: ReturnType<typeof holdKeys> | undefined
+let keysForCreated: ReturnType<typeof holdKeys> | undefined
+let creating = false
+const retired = new WeakSet<Editor>()
+const untouched = new WeakMap<object, { caret: Caret, mapped: RelativeCaret, placed?: { from: number, to: number } }>()
+watch(() => !!lock.value || !!keeping.value || moving(), (holding) => {
+  const kept = keptKeys
+  const mounted = () => editor.value?.isDestroyed === false ? editor.value : undefined
+  keptKeys = holding ? holdKeys(() => !!mounted()?.view.hasFocus(), { limitMs: undefined, throughShortcuts: true }) : undefined
+  releasedKeys = holding ? undefined : kept
+  holding || nextTick(() => {
+    if (releasedKeys !== kept) {
+      return
+    }
+    releasedKeys = undefined
+    const current = mounted()
+    if (current && creating) {
+      keysForCreated = kept
+    }
+    else if (current && !locked()) {
+      kept?.typeInto(current.view)
+    }
+    else {
+      kept?.stop()
+    }
+  })
 }, { flush: 'sync' })
 
-function releaseHold() {
-  holdingOn?.sendStateless(JSON.stringify({ hold: false }))
-  holdingOn = undefined
+function textOf(doc: Y.Doc) {
+  const node = yXmlFragmentToProseMirrorRootNode(doc.getXmlFragment('default'), textSchema)
+  return node.textBetween(0, node.content.size, '\n\n')
+}
+
+function handoff(iri: string) {
+  const data = $cwa.resources.getResource(iri).value?.data as CwaResource | undefined
+  const live = (data?._metadata as Publishable | undefined)?.publishable?.published === true && !data?.publishedResource
+  return live && $cwa.admin?.resourceStackManager?.forcePublishedVersion?.value === undefined && !$cwa.resources.findDraftComponentIri?.(iri)?.value
+}
+
+function reloadPage() {
+  location.reload()
 }
 
 function editable(with_: boolean) {
-  return !disabled.value && (with_ || alone.value) && !(with_ && saver.remoteChange.value)
+  return !disabled.value && (with_ || alone.value)
+}
+
+function moving() {
+  const away = !!shared.value && builtOn.value !== shared.value.doc
+  return away && bound
 }
 
 function locked() {
-  return !!holdReason.value || (bound && waiting.value)
+  return shownLocked() || !!lock.value || !!keeping.value || moving()
 }
 
-function storedHtml(): string | null | undefined {
-  return $cwa.resources.getResource(props.iri).value?.data?.[props.field]
+function shownLocked() {
+  return lockShown.value || !!conflict.value || !!keeping.value || (bound && !!ended.value)
 }
 
-function editorExtensions(with_?: Shared) {
+function editorExtensions(with_: Shared | undefined, replaced: () => boolean) {
   return [
     ...textExtensions(!!with_, [Placeholder.configure({
       placeholder: 'Write something …',
@@ -304,26 +368,26 @@ function editorExtensions(with_?: Shared) {
         ]
       : []),
     ...site.extensions,
-    inputLock(locked),
+    inputLock(() => replaced() || locked(), shownLocked),
   ]
-}
-
-function bindTo(with_: Shared, focus: boolean, pressed: ReturnType<typeof holdKeys> | undefined) {
-  if (behind.value) {
-    pressed?.stop()
-    return
-  }
-  build(with_, focus, pressed)
 }
 
 function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof holdKeys>) {
   const previous = editor.value
-  const focus = wantsFocus && !focusTaken(editorElement()) && !besideClicked(editorElement())
-  const caret = focus ? caretIn(previous) : undefined
+  const focus = (wantsFocus || (previous?.isDestroyed === false && previous.view.hasFocus())) && !focusTaken(editorElement()) && !besideClicked(editorElement())
+  const kept = previous && carried(previous)
+  const caret = focus ? kept?.caret ?? caretIn(previous) : undefined
+  const before = builtOn.value
+  const selected = kept?.caret ?? (previous?.isDestroyed === false ? { from: previous.state.selection.from, to: previous.state.selection.to } : undefined)
+  const mapped = kept ? kept.mapped : with_ && before && before !== with_.doc ? relativeCaret(previous, caret ?? selected) : undefined
   let rendered = !with_
   const isEditable = editable(!!with_)
   bound = !!with_
-  editor.value = new Editor({
+  creating = true
+  builtOn.value = with_?.doc
+  let made: Editor | undefined
+  const replaced = () => !!made && retired.has(made)
+  editor.value = made = new Editor({
     ...(with_ ? {} : { content: html.value }),
     parseOptions,
     editorProps: {
@@ -332,16 +396,19 @@ function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof h
         class: props.editorClasses || '',
       },
     },
-    extensions: editorExtensions(with_),
+    extensions: editorExtensions(with_, replaced),
     onCreate: ({ editor: created }) => {
       rendered = true
-      if (focus && !focusTaken(editorElement())) {
-        created.commands.setTextSelection(caret ?? created.state.selection)
-        created.view.focus()
-      }
+      creating = false
+      focus && !created.view.hasFocus() && takeFocus(created, absoluteCaret(created, mapped) ?? caret)
+      placed(created)
+      const typed = keysForCreated
+      keysForCreated = undefined
+      typed?.typeInto(created.view)
       created.view.hasFocus() && pressed?.typeInto(created.view)
       pressed?.stop()
     },
+    onDestroy: () => pressed?.stop(),
     onUpdate: ({ editor: changed }) => {
       if (with_ || !changed.isEditable || !(rendered || changed.view.hasFocus())) {
         return
@@ -350,8 +417,35 @@ function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof h
     },
     editable: isEditable,
   })
+  with_ && untouched.set(made, { caret: caret ?? selected, mapped })
   editorKey.value++
-  previous && nextTick(() => previous.destroy())
+  previous?.isDestroyed === false && before !== with_?.doc && retired.add(previous)
+  previous && nextTick(() => nextTick(() => {
+    previous.destroy()
+    if (made && editor.value === made && !made.isDestroyed) {
+      const at = absoluteCaret(made, mapped)
+      focus ? takeFocus(made, at ?? caret) : at && made.commands.setTextSelection(at)
+      placed(made)
+    }
+  }))
+}
+
+function placed(made: Pick<Editor, 'state'>) {
+  const entry = untouched.get(made)
+  entry && (entry.placed = { from: made.state.selection.from, to: made.state.selection.to })
+}
+
+function carried(previous: Editor) {
+  const entry = untouched.get(previous)
+  return entry?.placed && !previous.isDestroyed && entry.placed.from === previous.state.selection.from && entry.placed.to === previous.state.selection.to ? entry : undefined
+}
+
+function takeFocus(made: Pick<Editor, 'isDestroyed' | 'view' | 'commands' | 'state'>, caret: Caret) {
+  if (made.isDestroyed || focusTaken(made.view.dom)) {
+    return
+  }
+  made.commands.setTextSelection(caret ?? made.state.selection)
+  made.view.focus()
 }
 
 function editorElement() {
@@ -381,27 +475,26 @@ const stopReady = watch(editor, () => {
 }, { flush: 'post' })
 
 onMounted(() => {
-  document.addEventListener('pointerdown', notePress, true)
   build()
   disabled.value || alone.value || connect(false)
 })
 
-const stopHooks = [
-  useNuxtApp().hook('cwa:auth:signed-out', () => {
-    signedOut.value = true
-    closeTabSocket()
-  }),
-  useNuxtApp().hook('cwa:auth:signed-in', () => {
-    signedOut.value = false
-    refused.value = false
-  }),
-]
+const events = useCwaEvents()
+events.on('cwa:auth:signed-out', () => {
+  signedOut.value = true
+  closeTabSocket()
+})
+events.on('cwa:auth:signed-in', () => {
+  signedOut.value = false
+  refused.value = false
+})
 
 onBeforeUnmount(() => {
-  document.removeEventListener('pointerdown', notePress, true)
-  stopHooks.forEach(stop => stop())
-  releaseHold()
-  disconnect()
+  keptKeys?.stop()
+  keptKeys = undefined
+  keysForCreated?.stop()
+  keysForCreated = undefined
+  disconnect({ leaving: true })
   editor.value?.destroy()
 })
 
@@ -410,19 +503,21 @@ watch(html, (value) => {
   current && !bound && applyRemoteContent(current, value)
 })
 
-function namesDraftGone() {
-  const doc = shared.value?.doc
-  const draft = doc && storedDraft(doc)
-  return !!draft && !$cwa.resources.getResource(draft.iri).value?.data
+function storedHtml(): string | null | undefined {
+  return $cwa.resources.getResource(props.iri).value?.data?.[props.field]
 }
 
-watch(() => [props.iri, storedHtml()] as const, ([iri], [before]) => (iri === before || namesDraftGone()) && shared.value?.provider.sendStateless('refresh'))
+watch(() => [props.iri, storedHtml()] as const, () => shared.value?.provider.sendStateless(encodeMessage('fromWindow', { type: 'refresh' })))
 
 watch(me, user => editor.value?.commands.updateUser?.(user))
 watch(peers, () => editor.value && relabel(editor.value.view.dom, carets))
 
 watch([disabled, alone, name, readOnly], ([isDisabled, isAlone, text], [wasDisabled, wasAlone, before, wasViewing]) => {
-  if (isDisabled === wasDisabled && isAlone === wasAlone && text === before) {
+  if (isDisabled === wasDisabled && isAlone === wasAlone && (text === before || text === heldText.value)) {
+    return
+  }
+  if (isDisabled === wasDisabled && isAlone === wasAlone && !isDisabled && !isAlone) {
+    follow()
     return
   }
   const focus = !!wasDisabled && !isDisabled && !wasViewing
@@ -505,12 +600,53 @@ defineExpose({
 .cwa-tiptap-conflict {
   margin-top: 0.5rem;
 }
-.cwa-tiptap-held,
-.cwa-tiptap-waiting {
-  margin: 0.5rem 0 0;
+.cwa-tiptap-conflict-text {
+  margin: 0 0 0.375rem;
   font-size: 0.875rem;
   line-height: 1.25rem;
-  opacity: 0.75;
+}
+.cwa-tiptap-conflict-button {
+  margin: 0 0.5rem 0 0;
+  padding: 0.125rem 0.5rem;
+  border: 1px solid currentColor;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+.cwa-tiptap-loader {
+  display: inline-block;
+  width: 0.75rem;
+  height: 0.75rem;
+  margin-right: 0.375rem;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 0;
+  vertical-align: -0.125rem;
+  animation: cwa-tiptap-spin 0.8s linear infinite;
+}
+@keyframes cwa-tiptap-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cwa-tiptap-loader {
+    animation: none;
+  }
+}
+.cwa-tiptap-held,
+.cwa-tiptap-notice,
+.cwa-tiptap-waiting {
+  margin: 0.5rem 0 0;
+  padding: 0.375rem 0.625rem;
+  border-left: 3px solid currentColor;
+  border-radius: 0;
+  background: rgb(0 0 0 / 6%);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
 }
 
 .cwa-tiptap-caret {

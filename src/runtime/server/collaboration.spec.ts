@@ -1,1118 +1,188 @@
-// @vitest-environment node
+import { readdirSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import type { Extension } from '@hocuspocus/server'
-import { DRAFT, fakeApi, LIVE, reaches, serve, texts, type, until } from '../../../test/utils/site-collaboration'
-import { httpError } from '../../../test/utils/http-error'
-import { RECHECK_MS } from './access/access'
-import { heldFor, holdsOf } from '../co-editing/held'
-import { removeAwarenessStates } from 'y-protocols/awareness'
-import { STORED, storedDraft } from '../co-editing/stored'
-import { SAVING } from '../co-editing/server-maps'
-import { OUTSIDE } from '../co-editing/replaced'
-import * as Y from 'yjs'
-import { decodeUpdate, encodeUpdate } from './text/encoded-update'
+import { Hocuspocus } from '@hocuspocus/server'
+import { encodeMessage } from '../co-editing/protocol'
+import { fakeApi, LIVE, serve, type, until } from '../../../test/utils/site-collaboration'
+import type { FakeCwaApi } from '../../../test/utils/fake-cwa-api'
 
-const site = vi.hoisted(() => ({ fake: undefined as unknown as ReturnType<typeof import('../../../test/utils/site-collaboration').fakeApi>, settings: {} as Record<string, unknown> }))
+const site = vi.hoisted(() => ({ fake: undefined as unknown as FakeCwaApi, settings: {} as Record<string, unknown>, linking: undefined as undefined | (() => Promise<never>) }))
 
 vi.mock('#imports', () => ({ useNitroApp: () => ({ hooks: { callHook: async () => {} } }), useRuntimeConfig: () => ({ cwa: site.settings }) }))
-vi.mock('@cwa/nuxt/server', () => ({ createCwaServerFetch: ({ cookie }: { cookie: string }) => site.fake.fetchFor(cookie) }))
+vi.mock('@cwa/nuxt/server', async () => ({ createCwaServerFetch: (await import('../../../test/utils/site-collaboration')).serverFetchOver(() => site.fake) }))
+vi.mock('./linking/linked-servers', async original => ({ ...await original<object>(), linkServers: (...given: unknown[]) => site.linking?.() ?? original<{ linkServers: (...given: unknown[]) => unknown }>().then(({ linkServers }) => linkServers(...given)) }))
 
 const running: (() => Promise<void>)[] = []
 afterEach(async () => {
   await Promise.all(running.splice(0).map(stop => stop()))
-  vi.useRealTimers()
-  vi.restoreAllMocks()
   site.settings = {}
+  site.linking = undefined
 })
 
-async function start({ drafts = false } = {}) {
-  site.fake = fakeApi('<p>Start</p>', { drafts })
+async function start(html = '<p>Start</p>') {
+  site.fake = fakeApi(html)
   const { createCollaboration } = await import('./collaboration')
-  const collaboration = createCollaboration()
-  await collaboration.linked
-  const contexts: { key: string, cookie?: string }[] = []
-  collaboration.hocuspocus.configuration.extensions.push({ async connected({ context }) {
-    contexts.push(context)
-  } } as Extension)
+  const collaboration = await createCollaboration()
   const sockets = await serve(collaboration)
   running.push(async () => {
     await sockets.stop()
     await collaboration.stop()
   })
-  const hocuspocus = collaboration.hocuspocus
-  const writesFrom = (index: number) => site.fake.api.requests.slice(index).filter(({ method }) => method !== 'GET').map(({ cookie }) => cookie)
-  return { collaboration, hocuspocus, contexts, writesFrom, ...sockets, ...site.fake }
+  const writes = () => site.fake.api.requests.filter(({ method }) => method !== 'GET')
+  const stored = () => site.fake.api.live.html
+  return { collaboration, writes, stored, ...sockets }
 }
 
-async function both({ drafts = false } = {}) {
-  const world = await start({ drafts })
-  const a = world.open('session=a')
-  await world.synced(a)
-  const b = world.open('session=b')
-  await world.synced(b)
-  await until(() => world.contexts.length === 2)
-  await new Promise(resolve => setTimeout(resolve, 600))
-  return { ...world, a, b, from: world.api.requests.length }
+async function typed(world: Awaited<ReturnType<typeof start>>, cookie = 'session=a', html = '<p>Start typed</p>') {
+  const window = world.open(cookie)
+  await world.synced(window)
+  type(window, html)
+  return window
 }
 
-const stored = (html: string) => texts.serialize(texts.parse(html))
+describe('the site\'s Hocuspocus, on the owner, relay and pipeline', { timeout: 20_000 }, () => {
+  test('a window\'s typing is saved through the text\'s owner, as the typist, as one write of its HTML and state', async () => {
+    const world = await start()
+    const before = world.writes().length
 
-const MINUTES = 60_000
-const clock = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true })
-const left = (hocuspocus: { documents: Map<string, { getConnectionsCount: () => number }> }) => until(() => [...hocuspocus.documents.values()].every(document => !document.getConnectionsCount()))
+    await typed(world)
+    await until(() => world.stored() === '<p>Start typed</p>')
 
-describe('whose cookie the site\'s server saves a text with', { timeout: 15_000 }, () => {
-  test('a save goes out only with the cookie of somebody who typed since the last save, even when another window asks for one', async () => {
-    const { a, b, api, writesFrom, from } = await both()
-    type(a, '<p>Typed by A</p>')
-    b.sendStateless(JSON.stringify({ flush: 'f' }))
-
-    await until(() => api.live.html === stored('<p>Typed by A</p>'))
-    await new Promise(resolve => setTimeout(resolve, 600))
-    expect(new Set(writesFrom(from))).toEqual(new Set(['session=a']))
+    const saves = world.writes().slice(before).filter(({ request }) => !request.includes('collaboration_states'))
+    expect([saves.map(({ cookie, method }) => [cookie, method]), site.fake.api.stateOf(LIVE)?.forVersion]).toEqual([[['session=a', 'PATCH']], site.fake.api.live.version])
   })
 
-  test('a save the API refuses for one person never goes out with another\'s cookie, and only their own windows hear it failed', async () => {
-    const { a, b, api, writesFrom, from } = await both()
-    api.refuse['session=a'] = { writes: 403 }
-    type(a, '<p>Typed by A</p>')
+  test('with its log on, the server writes a line as a window opens and closes, as its typing is saved and as its text unloads, with no cookie or text', async () => {
+    site.settings = { collaborationLog: true }
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    const world = await start()
+    const window = await typed(world, 'session=secret')
+    await until(() => world.stored() === '<p>Start typed</p>')
+    await world.close(window)
+    await until(() => info.mock.calls.some(([line]) => String(line).includes(' unloaded ')))
+    const lines = info.mock.calls.map(([line]) => String(line))
 
-    await until(() => a.refused)
-    await until(() => texts.toHtml(b.document) === stored('<p>Start</p>'))
-    await new Promise(resolve => setTimeout(resolve, 800))
-    expect([new Set(writesFrom(from)), b.heard.filter(message => message.includes('failed')), a.heard.filter(message => message.includes('failed')), api.live.html]).toEqual([new Set(['session=a']), [], [JSON.stringify({ failed: 403 })], '<p>Start</p>'])
-    expect(JSON.parse(b.heard.at(-1)!)).toEqual({ saved: expect.objectContaining({ '@id': LIVE }) })
+    expect([[' opened ', ' saved ', ' closed '].map(event => lines.some(line => line.includes(event))), lines.filter(line => /secret|typed/.test(line))]).toEqual([[true, true, true], []])
   })
 
-  test('a save whose typist\'s access cannot be checked, as the API is down, is reported failed to every window, once for each try', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const { a, b, api, writesFrom, from } = await both()
-    api.down = true
-    type(a, '<p>Typed by A</p>')
+  test('a window\'s flush is answered, to that window, with the stored item once the save holding its typing lands', async () => {
+    const world = await start()
+    const window = await typed(world)
+    const other = world.open('session=b')
+    await world.synced(other)
 
-    await until(() => b.heard.some(message => message === JSON.stringify({ failed: 0 })))
-    await new Promise(resolve => setTimeout(resolve, 200))
-    const tries = errors.mock.calls.filter(call => String(call[0]).includes('storeDocumentHooks')).length
-    expect([a, b].map(window => window.heard.filter(message => message.includes('failed')).length)).toEqual([tries, tries])
-    expect(writesFrom(from)).toEqual([])
-  })
+    window.sendStateless(JSON.stringify({ flush: 'f-1' }))
+    await until(() => window.heard.some(payload => payload.includes('"flushed":"f-1"')))
 
-  test('typing of somebody sent away is taken out of the text, so the next save, as another, never carries it', async () => {
-    const { a, b, api } = await both()
-    api.refuse['session=a'] = { writes: 403 }
-    type(a, '<p>Typed by A</p>')
-    await until(() => a.refused && texts.toHtml(b.document) === stored('<p>Start</p>'))
-    type(b, '<p>Start, and B</p>')
-
-    await until(() => api.live.html === stored('<p>Start, and B</p>'))
-    expect(texts.toHtml(b.document)).toBe(stored('<p>Start, and B</p>'))
-  })
-
-  test('somebody sent away while their save is succeeding keeps what it saved, and only what they typed after it is taken out', async () => {
-    const realNow = Date.now.bind(Date)
-    const later = { by: 0 }
-    vi.spyOn(Date, 'now').mockImplementation(() => realNow() + later.by)
-    const { a, b, api } = await both()
-    let release = () => {}
-    const held = new Promise<void>(resolve => release = resolve)
-    const at = { gated: false, refusing: false }
-    const answer = site.fake.fetchFor
-    site.fake.fetchFor = cookie => async (request, options = {}) => {
-      if (cookie === 'session=a' && request === LIVE && options.method === 'PATCH') {
-        at.gated = true
-        await held
-      }
-      if (cookie === 'session=a' && at.refusing && (options.method ?? 'GET') === 'GET') {
-        throw httpError(403, undefined, { request })
-      }
-      return answer(cookie)(request, options)
-    }
-    type(a, '<p>Saved by A</p>')
-    await until(() => at.gated)
-    type(a, '<p>Saved by A, then more</p>')
-    await until(() => texts.toHtml(b.document) === stored('<p>Saved by A, then more</p>'))
-    later.by = RECHECK_MS + 1000
-    at.refusing = true
-    a.sendStateless('{}')
-    await new Promise(resolve => setTimeout(resolve, 300))
-
-    release()
-
-    await until(() => api.live.html === stored('<p>Saved by A</p>'))
-    await until(() => texts.toHtml(b.document) === stored('<p>Saved by A</p>'))
-    await new Promise(resolve => setTimeout(resolve, 600))
-    expect([texts.toHtml(b.document), api.live.html]).toEqual([stored('<p>Saved by A</p>'), stored('<p>Saved by A</p>')])
+    const answer = JSON.parse(window.heard.find(payload => payload.includes('"flushed"'))!)
+    expect([answer.saved?.html, world.stored(), other.heard.some(payload => payload.includes('"flushed"'))]).toEqual(['<p>Start typed</p>', '<p>Start typed</p>', false])
   })
 
   test('leaving with typing unsaved saves it at once, as the one who leaves, never as who stays', async () => {
-    const { a, b, api, writesFrom, from, close } = await both()
-    type(a, '<p>Typed by A</p>')
-    await until(() => texts.toHtml(b.document) === stored('<p>Typed by A</p>'))
-    await close(a)
-
-    await until(() => api.live.html === stored('<p>Typed by A</p>'), 400)
-    await new Promise(resolve => setTimeout(resolve, 600))
-    expect(new Set(writesFrom(from))).toEqual(new Set(['session=a']))
-  })
-
-  test('once a window closes, nothing the server keeps holds its cookie, nor is any key the cookie itself', async () => {
-    site.settings = { collaborationLog: true }
-    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
-    const { a, b, api, hocuspocus, contexts, close } = await both()
-    type(a, '<p>Typed by A</p>')
-    await close(a)
-    await until(() => api.live.html === stored('<p>Typed by A</p>'))
-    expect(reaches(hocuspocus, 'session=a')).toBe(false)
-    await until(() => texts.toHtml(b.document) === stored('<p>Typed by A</p>'))
-    type(b, '<p>Typed by B</p>')
-    await until(() => api.live.html === stored('<p>Typed by B</p>'))
-    await close(b)
-
-    await until(() => !hocuspocus.documents.size)
-    expect([reaches(hocuspocus, 'session='), contexts.map(({ cookie }) => cookie ?? ''), contexts.filter(({ key }) => key.includes('session')), info.mock.calls.map(([line]) => String(line)).filter(line => line.includes(' unloaded ')).map(line => line.replace(/.* held=/, ''))]).toEqual([false, ['', ''], [], ['0']])
-  })
-
-  test('typing nobody is left to save as is named in a warning, never with a cookie, and holds no cookie while the text stays', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-    const { a, b, api, hocuspocus, close } = await both()
-    type(a, '<p>Typed by A</p>')
-    api.down = true
-    await close(a)
-    await until(() => warn.mock.calls.some(([line]) => String(line).includes(LIVE)), 4000)
-    api.down = false
-
-    expect([reaches(hocuspocus, 'session=a'), warn.mock.calls.some(call => call.join(' ').includes('session')), texts.toHtml(b.document), api.live.html]).toEqual([false, false, stored('<p>Typed by A</p>'), '<p>Start</p>'])
-  })
-
-  test('typing the last to leave could not be saved stays held ten minutes, with no cookie, until a warning names it as lost when the text unloads', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-    const { open, synced, api, hocuspocus, close } = await start()
-    const a = open('session=a')
-    await synced(a)
-    type(a, '<p>Typed by A</p>')
-    api.down = true
-    clock()
-    await close(a)
-    const named = () => warn.mock.calls.map(call => call.join(' ')).filter(line => line.includes(LIVE))
-    await vi.advanceTimersByTimeAsync(10 * MINUTES - 2000)
-    const held = [hocuspocus.documents.size, reaches(hocuspocus, 'session=a'), named()]
-    await vi.advanceTimersByTimeAsync(4000)
-    await until(() => !hocuspocus.documents.size, 1000)
-
-    expect([held, named()]).toEqual([[1, false, []], [expect.stringContaining('lost')]])
-    expect(named()).toEqual([expect.not.stringContaining('session')])
-  })
-
-  test('a text held for the typist who left is let go at once as the server stops, and named as not saved', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-    const { collaboration, open, synced, api, hocuspocus, close } = await start()
-    const a = open('session=a')
-    await synced(a)
-    type(a, '<p>Typed by A</p>')
-    api.down = true
-    clock()
-    await close(a)
-    await vi.advanceTimersByTimeAsync(MINUTES)
-    const asked = performance.now()
-    await collaboration.stop()
-
-    expect([performance.now() - asked < 2000, hocuspocus.documents.size, warn.mock.calls.map(call => call.join(' ')).filter(line => line.includes(LIVE))]).toEqual([true, 0, [expect.stringContaining('stopped before saving')]])
-  })
-
-  test('typing the last to leave could not be saved is saved as them when they come back from a new window within ten minutes, and as nobody else who comes meanwhile', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-    const { open, synced, api, hocuspocus, close, writesFrom } = await start()
-    const a = open('session=a')
-    await synced(a)
-    type(a, '<p>Typed by A</p>')
-    api.down = true
-    clock()
-    await close(a)
-    await vi.advanceTimersByTimeAsync(9 * MINUTES)
-    api.down = false
-    const from = api.requests.length
-    await synced(open('session=b'))
-    await new Promise(resolve => setTimeout(resolve, 600))
-    await synced(open('session=a'))
-
-    await until(() => api.live.html === stored('<p>Typed by A</p>'))
-    expect([new Set(writesFrom(from)), hocuspocus.documents.size]).toEqual([new Set(['session=a']), 1])
-  })
-
-  test('typing that could not be saved as its typist left is saved as them when they come back, and as nobody else meanwhile', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-    const { a, api, open, synced, writesFrom, from, close } = await both()
-    type(a, '<p>Typed by A</p>')
-    api.down = true
-    await close(a)
-    await new Promise(resolve => setTimeout(resolve, 1500))
-    api.down = false
-    await synced(open('session=a'))
-
-    await until(() => api.live.html === stored('<p>Typed by A</p>'))
-    expect(new Set(writesFrom(from))).toEqual(new Set(['session=a']))
-  })
-})
-
-describe('a change from outside that replaced typing', { timeout: 15_000 }, () => {
-  async function restored() {
-    const world = await both()
-    world.a.awareness!.setLocalStateField('user', { name: 'A' })
-    world.b.awareness!.setLocalStateField('user', { name: 'B' })
-    type(world.b, '<p>Typed by B</p>')
-    await until(() => world.api.live.html === stored('<p>Typed by B</p>'))
-    type(world.b, '<p>Typed by B, unsaved</p>')
-    await until(() => texts.toHtml(world.a.document) === stored('<p>Typed by B, unsaved</p>'))
-    world.api.live = { html: stored('<p>Restored</p>'), version: world.api.live.version + 1 }
-    world.a.sendStateless('refresh')
-    const replaced = () => world.a.document.getMap('cwa:outside').get('replaced') as { id: string, kept?: boolean } | undefined
-    await until(() => !!replaced())
-    return { ...world, replaced }
-  }
-
-  test('typing a window that was not asked sends while another is asked is taken out, and neither kept nor saved, and the text kept is the asked window\'s', async () => {
-    const { a, b, api, replaced, writesFrom } = await restored()
-    const from = api.requests.length
-    type(a, '<p>Restored, and A</p>')
-    await until(() => texts.toHtml(b.document) === stored('<p>Restored</p>') && texts.toHtml(a.document) === stored('<p>Restored</p>'))
-
-    b.sendStateless(JSON.stringify({ keep: replaced()!.id }))
-    await until(() => api.live.html === stored('<p>Typed by B, unsaved</p>'))
-    await new Promise(resolve => setTimeout(resolve, 600))
-
-    expect([texts.toHtml(a.document), new Set(writesFrom(from))]).toEqual([stored('<p>Typed by B, unsaved</p>'), new Set(['session=b'])])
-  })
-
-  test('the asked window loading the new version closes the question for everyone, and the text is theirs to type in again', async () => {
-    const { a, b, api, replaced } = await restored()
-
-    b.sendStateless(JSON.stringify({ theirs: replaced()!.id, client: b.document.clientID }))
-    await until(() => !replaced())
-    type(a, '<p>Restored, and A</p>')
-
-    await until(() => api.live.html === stored('<p>Restored, and A</p>'))
-  })
-
-  test('a window answering for another window is ignored, and the question stays open', async () => {
-    const { a, b, replaced } = await restored()
-
-    a.sendStateless(JSON.stringify({ theirs: replaced()!.id, client: b.document.clientID }))
-    await new Promise(resolve => setTimeout(resolve, 500))
-
-    expect(replaced()).toEqual(expect.objectContaining({ asked: [b.document.clientID] }))
-    expect(replaced()!.answered).toBeUndefined()
-  })
-
-  test('the asked window\'s awareness going out of date, as in a background tab, keeps the question open', async () => {
-    const { b, hocuspocus, replaced } = await restored()
-
-    removeAwarenessStates([...hocuspocus.documents.values()][0]!.awareness, [b.document.clientID], 'timeout')
-    await new Promise(resolve => setTimeout(resolve, 300))
-
-    expect(replaced()).toEqual(expect.objectContaining({ asked: [b.document.clientID] }))
-    expect(replaced()!.answered).toBeUndefined()
-  })
-
-  test('the asked window closing without an answer closes the question at once, and the text is everyone\'s to type in again', async () => {
-    const { a, b, api, replaced, close } = await restored()
-
-    await close(b)
-    await until(() => !replaced(), 1000)
-    type(a, '<p>Restored, and A</p>')
-
-    await until(() => api.live.html === stored('<p>Restored, and A</p>'))
-  })
-})
-
-test('a Redis the server cannot set up still lets the collaboration be made, so it is never made broken for good', async () => {
-  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-  site.settings = { redisUrl: 'not a url' }
-  const { collaboration } = await start()
-
-  await expect(collaboration.linked).resolves.toBeUndefined()
-  expect(warn).toHaveBeenCalledWith(expect.stringContaining('Redis could not be set up'), expect.any(String))
-})
-
-describe('an API outage that drops every window at once', { timeout: 20_000 }, () => {
-  const drop = (window: { configuration: { websocketProvider: { disconnect: () => void } } }) => window.configuration.websocketProvider.disconnect()
-  const back = (window: { configuration: { websocketProvider: { connect: () => Promise<unknown> } } }) => window.configuration.websocketProvider.connect()
-
-  test('windows that come back after the text unloaded are let in, and their typing that had crossed live is saved', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const { a, b, api, hocuspocus } = await both()
-    type(a, '<p>Saved before</p>')
-    await until(() => api.live.html === stored('<p>Saved before</p>'))
-    type(b, '<p>Saved before, and crossed live</p>')
-    await until(() => texts.toHtml(a.document) === stored('<p>Saved before, and crossed live</p>'))
-    api.down = true
-    type(a, '<p>Saved before, and crossed live, and A</p>')
-    await until(() => texts.toHtml(b.document) === stored('<p>Saved before, and crossed live, and A</p>'))
-    await new Promise(resolve => setTimeout(resolve, 600))
-    clock()
-    drop(a)
-    drop(b)
-    type(b, '<p>Saved before, and crossed live, and A, and B offline</p>')
-    await left(hocuspocus)
-    await vi.advanceTimersByTimeAsync(11 * MINUTES)
-    await until(() => !hocuspocus.documents.size, 2000)
-    api.down = false
-    await Promise.all([back(a), back(b)])
-
-    await until(() => api.live.html === stored('<p>Saved before, and crossed live, and A, and B offline</p>'), 6000).catch(() => {})
-    expect([a.refused, b.refused, errors.mock.calls.map(call => String(call[0])).filter(line => line.includes('beforeSync')), api.live.html]).toEqual([false, false, [], stored('<p>Saved before, and crossed live, and A, and B offline</p>')])
-  })
-})
-
-describe('a window that comes back to a text that unloaded', { timeout: 20_000 }, () => {
-  test('a keystroke sent before the window\'s own sync lands is never refused, and is saved', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const { a, b, api, hocuspocus, close } = await both()
-    await close(b)
-    type(a, '<p>Saved</p>')
-    await until(() => api.live.html === stored('<p>Saved</p>'))
-    api.down = true
-    clock()
-    a.configuration.websocketProvider.disconnect()
-    type(a, '<p>Saved, offline</p>')
-    await left(hocuspocus)
-    await vi.advanceTimersByTimeAsync(11 * MINUTES)
-    await until(() => !hocuspocus.documents.size, 2000)
-    api.down = false
-    const answer = site.fake.fetchFor
-    site.fake.fetchFor = cookie => async (...asked) => {
-      await new Promise(resolve => setTimeout(resolve, 150))
-      return answer(cookie)(...asked)
-    }
-    a.configuration.websocketProvider.connect()
-    await until(() => a.configuration.websocketProvider.status === 'connected', 3000)
+    const world = await start()
+    const stays = world.open('session=b')
+    await world.synced(stays)
+    const leaves = await typed(world, 'session=a', '<p>Start left</p>')
     await new Promise(resolve => setTimeout(resolve, 50))
-    type(a, '<p>Saved, offline, as it came back</p>')
 
-    await until(() => api.live.html === stored('<p>Saved, offline, as it came back</p>'), 4000).catch(() => {})
-    expect([a.refused, errors.mock.calls.map(call => String(call[0])).filter(line => line.includes('beforeSync') || line.includes('Forbidden')), api.live.html]).toEqual([false, [], stored('<p>Saved, offline, as it came back</p>')])
+    await world.close(leaves)
+    await until(() => world.stored() === '<p>Start left</p>')
+
+    expect(world.writes().filter(({ request }) => !request.includes('collaboration_states')).map(({ cookie }) => cookie)).toEqual(['session=a'])
   })
 
-  test('a window whose save the API failed, after writing its claim, gets back in once the text unloaded, and its typing is saved', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const { a, b, api, hocuspocus, close } = await both()
-    await close(b)
-    const claims = () => [...a.document.getMap<string>('cwa:stored').keys()].filter(key => key.startsWith('>'))
-    const before = claims().length
-    api.refuse['session=a'] = { writes: 503 }
-    type(a, '<p>Typed</p>')
-    await until(() => claims().length > before, 4000)
-    clock()
-    a.configuration.websocketProvider.disconnect()
-    await left(hocuspocus)
-    await vi.advanceTimersByTimeAsync(11 * MINUTES)
-    await until(() => !hocuspocus.documents.size, 2000)
-    delete api.refuse['session=a']
-    a.configuration.websocketProvider.connect()
+  test('a window the API does not let edit the text, or one that names another site\'s room, is refused', async () => {
+    const world = await start()
+    site.fake.api.roles['session=visitor'] = 'anonymous'
+    const visitor = world.open('session=visitor')
+    const elsewhere = world.open('session=a', { name: `other.test${LIVE}#html@0` })
 
-    await until(() => api.live.html === stored('<p>Typed</p>'), 4000).catch(() => {})
-    expect([a.refused, errors.mock.calls.map(call => String(call[0])).filter(line => line.includes('beforeSync')), api.live.html]).toEqual([false, [], stored('<p>Typed</p>')])
-  })
-})
+    await until(() => visitor.refused && elsewhere.refused)
 
-describe('a live text whose draft is permanently deleted', { timeout: 15_000 }, () => {
-  async function typedIntoDraft() {
-    const world = await start({ drafts: true })
-    const a = world.open('session=a')
-    await world.synced(a)
-    type(a, '<p>Start typed</p>')
-    await until(() => world.api.draft?.html === stored('<p>Start typed</p>') && !!storedDraft(a.document))
-    await new Promise(resolve => setTimeout(resolve, 300))
-    world.api.draft = undefined
-    return { ...world, a }
-  }
-
-  async function typedIntoDraftAfterAPublish() {
-    const world = await start({ drafts: true })
-    const a = world.open('session=a')
-    await world.synced(a)
-    type(a, '<p>Start, published</p>')
-    await until(() => world.api.draft?.html === stored('<p>Start, published</p>'))
-    await new Promise(resolve => setTimeout(resolve, 300))
-    world.api.publish()
-    type(a, '<p>Start, published, DD0822</p>')
-    await until(() => world.api.draft?.html === stored('<p>Start, published, DD0822</p>') && storedDraft(a.document)?.iri === world.api.draftIri)
-    await new Promise(resolve => setTimeout(resolve, 300))
-    world.api.draft = undefined
-    return { ...world, a }
-  }
-
-  test('a draft deleted while its window has typing in it not yet saved asks nobody, and the window holds the live version, editable at once', async () => {
-    const { a, api } = await typedIntoDraftAfterAPublish()
-    a.awareness!.setLocalStateField('user', { name: 'A' })
-    await new Promise(resolve => setTimeout(resolve, 100))
-    api.draft = { html: stored('<p>Start, published, DD0822</p>'), version: 1 }
-    type(a, '<p>Start, published, DD0822 unsaved</p>')
-    api.draft = undefined
-    a.sendStateless('refresh')
-    await until(() => texts.toHtml(a.document) === stored('<p>Start, published</p>')).catch(() => {})
-    await new Promise(resolve => setTimeout(resolve, 900))
-
-    expect([texts.toHtml(a.document), [...a.document.getMap(OUTSIDE).keys()].filter(key => key !== 'saved'), api.draft]).toEqual([stored('<p>Start, published</p>'), [], undefined])
+    expect([visitor.synced, elsewhere.synced]).toEqual([false, false])
   })
 
-  test('a text whose saved state asks a question nobody connected can answer is opened again with no question', async () => {
-    const { open, synced, close, hocuspocus, api } = await start()
-    const a = open('session=a')
-    await synced(a)
-    type(a, '<p>Typed by A</p>')
-    await until(() => api.live.html === stored('<p>Typed by A</p>'))
-    await new Promise(resolve => setTimeout(resolve, 600))
-    await close(a)
-    await until(() => !hocuspocus.documents.size)
-    const saved = new Y.Doc()
-    Y.applyUpdate(saved, decodeUpdate(api.state!.state))
-    saved.transact(() => {
-      saved.getMap(OUTSIDE).set('replaced', { id: 'l 2', html: '<p>Mine</p>', theirs: 'Start', asked: [12345], until: Date.now() + 120_000 })
-      saved.getMap(OUTSIDE).set('applying', true)
+  test('a window whose typing the API refuses to save is told it is refused, so it goes read-only at once', async () => {
+    const world = await start()
+    const window = world.open('session=a')
+    await world.synced(window)
+    site.fake.api.roles['session=a'] = 'anonymous'
+    type(window, '<p>Start refused</p>')
+
+    await until(() => window.refused)
+  })
+
+  test('a restore started over a window\'s room locks the text, goes ahead, and unlocks it once done', async () => {
+    const world = await start()
+    const window = world.open('session=a')
+    await world.synced(window)
+    window.on('stateless', ({ payload }: { payload: string }) => {
+      const message = JSON.parse(payload) as { type?: string, opId?: string }
+      message.type === 'lock' && window.sendStateless(encodeMessage('fromWindow', { type: 'locked', opId: message.opId! }))
     })
-    api.state!.state = encodeUpdate(Y.encodeStateAsUpdate(saved))
-    const again = open('session=b')
-    await synced(again)
 
-    expect([...again.document.getMap(OUTSIDE).keys()].filter(key => key !== 'saved')).toEqual([])
+    window.sendStateless(encodeMessage('fromWindow', { type: 'start', opId: 'op-1', op: { kind: 'restore', iri: LIVE, targetIri: LIVE } }))
+    await until(() => window.told.some(message => message.type === 'go'))
+    window.sendStateless(encodeMessage('fromWindow', { type: 'done', opId: 'op-1', ok: true }))
+    await until(() => window.told.some(message => message.type === 'unlock'))
+
+    expect(window.told.map(({ type }) => type)).toEqual(['lock', 'go', 'unlock'])
   })
 
-  test('a refresh after the draft that followed a Publish is deleted holds the live version, and the state saved says so', async () => {
-    const { a, api } = await typedIntoDraftAfterAPublish()
-    a.sendStateless('refresh')
-    await until(() => !storedDraft(a.document) && api.state?.htmlHash === texts.hash(stored('<p>Start, published</p>'))).catch(() => {})
+  test('a plain request from the admin starts an action and is answered go, and its done once the text unlocks', async () => {
+    const world = await start()
+    const window = await typed(world)
+    window.on('stateless', ({ payload }: { payload: string }) => {
+      const message = JSON.parse(payload) as { type?: string, opId?: string }
+      message.type === 'lock' && window.sendStateless(encodeMessage('fromWindow', { type: 'locked', opId: message.opId! }))
+    })
 
-    expect([texts.toHtml(a.document), storedDraft(a.document), api.state?.htmlHash]).toEqual([stored('<p>Start, published</p>'), undefined, texts.hash(stored('<p>Start, published</p>'))])
+    const started = await world.collaboration.operate({ site: 'site.test', cookie: 'session=admin', iri: LIVE, field: 'html', closed: new Promise(() => {}), body: { type: 'start', opId: 'op-1', op: { kind: 'publish', iri: LIVE, targetIri: LIVE }, epoch: 0 } })
+    const typedFirst = world.stored()
+    const done = await world.collaboration.operate({ site: 'site.test', cookie: 'session=admin', iri: LIVE, field: 'html', closed: new Promise(() => {}), body: { type: 'done', opId: 'op-1', ok: true, epoch: 0 } })
+
+    expect([started, typedFirst, done]).toEqual([{ go: true }, '<p>Start typed</p>', { done: true }])
   })
 
-  test('a refresh asked for by the only window just before it closes still saves the state as the live version, so the text opened again holds it', async () => {
-    const { a, api, open, synced, close, hocuspocus } = await typedIntoDraftAfterAPublish()
-    a.sendStateless('refresh')
-    await close(a)
-    await until(() => !hocuspocus.documents.size)
-    const again = open('session=a')
-    await synced(again)
+  test('a cwa:* key in the shared text changes nothing anyone reads', async () => {
+    const world = await start()
+    const window = world.open('session=a')
+    await world.synced(window)
+    const heard = window.heard.length
 
-    expect([api.state?.htmlHash, texts.toHtml(again.document), storedDraft(again.document)]).toEqual([texts.hash(stored('<p>Start, published</p>')), stored('<p>Start, published</p>'), undefined])
+    window.document.transact(() => {
+      ;['cwa:outside', 'cwa:records', 'cwa:lock'].forEach(name => window.document.getMap(name).set('since', { theirs: '<p>Not this</p>', held: { reason: 'publishing', until: Date.now() + 60_000 } }))
+    })
+    type(window, '<p>Start typed</p>')
+    await until(() => world.stored() === '<p>Start typed</p>')
+
+    expect([world.stored(), window.told, window.heard.slice(heard).every(payload => /^\{"(saving|saved|failed)"/.test(payload))]).toEqual(['<p>Start typed</p>', [], true])
   })
 
-  test('a window that opens it once it unloaded before the draft that followed a Publish was deleted holds the live version, and nothing of the deleted draft is saved', async () => {
-    const world = await start({ drafts: true })
-    const a = world.open('session=a')
-    await world.synced(a)
-    type(a, '<p>Start, published</p>')
-    await until(() => world.api.draft?.html === stored('<p>Start, published</p>'))
-    await new Promise(resolve => setTimeout(resolve, 300))
-    world.api.publish()
-    type(a, '<p>Start, published, DD0822</p>')
-    await until(() => world.api.draft?.html === stored('<p>Start, published, DD0822</p>') && storedDraft(a.document)?.iri === world.api.draftIri)
-    await new Promise(resolve => setTimeout(resolve, 300))
-    await world.close(a)
-    await until(() => !world.hocuspocus.documents.size)
-    world.api.draft = undefined
-    const again = world.open('session=a')
-    await world.synced(again)
-    await new Promise(resolve => setTimeout(resolve, 1500))
-
-    expect([texts.toHtml(again.document), storedDraft(again.document), world.api.draft, world.api.state?.htmlHash]).toEqual([stored('<p>Start, published</p>'), undefined, undefined, texts.hash(stored('<p>Start, published</p>'))])
-  })
-
-  test('the first save into a published text reads nothing from the API after its HTML is written', async () => {
-    const { open, synced, api } = await start({ drafts: true })
-    const a = open('session=a')
-    await synced(a)
-    type(a, '<p>Start!</p>')
-    await until(() => api.draft?.html === stored('<p>Start!</p>'))
-    await new Promise(resolve => setTimeout(resolve, 1500))
-    const written = api.requests.findIndex(({ method, request }) => method === 'PATCH' && request === LIVE)
-
-    expect(api.requests.slice(written).filter(({ method }) => method === 'GET')).toEqual([])
-  })
-
-  test('a refresh whose read of the published address answers the live version while the draft is still there keeps the draft and the typing', async () => {
-    const { open, synced, api } = await start({ drafts: true })
-    const a = open('session=a')
-    await synced(a)
-    type(a, '<p>Start typed</p>')
-    await until(() => api.draft?.html === stored('<p>Start typed</p>') && !!storedDraft(a.document))
-    await new Promise(resolve => setTimeout(resolve, 600))
-    api.servesLive = true
-    const outside: string[] = []
-    a.document.getMap(OUTSIDE).observe(event => outside.push(...[...event.keysChanged].filter(key => key !== 'saved')))
-    a.sendStateless('refresh')
-    await new Promise(resolve => setTimeout(resolve, 600))
-    type(a, '<p>Start typed more</p>')
-    await until(() => api.draft?.html === stored('<p>Start typed more</p>'), 3000).catch(() => {})
-    await new Promise(resolve => setTimeout(resolve, 600))
-
-    expect([outside, texts.toHtml(a.document), api.draft?.html, api.live.html, api.state?.htmlHash]).toEqual([[], stored('<p>Start typed more</p>'), stored('<p>Start typed more</p>'), '<p>Start</p>', texts.hash(stored('<p>Start typed more</p>'))])
-  })
-
-  test('a refresh while the draft the text names is still there changes nothing in the text', async () => {
-    const { open, synced, api } = await start({ drafts: true })
-    const a = open('session=a')
-    await synced(a)
-    type(a, '<p>Start typed</p>')
-    await until(() => api.draft?.html === stored('<p>Start typed</p>') && !!storedDraft(a.document))
-    await new Promise(resolve => setTimeout(resolve, 600))
-    const heard: unknown[] = []
-    a.document.on('update', update => heard.push(update))
-    a.sendStateless('refresh')
-    await new Promise(resolve => setTimeout(resolve, 600))
-
-    expect([heard.length, storedDraft(a.document)?.iri]).toEqual([0, DRAFT])
-  })
-
-  test('a window that asks for a refresh holds the live version, and is no longer behind a draft', async () => {
-    const { a } = await typedIntoDraft()
-    a.sendStateless('refresh')
-
-    await until(() => texts.toHtml(a.document) === stored('<p>Start</p>')).catch(() => {})
-    expect([texts.toHtml(a.document), storedDraft(a.document)]).toEqual([stored('<p>Start</p>'), undefined])
-  })
-
-  test('a window that takes its typing back out, and asks for a refresh before that is saved, is no longer behind the deleted draft', async () => {
-    const { a } = await typedIntoDraft()
-    type(a, '<p>Start</p>')
-    a.sendStateless('refresh')
-    await new Promise(resolve => setTimeout(resolve, 1500))
-
-    expect([texts.toHtml(a.document), storedDraft(a.document)]).toEqual([stored('<p>Start</p>'), undefined])
-  })
-
-  test('a window that opens it again after the text unloaded holds the live version, and is no longer behind a draft', async () => {
-    const { a, open, synced, close, hocuspocus } = await typedIntoDraft()
-    a.sendStateless('refresh')
-    await until(() => texts.toHtml(a.document) === stored('<p>Start</p>')).catch(() => {})
-    await close(a)
-    await until(() => !hocuspocus.documents.size)
-    const again = open('session=a')
-    await synced(again)
-
-    expect([texts.toHtml(again.document), storedDraft(again.document)]).toEqual([stored('<p>Start</p>'), undefined])
-  })
-
-  test('a window that opens it once it unloaded before the delete holds the live version at once, and is no longer behind a draft', async () => {
-    const world = await start({ drafts: true })
-    const a = world.open('session=a')
-    await world.synced(a)
-    type(a, '<p>Start typed</p>')
-    await until(() => world.api.draft?.html === stored('<p>Start typed</p>') && !!storedDraft(a.document))
-    await new Promise(resolve => setTimeout(resolve, 300))
-    await world.close(a)
-    await until(() => !world.hocuspocus.documents.size)
-    world.api.draft = undefined
-    const again = world.open('session=a')
-    await world.synced(again)
-
-    expect([texts.toHtml(again.document), storedDraft(again.document)]).toEqual([stored('<p>Start</p>'), undefined])
-  })
-})
-
-test('a refresh asked for by somebody signed out sends them away without a rejection nobody handles', async () => {
-  vi.spyOn(console, 'error').mockImplementation(() => {})
-  vi.spyOn(console, 'warn').mockImplementation(() => {})
-  const unhandled: unknown[] = []
-  const heard = (reason: unknown) => unhandled.push(reason)
-  process.on('unhandledRejection', heard)
-  const { a, api } = await both()
-  api.refuse['session=a'] = { all: 401 }
-  a.sendStateless('refresh')
-  await until(() => a.refused, 3000).catch(() => {})
-  await new Promise(resolve => setTimeout(resolve, 300))
-  process.off('unhandledRejection', heard)
-
-  expect([a.refused, unhandled.map(reason => String(reason))]).toEqual([true, []])
-})
-
-describe('a text held while a window\'s Publish, Delete or Add runs', { timeout: 15_000 }, () => {
-  const hold = (window: { sendStateless: (payload: string) => void }, reason: string | false) => window.sendStateless(JSON.stringify({ hold: reason }))
-
-  test('every window reads the text as held, with the reason', async () => {
-    const { a, b } = await both()
-    hold(a, 'publishing')
-
-    await until(() => heldFor(b.document) === 'publishing')
-    expect([heldFor(a.document), heldFor(b.document)]).toEqual(['publishing', 'publishing'])
-  })
-
-  test('typing sent while the text is held stays in it, in every window', async () => {
-    const { a, b } = await both()
-    hold(a, 'publishing')
-    await until(() => heldFor(b.document) === 'publishing')
-    type(b, '<p>Typed by B while held</p>')
-    await until(() => texts.toHtml(a.document) === stored('<p>Typed by B while held</p>'))
-
-    await new Promise(resolve => setTimeout(resolve, 900))
-    expect([texts.toHtml(a.document), texts.toHtml(b.document)]).toEqual([stored('<p>Typed by B while held</p>'), stored('<p>Typed by B while held</p>')])
-  })
-
-  test('the holding window\'s flush saves typing that reached the text while it was held, as whoever typed it', async () => {
-    const { a, b, api, writesFrom, from } = await both()
-    hold(a, 'publishing')
-    await until(() => heldFor(b.document) === 'publishing')
-    type(b, '<p>Typed by B while held</p>')
-    await until(() => texts.toHtml(a.document) === stored('<p>Typed by B while held</p>'))
-    a.sendStateless(JSON.stringify({ flush: 'f' }))
-
-    await until(() => a.heard.some(message => message.includes('"flushed":"f"')))
-    expect([api.live.html, [...new Set(writesFrom(from))]]).toEqual([stored('<p>Typed by B while held</p>'), ['session=b']])
-  })
-
-  test('typing after the flush of a held text is saved only once the hold is released, as whoever typed it', async () => {
-    const { a, b, api, writesFrom, from } = await both()
-    hold(a, 'publishing')
-    await until(() => heldFor(b.document) === 'publishing')
-    a.sendStateless(JSON.stringify({ flush: 'f' }))
-    await until(() => a.heard.some(message => message.includes('"flushed":"f"')))
-    type(b, '<p>Typed by B after the flush</p>')
-    await until(() => texts.toHtml(a.document) === stored('<p>Typed by B after the flush</p>'))
-    await new Promise(resolve => setTimeout(resolve, 2500))
-    const whileHeld = [api.live.html, writesFrom(from)]
-
-    hold(a, false)
-
-    await until(() => api.live.html === stored('<p>Typed by B after the flush</p>'))
-    expect([whileHeld, [...new Set(writesFrom(from))]]).toEqual([['<p>Start</p>', []], ['session=b']])
-  })
-
-  test('a typist leaving while a flushed hold is on is saved at once, as them', async () => {
-    const { a, b, api, writesFrom, from, close } = await both()
-    hold(a, 'publishing')
-    await until(() => heldFor(b.document) === 'publishing')
-    a.sendStateless(JSON.stringify({ flush: 'f' }))
-    await until(() => a.heard.some(message => message.includes('"flushed":"f"')))
-    type(b, '<p>Typed by B after the flush</p>')
-    await until(() => texts.toHtml(a.document) === stored('<p>Typed by B after the flush</p>'))
-    await close(b)
-
-    await until(() => api.live.html === stored('<p>Typed by B after the flush</p>'), 1000)
-    expect([...new Set(writesFrom(from))]).toEqual(['session=b'])
-  })
-
-  test('typing held back by a hold flushed on a linked server is saved, as whoever typed it, once that server releases it', async () => {
-    const { b, api, writesFrom, from, hocuspocus } = await both()
-    const doc = [...hocuspocus.documents.values()][0]!
-    const linked = { source: 'redis' }
-    doc.transact(() => holdsOf(doc).set('there', { reason: 'publishing', until: Date.now() + 30_000, flushed: true }), linked)
-    type(b, '<p>Typed by B while held there</p>')
-    await until(() => texts.toHtml(doc) === stored('<p>Typed by B while held there</p>'))
-    await new Promise(resolve => setTimeout(resolve, 2500))
-    const whileHeld = api.live.html
-
-    doc.transact(() => holdsOf(doc).delete('there'), linked)
-
-    await until(() => api.live.html === stored('<p>Typed by B while held there</p>'))
-    expect([whileHeld, [...new Set(writesFrom(from))]]).toEqual(['<p>Start</p>', ['session=b']])
-  })
-
-  test('typing after a held Publish is released is asked about by a change from outside, as any other typing', async () => {
-    const { a, b, api } = await both()
-    b.awareness!.setLocalStateField('user', { name: 'B' })
-    hold(a, 'publishing')
-    await until(() => heldFor(b.document) === 'publishing')
-    type(b, '<p>Typed by B while held</p>')
-    await until(() => texts.toHtml(a.document) === stored('<p>Typed by B while held</p>'))
-    a.sendStateless(JSON.stringify({ flush: 'f' }))
-    await until(() => a.heard.some(message => message.includes('"flushed":"f"')))
-    hold(a, false)
-    await until(() => heldFor(b.document) === undefined)
-    type(b, '<p>Typed by B after</p>')
-    await until(() => api.live.html === stored('<p>Typed by B after</p>'))
-    type(b, '<p>Typed by B after, unsaved</p>')
-    await until(() => texts.toHtml(a.document) === stored('<p>Typed by B after, unsaved</p>'))
-    api.live = { html: stored('<p>Restored</p>'), version: api.live.version + 1 }
-    a.sendStateless('refresh')
-
-    await until(() => !!b.document.getMap('cwa:outside').get('replaced'))
-    expect((b.document.getMap('cwa:outside').get('replaced') as { asked: number[] }).asked).toEqual([b.document.clientID])
-  })
-
-  test('typing after the flush of a held text is saved once the hold ends after 30 seconds', async () => {
-    const { a, b, api, writesFrom, from } = await both()
-    clock()
-    hold(a, 'adding')
-    await until(() => heldFor(b.document) === 'adding')
-    a.sendStateless(JSON.stringify({ flush: 'f' }))
-    await until(() => a.heard.some(message => message.includes('"flushed":"f"')))
-    type(b, '<p>Typed by B after the flush</p>')
-    await until(() => texts.toHtml(a.document) === stored('<p>Typed by B after the flush</p>'))
-    await vi.advanceTimersByTimeAsync(29_000)
-    const whileHeld = api.live.html
-
-    await vi.advanceTimersByTimeAsync(1000)
-
-    await until(() => api.live.html === stored('<p>Typed by B after the flush</p>'))
-    expect([whileHeld, [...new Set(writesFrom(from))]]).toEqual(['<p>Start</p>', ['session=b']])
-  })
-
-  test('a flush while the text is held saves what was typed before it', async () => {
-    const { a, api } = await both()
-    type(a, '<p>Typed by A</p>')
-    hold(a, 'publishing')
-    a.sendStateless(JSON.stringify({ flush: 'f' }))
-
-    await until(() => api.live.html === stored('<p>Typed by A</p>'), 1000)
-  })
-
-  test('the window that held the text releases it, and typing is saved again', async () => {
-    const { a, b, api } = await both()
-    hold(a, 'publishing')
-    await until(() => heldFor(b.document) === 'publishing')
-    hold(a, false)
-    await until(() => heldFor(b.document) === undefined)
-    type(b, '<p>Typed by B</p>')
-
-    await until(() => api.live.html === stored('<p>Typed by B</p>'))
-  })
-
-  test('the text is released once the window that held it closes', async () => {
-    const { a, b, close } = await both()
-    hold(a, 'deleting')
-    await until(() => heldFor(b.document) === 'deleting')
-    await close(a)
-
-    await until(() => heldFor(b.document) === undefined)
-  })
-
-  test('the text is released at once when the window that held it lets its text go but keeps the tab\'s socket open', async () => {
-    const { a, b } = await both()
-    hold(a, 'deleting')
-    await until(() => heldFor(b.document) === 'deleting')
-    a.destroy()
-
-    await until(() => heldFor(b.document) === undefined, 1000)
-  })
-
-  test('a text opened again after it unloaded is never held by a hold saved in its state while the text was flushed', async () => {
-    const { open, synced, close, hocuspocus, api } = await start()
-    const a = open('session=a')
-    await synced(a)
-    type(a, '<p>Typed by A</p>')
-    hold(a, 'deleting')
-    await until(() => heldFor(a.document) === 'deleting')
-    a.sendStateless(JSON.stringify({ flush: 'f' }))
-    await until(() => a.heard.some(message => message.includes('"flushed":"f"')))
-    const saved = api.state!.state
-    await close(a)
-    await until(() => !hocuspocus.documents.size)
-    const again = open('session=b')
-    await synced(again)
-
-    expect([saved === api.state!.state, heldFor(again.document), holdsOf(again.document).size]).toEqual([true, undefined, 0])
-  })
-
-  test('the text is released 30 seconds after it was held when its window never says or closes', async () => {
-    const { a, b, hocuspocus } = await both()
-    clock()
-    const sent = Date.now()
-    hold(a, 'adding')
-    await until(() => heldFor(b.document) === 'adding')
-    const seen = Date.now()
-    const heldUntil = [...holdsOf(b.document).values()][0]!.until
-    const onServer = () => heldFor([...hocuspocus.documents.values()][0]!)
-    await vi.advanceTimersByTimeAsync(heldUntil - Date.now() - 1)
-    const before = onServer()
-    await vi.advanceTimersByTimeAsync(1)
-    const after = onServer()
-
-    await until(() => heldFor(b.document) === undefined)
-    expect([before, after, heldUntil >= sent + 30_000 && heldUntil <= seen + 30_000]).toEqual(['adding', undefined, true])
-  })
-
-  test('a second hold takes the newer reason, and the text is released only once every hold is', async () => {
-    const { a, b } = await both()
-    hold(a, 'publishing')
-    await until(() => heldFor(b.document) === 'publishing')
-    hold(b, 'deleting')
-    await until(() => heldFor(a.document) === 'deleting')
-    hold(b, false)
-    await until(() => heldFor(a.document) === 'publishing')
-    const stillHeld = heldFor(b.document)
-    hold(a, false)
-
-    await until(() => heldFor(b.document) === undefined)
-    expect(stillHeld).toBe('publishing')
-  })
-
-  test('a hold from a window whose person is signed out is ignored', async () => {
+  test('a Redis the server cannot set up still lets the collaboration be made and save, so it is never made broken for good', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const { a, b, api } = await both()
-    api.refuse['session=a'] = { all: 401 }
-    hold(a, 'publishing')
-    await until(() => a.refused, 3000)
-    await new Promise(resolve => setTimeout(resolve, 200))
+    site.linking = () => Promise.reject(new Error('ECONNREFUSED'))
+    const world = await start()
 
-    expect(heldFor(b.document)).toBeUndefined()
+    await typed(world)
+
+    await until(() => world.stored() === '<p>Start typed</p>')
   })
 
-  test.each([
-    ['released', (world: Awaited<ReturnType<typeof both>>) => hold(world.a, false)],
-    ['closed', (world: Awaited<ReturnType<typeof both>>) => world.close(world.a)],
-  ])('a hold its window %s while its access was still being checked is never taken', async (_, end) => {
-    const world = await both()
-    const answer = site.fake.fetchFor
-    site.fake.fetchFor = cookie => async (...asked) => {
-      await new Promise(resolve => setTimeout(resolve, 200))
-      return answer(cookie)(...asked)
-    }
-    hold(world.a, 'publishing')
-    await end(world)
-    await new Promise(resolve => setTimeout(resolve, 600))
+  test('the provider\'s flushDelay is never set, on the server or in the browser', async () => {
+    const world = await start()
+    const src = fileURLToPath(new URL('../../', import.meta.url))
+    const sources = readdirSync(src, { recursive: true, encoding: 'utf8' }).filter(file => /\.(?:ts|vue)$/.test(file) && !file.endsWith('.spec.ts'))
 
-    expect([heldFor(world.b.document), heldFor([...world.hocuspocus.documents.values()][0]!)]).toEqual([undefined, undefined])
-  })
-
-  test('a hold with no known reason is ignored', async () => {
-    const { a, b } = await both()
-    hold(a, 'anything')
-    await new Promise(resolve => setTimeout(resolve, 300))
-
-    expect(heldFor(b.document)).toBeUndefined()
+    expect([world.collaboration.hocuspocus.configuration.flushDelay, sources.filter(file => readFileSync(join(src, file), 'utf8').includes('flushDelay'))]).toEqual([new Hocuspocus().configuration.flushDelay, []])
   })
 })
 
-describe('a window asking for its text to be saved now', { timeout: 15_000 }, () => {
-  async function answerTo(window: { sendStateless: (payload: string) => void, heard: string[] }, id: string) {
-    window.sendStateless(JSON.stringify({ flush: id }))
-    await until(() => window.heard.some(message => message.includes(`"flushed":"${id}"`)))
-    return JSON.parse(window.heard.find(message => message.includes(`"flushed":"${id}"`))!)
-  }
+test('no window or server sends or reads the outside question, the records, their marks, the busy hold or a save\'s intent', () => {
+  const src = fileURLToPath(new URL('../../', import.meta.url))
+  const sources = readdirSync(src, { recursive: true, encoding: 'utf8' }).filter(file => /\.(?:ts|vue)$/.test(file) && !file.endsWith('.spec.ts'))
+  const old = /cwa:outside|cwa:records|readRecords|RecordsView|useCwaFieldSaver\(\)\.busy|saver\.busy|busy-hold|intent|HOLD_REASONS|takenOut|\{ ?records/
 
-  test('is answered, to that window only, once a save that includes what was typed after a save in flight is stored', async () => {
-    const { a, b, api } = await both()
-    const answer = site.fake.fetchFor
-    site.fake.fetchFor = cookie => async (...asked) => {
-      await new Promise(resolve => setTimeout(resolve, 200))
-      return answer(cookie)(...asked)
-    }
-    type(a, '<p>One</p>')
-    await until(() => a.heard.some(message => message.includes('"saving":true')))
-    type(a, '<p>One, two</p>')
-
-    const flushed = await answerTo(a, 'f1')
-    expect([flushed.saved?.html, api.live.html, b.heard.some(message => message.includes('flushed'))]).toEqual([stored('<p>One, two</p>'), stored('<p>One, two</p>'), false])
-  })
-
-  test('while another server saves the text, waits for that save and answers with the version it stored', async () => {
-    const { open, synced, api, hocuspocus } = await start({ drafts: true })
-    const a = open('session=a')
-    await synced(a)
-    type(a, '<p>Start A</p>')
-    await until(() => api.draft?.html === stored('<p>Start A</p>'))
-    await new Promise(resolve => setTimeout(resolve, 600))
-    const doc = [...hocuspocus.documents.values()][0]!
-    const linked = { source: 'redis' }
-    doc.transact(() => doc.getMap(SAVING).set('other server', Date.now() + 10_000), linked)
-    const asked = Date.now()
-    const answered = answerTo(a, 'f-elsewhere')
-    await new Promise(resolve => setTimeout(resolve, 400))
-    api.draft = { html: stored('<p>Start A, B</p>'), version: 2 }
-    doc.transact(() => {
-      texts.replace(doc, '<p>Start A, B</p>')
-      doc.getMap(STORED).set(`@${DRAFT} 2`, stored('<p>Start A, B</p>'))
-      doc.getMap(SAVING).delete('other server')
-    }, linked)
-    const flushed = await answered
-
-    expect([flushed.saved?._metadata?.version, flushed.saved?.html, Date.now() - asked >= 400]).toEqual([2, stored('<p>Start A, B</p>'), true])
-  })
-
-  test('with no save in flight on any server, is answered at once', async () => {
-    const { open, synced, api } = await start({ drafts: true })
-    const a = open('session=a')
-    await synced(a)
-    type(a, '<p>Start A</p>')
-    await until(() => api.draft?.html === stored('<p>Start A</p>'))
-    await new Promise(resolve => setTimeout(resolve, 600))
-    const asked = Date.now()
-    const flushed = await answerTo(a, 'f-alone')
-
-    expect([flushed.saved?._metadata?.version, Date.now() - asked < 300]).toEqual([1, true])
-  })
-
-  test('with nothing new to save, is answered with the stored item', async () => {
-    const { a } = await both()
-
-    expect(await answerTo(a, 'f2')).toEqual({ flushed: 'f2', saved: expect.objectContaining({ '@id': LIVE, 'html': '<p>Start</p>' }) })
-  })
-
-  test('is answered failed with the API\'s status when the save fails', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-    const { a, api } = await both()
-    api.refuse['session=a'] = { writes: 500 }
-    type(a, '<p>Typed by A</p>')
-
-    expect(await answerTo(a, 'f3')).toEqual({ flushed: 'f3', failed: 500 })
-  })
-
-  test('is answered failed, after every window heard it failed, when access cannot be checked as the API is down', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-    const { a, b, api } = await both()
-    api.down = true
-    type(a, '<p>Typed by A</p>')
-
-    expect(await answerTo(a, 'f5')).toEqual({ flushed: 'f5', failed: 0 })
-    expect([a.heard, b.heard].map(heard => heard.some(message => message === JSON.stringify({ failed: 0 })))).toEqual([true, true])
-  })
-
-  test('from a window that did not type, saves the typing of another window as its typist, and answers with it', async () => {
-    const { a, b, writesFrom, from } = await both()
-    type(b, '<p>Typed by B</p>')
-    await until(() => texts.toHtml(a.document) === stored('<p>Typed by B</p>'))
-
-    const flushed = await answerTo(a, 'f4')
-    expect([flushed.saved?.html, new Set(writesFrom(from))]).toEqual([stored('<p>Typed by B</p>'), new Set(['session=b'])])
-  })
-})
-
-test('what a window asked as it closed is dropped quietly once its cookie is let go, never sending its person away', { timeout: 15_000 }, async () => {
-  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-  const { a, b, api, close, open, synced } = await both()
-  const again = open('session=a')
-  await synced(again)
-  api.refuse[''] = { all: 401 }
-  const answer = site.fake.fetchFor
-  site.fake.fetchFor = cookie => async (...asked) => {
-    cookie === 'session=b' && await new Promise(resolve => setTimeout(resolve, 300))
-    return answer(cookie)(...asked)
-  }
-  b.sendStateless('refresh')
-  await new Promise(resolve => setTimeout(resolve, 50))
-  a.sendStateless('refresh')
-  await new Promise(resolve => setTimeout(resolve, 50))
-  await close(a)
-  await new Promise(resolve => setTimeout(resolve, 1000))
-
-  expect([warn.mock.calls.map(([line]) => String(line)).filter(line => line.includes('could not be done')), api.requests.filter(({ cookie }) => !cookie), again.refused]).toEqual([[], [], false])
-})
-
-describe('a Publish held and flushed by one window', { timeout: 15_000 }, () => {
-  const hold = (window: { sendStateless: (payload: string) => void }, reason: string | false) => window.sendStateless(JSON.stringify({ hold: reason }))
-  const flushed = async (window: { sendStateless: (payload: string) => void, heard: string[] }, id: string) => {
-    window.sendStateless(JSON.stringify({ flush: id }))
-    await until(() => window.heard.some(message => message.includes(`"flushed":"${id}"`)))
-  }
-
-  async function drafted() {
-    const world = await both({ drafts: true })
-    world.a.awareness!.setLocalStateField('user', { name: 'A' })
-    world.b.awareness!.setLocalStateField('user', { name: 'B' })
-    type(world.b, '<p>Start, B</p>')
-    await until(() => world.api.draft?.html === stored('<p>Start, B</p>'))
-    await new Promise(resolve => setTimeout(resolve, 600))
-    world.api.servesLive = true
-    const replaced: string[] = []
-    world.a.document.getMap(OUTSIDE).observe(event => replaced.push(...[...event.keysChanged].filter(key => key !== 'saved')))
-    return { ...world, replaced, publish: () => world.api.publish() }
-  }
-
-  test('publishes what the publishing window typed just before, and keeps it in its window', async () => {
-    const { a, b, api, publish, replaced } = await drafted()
-    type(a, '<p>Start, B, A</p>')
-    hold(a, 'publishing')
-    await flushed(a, 'f')
-    publish()
-    hold(a, false)
-    a.sendStateless('refresh')
-    await new Promise(resolve => setTimeout(resolve, 1000))
-
-    expect([api.live.html, texts.toHtml(a.document), texts.toHtml(b.document), replaced]).toEqual([stored('<p>Start, B, A</p>'), stored('<p>Start, B, A</p>'), stored('<p>Start, B, A</p>'), []])
-  })
-
-  test.each([['the publishing window', 'a'], ['the typist', 'b']] as const)('keeps typing that came after the flush once %s reads the text again after the publish, and saves it as the typist into the next draft', async (_, who) => {
-    const world = await drafted()
-    const { a, b, api, publish, replaced, writesFrom } = world
-    hold(a, 'publishing')
-    await until(() => heldFor(b.document) === 'publishing')
-    type(b, '<p>Start, B, held</p>')
-    await until(() => texts.toHtml(a.document) === stored('<p>Start, B, held</p>'))
-    await flushed(a, 'f')
-    type(b, '<p>Start, B, held, after the flush</p>')
-    await until(() => texts.toHtml(a.document) === stored('<p>Start, B, held, after the flush</p>'))
-    publish()
-    const from = api.requests.length
-    hold(a, false)
-    await until(() => heldFor(b.document) === undefined)
-    type(b, '<p>Start, B, held, after the flush, released</p>')
-    world[who].sendStateless('refresh')
-
-    await until(() => api.draft?.html === stored('<p>Start, B, held, after the flush, released</p>'))
-    await new Promise(resolve => setTimeout(resolve, 600))
-    expect([api.live.html, texts.toHtml(a.document), texts.toHtml(b.document), replaced, [...new Set(writesFrom(from))]]).toEqual([stored('<p>Start, B, held</p>'), stored('<p>Start, B, held, after the flush, released</p>'), stored('<p>Start, B, held, after the flush, released</p>'), [], ['session=b']])
-  })
-})
-
-describe('a Publish after which every window closes and opens the text again', { timeout: 20_000 }, () => {
-  test('changes nothing from outside, wipes no word in either window, and saves what each types after it at once', async () => {
-    const { a, b, api, open, synced, close, hocuspocus } = await both({ drafts: true })
-    const outside: string[] = []
-    const watchOutside = (doc: { getMap: (name: string) => { observe: (f: (event: { keysChanged: Set<string> }) => void) => void } }) => doc.getMap(OUTSIDE).observe(event => outside.push(...[...event.keysChanged].filter(key => key !== 'saved')))
-    watchOutside(a.document)
-    watchOutside(b.document)
-    type(b, '<p>Start, B</p>')
-    await until(() => api.draft?.html === stored('<p>Start, B</p>'))
-    type(a, '<p>Start, B, versionone</p>')
-    await until(() => api.draft?.html === stored('<p>Start, B, versionone</p>'))
-    a.sendStateless(JSON.stringify({ hold: 'publishing' }))
-    a.sendStateless(JSON.stringify({ flush: 'f' }))
-    await until(() => a.heard.some(message => message.includes('"flushed":"f"')))
-    api.publish()
-    a.sendStateless(JSON.stringify({ hold: false }))
-    b.sendStateless('refresh')
-    a.sendStateless('refresh')
-    await new Promise(resolve => setTimeout(resolve, 300))
-    await close(a)
-    await close(b)
-    await until(() => !hocuspocus.documents.size)
-    const a2 = open('session=a')
-    const b2 = open('session=b')
-    await synced(a2)
-    await synced(b2)
-    watchOutside(a2.document)
-    watchOutside(b2.document)
-    const reopened = [texts.toHtml(a2.document), texts.toHtml(b2.document)]
-    type(b2, '<p>Start, B, versionone, after</p>')
-    const typedAt = Date.now()
-    await until(() => api.draft?.html === stored('<p>Start, B, versionone, after</p>'), 6000).catch(() => {})
-
-    expect([outside, reopened, texts.toHtml(a2.document), api.live.html, api.draft?.html, Date.now() - typedAt < 3000]).toEqual([[], [stored('<p>Start, B, versionone</p>'), stored('<p>Start, B, versionone</p>')], stored('<p>Start, B, versionone, after</p>'), stored('<p>Start, B, versionone</p>'), stored('<p>Start, B, versionone, after</p>'), true])
-  })
-  test('with the publisher closing at once and the other window reopening while it types, changes nothing from outside and wipes no word', async () => {
-    const { a, b, api, open, synced, close } = await both({ drafts: true })
-    const outside: string[] = []
-    const watchOutside = (doc: { getMap: (name: string) => { observe: (f: (event: { keysChanged: Set<string> }) => void) => void } }) => doc.getMap(OUTSIDE).observe(event => outside.push(...[...event.keysChanged].filter(key => key !== 'saved')))
-    watchOutside(b.document)
-    type(a, '<p>Start, versionone</p>')
-    await until(() => api.draft?.html === stored('<p>Start, versionone</p>'))
-    a.sendStateless(JSON.stringify({ hold: 'publishing' }))
-    await until(() => heldFor(b.document) === 'publishing')
-    type(b, '<p>Start, versionone, B held</p>')
-    a.sendStateless(JSON.stringify({ flush: 'f' }))
-    await until(() => a.heard.some(message => message.includes('"flushed":"f"')))
-    api.publish()
-    await close(a)
-    b.sendStateless('refresh')
-    type(b, '<p>Start, versionone, B held, B after</p>')
-    await new Promise(resolve => setTimeout(resolve, 100))
-    await close(b)
-    const b2 = open('session=b')
-    await synced(b2)
-    watchOutside(b2.document)
-    const reopened = texts.toHtml(b2.document)
-    await until(() => api.draft?.html === stored('<p>Start, versionone, B held, B after</p>'), 6000).catch(() => {})
-
-    expect([outside, reopened, texts.toHtml(b2.document), api.live.html, api.draft?.html]).toEqual([[], stored('<p>Start, versionone, B held, B after</p>'), stored('<p>Start, versionone, B held, B after</p>'), stored('<p>Start, versionone, B held</p>'), stored('<p>Start, versionone, B held, B after</p>')])
-  })
+  expect(sources.filter(file => old.test(readFileSync(join(src, file), 'utf8')))).toEqual([])
 })

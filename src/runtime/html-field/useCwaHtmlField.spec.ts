@@ -1,7 +1,7 @@
-// @vitest-environment nuxt
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { computed, markRaw, nextTick, reactive, ref } from 'vue'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
+import type { useCwaResourceModel } from '#imports'
 import { useCwaHtmlField } from './useCwaHtmlField'
 
 const LIVE = '/component/html_contents/1'
@@ -13,7 +13,7 @@ let readOnly = ref(false)
 let html = ref<string | null>('<p>Now</p>')
 
 mockNuxtImport('useCwa', () => () => cwa.current)
-mockNuxtImport('useCwaResourceModel', () => resourceModel.mockImplementation(() => ({ model: html, readOnly })))
+mockNuxtImport<typeof useCwaResourceModel>('useCwaResourceModel', () => resourceModel.mockImplementation(() => ({ model: html, readOnly })))
 
 function selected({ iri, current, forced, editing = true }: { iri: string, current?: string, forced?: boolean, editing?: boolean }) {
   const admin = { isEditing: editing, resourceStackManager: { currentIri: ref(current), forcePublishedVersion: ref(forced), redrawFocus: vi.fn() } }
@@ -33,6 +33,26 @@ describe('useCwaHtmlField: when the reference editor can be typed into (#606)', 
 
   test('the draft stays read-only while the admin has chosen to edit the published version', () => {
     expect([selected({ iri: DRAFT, current: LIVE, forced: true }), selected({ iri: LIVE, current: LIVE, forced: true })]).toEqual([true, false])
+  })
+
+  test('stays editable when the selected draft is permanently deleted and the selection follows to its live version', async () => {
+    const known = reactive<Record<string, string>>({ [DRAFT]: LIVE, [LIVE]: LIVE })
+    const [iri, current, forced] = [ref(DRAFT), ref<string | undefined>(DRAFT), ref<boolean | undefined>(false)]
+    const admin = { isEditing: true, resourceStackManager: { currentIri: current, forcePublishedVersion: forced, redrawFocus: vi.fn() } }
+    cwa.current = { admin, resources: { findPublishedComponentIri: (at: string) => computed(() => known[at]) } }
+    const { disableEditor } = useCwaHtmlField(iri)
+    const seen = [disableEditor.value]
+
+    delete known[DRAFT]
+    seen.push(disableEditor.value)
+    iri.value = LIVE
+    seen.push(disableEditor.value)
+    current.value = LIVE
+    forced.value = undefined
+    await nextTick()
+    seen.push(disableEditor.value)
+
+    expect(seen).toEqual([false, false, false, false])
   })
 
   test('another component, nothing selected or edit mode off keeps it read-only', () => {

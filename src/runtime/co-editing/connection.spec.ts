@@ -1,288 +1,280 @@
-// @vitest-environment happy-dom
-import { afterEach, describe, expect, test, vi } from 'vitest'
-import * as Y from 'yjs'
-import { useConnection } from './connection'
-import type { Shared } from './connection'
-import { FLUSH_MS, serverSavesFor } from './server-saves'
-import { STORED } from './stored'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { fakeRelay as relay } from '../../../test/utils/fake-relay'
+import { connected, DRAFT, DRAFT_TEXT, LIVE, room } from '../../../test/utils/connected-window'
+import { ENDED_MESSAGE, RELOAD_AFTER_MS } from './connection'
+import { FLUSH_MS } from './server-saves'
+import { LOCK_EXPIRES_MS } from './lock'
 
-type Listener = (payload: any) => void
+vi.mock('@hocuspocus/provider', async () => (await import('../../../test/utils/fake-relay')).fakeRelay.hocuspocus)
+vi.mock('./socket', async importOriginal => (await import('../../../test/utils/fake-relay')).fakeRelay.tabbed(await importOriginal<typeof import('./socket')>()))
 
-const held = vi.hoisted(() => ({ providers: [] as any[], released: [] as string[], names: [] as string[], synced: false }))
-vi.mock('./socket', async () => {
-  const { Doc } = await import('yjs')
-  return {
-    holdSharedText: (name: string) => {
-      const listeners = new Map<string, Set<Listener>>()
-      const provider = {
-        document: new Doc(),
-        synced: held.synced,
-        sent: [] as string[],
-        listeners,
-        on: (event: string, listener: Listener) => listeners.set(event, (listeners.get(event) ?? new Set()).add(listener)),
-        off: (event: string, listener: Listener) => listeners.get(event)?.delete(listener),
-        emit: (event: string, payload?: unknown) => listeners.get(event)?.forEach(listener => listener(payload)),
-        sendStateless: (payload: string) => provider.sent.push(payload),
-      }
-      held.providers.push(provider)
-      held.names.push(name)
-      return { provider, release: () => held.released.push(name) }
-    },
-  }
+beforeEach(() => {
+  vi.useFakeTimers()
+  relay.seeds[room(0)] = '<p>Hello</p>'
 })
 
 afterEach(() => {
-  held.providers = []
-  held.released = []
-  held.names = []
+  relay.reset()
+  vi.useRealTimers()
 })
 
-function connection(options: { synced?: boolean } = {}) {
-  held.synced = options.synced ?? false
-  const calls: unknown[][] = []
-  const retries: (() => void)[] = []
-  const asked: { keepMine: () => void, loadNew: () => void }[] = []
-  const saver = {
-    pending: () => calls.push(['pending']),
-    saving: () => calls.push(['saving']),
-    saved: () => calls.push(['saved']),
-    failed: (message: string, retry?: () => void) => {
-      retry && retries.push(retry)
-      calls.push(['failed', message])
-    },
-    conflict: (options: { keepMine: () => void, loadNew: () => void }) => calls.push(['conflict']) && asked.push(options),
-    resolved: () => calls.push(['resolved']),
-  }
-  const saves = serverSavesFor({ iri: () => '/component/1', saver: () => saver, provider: () => (connected.shared.value ?? connected.answering.value)?.provider, stored: () => undefined, store: () => {}, draftOf: () => undefined, reopen: () => connected.retry() })
-  const heard = vi.spyOn(saves, 'heard')
-  const stopWaiting = vi.spyOn(saves, 'stopWaiting')
-  const builds: [Shared, boolean, unknown][] = []
-  let bound = false
-  const connected = useConnection({
-    name: () => '/component/1#html',
-    baseURL: '/',
-    saver: () => saver,
-    saves,
-    writer: { writerOf: () => undefined, lastWrite: () => undefined },
-    holdKeys: () => ({ stop: () => calls.push(['keys stopped']) }),
-    bound: () => bound,
-    build: (shared, focus, keys) => {
-      bound = true
-      builds.push([shared, focus, keys])
-    },
-  })
-  const provider = () => held.providers.at(-1)
-  return { ...connected, saves, calls, retries, asked, builds, heard, stopWaiting, provider }
+const pendings = (calls: unknown[][]) => calls.filter(([call]) => call === 'pending').length
+
+async function switched(window: Awaited<ReturnType<typeof connected>>, epoch = 1, to?: string) {
+  relay.lock(room(epoch - 1), `op-${epoch}`)
+  await window.settle()
+  relay.unlock(room(epoch - 1), { opId: `op-${epoch}`, epoch, base: relay.save(room(epoch - 1)), ...to && { name: to } })
+  await window.settle()
 }
 
-describe('the connection to a field\'s shared text', () => {
-  test('sends a window\'s answers about a change from outside to the site\'s server, naming the window for the new version, and waits on the text until the question closes', () => {
-    const { connect, provider, waiting, asked } = connection()
-    connect(false)
-    const map = provider().document.getMap('cwa:outside')
-    const client = provider().document.clientID
-    map.set('replaced', { id: 'l 2', html: '<p>Mine</p>', theirs: 'Theirs', asked: [client] })
-    const whileAsked = waiting.value
-    asked.at(-1)!.keepMine()
-    const afterKeeping = waiting.value
-    map.set('replaced', { id: 'l 3', html: '<p>Mine</p>', theirs: 'Theirs', asked: [client] })
-    asked.at(-1)!.loadNew()
-    const afterLoading = waiting.value
-    map.delete('replaced')
+describe('rebuilding the room', () => {
+  test('each new room opens with a new Y.Doc, and the editor is built again on it once synced', async () => {
+    const window = await connected()
+    const first = window.connection.shared.value!
 
-    expect([whileAsked, afterKeeping, afterLoading, waiting.value, provider().sent]).toEqual([false, true, true, false, [JSON.stringify({ keep: 'l 2' }), JSON.stringify({ theirs: 'l 3', client })]])
+    await switched(window)
+
+    expect([window.connection.shared.value!.doc === first.doc, first.doc.isDestroyed, (first.provider as unknown as { destroyed: boolean }).destroyed, window.builds.map(shared => shared.doc === window.doc()), relay.open()]).toEqual([false, true, true, [false, true], [room(1)]])
   })
 
-  test('tells its saves when the text names a newer stored version, and not for a claim or a removed one, and nothing once disconnected', () => {
-    const { connect, disconnect, provider, saves } = connection()
-    const moved = vi.spyOn(saves, 'storedMoved')
-    connect(false)
-    const stored = provider().document.getMap(STORED)
-    stored.set('>l 1 abc', '<p>A</p>')
-    stored.set('@l 2', '<p>A</p>')
-    stored.delete('@l 2')
-    const connected = moved.mock.calls.length
-    disconnect()
-    stored.set('@l 3', '<p>B</p>')
+  test('a window whose epoch moved with nothing unsaved just switches, and its tab opens that epoch next', async () => {
+    const window = await connected()
 
-    expect([connected, moved.mock.calls.length]).toEqual([1, 1])
+    relay.moved(room(0), 3)
+    await window.settle()
+    const after = [window.connection.shared.value?.epoch, window.connection.conflict.value]
+    window.connection.disconnect()
+    window.connection.connect(false)
+    await window.settle()
+
+    expect([after, window.connection.shared.value?.room]).toEqual([[3, undefined], `${location.host}${room(3)}`])
   })
 
-  test('is refused when the server turns the sign-in away or closes the socket as forbidden, and not on another close', () => {
-    const failed = connection()
-    failed.connect(false)
-    failed.provider().emit('authenticationFailed')
-    const forbidden = connection()
-    forbidden.connect(false)
-    forbidden.provider().emit('close', { event: { code: 4403 } })
-    const closed = connection()
-    closed.connect(false)
-    closed.provider().emit('close', { event: { code: 1006 } })
+  test('a `moved` reaching a window with unsaved typing shows the message, as it carries no base', async () => {
+    const window = await connected()
+    window.type('mine ')
+    await window.settle()
 
-    expect([failed.refused.value, forbidden.refused.value, closed.refused.value, failed.calls]).toEqual([true, true, false, [['failed', 'You can no longer edit this text. Sign in again to go on.']]])
+    relay.moved(room(0), 1)
+    await window.settle()
+
+    expect([window.connection.shared.value?.epoch, window.connection.conflict.value?.text]).toEqual([1, 'mine Hello'])
   })
 
-  test('hears the server\'s messages while connected, and nothing once disconnected', () => {
-    const text = connection()
-    text.connect(false)
-    const provider = text.provider()
-    provider.emit('stateless', { payload: '{"saved":{"@id":"/component/1"}}' })
+  test('a `moved` reaching a window whose typing the server reported saved just switches', async () => {
+    const window = await connected()
+    window.type('mine ')
+    await window.settle()
+    window.provider().emit('stateless', { payload: JSON.stringify({ saved: { '@id': LIVE } }) })
 
-    text.disconnect()
-    provider.emit('stateless', { payload: '{"saving":true}' })
-    provider.emit('authenticationFailed')
-    provider.emit('close', { event: { code: 4403 } })
-    provider.emit('synced')
-    provider.document.getMap('typed').set('a', 1)
+    relay.moved(room(0), 1)
+    await window.settle()
 
-    expect([text.heard.mock.calls, text.refused.value, text.builds.length, text.calls, [...provider.listeners.values()].map(listeners => listeners.size), held.released, text.shared.value, text.stopWaiting.mock.calls.length]).toEqual([[['{"saved":{"@id":"/component/1"}}']], false, 0, [['saved']], [0, 0, 0, 0], ['/component/1#html'], undefined, 2])
+    expect([window.connection.shared.value?.epoch, window.connection.conflict.value]).toEqual([1, undefined])
   })
 
-  test('builds the editor once, on the first sync, or at once when the text is already synced', () => {
-    const text = connection()
-    text.connect(true)
-    const before = text.builds.length
-    text.provider().emit('synced')
-    text.provider().emit('synced')
-    const synced = connection({ synced: true })
-    synced.connect(false)
+  test('a dropped socket keeps the editor, and reconnecting to the same room merges', async () => {
+    const window = await connected()
+    const shared = window.connection.shared.value
+    window.provider().offline = true
+    window.type('offline ')
+    window.provider().emit('close', { event: { code: 1006, reason: '' } })
+    relay.typeElsewhere(room(0), ' theirs', 5)
 
-    expect([before, text.builds.length, text.builds[0]![0], text.builds[0]![1], !!text.builds[0]![2], synced.builds.map(([, focus, keys]) => [focus, keys])]).toEqual([0, 1, text.shared.value, true, true, [[false, undefined]]])
+    window.provider().resume()
+    await window.settle()
+
+    expect([window.connection.shared.value === shared, window.builds.length, relay.text(room(0))]).toEqual([true, 1, 'offline Hello theirs'])
   })
 
-  test('keys held for an editor still to build are let go when it disconnects first', () => {
-    const text = connection()
-    text.connect(true)
+  test('an expired window resyncs, then moves when its relay says the epoch moved', async () => {
+    const window = await connected()
+    relay.lock(room(0), 'op-1')
+    await window.settle(LOCK_EXPIRES_MS)
+    const resynced = relay.heard(room(0)).at(-1)?.type
 
-    text.disconnect()
-    text.disconnect()
+    relay.moved(room(0), 1)
+    await window.settle()
 
-    expect(text.calls).toEqual([['keys stopped']])
+    expect([resynced, window.connection.lock.value, window.connection.shared.value?.epoch]).toEqual(['resync', undefined, 1])
   })
 
-  test('a text it has left never builds the editor', () => {
-    const text = connection()
-    text.connect(false)
-    const first = text.provider()
-    text.connect(false)
+  test('the seed and the unlock never mark the text unsaved', async () => {
+    const window = await connected()
 
-    first.emit('synced')
+    await switched(window)
+    relay.seedRoom(room(2), room(1), '<p>Restored</p>')
+    await switched(window, 2)
 
-    expect([text.builds.length, held.names]).toEqual([0, ['/component/1#html', '/component/1#html']])
+    expect([window.text(), pendings(window.calls)]).toEqual(['Restored', 0])
   })
 
-  test('the first typing marks the text pending, once, and the server\'s own changes do not', () => {
-    const text = connection({ synced: true })
-    text.connect(false)
-    const doc: Y.Doc = text.provider().document
-    const remote = new Y.Doc()
-    remote.getMap(STORED).set('@l 2', '<p>Saved</p>')
-    Y.applyUpdate(doc, Y.encodeStateAsUpdate(remote), text.provider())
-    const fromServer = [...text.calls]
+  test('another window\'s typing marks this one unsaved once', async () => {
+    const window = await connected()
 
-    doc.getMap('typed').set('a', 1)
-    doc.getMap('typed').set('b', 2)
+    relay.typeElsewhere(room(0), 'a')
+    relay.typeElsewhere(room(0), 'b')
 
-    expect([fromServer, text.calls]).toEqual([[], [['pending']]])
+    expect([window.text(), pendings(window.calls)]).toEqual(['baHello', 1])
   })
 
-  test('a save still to be answered when it disconnects keeps the text until the server answers it, or 10 seconds', () => {
-    vi.useFakeTimers()
-    const answered = connection()
-    answered.connect(false)
-    answered.provider().emit('stateless', { payload: '{"saving":true}' })
-    answered.disconnect()
-    const before = [...held.released]
-    answered.provider().emit('stateless', { payload: '{"failed":500}' })
-    const afterAnswer = [...held.released]
-    held.released = []
-    const silent = connection()
-    silent.connect(false)
-    silent.provider().emit('stateless', { payload: '{"saving":true}' })
-    silent.disconnect()
-    vi.advanceTimersByTime(FLUSH_MS - 1)
-    const beforeTimeout = [...held.released]
-    vi.advanceTimersByTime(1)
-    vi.useRealTimers()
+  test('a window joining during a lock waits for the unlock to be built', async () => {
+    relay.holdJoins(room(0))
+    const window = await connected()
+    await window.settle(1000)
+    const waiting = window.builds.length
 
-    expect([before, afterAnswer, beforeTimeout, held.released, silent.stopWaiting.mock.calls.length]).toEqual([[], ['/component/1#html'], [], ['/component/1#html'], 2])
+    relay.releaseJoins(room(0))
+    await window.settle()
+
+    expect([waiting, window.builds.length]).toEqual([0, 1])
   })
 
-  test('connected again while a save is still to be answered, hears its answer once and keeps the text', () => {
-    const text = connection()
-    text.connect(false)
-    text.provider().emit('stateless', { payload: '{"saving":true}' })
-    text.disconnect()
-    text.connect(false)
+  test('plain typing never shows the loader or locks, however long offline', async () => {
+    const window = await connected()
+    window.provider().offline = true
 
-    text.provider().emit('stateless', { payload: '{"saved":{"@id":"/component/1"}}' })
-
-    expect([text.calls, held.released, !!text.shared.value]).toEqual([[['saving'], ['saved']], ['/component/1#html'], true])
-  })
-
-  test('a retry with no text held opens it to ask the server to save once synced, and lets it go after 10 seconds with no answer', () => {
-    vi.useFakeTimers()
-    const text = connection()
-    text.retry()
-    const unsynced = [...text.provider().sent]
-    text.provider().emit('synced')
-    vi.advanceTimersByTime(FLUSH_MS - 1)
-    const beforeTimeout = [...held.released]
-    vi.advanceTimersByTime(1)
-    vi.useRealTimers()
-
-    expect([unsynced, text.provider().sent, beforeTimeout, held.released, text.builds.length]).toEqual([[], [expect.stringMatching(/^{"flush":"[^"]+"}$/)], [], ['/component/1#html'], 0])
-  })
-
-  describe('left with typing unsaved', () => {
-    function typedThenLeft() {
-      vi.useFakeTimers()
-      const text = connection({ synced: true })
-      text.connect(false)
-      text.provider().document.getMap('typed').set('a', 1)
-      text.disconnect()
-      return text
+    for (let second = 0; second < 60; second++) {
+      window.type('a')
+      await window.settle(1000)
     }
 
-    test('a failure the server reports offers Retry, the text no longer held, and the failure kept', () => {
-      const text = typedThenLeft()
-      text.provider().emit('stateless', { payload: '{"failed":0}' })
-      vi.useRealTimers()
+    expect([window.connection.ladder.value, window.connection.lock.value, window.provider().unsyncedChanges]).toEqual(['none', undefined, 60])
+  })
 
-      expect([text.calls, text.retries.length, held.released, text.answering.value, text.saves.failing.value]).toEqual([[['pending'], ['failed', 'The site\'s server could not save this text (0)']], 1, ['/component/1#html'], undefined, true])
-    })
+  test('a window locked past 8 s shows "Waiting for the server…" until the unlock', async () => {
+    const window = await connected()
+    relay.lock(room(0), 'op-1')
+    await window.settle(2000)
+    const loader = window.connection.ladder.value
+    await window.settle(6000)
+    const waiting = window.connection.ladder.value
 
-    test('no answer within 10 seconds says the save could not be confirmed, offers Retry, and keeps the failure', () => {
-      const text = typedThenLeft()
-      vi.advanceTimersByTime(FLUSH_MS - 1)
-      const before = [...text.calls]
-      vi.advanceTimersByTime(1)
-      vi.useRealTimers()
+    relay.unlock(room(0), { opId: 'op-1', epoch: 0, base: relay.save(room(0)) })
 
-      expect([before, text.calls, text.retries.length, held.released, text.saves.failing.value]).toEqual([[['pending']], [['pending'], ['failed', 'This text\'s save could not be confirmed.']], 1, ['/component/1#html'], true])
-    })
+    expect([loader, waiting, window.connection.ladder.value]).toEqual(['loader', 'waiting', 'none'])
+  })
+})
 
-    test('a retry that never syncs, with nothing to save, fails nothing once 10 seconds pass', () => {
-      vi.useFakeTimers()
-      const text = connection()
-      text.retry()
-      vi.advanceTimersByTime(FLUSH_MS)
-      vi.useRealTimers()
+describe('following a move, and ended', () => {
+  test('a window follows the unlock\'s name before its page moves, and the page moving after changes nothing', async () => {
+    relay.seeds[room(0, DRAFT_TEXT)] = '<p>Hello</p>'
+    const window = await connected()
 
-      expect([text.calls, text.saves.failing.value]).toEqual([[], false])
-    })
+    await switched(window, 1, DRAFT)
+    const followed = [window.connection.holding.value, window.connection.savesTo.value, window.connection.shared.value?.epoch]
+    window.page.value = DRAFT_TEXT
+    window.connection.follow()
+    await window.settle()
 
-    test('Retry once the API is back opens the text, asks for the save, and the saved answer clears the failure and lets the text go', () => {
-      const text = typedThenLeft()
-      vi.advanceTimersByTime(FLUSH_MS)
-      text.retries.at(-1)!()
-      const reopened = text.provider()
-      const asked = JSON.parse(reopened.sent.at(-1)) as { flush: string }
-      reopened.emit('stateless', { payload: JSON.stringify({ saving: true }) })
-      reopened.emit('stateless', { payload: JSON.stringify({ flushed: asked.flush, saved: { '@id': '/component/1' } }) })
-      vi.useRealTimers()
+    expect([followed, window.builds.length, relay.open()]).toEqual([[DRAFT_TEXT, DRAFT, 1], 2, [room(1, DRAFT_TEXT)]])
+  })
 
-      expect([held.providers.length, text.calls.slice(2), text.saves.failing.value, held.released, text.answering.value]).toEqual([2, [['saving'], ['saved']], false, ['/component/1#html', '/component/1#html'], undefined])
-    })
+  test('a window with nothing unsaved follows its page\'s IRI before any unlock names it', async () => {
+    const window = await connected()
+
+    window.page.value = DRAFT_TEXT
+    window.connection.follow()
+    await window.settle()
+
+    expect([window.connection.holding.value, relay.open()]).toEqual([DRAFT_TEXT, [room(0, DRAFT_TEXT)]])
+  })
+
+  test('a window with unsaved typing stays in its room when the page moves, until the server names where it goes', async () => {
+    const window = await connected()
+    window.type('mine ')
+    await window.settle()
+
+    window.page.value = DRAFT_TEXT
+    window.connection.follow()
+    await window.settle()
+
+    expect([window.connection.holding.value, relay.open()]).toEqual([`${LIVE}#html`, [room(0)]])
+  })
+
+  test('after `ended` the window lets the room go and waits read-only, and offers Reload after 10 s', async () => {
+    const window = await connected()
+
+    relay.ended(room(0), LIVE)
+    await window.settle(RELOAD_AFTER_MS - 1)
+    const before = [window.connection.shared.value, window.connection.ended.value, window.connection.reload.value, window.calls.at(-1)]
+    await window.settle(1)
+
+    expect([before, window.connection.reload.value, relay.open()]).toEqual([[undefined, `${LIVE}#html`, false, ['failed', ENDED_MESSAGE]], true, []])
+  })
+
+  test('a window ended with unsaved words shows them in the message with Copy only, never dropping them silently, and one with nothing unsaved shows none', async () => {
+    const typed = await connected()
+    typed.type('mine ')
+    await typed.settle()
+    relay.ended(room(0), LIVE)
+    await typed.settle()
+    const shown = typed.connection.conflict.value
+    const answer = [shown?.text, shown?.copyOnly, typed.calls.some(([call]) => call === 'conflict')]
+    typed.connection.disconnect()
+    relay.reset()
+    relay.seeds[room(0)] = '<p>Hello</p>'
+    const quiet = await connected()
+    relay.ended(room(0), LIVE)
+    await quiet.settle()
+
+    expect([answer, quiet.connection.conflict.value]).toEqual([['mine Hello', true, false], undefined])
+  })
+
+  test('a window that got `ended` never rejoins on a timer, only when its page moves', async () => {
+    const window = await connected()
+    relay.ended(room(0), LIVE)
+    await window.settle(120_000)
+    const waited = relay.open()
+
+    window.page.value = DRAFT_TEXT
+    window.connection.follow()
+    await window.settle()
+
+    expect([waited, relay.open(), window.connection.ended.value, window.connection.reload.value]).toEqual([[], [room(0, DRAFT_TEXT)], undefined, false])
+  })
+})
+
+describe('a save still in flight', () => {
+  test('a save still to be answered when it disconnects keeps the room until the server answers it, or 10 seconds', async () => {
+    const answered = await connected()
+    answered.provider().emit('stateless', { payload: '{"saving":true}' })
+    const kept = answered.provider()
+    answered.connection.disconnect()
+    const before = kept.destroyed
+    kept.emit('stateless', { payload: '{"failed":500}' })
+    const afterAnswer = kept.destroyed
+
+    const silent = await connected()
+    silent.provider().emit('stateless', { payload: '{"saving":true}' })
+    const quiet = silent.provider()
+    silent.connection.disconnect()
+    await silent.settle(FLUSH_MS - 1)
+    const beforeTimeout = quiet.destroyed
+    await silent.settle(1)
+
+    expect([before, afterAnswer, beforeTimeout, quiet.destroyed]).toEqual([false, true, false, true])
+  })
+
+  test('a retry with no room held opens it to ask the server to save once synced, and lets it go after 10 seconds with no answer', async () => {
+    const window = await connected()
+    window.connection.disconnect()
+    relay.answer.stateless = () => {}
+
+    window.connection.retry()
+    await window.settle(FLUSH_MS - 1)
+    const asked = relay.providers(room(0)).flatMap(provider => provider.stateless)
+    await window.settle(1)
+
+    expect([asked, relay.open(), window.builds.length]).toEqual([[expect.stringMatching(/^{"flush":"[^"]+"}$/)], [], 1])
+  })
+
+  test('left with typing unsaved and no answer within 10 seconds, the save could not be confirmed, with Retry', async () => {
+    const window = await connected()
+    window.type('a')
+    window.connection.disconnect()
+    await window.settle(FLUSH_MS)
+
+    expect([window.calls, window.saves.failing.value]).toEqual([[['pending'], ['failed', 'This text\'s save could not be confirmed.']], true])
   })
 })

@@ -1,4 +1,3 @@
-// @vitest-environment nuxt
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
@@ -6,7 +5,10 @@ import { computed, defineComponent, h, ref } from 'vue'
 import type { Editor } from '@tiptap/core'
 import { BubbleMenu, FloatingMenu } from '@tiptap/vue-3/menus'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
+import type { useCwaRealtime, useCwaScreen } from '#imports'
 import { CwaServices } from '#cwa/cwa-services'
+import { CwaEvents } from '#cwa/events/cwa-events'
+import { CWA_EVENTS } from '#cwa/events/event-map'
 import { managerPanelOf } from '#cwa/admin/editing/manager-panel'
 import ManagerPanel from '#cwa/templates/components/main/admin/resource-manager/_parts/ManagerPanel.vue'
 import { getResourceTypeFromIri } from '#cwa/resources/resource-utils'
@@ -18,8 +20,8 @@ const IRI = '/component/html_contents/1'
 const state = vi.hoisted(() => ({ cwa: undefined as any, touch: undefined as any }))
 
 mockNuxtImport('useCwa', () => () => state.cwa)
-mockNuxtImport('useCwaScreen', () => () => ({ touch: state.touch }))
-mockNuxtImport('useCwaRealtime', () => () => ({ peers: ref([]), send: () => false, on: () => () => {} }))
+mockNuxtImport<typeof useCwaScreen>('useCwaScreen', () => () => ({ mobile: computed(() => false), tablet: computed(() => false), desktop: computed(() => true), widescreen: computed(() => false), touch: state.touch }))
+mockNuxtImport<typeof useCwaRealtime>('useCwaRealtime', () => () => ({ peers: computed(() => []), send: () => false, on: () => () => {} }))
 
 const mounted: VueWrapper[] = []
 
@@ -29,6 +31,7 @@ async function show(html = '<p>Hello there</p>', options: { touch?: boolean, pro
   const selection = { iri: IRI, domElements: ref([]) }
   state.cwa = {
     services: new CwaServices(),
+    events: new CwaEvents(CWA_EVENTS),
     admin: { resourceStackManager: { currentIri: ref(IRI), currentStackItem: ref(selection) } },
     resources: {
       isNewResource: () => true,
@@ -43,7 +46,7 @@ async function show(html = '<p>Hello there</p>', options: { touch?: boolean, pro
   const wrapper = mount(CwaTipTapEditor, { props: { model: model as any, iri: IRI, field: 'html', ...options.props }, attachTo: document.body })
   const bar = mount(defineComponent(() => () => {
     const panel = managerPanelOf(state.cwa).value
-    return panel ? h(ManagerPanel, { key: panel.key, panel, entry: () => document.querySelector('[data-testid="manager-panel-back"]') }) : undefined
+    return panel ? h(ManagerPanel, { key: panel.key, panel, entry: () => document.querySelector<HTMLElement>('[data-testid="manager-panel-back"]') }) : undefined
   }), { attachTo: document.body })
   mounted.push(wrapper, bar)
   const editor = () => (wrapper.vm as unknown as { editor: Editor }).editor
@@ -97,6 +100,21 @@ describe('the text panel: when it shows', () => {
     await tap()
 
     expect([title(), menus(wrapper)]).toEqual([undefined, [true, true]])
+  })
+
+  test('it stays open, never taken away for a moment, while the text it is on is rebuilt with the focus kept, as when a publish moves it', async () => {
+    const { wrapper, editor, title, tap } = await show()
+    await tap()
+    const before = editor()
+    let gone = false
+    const watching = new MutationObserver(() => document.querySelector('[data-cwa-tiptap-panel]') || (gone = true))
+    watching.observe(document.body, { subtree: true, childList: true })
+    await wrapper.setProps({ iri: '/component/html_contents/2' })
+    await vi.waitFor(() => expect(editor() !== before && editor().isFocused).toBe(true))
+    await settled()
+    watching.disconnect()
+
+    expect([gone, title()]).toEqual([false, 'Text'])
   })
 
   test('leaving the text closes it', async () => {
