@@ -58,7 +58,7 @@ export default defineNuxtModule({
     })
     nuxt.hooks.beforeEach(({ name, args }) => {
       if (name === 'build:manifest') {
-        keepEditorFromVisitors(args[0], [editor, `${runner}.ts`].map(file => relative(nuxt.options.srcDir, file)))
+        keepEditorFromVisitors(args[0], [editor, ...['ts', 'js', 'mjs'].map(extension => `${runner}.${extension}`)].map(file => relative(nuxt.options.srcDir, file)))
       }
     })
   },

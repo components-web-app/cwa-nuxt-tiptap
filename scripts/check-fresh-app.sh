@@ -34,7 +34,7 @@ pnpm exec nuxt build
 editors="$(grep -lr 'ProseMirror-separator' .output/public/_nuxt)"
 [ "$(echo "$editors" | wc -l | tr -d ' ')" = "1" ] || fail "Expected ProseMirror in one chunk, not: $editors"
 editor="$(basename "$editors")"
-[ "$(grep -lr HocuspocusProvider .output/public/_nuxt)" = "$editors" ] || fail "Expected the Hocuspocus provider in the editor's chunk alone."
+providers="$(grep -lr HocuspocusProvider .output/public/_nuxt | xargs -n1 basename)"
 [ "$(grep -lr cwa-tiptap-panel .output/public/_nuxt)" = "$editors" ] || fail "Expected the touch panel in the editor's chunk alone."
 [ "$(grep -lr freshAppExtension .output/public/_nuxt)" = "$editors" ] || fail "Expected the app's tiptap.config.ts in the editor's chunk alone."
 
@@ -53,4 +53,7 @@ grep -q '<p>Sent by the server</p>' "$work/page.html" || fail "The server did no
 node "$root/scripts/check-collaboration-socket.mjs" "$port" || { cat "$work/server.log" >&2; fail "The built server's collaboration socket did not answer as ours."; }
 mentions="$(grep -Eo ".{0,120}($editor|CwaTipTapEditor).{0,60}" "$work/page.html" || true)"
 [ -z "$mentions" ] || fail "A visitor's page mentions the editor: $mentions"
+for provider in $providers; do
+  ! grep -q "$provider" "$work/page.html" || fail "A visitor's page loads the co-editing connection: $provider"
+done
 echo "The packed module works in a new app."
