@@ -205,6 +205,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
       joining.add(id)
       const held = texts.get(key) ?? await enter(text)
       const newer = doc ? await held.ops.hold(room) : undefined
+      const current = newer || !joining.has(id) ? undefined : texts.get(key) ?? await enter(text)
       if (!joining.delete(id)) {
         return {}
       }
@@ -216,7 +217,9 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
         windows.tell(id, { type: 'moved', epoch: newer.epoch })
         return { moved: newer.epoch }
       }
-      const current = texts.get(key) ?? await enter(text)
+      if (!current) {
+        return {}
+      }
       conns.set(id, { id, text: key, published: text.iri, iri, field: text.field, cookie, canWrite, open: true, leaving: false, room, key, person: personKey(site, cookie), doc })
       current.conns.add(id)
       doc && typists.watch(id, room, doc)
