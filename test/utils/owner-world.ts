@@ -1,4 +1,4 @@
-// A seeded world of three servers, their windows, the fake API and the fake Redis co-editing one text through its owner: a chooser picks typing, closes, refusals, restores, Keep mine, Use theirs, outside writes that add, remove or change nothing, mid-op and at a takeover, refresh hints, message delivery and drops, time, pauses, crashes, Redis restarts and API faults, windows answer locks, unlocks and moves as the browser does, and the invariants are checked after every step.
+// A seeded world of three servers, their windows, the fake API and the fake Redis co-editing one text and its draft through its owner: a chooser picks typing, closes, refusals, restores, publishes, deletes of the draft, Keep mine, Use theirs, outside writes that add, remove or change nothing, mid-op and at a takeover, refresh hints, message delivery and drops, time, pauses, crashes, Redis restarts and API faults, windows answer locks, unlocks and moves and hand their first edit of the live version to a draft as the browser does, and the invariants are checked after every step.
 import { appendFileSync } from 'node:fs'
 import * as Y from 'yjs'
 import { decodeStateBlob } from '../../src/runtime/server/text/state-blob'
@@ -36,9 +36,10 @@ interface Seen {
   conflict?: { words: string[], doc: Y.Doc }
   keeping?: { opId: string, words: string[], doc: Y.Doc, at: number, locked?: boolean, removed: string[] }
   ended?: boolean
+  handedOff?: string
 }
 
-interface AdminOp { request: Awaited<ReturnType<OwnerSite['request']>>, opId: string, server: string, acted: boolean, finished: boolean }
+interface AdminOp { request: Awaited<ReturnType<OwnerSite['request']>>, opId: string, server: string, kind: 'restore' | 'publish' | 'delete', acted: boolean, finished: boolean }
 
 const wordsOf = (html: string | null | undefined): string[] => (html ?? '').match(WORD) ?? []
 
@@ -58,7 +59,7 @@ function chooser(seed: number) {
   }
 }
 
-export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = {}) {
+export async function runOwnerWorld(seed: number, steps = 120, { ops = true, versions = true } = {}) {
   seedRandom(seed)
   const choose = chooser(seed)
   const hooked: string[] = []
@@ -66,6 +67,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = 
   const ownerWrites: string[] = []
   const site: OwnerSite = await createOwnerSite({
     servers: SERVERS,
+    publishable: versions,
     saved: (html) => {
       wordsOf(html).forEach(word => everStored.add(word))
       ownerWrites.push(html)
@@ -123,6 +125,9 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = 
     html && !storedHistory.includes(html) && storedHistory.push(html)
   }
 
+  const storedHtml = () => `${site.stored() ?? ''}${site.api.draft?.html ?? ''}`
+  const epochOf = (iri: string) => decodeStateBlob(site.api.stateOf(iri)?.state)?.epoch ?? 0
+
   site.redis.messages.hold()
   note(site.stored())
 
@@ -132,6 +137,12 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = 
       return
     }
     one.window.type(word)
+    const { iri } = current(one)
+    if (versions && iri === LIVE && !site.api.draft && one.handedOff !== one.window.room && choose.chance(0.5)) {
+      one.handedOff = one.window.room
+      one.window.send({ type: 'start', opId: `handoff-${++opCount}`, op: { kind: 'handoff', room: one.window.room } })
+      lastAct += ` HANDOFF ${one.window.id}`
+    }
   }
 
   function lostWords(one: Seen, doc = one.window.doc) {
@@ -158,7 +169,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = 
   function joining(one: Seen) {
     one.joining = site.clock.now()
     const window = one.window
-    window.joined.then(({ moved: next, ended }) => {
+    window.joined.then(({ moved: next, name, ended }) => {
       if (window.heard === undefined) {
         return
       }
@@ -168,7 +179,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = 
         return
       }
       if (next !== undefined) {
-        heard(one, { type: 'moved', epoch: next })
+        heard(one, { type: 'moved', epoch: next, ...(name && { name }) })
         return
       }
       if (!one.locked && !one.conflict) {
@@ -221,7 +232,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = 
           const kept = iri !== room.iri || message.epoch > room.epoch || site.texts.toHtml(one.window.doc) === site.texts.toHtml(one.keeping.doc)
           if (!kept) {
             one.conflict = { words: one.keeping.words, doc: one.keeping.doc }
-            one.keeping.removed.forEach(word => wordsOf(site.stored()).includes(word) || removedByOp.add(word))
+            one.keeping.removed.forEach(word => wordsOf(storedHtml()).includes(word) || removedByOp.add(word))
           }
           one.keeping = undefined
         }
@@ -249,20 +260,24 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = 
       }
       case 'ended':
         lostWords(one).length && fail('I1', `${one.window.id} ended with ${lostWords(one).join(', ')} never saved`)
-        one.ended = true
-        one.window.close()
+        if (message.name === room.iri) {
+          one.ended = true
+          one.window.close()
+          return
+        }
+        switchTo(one, message.name, epochOf(message.name))
         return
       case 'fail':
         if (one.keeping?.opId === message.opId) {
           one.conflict = { words: one.keeping.words, doc: one.keeping.doc }
-          one.keeping.removed.forEach(word => wordsOf(site.stored()).includes(word) || removedByOp.add(word))
+          one.keeping.removed.forEach(word => wordsOf(storedHtml()).includes(word) || removedByOp.add(word))
           one.keeping = undefined
         }
     }
   }
 
   async function openWindow(at: string) {
-    const window = await site.open(at, `cookie-${seen.size + 1}`)
+    const window = await site.open(at, `cookie-${seen.size + 1}`, { iri: site.api.draft?.iri ?? LIVE })
     lastAct += ` OPEN ${window.id}`
     const one: Seen = { window, opened: site.clock.now(), writesAfterClose: 0, own: ownChanges(window.doc, () => false), held: [] }
     seen.set(window.cookie, one)
@@ -369,8 +384,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = 
     if (!victim || live().length < 2) {
       return
     }
-    const rowEpoch = decodeStateBlob(site.api.state?.state)?.epoch ?? 0
-    const atRowEpoch = (room: string) => (parseRoom(room)?.epoch ?? 0) >= rowEpoch
+    const atRowEpoch = (room: string) => (parseRoom(room)?.epoch ?? 0) >= epochOf(parseRoom(room)?.iri ?? LIVE)
     const elsewhere = new Set(live().filter(name => name !== victim).flatMap(name => [...site.server(name).rooms.docs].filter(([room]) => atRowEpoch(room)).flatMap(([, doc]) => wordsOf(site.texts.toHtml(doc)))))
     everStored.forEach(word => elsewhere.add(word))
     open().filter(({ window }) => window.server === victim).forEach((one) => {
@@ -414,7 +428,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = 
     lastAct += ` ${refuse ? 'REFUSE' : 'CLOSE'} ${one.window.id}${trace ? ` room@${current(one).epoch} row@${decodeStateBlob(site.api.state?.state)?.epoch} owner@${live().map(name => site.owner(name)?.version(current(one).iri)?.epoch ?? '-').join('/')}` : ''}`
     ;[...one.held, ...one.conflict?.words ?? [], ...one.keeping?.words ?? []].forEach(word => everStored.has(word) || excused.add(word))
     const noOwnerToSave = !live().some(name => !paused.has(name) && site.owner(name)?.acting() && site.owner(name)?.version(current(one).iri)?.room === one.window.room)
-    const closesBeforeAnswering = (decodeStateBlob(site.api.state?.state)?.epoch ?? 0) > current(one).epoch
+    const closesBeforeAnswering = epochOf(current(one).iri) > current(one).epoch
     ;(heldSince !== undefined || noOwnerToSave) && wordsNotShownSavedGoWhenTheyLeave(one)
     closesBeforeAnswering && lostWords(one).forEach(word => excused.add(word))
     if (refuse) {
@@ -426,28 +440,48 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = 
     one.window.close()
   }
 
-  async function startRestore() {
+  async function startAdmin() {
     const at = choose.pick(live().filter(name => !paused.has(name)))
     if (!at || admins.some(({ finished }) => !finished)) {
       return
     }
-    const opId = `restore-${++opCount}`
+    const draft = site.api.draft?.iri
+    const kind = draft ? choose.pick(['restore', 'publish', 'publish', 'delete'] as const) : 'restore'
+    const opId = `${kind}-${++opCount}`
     const request = await site.request(at, `admin-${opCount}`)
     seen.set(request.cookie, { window: { server: at, cookie: request.cookie } as Window, opened: site.clock.now(), writesAfterClose: 0, own: { pastBase: () => false, stop: () => {} }, held: [], ended: true })
-    request.send({ type: 'start', opId, op: { kind: 'restore', iri: LIVE, targetIri: LIVE } })
-    admins.push({ request, opId, server: at, acted: false, finished: false })
-    lastAct += ` RESTORE ${opId}@${at}`
+    request.send({ type: 'start', opId, op: { kind, iri: LIVE, targetIri: kind === 'restore' ? LIVE : draft! } })
+    admins.push({ request, opId, server: at, kind, acted: false, finished: false })
+    lastAct += ` ${kind.toUpperCase()} ${opId}@${at}`
+  }
+
+  function removes(before: string | null | undefined, after: string | null | undefined, beside?: string | null) {
+    const kept = new Set([...wordsOf(after), ...wordsOf(beside)])
+    wordsOf(before).filter(word => !kept.has(word)).forEach(word => removedByOp.add(word))
+    kept.forEach(word => removedByOp.delete(word))
   }
 
   function act(admin: AdminOp) {
     const roll = choose.between(0, 9)
-    if (roll < 7) {
+    if (roll < 7 && admin.kind !== 'restore') {
+      checkWrites()
+      const draft = site.api.draft
+      if (draft && admin.kind === 'publish') {
+        removes(site.stored(), draft.html)
+        site.api.publish()
+      }
+      else if (draft) {
+        removes(draft.html, site.stored())
+        site.api.discard()
+      }
+      note(site.stored())
+      admin.request.send({ type: 'done', opId: admin.opId, ok: true })
+      lastAct += ` ACT ${admin.opId}`
+    }
+    else if (roll < 7) {
       checkWrites()
       const html = choose.pick(storedHistory)
-      const before = wordsOf(site.stored())
-      const after = new Set(wordsOf(html))
-      before.filter(word => !after.has(word)).forEach(word => removedByOp.add(word))
-      after.forEach(word => removedByOp.delete(word))
+      removes(site.stored(), html, site.api.draft?.html)
       site.api.live = { html, version: site.api.live.version + 1 }
       note(html)
       choose.chance(0.3) && outsideWrite()
@@ -486,9 +520,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = 
   }
 
   function writeOutside(html: string) {
-    const before = wordsOf(site.stored())
-    const after = new Set(wordsOf(html))
-    before.filter(word => !after.has(word)).forEach(word => removedByOp.add(word))
+    removes(site.stored(), html, site.api.draft?.html)
     site.api.live = { html, version: site.api.live.version + 1 }
     note(html)
   }
@@ -542,7 +574,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = 
       const removed = open.words.filter(word => removedByOp.has(word))
       one.keeping = { opId, words: open.words, doc: open.doc, at: site.clock.now(), removed }
       one.conflict = undefined
-      wordsOf(site.stored()).forEach(word => open.words.includes(word) || keepable.add(word))
+      wordsOf(storedHtml()).forEach(word => open.words.includes(word) || keepable.add(word))
       removed.forEach(word => removedByOp.delete(word))
       one.window.send({ type: 'start', opId, op: { kind: 'keep', room: one.window.room, update: Y.encodeStateAsUpdate(open.doc) } })
       lastAct += ` KEEP ${one.window.id} [${open.words.join(',')}]`
@@ -558,7 +590,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = 
     for (const one of open()) {
       if (one.keeping && !one.keeping.locked && site.clock.now() - one.keeping.at >= START_MS) {
         one.conflict = { words: one.keeping.words, doc: one.keeping.doc }
-        one.keeping.removed.forEach(word => wordsOf(site.stored()).includes(word) || removedByOp.add(word))
+        one.keeping.removed.forEach(word => wordsOf(storedHtml()).includes(word) || removedByOp.add(word))
         one.keeping = undefined
       }
       if (one.window.cut && one.window.heard) {
@@ -601,7 +633,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = 
       close(someone, true)
     }
     else if (roll < 48 && ops) {
-      await startRestore()
+      await startAdmin()
     }
     else if (roll < 50 && ops) {
       outsideWrite()
@@ -651,24 +683,29 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = 
     heldSince = holding ? heldSince ?? site.clock.now() : undefined
     const stored = site.stored()
     note(stored)
+    note(site.api.draft?.html)
     const blob = decodeStateBlob(site.api.state?.state)
-    const all = [stored, ...open().map(({ window }) => window.html())]
+    const all = [stored, site.api.draft?.html ?? null, ...open().map(({ window }) => window.html())]
     all.forEach((html, at) => {
       const list = wordsOf(html)
       const twice = list.filter((word, index) => list.indexOf(word) !== index && (moved.get(word)?.size ?? 0) < 2)
-      twice.length && fail('I2', `${at === 0 ? 'stored' : open()[at - 1]!.window.id} holds ${twice.join(', ')} twice`)
+      twice.length && fail('I2', `${at === 0 ? 'stored' : at === 1 ? 'the draft' : open()[at - 2]!.window.id} holds ${twice.join(', ')} twice`)
     })
-    if (blob && site.api.state?.forVersion === site.api.live.version) {
-      const doc = new Y.Doc()
-      Y.applyUpdate(doc, blob.y)
-      site.texts.toHtml(doc) !== stored && fail('I3', `stored ${stored} but its state projects ${site.texts.toHtml(doc)}`)
+    for (const version of [site.api.live, site.api.draft]) {
+      const state = version === site.api.live ? site.api.state : site.api.draftState
+      const projected = version && state?.forVersion === version.version && decodeStateBlob(state.state)
+      if (projected) {
+        const doc = new Y.Doc()
+        Y.applyUpdate(doc, projected.y)
+        site.texts.toHtml(doc) !== version.html && fail('I3', `stored ${version.html} but its state projects ${site.texts.toHtml(doc)}`)
+      }
     }
     if (blob) {
       blob.term < lastTerm && fail('I8', `the row's term fell from ${lastTerm} to ${blob.term}`)
       lastTerm = Math.max(lastTerm, blob.term)
     }
     checkWrites()
-    const present = new Set(wordsOf(stored))
+    const present = new Set(wordsOf(storedHtml()))
     const gone = [...outsideWords].filter(word => !present.has(word) && !removedByOp.has(word) && !erased.has(word) && !keepable.has(word) && ![...seen.values()].some(one => one.keeping?.words.includes(word)))
     gone.length && fail('I10', `${gone.join(', ')} written outside but no longer stored (${stored})`)
     for (const one of open()) {
