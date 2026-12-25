@@ -387,6 +387,7 @@ export function createPipeline(core: PipelineCore) {
       return undefined
     }
     const liveEpoch = core.versions().find(version => version.iri === core.text.iri)?.epoch
+    const holding = [...run.rooms].filter(([, version]) => !gone.includes(version) || !core.typed(version)).map(([room]) => room)
     for (const version of gone) {
       epochs[version.room] = liveEpoch ?? 0
       bases[version.room] = Y.encodeSnapshot(version.saved.snapshot)
@@ -395,7 +396,7 @@ export function createPipeline(core: PipelineCore) {
     core.send({ type: 'unlock', opId: started.opId, epochs, bases, ...(run.priors && { priors: run.priors }), ...(name && { name }), notice, ...(started.person && { actor: started.person }) })
     core.log?.('unlock', { op: started.opId })
     const item = liveFresh && !liveFresh.gone ? liveFresh.item : undefined
-    name && item && core.reportSaved([...run.rooms.keys()], item)
+    name && item && core.reportSaved(holding, item)
     return undefined
   }
 

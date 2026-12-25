@@ -262,6 +262,21 @@ describe('no change, and what else takes this path', () => {
     expect([heard.of('lock').map(({ rooms }) => Object.keys(rooms).sort()), site.stored(), site.projected(), unlockOf(pat)?.epoch, unlockOf(dora)?.name, unlockOf(dora)?.epoch]).toEqual([[[pat.room, dora.room].sort()], '<p>Draft</p>', '<p>Draft</p>', 1, LIVE, 1])
   })
 
+  test('a publish from outside reports the published version saved only to the rooms whose typing it holds, so a draft window with unsaved words is never told they saved', async () => {
+    const reports: [string, string][] = []
+    const site = await createOwnerSite({ ...drafted(), hooks: () => ({ report: (at, message) => reports.push([at, message]) }) })
+    const pat = answersLocks(await site.open('a', 'pat'))
+    const dora = answersLocks(await site.open('b', 'dora', { iri: DRAFT }))
+    await site.advance(1000)
+    site.api.publish()
+    dora.type('unsaved')
+    hint(pat)
+    await site.advance(5000)
+    const savedIn = (at: string) => reports.filter(([where, message]) => where === at && message.startsWith('{"saved"')).length
+
+    expect([unlockOf(dora)?.name, savedIn(pat.room), savedIn(dora.room)]).toEqual([LIVE, 1, 0])
+  })
+
   test('a cascade delete runs as an outside op', async () => {
     const { site, alice, heard } = await ready()
     const bob = answersLocks(await site.open('b', 'bob'))
