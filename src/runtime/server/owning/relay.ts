@@ -214,7 +214,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
         return { ended: newer.ended }
       }
       if (newer) {
-        windows.tell(id, { type: 'moved', epoch: newer.epoch })
+        windows.tell(id, { type: 'moved', epoch: newer.epoch, ...(newer.name && { name: newer.name }) })
         return { moved: newer.epoch }
       }
       if (!current) {

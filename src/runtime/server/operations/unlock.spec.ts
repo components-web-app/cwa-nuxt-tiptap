@@ -169,7 +169,7 @@ describe('unlock', () => {
     expect([late.inbox, site.server('b').owning.relay.holds(late.id)]).toEqual([[{ type: 'moved', epoch: 1 }], false])
   })
 
-  test('a room for a version that has gone answers `ended(P)`', async () => {
+  test('a join to a version that has gone is moved to P, so a window reconnecting with unsaved words is shown them', async () => {
     const site = await createOwnerSite(drafted)
     answersLocks(await site.open('b', 'dora', { iri: DRAFT }))
     await site.advance(1000)
@@ -177,7 +177,7 @@ describe('unlock', () => {
     const late = await site.open('b', 'late', { iri: DRAFT, epoch: 0 })
     await site.advance(100)
 
-    expect(late.inbox).toEqual([{ type: 'ended', name: LIVE }])
+    expect(late.inbox).toEqual([{ type: 'moved', epoch: 1, name: LIVE }])
   })
 
   test('an old-epoch room is let go by the owner once the op moves on', async () => {

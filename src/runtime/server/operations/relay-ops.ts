@@ -212,13 +212,14 @@ export function createRelayOps({ server, live, clock, conns, send, tell, close, 
       starts.delete(opId)
     },
     resync: (conn: OpConnection, room: string) => resync(room, conn.id),
-    async hold(room: string): Promise<{ epoch: number } | { ended: string } | undefined> {
+    async hold(room: string): Promise<{ epoch: number, name?: string } | { ended: string } | undefined> {
       if (locking(room)) {
         await new Promise<void>(resolve => joins.push({ room, resolve }))
       }
       const ended = gone.get(iriOf(room))
       if (ended) {
-        return { ended }
+        const to = epochs.get(ended)
+        return to === undefined ? { ended } : { epoch: to, name: ended }
       }
       const newer = epochs.get(iriOf(room))
       return newer !== undefined && newer > epochOfRoom(room) ? { epoch: newer } : undefined

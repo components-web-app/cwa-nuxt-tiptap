@@ -123,7 +123,7 @@ describe('moved', () => {
     expect([site.api.live.html, site.api.draft?.html, site.api.state?.iri !== site.api.draftState?.iri, site.writes().filter(({ response }) => response?.status === 412), heard.of('lock')]).toEqual(['<p>Start live again</p>', '<p>Start first draft again</p>', true, [], []])
   })
 
-  test('a takeover after a publish ends D\'s rooms and moves their windows to P', async () => {
+  test('a takeover after a publish ends D\'s rooms, moves their windows to P, and moves a later join to D onto P', async () => {
     const site = await createOwnerSite({ ...drafted, servers: ['a', 'b'] })
     const anchor = answersLocks(await site.open('a', 'anchor'))
     await site.advance(1000)
@@ -135,6 +135,6 @@ describe('moved', () => {
     const late = await site.open('b', 'late', { iri: DRAFT, epoch: 0 })
     await site.advance(6000)
 
-    expect([anchor.cut, site.owners(), dora.inbox.filter(({ type }) => type === 'moved' || type === 'ended').slice(0, 2).map(message => message.type === 'moved' ? [message.type, message.name] : [message.type]), late.inbox]).toEqual([false, ['b'], [['moved', LIVE], ['ended']], [{ type: 'ended', name: LIVE }]])
+    expect([anchor.cut, site.owners(), dora.inbox.filter(({ type }) => type === 'moved' || type === 'ended').slice(0, 2).map(message => message.type === 'moved' ? [message.type, message.name] : [message.type]), late.inbox]).toEqual([false, ['b'], [['moved', LIVE], ['ended']], [{ type: 'moved', epoch: 1, name: LIVE }]])
   })
 })

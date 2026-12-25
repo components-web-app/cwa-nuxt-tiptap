@@ -128,7 +128,7 @@ describe('publish and delete of D', () => {
     expect([beforePublish, savedIn(reports, room(DRAFT, 0)).at(-1), savedIn(reports, room(LIVE, 1)).at(-1)]).toEqual([[DRAFT], LIVE, LIVE])
   })
 
-  test('a draft published elsewhere ends its rooms with `ended(P)` and moves its windows to P', async () => {
+  test('a draft published elsewhere ends its rooms, moves its windows to P, and moves a later join to D onto P', async () => {
     const { site, dora } = await handedOff()
     site.api.publish()
     dora.type('late')
@@ -136,7 +136,7 @@ describe('publish and delete of D', () => {
     const late = await site.open('b', 'late', { iri: DRAFT, epoch: 0 })
     await site.advance(1000)
 
-    expect([unlockOf(dora)?.name, late.inbox, site.owner('a')!.versions().map(({ iri }) => iri)]).toEqual([LIVE, [{ type: 'ended', name: LIVE }], [LIVE]])
+    expect([unlockOf(dora)?.name, late.inbox, site.owner('a')!.versions().map(({ iri }) => iri)]).toEqual([LIVE, [{ type: 'moved', epoch: 2, name: LIVE }], [LIVE]])
   })
 
   test('a fully saved window shows no conflict message after a publish', async () => {

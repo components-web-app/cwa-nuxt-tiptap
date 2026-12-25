@@ -696,7 +696,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       return
     }
     forwarded.set(iri, text.iri)
-    publish({ type: 'moved', term, server: at, room, epoch: live.epoch, name: live.iri })
+    new Set([at, server, ...remote.keys()]).forEach(to => publish({ type: 'moved', term, server: to, room, epoch: live.epoch, name: live.iri }))
     publish({ type: 'ended', term, room, name: live.iri })
   }
 
