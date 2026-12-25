@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { effectScope } from 'vue'
-import { createCwaEventsDouble, CWA_EVENTS, CWA_PRIORITY, CwaActionStopped, HANDLED_TIME_LIMIT, WRAPPER_TIME_LIMIT } from './utils/cwa-events-double'
+import { createCwaEventsDouble, CWA_EVENTS, CWA_PRIORITY, CwaActionRefused, CwaActionStopped, HANDLED_TIME_LIMIT, WRAPPER_TIME_LIMIT } from './utils/cwa-events-double'
 
 const PUBLISH = { name: 'publish', iri: '/a', targetIri: '/a' } as const
 
@@ -29,6 +29,20 @@ test('a wrapper of the double, as of the module, settles with the action itself 
   vi.spyOn(console, 'error').mockImplementation(() => {})
 
   expect([await wrapped(createCwaEventsDouble().events), await wrapped(new CwaEvents(real))]).toEqual(['stored', 'stored'])
+})
+
+test('a wrapper of the double, as of the module, sees next() reject as refused when the action is refused, while the run still gives its result', async () => {
+  const { CwaEvents, CwaActionRefused: realRefused } = await installed('cwa-events.js')
+  const { CWA_EVENTS: real } = await installed('event-map.js')
+  const refusal = async (events: { wrap: (name: 'publish', wrapper: (action: unknown, next: () => Promise<unknown>) => Promise<unknown>) => unknown, run: (action: typeof PUBLISH, perform: () => Promise<boolean>, options: { refused: (result: boolean) => boolean }) => Promise<boolean> }, refusedClass: new () => Error) => {
+    let seen: unknown
+    events.wrap('publish', async (_action, next) => {
+      seen = await next().catch(error => error instanceof refusedClass ? 'refused' : error)
+    })
+    return [await events.run(PUBLISH, async () => false, { refused: result => result === false }), seen]
+  }
+
+  expect([await refusal(createCwaEventsDouble().events, CwaActionRefused), await refusal(new CwaEvents(real), realRefused)]).toEqual([[false, 'refused'], [false, 'refused']])
 })
 
 describe('the double of the module\'s events: listeners', () => {

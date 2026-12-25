@@ -25,6 +25,9 @@ export interface CwaEventMap {
   'cwa:resource:published': { payload: { iri: string, targetIri: string, at?: string } }
   'cwa:resource:deleted': { payload: { iri: string, targetIri: string, recoverable: boolean } }
   'cwa:resource:restored': { payload: { iri: string, targetIri: string, from: CwaRestoreSource } }
+  'cwa:form:submitted': { payload: unknown }
+  'cwa:remote:changed': { payload: unknown }
+  'cwa:remote:removed': { payload: unknown, answer: () => Promise<void> }
   'cwa:admin:component:mounted': { payload: { iri: string, manageable: boolean } }
   'cwa:admin:component:updated': { payload: { iri: string } }
   'cwa:mercure:discovered': { payload: { link: string, answeredBy: string } }
@@ -44,6 +47,9 @@ export const CWA_EVENTS = {
   'cwa:resource:published': 'told',
   'cwa:resource:deleted': 'told',
   'cwa:resource:restored': 'told',
+  'cwa:form:submitted': 'told',
+  'cwa:remote:changed': 'told',
+  'cwa:remote:removed': 'handled',
   'cwa:admin:component:mounted': 'told',
   'cwa:admin:component:updated': 'told',
   'cwa:mercure:discovered': 'told',
@@ -58,6 +64,7 @@ interface Options { priority?: number, scoped?: boolean }
 interface Entry<F> { fn: F, priority: number, order: number }
 
 export class CwaActionStopped extends Error {}
+export class CwaActionRefused extends Error {}
 
 export function unlessStopped<T>(fallback: T) {
   return (error: unknown): T => {
@@ -172,18 +179,26 @@ export function createCwaEventsDouble() {
       }
       return undefined
     },
-    async run<T>(action: CwaAction, perform: () => Promise<T>): Promise<T> {
+    async run<T>(action: CwaAction, perform: () => Promise<T>, { refused }: { refused?: (result: T) => boolean } = {}): Promise<T> {
       const chain = sorted(wrappers, action.name)
-      const done: { result?: T } = {}
+      const done: { result?: T, refused?: CwaActionRefused } = {}
       const step = async (index: number): Promise<unknown> => {
         const entry = chain[index]
         if (!entry) {
           done.result = await perform()
+          if (refused?.(done.result)) {
+            done.refused = new CwaActionRefused(`The '${action.name}' action was refused.`)
+            throw done.refused
+          }
           return done.result
         }
         return within(entry.fn, action, () => step(index + 1))
       }
-      await step(0)
+      await step(0).catch((error) => {
+        if (error !== done.refused) {
+          throw error
+        }
+      })
       return done.result as T
     },
   }
