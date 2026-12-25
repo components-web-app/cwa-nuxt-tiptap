@@ -163,7 +163,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       const outcome = await version.queue.then(() => attempt(version, by, 0, source, version.epoch, true))
       return { outcome, made: version.drafted }
     },
-    adopt,
+    adoptDraft,
     reportSaved: (rooms, item) => rooms.forEach(room => reportSaved({ all: message => hooks.report?.(room, message), own: () => {} }, item)),
     typed(opVersion) {
       const version = versions.get(opVersion.iri)
@@ -186,6 +186,10 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       version.disconnect()
     },
     outside: iri => outside(iri),
+    adopt(opVersion, row, component) {
+      const version = versions.get(opVersion.iri)
+      version && Object.assign(version, { row, component })
+    },
     log: hooks.log,
   })
 
@@ -276,12 +280,22 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     const doc = direct.document!
     await direct.transact(document => Y.applyUpdate(document, row.y, origin))
     const live = iri === text.iri
-    const version: Version = { iri, room, epoch: row.epoch, published: false, publishable: live && item._metadata?.publishable !== undefined, ...(live && row.beside && { beside: row.beside }), live, doc, disconnect: () => direct.disconnect(), component: { version: versionOf(item), html: (item[text.field] ?? null) as Html }, row, saved: { y: row.y, snapshot: snapshotOf(row.y) }, queue: Promise.resolve() }
+    const behind = row.forVersion !== versionOf(item)
+    const component = behind ? { version: row.forVersion ?? 0, html: storedHtml(row.y) } : { version: versionOf(item), html: (item[text.field] ?? null) as Html }
+    const version: Version = { iri, room, epoch: row.epoch, published: false, publishable: live && item._metadata?.publishable !== undefined, ...(live && row.beside && { beside: row.beside }), live, doc, disconnect: () => direct.disconnect(), component, row, saved: { y: row.y, snapshot: snapshotOf(row.y) }, queue: Promise.resolve() }
     versions.set(iri, version)
     besides()
     watch(version)
     changed(version)
-    row.forVersion !== version.component.version && outside(iri)
+    behind && outside(iri)
+  }
+
+  function storedHtml(y: Uint8Array) {
+    const doc = new Y.Doc({ gc: false })
+    Y.applyUpdate(doc, y)
+    const html = texts.toHtml(doc)
+    doc.destroy()
+    return html
   }
 
   function besides() {
@@ -289,7 +303,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     live && (live.published = !!live.beside && versions.has(live.beside))
   }
 
-  async function adopt(iri: string) {
+  async function adoptDraft(iri: string) {
     const known = versions.get(iri)
     if (known || state !== 'owning') {
       return known
@@ -381,7 +395,12 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
         return false
       }
       hooks.log?.('fence', { term, epoch: fenced.row.epoch })
-      await load(iri, item, fenced.row)
+      const current = await readComponent(iri, iri === text.iri)
+      if (!current || state !== 'owning') {
+        state === 'owning' && await release()
+        return false
+      }
+      await load(iri, current, fenced.row)
     }
     publish({ type: 'owner', term, server })
     tick()
@@ -528,6 +547,10 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     }
     if (answer.status === 412 || answer.status === 0) {
       return settle(version, takenAt, tries, source, epoch, drafting)
+    }
+    if (answer.status === 404) {
+      outside(version.iri)
+      return 'outside'
     }
     if (answer.status === MISDIRECTED) {
       closed(answer) && gone.add(holder.conn)
@@ -717,6 +740,9 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
         claims.delete(message.conn)
         gone.add(message.conn)
         pipeline.refuse(message.room, message.clientIds, message.undo)
+        return
+      case 'refresh':
+        versions.has(message.iri) && pipeline.outside(message.iri)
         return
       case 'owner':
         message.term > term && standDown()

@@ -1,4 +1,4 @@
-// Runs each operation on a text through its steps on the owner: lock the rooms it affects, wait for every window's typing or 1.5 s, cut and save the cut, do the work, seed each version that moved from its stored state, and unlock with each window's base and a notice. A refused typist's unsaved changes are taken out here too, on a copy of the cut, and the live version's first edit is handed to a new draft, whose arrival moves the live version's windows onto it.
+// Runs each operation on a text through its steps on the owner: lock the rooms it affects, wait for every window's typing or 1.5 s, cut and save the cut, do the work, seed each version that moved from its stored state, and unlock with each window's base and a notice. A refused typist's unsaved changes are taken out here too, on a copy of the cut, an outside write is read first: one that left the HTML as stored only moves forVersion, with no lock, and the live version's first edit is handed to a new draft, whose arrival moves the live version's windows onto it.
 import * as Y from 'yjs'
 import type { Messages, Operation } from '../../co-editing/protocol'
 import { parseRoom } from '../../co-editing/room-name'
@@ -63,7 +63,7 @@ export interface PipelineCore {
   hold: (version: OpVersion, on: boolean) => void
   save: (version: OpVersion, source: Y.Doc, holder?: Holder) => Promise<CutOutcome>
   draft: (version: OpVersion, source: Y.Doc, holder?: Holder) => Promise<{ outcome: CutOutcome, made?: { iri: string, y: Uint8Array } }>
-  adopt: (iri: string) => Promise<OpVersion | undefined>
+  adoptDraft: (iri: string) => Promise<OpVersion | undefined>
   reportSaved: (rooms: string[], item: unknown) => void
   typed: (version: OpVersion) => boolean
   fresh: (version: OpVersion) => Promise<Fresh | undefined>
@@ -71,6 +71,7 @@ export interface PipelineCore {
   advance: (version: OpVersion, next: { epoch: number, y: Uint8Array, row: Row, component: { version: number, html: Html }, beside?: string }) => Promise<void>
   retire: (version: OpVersion, to?: string) => void
   outside: (iri: string) => void
+  adopt: (version: OpVersion, row: Row, component: { version: number, html: Html }) => void
   log?: (event: string, fields?: Record<string, string | number | boolean | undefined>) => void
 }
 
@@ -90,7 +91,7 @@ interface Running {
 class Aborted extends Error {}
 
 const ok = (answer: Answer) => answer.status >= 200 && answer.status < 300
-const outsideOf = (iri: string) => `outside ${iri} `
+const OUTSIDE = 'outside '
 const refuseOf = (iri: string) => `refuse ${iri} `
 const movedOf = (iri: string) => `moved ${iri} `
 const handoffOf = (iri: string) => `handoff ${iri} `
@@ -136,8 +137,6 @@ export function createPipeline(core: PipelineCore) {
         return started.op && 'targetIri' in started.op && started.op.targetIri === core.text.iri ? all : byIri(started.op && 'targetIri' in started.op ? started.op.targetIri : undefined)
       case 'restore':
         return byIri(started.op && 'targetIri' in started.op ? started.op.targetIri : undefined)
-      case 'outside':
-        return byIri(started.iri)
       case 'refuse':
         return all.filter(version => version.room === started.refused?.room)
       case 'keep':
@@ -146,6 +145,8 @@ export function createPipeline(core: PipelineCore) {
         return byIri(core.text.iri).filter(version => version.publishable && !version.published && !all.some(other => !other.live))
       case 'moved':
         return byIri(started.op && 'room' in started.op ? parseRoom(started.op.room)?.iri : core.text.iri).filter(version => version.live && (started.op || !version.published))
+      default:
+        return []
     }
   }
 
@@ -308,7 +309,7 @@ export function createPipeline(core: PipelineCore) {
   async function moveToDraft(run: Running, room: string, live: OpVersion, fresh: Extract<Fresh, { version: number }>, iri: string) {
     const { started } = run
     const before = live.saved
-    const draft = await core.adopt(iri)
+    const draft = await core.adoptDraft(iri)
     if (!draft) {
       throw new Aborted('gone')
     }
@@ -371,7 +372,6 @@ export function createPipeline(core: PipelineCore) {
         core.outside(version.iri)
         continue
       }
-      queue.drop(job => job.id.startsWith(outsideOf(version.iri)))
       epochs[version.room] = epoch
       bases[version.room] = Y.encodeSnapshot(snapshotOf(stored))
       core.log?.('seed', { op: started.opId, epoch })
@@ -399,8 +399,37 @@ export function createPipeline(core: PipelineCore) {
     return undefined
   }
 
+  async function movedOutside(version: OpVersion, fresh: Extract<Fresh, { version: number }>) {
+    const held = version.row
+    if (!held || fresh.row?.version !== held.version || held.htmlHash !== core.texts.hash(fresh.html)) {
+      return false
+    }
+    const answer = await core.request({ kind: 'writeRow', iri: version.iri, row: held.iri, ifMatch: `"${held.version}"`, background: true, body: { forVersion: fresh.version } }, version.iri)
+    const row = ok(answer) ? readRow(answer.body) : undefined
+    row && core.adopt(version, row, { version: fresh.version, html: fresh.html })
+    return !!row
+  }
+
+  async function changedOutside() {
+    const all = core.versions()
+    const changed: OpVersion[] = []
+    all.forEach(version => core.hold(version, true))
+    try {
+      for (const version of all) {
+        const fresh = core.acting() ? await core.fresh(version) : undefined
+        if (fresh && (fresh.gone || fresh.version > version.component.version) && (fresh.gone || !await movedOutside(version, fresh))) {
+          changed.push(version)
+        }
+      }
+    }
+    finally {
+      all.forEach(version => core.hold(version, false))
+    }
+    return changed
+  }
+
   async function run(started: Started) {
-    const versions = affected(started)
+    const versions = started.kind === 'outside' ? await changedOutside() : affected(started)
     if (!versions.length || !core.acting()) {
       failStarter(started, versions.length ? 'stood down' : 'gone')
       settleHandoff(started, false)
@@ -512,10 +541,10 @@ export function createPipeline(core: PipelineCore) {
       add(started)
     },
     outside(iri: string) {
-      if (queue.waiting(job => job.id.startsWith(outsideOf(iri)))) {
+      if (queue.waiting(job => job.id.startsWith(OUTSIDE))) {
         return
       }
-      add({ opId: `${outsideOf(iri)}${core.clock.now()} ${++outsides}`, kind: 'outside', iri })
+      add({ opId: `${OUTSIDE}${core.clock.now()} ${++outsides}`, kind: 'outside', iri })
     },
     handoff() {
       handoffs.size || queueOnce(handoffOf(core.text.iri), 'handoff')

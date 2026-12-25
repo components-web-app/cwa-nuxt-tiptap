@@ -1,4 +1,4 @@
-// One server's side of every shared text it holds connections to: its presence with each room's epoch, the typing claims it sends the owner, the cookies it keeps for the owner's writes, a refused typist's undo, sent to each new owner until its op moves the room, its windows' part in each operation, and the lease taken whenever it is free.
+// One server's side of every shared text it holds connections to: its presence with each room's epoch, the typing claims it sends the owner, the cookies it keeps for the owner's writes, a refused typist's undo, sent to each new owner until its op moves the room, its windows' part in each operation, their refresh hints passed to the owner, and the lease taken whenever it is free.
 import type * as Y from 'yjs'
 import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
 import type { Messages } from '../../co-editing/protocol'
@@ -48,7 +48,7 @@ export interface WindowPorts {
 }
 
 type Op = Messages['op']
-const LOCAL: Op['type'][] = ['ack', 'reply', 'start', 'done']
+const LOCAL: Op['type'][] = ['ack', 'reply', 'start', 'done', 'refresh']
 
 export async function createRelay({ site, server, bus, redis, clock, apiUrl, fetch, connectionOf, own, toOwner = () => {}, windows = { tell: () => {}, close: () => {}, flush: async () => {}, allowed: async () => true }, hooks = {} }: { site: string, server: string, bus: Bus, redis: Redis, clock: Clock, apiUrl: string, fetch: ApiFetch, connectionOf: (origin: unknown) => string | undefined, own: (text: Text) => void, toOwner?: (text: Text, message: Op) => void, windows?: WindowPorts, hooks?: RelayHooks }) {
   const texts = new Map<string, Held>()
@@ -255,6 +255,8 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
           return held.ops.done(conn, message.opId, message.ok)
         case 'resync':
           return held.ops.resync(conn, message.room)
+        case 'refresh':
+          send(held, { type: 'refresh', term: held.highest, iri: conn.iri })
       }
     },
     async load(id: string, room: string) {

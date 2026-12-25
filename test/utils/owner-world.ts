@@ -1,4 +1,4 @@
-// A seeded world of three servers, their windows, the fake API and the fake Redis co-editing one text through its owner: a chooser picks typing, closes, refusals, restores, Keep mine, Use theirs, outside writes, message delivery and drops, time, pauses, crashes, Redis restarts and API faults, windows answer locks, unlocks and moves as the browser does, and the invariants are checked after every step.
+// A seeded world of three servers, their windows, the fake API and the fake Redis co-editing one text through its owner: a chooser picks typing, closes, refusals, restores, Keep mine, Use theirs, outside writes that add, remove or change nothing, mid-op and at a takeover, refresh hints, message delivery and drops, time, pauses, crashes, Redis restarts and API faults, windows answer locks, unlocks and moves as the browser does, and the invariants are checked after every step.
 import { appendFileSync } from 'node:fs'
 import * as Y from 'yjs'
 import { decodeStateBlob } from '../../src/runtime/server/text/state-blob'
@@ -145,6 +145,10 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = 
   async function connect(one: Seen, server: string, iri: string, epoch: number, doc: Y.Doc, sameDoc = false) {
     one.joining = site.clock.now()
     const window = await site.open(server, one.window.cookie, { iri, epoch, doc })
+    if (one.closed !== undefined) {
+      window.close()
+      return
+    }
     one.window = window
     sameDoc || (one.own = ownChanges(doc, () => false))
     attach(one)
@@ -380,6 +384,8 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = 
     paused.delete(victim)
     lastAct += ` CRASH ${victim}`
     await site.crash(victim)
+    choose.chance(0.3) && outsideWrite()
+    choose.chance(0.3) && outsideAtTakeover()
   }
 
   function pause() {
@@ -444,6 +450,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = 
       after.forEach(word => removedByOp.delete(word))
       site.api.live = { html, version: site.api.live.version + 1 }
       note(html)
+      choose.chance(0.3) && outsideWrite()
       admin.request.send({ type: 'done', opId: admin.opId, ok: true })
       lastAct += ` ACT ${admin.opId} ${html}`
     }
@@ -478,14 +485,53 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = 
     }
   }
 
-  function outsideWrite() {
-    const word = `w${++words}`
-    typed.set(word, 'outside')
-    outsideWords.add(word)
-    const html = `${site.stored() ?? ''}<p>${word}</p>`
+  function writeOutside(html: string) {
+    const before = wordsOf(site.stored())
+    const after = new Set(wordsOf(html))
+    before.filter(word => !after.has(word)).forEach(word => removedByOp.add(word))
     site.api.live = { html, version: site.api.live.version + 1 }
     note(html)
-    lastAct += ` OUTSIDE ${word}`
+  }
+
+  function outsideWrite() {
+    const kind = choose.pick(['add', 'add', 'same', 'remove'] as const)
+    const stored = site.stored() ?? ''
+    const last = stored.lastIndexOf('<p>')
+    if (kind === 'same' || (kind === 'remove' && last <= 0)) {
+      site.api.live = { html: stored, version: site.api.live.version + 1 }
+      lastAct += ' OUTSIDE same'
+    }
+    else if (kind === 'remove') {
+      checkWrites()
+      writeOutside(stored.slice(0, last))
+      lastAct += ` OUTSIDE -${stored.slice(last)}`
+    }
+    else {
+      const word = `w${++words}`
+      typed.set(word, 'outside')
+      outsideWords.add(word)
+      writeOutside(`${stored}<p>${word}</p>`)
+      lastAct += ` OUTSIDE ${word}`
+    }
+    choose.chance(0.5) && hint()
+  }
+
+  function hint() {
+    const one = open().find(({ window }) => window.heard && !paused.has(window.server))
+    if (!one) {
+      return
+    }
+    leaversMeetOutside()
+    one.window.send({ type: 'refresh' })
+    lastAct += ` HINT ${one.window.id}`
+  }
+
+  function outsideAtTakeover() {
+    lastAct += ' OUTSIDE-AT-FENCE'
+    site.fault(call => call.request.method === 'PATCH' && call.url.includes('/_/collaboration_states') && !('forVersion' in (call.request.body as object)), () => {
+      outsideWrite()
+      return undefined
+    })
   }
 
   function answer(one: Seen) {
@@ -535,7 +581,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = 
     const roll = choose.between(0, 99)
     lastAct = String(roll)
     const someone = movable().length ? choose.pick(movable()) : undefined
-    const asked = open().filter(one => one.conflict && !paused.has(one.window.server))
+    const asked = open().filter(one => one.conflict && one.joining === undefined && !paused.has(one.window.server))
     if (roll < 28 && someone) {
       type(someone)
     }
@@ -657,7 +703,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true } = 
     site.redis.messages.release()
     for (let round = 0; round < 20; round++) {
       const before = site.calls.length
-      for (const one of open().filter(({ conflict }) => conflict)) {
+      for (const one of open().filter(({ conflict, joining }) => conflict && joining === undefined)) {
         answer(one)
       }
       round === 2 && open().forEach(one => type(one))

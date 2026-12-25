@@ -118,6 +118,15 @@ export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1
       setDraft(resource, main, undefined)
       return true
     },
+    remove(iri: string) {
+      const resource = resources.get(iri)
+      resource?.draft && api.gone.add(resource.draft.iri)
+      resource?.draft && drafted.delete(resource.draft.iri)
+      dropStates(iri)
+      resource?.draft && dropStates(resource.draft.iri)
+      resources.delete(iri)
+      api.gone.add(iri)
+    },
     add(iri: string, html: string, { publishable: kind = false } = {}) {
       resources.set(iri, { live: { html, version: 1 }, publishable: kind, drafts: 0 })
       collections.set(collectionOf(iri), kind)
