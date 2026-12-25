@@ -323,7 +323,7 @@ export function createPipeline(core: PipelineCore) {
     }
     const base = Y.encodeSnapshot(descends(draft.saved.y, before.snapshot) ? draft.saved.snapshot : before.snapshot)
     const notice = started.kind === 'keep' ? noticeOf('keep', await nameFor(iri)) : undefined
-    core.send({ type: 'unlock', opId: started.opId, epochs: { [room]: draft.epoch }, bases: { [room]: base }, ...(run.priors && { priors: run.priors }), name: iri, ...(notice && { notice }), ...(started.person && { actor: started.person }) })
+    core.send({ type: 'unlock', opId: started.opId, epochs: { [room]: draft.epoch }, bases: { [room]: base }, ...(run.priors && { priors: run.priors }), name: iri, ...(notice && { notice }), ...(started.person && { actor: started.person }), ...(row && { advanced: { [live.iri]: epoch } }) })
     core.log?.('unlock', { op: started.opId })
     return undefined
   }

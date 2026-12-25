@@ -133,6 +133,7 @@ export function createRelayOps({ server, live, clock, conns, send, tell, flush, 
     }
     const rooms = Object.keys(message.epochs)
     await Promise.all(rooms.map(room => flush(room).catch(() => {})))
+    Object.entries(message.advanced ?? {}).forEach(([iri, epoch]) => learn(iri, epoch))
     rooms.forEach((room) => {
       const epoch = message.epochs[room]!
       learn(message.name ?? iriOf(room), epoch)

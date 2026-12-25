@@ -299,6 +299,18 @@ describe('handoff', () => {
     expect([unlockOf(alice)?.name, site.api.draft?.html, heard.of('lock').length <= 6]).toEqual([DRAFT, '<p>Start first</p>', true])
   })
 
+  test('a window that comes back to P\'s room from before a handoff, on any server, is moved on at once, so the handed-off words in that room never come back', async () => {
+    const { site, alice } = await ready()
+    const bob = answersLocks(await site.open('b', 'bob'))
+    await site.advance(1000)
+    alice.type('first')
+    await site.advance(3000)
+    const [onA, onB] = [await site.open('a', 'carol', { epoch: 0 }), await site.open('b', 'dan', { epoch: 0 })]
+    await site.advance(500)
+
+    expect([unlockOf(bob)?.name, await onA.joined, await onB.joined]).toEqual([DRAFT, { moved: 1 }, { moved: 1 }])
+  })
+
   test('P\'s room after a handoff never holds the handed-off words', async () => {
     const { site, alice } = await ready()
     alice.type('first')
