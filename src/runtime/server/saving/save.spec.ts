@@ -238,6 +238,19 @@ describe('the one-write save', () => {
     expect(warn.mock.calls).toEqual([[[alice.room]]])
   })
 
+  test('on shutdown with the API refusing at once, the owner names what stays unsaved', async () => {
+    const { site, alice } = await ready()
+    site.fault(() => true, 503, 10)
+    alice.type('one')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const warn = vi.fn()
+    const stopping = site.owner('a')!.shutdown(1000, warn)
+    await vi.advanceTimersByTimeAsync(1000)
+    await stopping
+
+    expect(warn.mock.calls).toEqual([[[alice.room]]])
+  })
+
   test('Hocuspocus\'s own store never writes, and its lock is off (lockTimeout: 0)', async () => {
     const { site } = await ready()
     const from = site.calls.length

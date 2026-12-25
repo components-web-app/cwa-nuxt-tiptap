@@ -826,6 +826,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       const stopping = createStopping<Version>({ name: version => version.room, unsaved: dirty })
       await stopping.stop(async () => {
         await flush()
+        versions.forEach(version => stopping.unloading(version))
         await release()
       }, () => [...versions.values()], within, warn)
     },
