@@ -166,6 +166,10 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       version.disconnect()
     },
     outside: iri => outside(iri),
+    adopt(opVersion, row, component) {
+      const version = versions.get(opVersion.iri)
+      version && Object.assign(version, { row, component })
+    },
     log: hooks.log,
   })
 
@@ -254,11 +258,21 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     const direct = await openRoom(room)
     const doc = direct.document!
     await direct.transact(document => Y.applyUpdate(document, row.y, origin))
-    const version: Version = { iri, room, epoch: row.epoch, published, live, doc, disconnect: () => direct.disconnect(), component: { version: versionOf(item), html: (item[text.field] ?? null) as Html }, row, saved: { y: row.y, snapshot: snapshotOf(row.y) }, queue: Promise.resolve() }
+    const behind = row.forVersion !== versionOf(item)
+    const component = behind ? { version: row.forVersion ?? 0, html: storedHtml(row.y) } : { version: versionOf(item), html: (item[text.field] ?? null) as Html }
+    const version: Version = { iri, room, epoch: row.epoch, published, live, doc, disconnect: () => direct.disconnect(), component, row, saved: { y: row.y, snapshot: snapshotOf(row.y) }, queue: Promise.resolve() }
     versions.set(iri, version)
     watch(version)
     changed(version)
-    row.forVersion !== version.component.version && outside(iri)
+    behind && outside(iri)
+  }
+
+  function storedHtml(y: Uint8Array) {
+    const doc = new Y.Doc({ gc: false })
+    Y.applyUpdate(doc, y)
+    const html = texts.toHtml(doc)
+    doc.destroy()
+    return html
   }
 
   function watch(version: Version) {
@@ -326,7 +340,12 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
         return false
       }
       hooks.log?.('fence', { term, epoch: fenced.row.epoch })
-      await load(iri, item, published, toDraft, fenced.row)
+      const current = await readComponent(iri, iri === text.iri)
+      if (!current || state !== 'owning') {
+        state === 'owning' && await release()
+        return false
+      }
+      await load(iri, current, published, toDraft, fenced.row)
     }
     publish({ type: 'owner', term, server })
     tick()
@@ -465,6 +484,10 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     }
     if (answer.status === 412 || answer.status === 0) {
       return settle(version, takenAt, tries, source, epoch)
+    }
+    if (answer.status === 404) {
+      outside(version.iri)
+      return 'outside'
     }
     if (answer.status === MISDIRECTED) {
       closed(answer) && gone.add(holder.conn)
@@ -606,6 +629,9 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
         claims.delete(message.conn)
         gone.add(message.conn)
         pipeline.refuse(message.room, message.clientIds, message.undo)
+        return
+      case 'refresh':
+        versions.has(message.iri) && pipeline.outside(message.iri)
         return
       case 'owner':
         message.term > term && standDown()

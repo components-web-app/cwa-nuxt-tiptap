@@ -15,6 +15,7 @@ export interface Messages {
     | { type: 'start', opId: string, op: Operation }
     | { type: 'done', opId: string, ok: boolean }
     | { type: 'resync', room: string }
+    | { type: 'refresh' }
   toWindow:
     | { type: 'lock', opId: string, until: number }
     | { type: 'unlock', opId: string, epoch: number, base: Uint8Array, prior?: Uint8Array, name?: string, notice?: string }
@@ -40,6 +41,7 @@ export interface Messages {
     | { type: 'refused', term: number, conn: string, room: string, clientIds: number[], undo: Uint8Array }
     | { type: 'here', term: number, server: string, conns: Record<string, string> }
     | { type: 'left', term: number, server: string, conn: string, room: string, update: Uint8Array }
+    | { type: 'refresh', term: number, iri: string }
   relay:
     | { type: 'write', term: number, id: string, server: string, conn: string, kind: RequestKind, iri: string, row?: string, published?: boolean, ifMatch?: string, background: boolean, body?: Record<string, unknown> }
     | { type: 'written', id: string, status: number, etag?: string, body?: unknown }
@@ -56,6 +58,7 @@ const shapes: { [H in Hop]: Record<string, Shape> } = {
     start: { opId: 'text', op: 'op' },
     done: { opId: 'text', ok: 'flag' },
     resync: { room: 'text' },
+    refresh: {},
   },
   toWindow: {
     lock: { opId: 'text', until: 'count' },
@@ -83,6 +86,7 @@ const shapes: { [H in Hop]: Record<string, Shape> } = {
     refused: { term: 'count', conn: 'text', room: 'text', clientIds: 'counts', undo: 'bytes' },
     here: { term: 'count', server: 'text', conns: 'textsBy' },
     left: { term: 'count', server: 'text', conn: 'text', room: 'text', update: 'bytes' },
+    refresh: { term: 'count', iri: 'text' },
   },
   relay: {
     write: { term: 'count', id: 'text', server: 'text', conn: 'text', kind: 'request', iri: 'text', row: 'text?', published: 'flag?', ifMatch: 'text?', background: 'flag', body: 'object?' },
