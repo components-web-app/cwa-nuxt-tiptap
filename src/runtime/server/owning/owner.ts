@@ -489,6 +489,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     version.failed = undefined
     claims.forEach((claim, conn) => claim.room === version.room && claim.at <= takenAt && claims.delete(conn))
     publish({ type: 'saved', term, room: version.room, version: version.row?.version ?? 0, snapshot: done.snapshot })
+    hooks.log?.('saved', { document: version.room, version: version.component.version })
     reportSaved(windowsOf(version), item)
   }
 

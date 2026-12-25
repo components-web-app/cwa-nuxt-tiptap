@@ -259,6 +259,7 @@ export async function createCollaboration() {
       }
       connections.set(context.id, connection)
       people.set(context.id, context)
+      log('opened', { document: documentName })
       const moved = stale.get(documentName)
       if (moved !== undefined) {
         connection.sendStateless(encodeMessage('toWindow', { type: 'moved', epoch: moved }))
@@ -266,10 +267,11 @@ export async function createCollaboration() {
       }
       await (await siteOf(context.site)).owning.relay.join({ id: context.id, text: context.text, iri: context.iri, room: documentName, doc: connection.document, cookie: context.cookie, canWrite: true })
     },
-    async onDisconnect({ context }) {
+    async onDisconnect({ context, documentName }) {
       if (!isPerson(context)) {
         return
       }
+      log('closed', { document: documentName })
       connections.delete(context.id)
       people.delete(context.id)
       ;(await siteOf(context.site)).owning.relay.leave(context.id)
@@ -277,6 +279,7 @@ export async function createCollaboration() {
       context.cookie = ''
     },
     async afterUnloadDocument({ documentName }) {
+      log('unloaded', { document: documentName })
       stale.delete(documentName)
     },
     async onStateless({ payload, connection }) {
