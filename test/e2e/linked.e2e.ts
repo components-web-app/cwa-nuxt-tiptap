@@ -1,4 +1,4 @@
-import { LOCKED, START, control, editor, expect, expectEverywhere, listenRedis, outcome, plain, test, text, typeWords, version } from './fixtures'
+import { LOCKED, START, conflict, control, editor, expect, expectEverywhere, listenRedis, networkOf, outcome, plain, restore, stored, test, text, typeWords, version } from './fixtures'
 import { problems, publishNow, typeAtEnd, watch } from './scenarios'
 
 const STATES = '/editor?states'
@@ -47,6 +47,26 @@ test('template: a Publish on one server while someone on the other types crosses
   await expect(visitor.locator('article')).not.toContainText('afterpub')
   await visitor.context().close()
   expect(errors).toEqual([])
+})
+
+test('template: a restore from History on one server, while everything a window on the other sends is lost, restores the draft for both, tells that window "Restored by admin" and shows it its unsaved word', async ({ linked, open }) => {
+  test.setTimeout(120_000)
+  const [a, b] = [await open(linked[0]), await open(linked[1], { user: 'other', cuttable: true })]
+  await typeAtEnd(a, ' two words')
+  await expect(version(a)).toHaveText('Draft', { timeout: 20_000 })
+  await expect(editor(b)).toContainText('two words', { timeout: 15_000 })
+  await expect.poll(() => stored(), { timeout: 15_000 }).toContain('two words')
+  networkOf(b).mute()
+  await typeAtEnd(b, ' unsent')
+  const restored = '<p>An earlier version</p>'
+  await restore(a, restored)
+
+  await expect(outcome(a)).toHaveText('restore done', { timeout: 20_000 })
+  await expect.poll(() => text(a), { timeout: 20_000 }).toBe('An earlier version')
+  await expect(conflict(b)).toBeVisible({ timeout: 20_000 })
+  await expect(conflict(b)).toContainText('Restored by admin')
+  await expect(editor(b)).toContainText('unsent')
+  await expect.poll(() => stored(), { timeout: 10_000 }).toBe(restored)
 })
 
 test('a server killed while both type loses no word that reached the other server, and saving goes on there within 15 s', async ({ linked, open }) => {

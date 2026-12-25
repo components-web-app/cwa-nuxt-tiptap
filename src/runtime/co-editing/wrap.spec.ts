@@ -246,6 +246,16 @@ describe('the texts an action runs through', () => {
     expect(open.sent).toEqual([])
   })
 
+  test('a restore from History, which names only the live version, starts over the draft\'s room the tab holds synced', () => {
+    const provider = { sendStateless: vi.fn(), on: vi.fn(), off: vi.fn() }
+    made.known = [`${DRAFT}#html`]
+    made.synced.set(`${DRAFT}#html`, { provider, release: vi.fn() })
+
+    const targets = tabTargets(published)({ name: 'restore', iri: LIVE, targetIri: LIVE, from: 'history' })
+
+    expect(targets.map(({ iri, room }) => [iri, !!room])).toEqual([[DRAFT, true]])
+  })
+
   test('the live and draft names of one text are one target, on the room the tab holds synced', () => {
     const provider = { sendStateless: vi.fn(), on: vi.fn(), off: vi.fn() }
     made.known = [`${DRAFT}#html`, `${LIVE}#html`, `${DRAFT}#title`]

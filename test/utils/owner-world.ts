@@ -233,7 +233,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
           const kept = iri !== room.iri || message.epoch > room.epoch || site.texts.toHtml(one.window.doc) === site.texts.toHtml(one.keeping.doc)
           if (!kept) {
             one.conflict = { words: one.keeping.words, doc: one.keeping.doc }
-            one.keeping.removed.forEach(word => wordsOf(storedHtml()).includes(word) || removedByOp.add(word))
+            notKept(one)
           }
           one.keeping = undefined
         }
@@ -271,7 +271,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       case 'fail':
         if (one.keeping?.opId === message.opId) {
           one.conflict = { words: one.keeping.words, doc: one.keeping.doc }
-          one.keeping.removed.forEach(word => wordsOf(storedHtml()).includes(word) || removedByOp.add(word))
+          notKept(one)
           one.keeping = undefined
         }
     }
@@ -456,6 +456,14 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     lastAct += ` ${kind.toUpperCase()} ${opId}@${at}`
   }
 
+  function notKept(one: Seen) {
+    const others = [...seen.values()].filter(other => other !== one && other.keeping)
+    for (const word of one.keeping!.removed.filter(word => !wordsOf(storedHtml()).includes(word))) {
+      const other = others.find(other => other.keeping!.words.includes(word))
+      other ? other.keeping!.removed.push(word) : removedByOp.add(word)
+    }
+  }
+
   function removes(before: string | null | undefined, after: string | null | undefined, beside?: string | null) {
     const kept = new Set([...wordsOf(after), ...wordsOf(beside)])
     wordsOf(before).filter(word => !kept.has(word)).forEach(word => removedByOp.add(word))
@@ -483,8 +491,9 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     else if (roll < 7) {
       checkWrites()
       const html = choose.pick(storedHistory)
-      removes(site.stored(), html, site.api.draft?.html)
-      site.api.live = { html, version: site.api.live.version + 1 }
+      const draft = site.api.draft
+      draft ? removes(draft.html, html, site.stored()) : removes(site.stored(), html)
+      draft ? site.api.draft = { ...draft, html, version: draft.version + 1 } : site.api.live = { html, version: site.api.live.version + 1 }
       note(html)
       choose.chance(0.3) && outsideWrite()
       admin.request.send({ type: 'done', opId: admin.opId, ok: true })
@@ -592,7 +601,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     for (const one of open()) {
       if (one.keeping && !one.keeping.locked && site.clock.now() - one.keeping.at >= START_MS) {
         one.conflict = { words: one.keeping.words, doc: one.keeping.doc }
-        one.keeping.removed.forEach(word => wordsOf(storedHtml()).includes(word) || removedByOp.add(word))
+        notKept(one)
         one.keeping = undefined
       }
       if (one.window.cut && one.window.heard) {

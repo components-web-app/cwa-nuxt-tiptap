@@ -24,4 +24,15 @@ describe('the log', () => {
 
     expect([[...new Set(lines.map(([event]) => event))].sort(), /private|Hidden|more|secret|cookie|Start/.test(text)]).toEqual([['abort', 'cut', 'fence', 'lease', 'lock', 'saved', 'seed', 'stand-down', 'unlock'], false])
   })
+
+  test('every lock logged has its unlock logged, also one on the same epoch', async () => {
+    const lines: [string, Record<string, unknown>][] = []
+    const site = await createOwnerSite({ hooks: () => ({ log: (event, fields = {}) => lines.push([event, fields]) }) })
+    answersLocks(await site.open('a', 'alice'))
+    await site.advance(1000)
+    await runOp(site, 'b', restore())
+    const of = (event: string) => lines.filter(([name]) => name === event).map(([, fields]) => fields.op)
+
+    expect([of('lock'), of('unlock')]).toEqual([['op-1'], ['op-1']])
+  })
 })

@@ -53,7 +53,7 @@ function control(o: { reset?: Reset, set?: Partial<Settings>, outside?: string, 
   if ('outside' in o) {
     const at = core.api.draft ?? core.api.live
     Object.assign(at, { html: o.outside, version: at.version + 1 })
-    o.by && wrote(core.api.draft?.iri ?? LIVE, o.by.split('/').at(-1)!)
+    o.by && wrote(LIVE, o.by.split('/').at(-1)!)
     changed('outside', o.by)
   }
   if (o.publish && core.api.draft) {
@@ -149,7 +149,7 @@ async function serve(req: IncomingMessage, res: ServerResponse) {
     const item = core.handle(user ?? '', `${url.pathname}${url.search}`, { method, headers, body })
     const text = /^\/component\/html_contents\/(\d+)/.exec(path)?.[1] ?? '1'
     html && write && S.writes.push({ at: Date.now(), method: body?.publishedAt ? 'PUBLISH' : method, iri: `${P}${path}`, user, html: body?.html, states: !!body?.collaborationStates })
-    html && write && user && wrote(method === 'DELETE' || body?.publishedAt ? `${TEXTS}${text}` : String((item as Record<string, unknown> | undefined)?.['@id'] ?? `${P}${path}`), user)
+    html && write && user && wrote(`${TEXTS}${text}`, user)
     if (html && method === 'DELETE') {
       S.log.push(`DELETE html 204 ${user}`)
       send(204)

@@ -138,9 +138,8 @@ export function createPipeline(core: PipelineCore) {
       case 'publish':
         return all
       case 'delete':
-        return started.op && 'targetIri' in started.op && started.op.targetIri === core.text.iri ? all : byIri(started.op && 'targetIri' in started.op ? started.op.targetIri : undefined)
       case 'restore':
-        return byIri(started.op && 'targetIri' in started.op ? started.op.targetIri : undefined)
+        return started.op && 'targetIri' in started.op && started.op.targetIri === core.text.iri ? all : byIri(started.op && 'targetIri' in started.op ? started.op.targetIri : undefined)
       case 'refuse':
         return all.filter(version => version.room === started.refused?.room)
       case 'keep':
@@ -175,6 +174,7 @@ export function createPipeline(core: PipelineCore) {
 
   function unlockSame(run: Running) {
     core.send({ type: 'unlock', opId: run.started.opId, epochs: Object.fromEntries([...run.rooms].map(([room, version]) => [room, version.epoch])), bases: Object.fromEntries([...run.rooms].map(([room, version]) => [room, Y.encodeSnapshot(version.saved.snapshot)])) })
+    core.log?.('unlock', { op: run.started.opId, same: true })
   }
 
   async function cutAndSave(run: Running) {

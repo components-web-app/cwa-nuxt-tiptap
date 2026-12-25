@@ -3,7 +3,7 @@ import * as Y from 'yjs'
 import { noticeOf } from './notice'
 import { createOwnerSite, LIVE } from '../../../../test/utils/owner-site'
 import type { OwnerSite, Window } from '../../../../test/utils/owner-site'
-import { answersLocks, deleteDraft, DRAFT, publish, restore, runOp } from '../../../../test/utils/owner-ops'
+import { answersLocks, deleteDraft, DRAFT, heardOn, publish, restore, runOp } from '../../../../test/utils/owner-ops'
 
 const drafted = { publishable: true, draft: { iri: DRAFT, html: '<p>Draft</p>', version: 1 } }
 const noticeIn = (window: Window) => (window.inbox.find(({ type }) => type === 'unlock') as { notice?: string } | undefined)?.notice
@@ -26,6 +26,18 @@ describe('notice', () => {
     await site.advance(2000)
 
     expect([noticeIn(alice), admin.inbox.some(({ type }) => type === 'unlock'), noticeIn(admin)]).toEqual(['Restored by Ann', true, undefined])
+  })
+
+  test('a restore from History names the live version, and restores the draft beside it with the notice "Restored by X"', async () => {
+    const site = await createOwnerSite(drafted)
+    const dora = answersLocks(await site.open('b', 'dora', { iri: DRAFT }))
+    await site.advance(1000)
+    site.api.history[LIVE] = [entry('Ann')]
+    const heard = heardOn(site)
+    await runOp(site, 'a', restore(), () => site.api.draft = { iri: DRAFT, html: '<p>Earlier</p>', version: site.api.draft!.version + 1 })
+    await site.advance(5000)
+
+    expect([heard.of('lock').map(({ opId, rooms }) => [opId, Object.keys(rooms).includes(dora.room)]), noticeIn(dora), site.projected(DRAFT)]).toEqual([[['op-1', true]], 'Restored by Ann', '<p>Earlier</p>'])
   })
 
   test('the notices read "Restored by X", "Published by X", "Deleted by X", "X kept their version"', async () => {
