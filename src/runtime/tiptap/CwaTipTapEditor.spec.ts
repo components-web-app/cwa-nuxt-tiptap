@@ -464,7 +464,7 @@ describe('CwaTipTapEditor: keys pressed before the shared text arrives', () => {
     document.getSelection()!.collapse(on.editor().view.dom.querySelector('p:last-of-type')!.firstChild!, offset)
     server.latency.ms = latency
     await on.wrapper.setProps({ disabled: false })
-    const ready = () => vi.waitFor(() => expect([isShared(on.editor()), on.editor().isFocused]).toEqual([true, true]))
+    const ready = () => vi.waitFor(() => expect([isShared(on.editor()), on.editor().isInitialized, on.editor().isFocused]).toEqual([true, true, true]))
     return { ...on, ready }
   }
 
@@ -525,8 +525,7 @@ describe('CwaTipTapEditor: keys pressed before the shared text arrives', () => {
     press('x')
     other.focus()
     const there = press('y')
-    await vi.waitFor(() => expect(isShared(editor())).toBe(true))
-    await wait(20)
+    await vi.waitFor(() => expect([isShared(editor()), editor().isInitialized]).toEqual([true, true]))
 
     expect(there.defaultPrevented).toBe(false)
     expect(document.activeElement).toBe(other)
