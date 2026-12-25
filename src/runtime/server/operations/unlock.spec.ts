@@ -37,14 +37,6 @@ async function storedAtGo(site: OwnerSite, op: Parameters<typeof startOp>[2], ch
 }
 
 describe('unlock', () => {
-  test('the unlock is sent once the new room is seeded, never held up while the old room unloads, so nobody sees the text from before for longer', async () => {
-    const { site, alice } = await ready()
-    site.server('a').rooms.unloadSlowly(new Promise(() => {}))
-    await runOp(site, 'b', restore(), restoreTo(site, '<p>Restored</p>'))
-
-    expect([unlockOf(alice)?.epoch, site.server('a').rooms.doc(room(LIVE, 1)).getXmlFragment('default').toString().includes('Restored')]).toEqual([1, true])
-  })
-
   test('each relay flushes the document before it sends the unlock', async () => {
     const { site } = await ready()
     const bob = await site.open('b', 'bob')

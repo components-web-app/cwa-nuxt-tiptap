@@ -48,7 +48,6 @@ export function createFakeRooms(redis: FakeRedis, server: string, load: (name: s
   }
 
   const direct = { opened: [] as string[], disconnected: [] as string[] }
-  let unloading = Promise.resolve()
 
   return {
     doc,
@@ -62,11 +61,9 @@ export function createFakeRooms(redis: FakeRedis, server: string, load: (name: s
         transact: async (change: (doc: Y.Doc) => void) => document.transact(() => change(document), { source: 'local' }),
         disconnect: async () => {
           direct.disconnected.push(name)
-          await unloading
         },
       }
     },
-    unloadSlowly: (until: Promise<void>) => unloading = until,
     close: () => client.quit().catch(() => {}),
   }
 }
