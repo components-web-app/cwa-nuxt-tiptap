@@ -17,6 +17,7 @@ interface Lock { opId: string, rooms: Map<string, Uint8Array>, until: number, ac
 
 export interface RelayOpsDeps {
   server: string
+  live: string
   clock: Clock
   conns: () => OpConnection[]
   send: (message: OpBody) => void
@@ -29,7 +30,7 @@ export interface RelayOpsDeps {
 const iriOf = (room: string) => parseRoom(room)?.iri ?? ''
 const epochOfRoom = (room: string) => parseRoom(room)?.epoch ?? 0
 
-export function createRelayOps({ server, clock, conns, send, tell, close, flush, epochOfRow }: RelayOpsDeps) {
+export function createRelayOps({ server, live, clock, conns, send, tell, close, flush, epochOfRow }: RelayOpsDeps) {
   const locks = new Map<string, Lock>()
   const seen = new Set<string>()
   const epochs = new Map<string, number>()
@@ -133,7 +134,7 @@ export function createRelayOps({ server, clock, conns, send, tell, close, flush,
     rooms.forEach((room) => {
       const epoch = message.epochs[room]!
       learn(message.name ?? iriOf(room), epoch)
-      message.name && message.name !== iriOf(room) && gone.set(iriOf(room), message.name)
+      message.name && message.name !== iriOf(room) && iriOf(room) !== live && gone.set(iriOf(room), message.name)
       openOn(room).forEach(conn => tell(conn.id, {
         type: 'unlock',
         opId: message.opId,
@@ -170,7 +171,10 @@ export function createRelayOps({ server, clock, conns, send, tell, close, flush,
         }
         case 'fail': {
           const started = starts.get(message.opId)
-          started && once(`fail ${message.opId}`) && tell(started.conn, { type: 'fail', opId: message.opId, reason: message.reason })
+          if (started && once(`fail ${message.opId}`)) {
+            tell(started.conn, { type: 'fail', opId: message.opId, reason: message.reason })
+            message.movedTo && message.epoch !== undefined && tell(started.conn, { type: 'moved', epoch: message.epoch, name: message.movedTo })
+          }
           starts.delete(message.opId)
           return
         }
@@ -211,13 +215,14 @@ export function createRelayOps({ server, clock, conns, send, tell, close, flush,
       starts.delete(opId)
     },
     resync: (conn: OpConnection, room: string) => resync(room, conn.id),
-    async hold(room: string): Promise<{ epoch: number } | { ended: string } | undefined> {
+    async hold(room: string): Promise<{ epoch: number, name?: string } | { ended: string } | undefined> {
       if (locking(room)) {
         await new Promise<void>(resolve => joins.push({ room, resolve }))
       }
       const ended = gone.get(iriOf(room))
       if (ended) {
-        return { ended }
+        const to = epochs.get(ended)
+        return to === undefined ? { ended } : { epoch: to, name: ended }
       }
       const newer = epochs.get(iriOf(room))
       return newer !== undefined && newer > epochOfRoom(room) ? { epoch: newer } : undefined

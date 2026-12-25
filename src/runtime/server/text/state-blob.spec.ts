@@ -15,6 +15,12 @@ describe('the blob a version\'s row holds in its state', () => {
     expect(decodeStateBlob(encodeStateBlob(blob))).toEqual(blob)
   })
 
+  test('a live version\'s blob names the draft its room is edited beside, and reads back with it', () => {
+    const blob = { y: update('Hello'), epoch: 2, term: 3, beside: '/_api/component/html_contents/1-draft-1' }
+
+    expect([decodeStateBlob(encodeStateBlob(blob)), decodeStateBlob(JSON.stringify({ y: 'AAA=', epoch: 0, term: 1, beside: 4 }))]).toEqual([blob, undefined])
+  })
+
   test('holds nothing else, so nothing in it can lock a text', () => {
     expect(Object.keys(JSON.parse(encodeStateBlob({ y: update('A'), epoch: 0, term: 1 }))).sort()).toEqual(['epoch', 'term', 'y'])
   })

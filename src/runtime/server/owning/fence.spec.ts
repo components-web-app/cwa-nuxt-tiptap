@@ -29,6 +29,14 @@ describe('the fence', () => {
     expect([site.storedState()?.term, site.api.state?.version]).toEqual([5, 4])
   })
 
+  test('the fence keeps the draft a live version\'s room is edited beside', async () => {
+    const site = await createOwnerSite({ state: { ...row(4), state: encodeStateBlob({ y: yOf('Start'), epoch: 2, term: 4, beside: '/_api/elsewhere' }) } })
+    await site.open('a')
+    await site.advance(1000)
+
+    expect([site.storedState()?.term, site.storedState()?.beside]).toEqual([5, '/_api/elsewhere'])
+  })
+
   test('the fence, GETs, load rule and re-reads go through the proxy with an open connection\'s cookie', async () => {
     const site = await createOwnerSite({ state: row(1) })
     const alice = await site.open('a', 'alice')

@@ -18,7 +18,7 @@ export async function fenceRow({ iri, row, term, send, reread }: { iri: string, 
     if (held.term >= term) {
       return { higher: held }
     }
-    const state = encodeStateBlob({ y: held.y, epoch: held.epoch, term })
+    const state = encodeStateBlob({ y: held.y, epoch: held.epoch, term, beside: held.beside })
     sent.add(state)
     const answer = await send({ kind: 'writeRow', iri, row: held.iri, ifMatch: `"${held.version}"`, background: true, body: { state, htmlHash: held.htmlHash } })
     const written = answer.status < 300 && answer.status >= 200 ? readRow(answer.body) : undefined

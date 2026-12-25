@@ -1,6 +1,7 @@
 import { describe, expect, test, vi } from 'vitest'
 import { encodeStateBlob } from '../text/state-blob'
 import { decodeMessage } from '../../co-editing/protocol'
+import { answersLocks } from '../../../../test/utils/owner-ops'
 import { createOwnerSite, LIVE, SITE } from '../../../../test/utils/owner-site'
 import type { Call, OwnerSite } from '../../../../test/utils/owner-site'
 
@@ -76,6 +77,7 @@ describe('classifying a 412', () => {
     const moved = vi.fn()
     const outside = vi.fn()
     const { site, alice } = await ready({ publishable: true, hooks: () => ({ moved, outside }) })
+    answersLocks(alice)
     site.api.draft = { iri: `${LIVE}-draft-1`, html: '<p>Start</p>', version: 1 }
     alice.type('one')
     await site.advance(3000)

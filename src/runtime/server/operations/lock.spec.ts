@@ -29,6 +29,7 @@ function relayOps() {
   const conns: OpConnection[] = []
   const ops = createRelayOps({
     server: 'b',
+    live: LIVE,
     clock,
     conns: () => conns,
     send: message => sent.push(message),
@@ -100,6 +101,28 @@ describe('lock, ack and reply', () => {
     await site.advance(10_000)
 
     expect([site.server('b').owning.relay.holds(bob.id), site.calls.filter(({ request }) => request.headers.cookie === 'bob').length]).toEqual([false, 0])
+  })
+
+  test('a window that closes at any moment of its held join, even while its relay enters the text again, is never connected', async () => {
+    const connected: number[] = []
+    for (let waits = 0; waits < 300; waits += 3) {
+      const { site } = await ready()
+      const carl = answersLocks(await site.open('b', 'carl'))
+      await site.advance(1000)
+      const request = await startOp(site, 'a', restore())
+      await site.advance(2000)
+      const bob = await site.open('b', 'bob')
+      carl.close()
+      for (let at = 0; at < waits; at++) {
+        await Promise.resolve()
+      }
+      bob.close()
+      request.send({ type: 'done', opId: 'op-1', ok: false })
+      await site.advance(5000)
+      site.server('b').owning.relay.holds(bob.id) && connected.push(waits)
+    }
+
+    expect(connected).toEqual([])
   })
 
   test('a relay takes a lock naming a newer epoch as an unlock of the old room', async () => {

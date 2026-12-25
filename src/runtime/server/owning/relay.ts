@@ -164,6 +164,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
     const held: Held = { text, names, conns: new Set(), highest: 0, stop: () => {}, ops: undefined as unknown as RelayOps, refusals: new Map() }
     held.ops = createRelayOps({
       server,
+      live: text.iri,
       clock,
       conns: () => [...held.conns].flatMap(id => conns.has(id) ? [opConn(conns.get(id)!)] : []),
       send: message => send(held, { ...message, term: held.highest } as Op),
@@ -199,11 +200,12 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
 
   const relay = {
     run,
-    async join({ id, text, iri, room, doc, cookie, canWrite }: Joining): Promise<{ moved?: number, ended?: string }> {
+    async join({ id, text, iri, room, doc, cookie, canWrite }: Joining): Promise<{ moved?: number, name?: string, ended?: string }> {
       const key = namesOf(text).id
       joining.add(id)
       const held = texts.get(key) ?? await enter(text)
       const newer = doc ? await held.ops.hold(room) : undefined
+      const current = newer || !joining.has(id) ? undefined : texts.get(key) ?? await enter(text)
       if (!joining.delete(id)) {
         return {}
       }
@@ -212,10 +214,12 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
         return { ended: newer.ended }
       }
       if (newer) {
-        windows.tell(id, { type: 'moved', epoch: newer.epoch })
-        return { moved: newer.epoch }
+        windows.tell(id, { type: 'moved', epoch: newer.epoch, ...(newer.name && { name: newer.name }) })
+        return { moved: newer.epoch, ...(newer.name && { name: newer.name }) }
       }
-      const current = texts.get(key) ?? await enter(text)
+      if (!current) {
+        return {}
+      }
       conns.set(id, { id, text: key, published: text.iri, iri, field: text.field, cookie, canWrite, open: true, leaving: false, room, key, person: personKey(site, cookie), doc })
       current.conns.add(id)
       doc && typists.watch(id, room, doc)

@@ -29,6 +29,17 @@ describe('a refused typist goes through the lock pipeline', () => {
     expect([live, heard.of('lock').length > 0, site.stored(), site.projected(), unlocks(alice).map(({ epoch, notice }) => [epoch, notice])]).toEqual(['<p>alpha beta bad</p>', true, '<p>alpha beta</p>', '<p>alpha beta</p>', [[1, 'Edit access removed']]])
   })
 
+  test('a live version the op cannot read after its work is never taken as gone: nobody is ended', async () => {
+    const { site, alice, bob } = await ready()
+    bob.type('bad')
+    await site.advance(100)
+    site.fault(({ request, url }) => request.method === 'GET' && url.includes('/component/'), 500, 50)
+    bob.refuse()
+    await site.advance(5000)
+
+    expect(alice.inbox.filter(({ type }) => type === 'ended')).toEqual([])
+  })
+
   test('the refuse op\'s cut is never saved with anyone\'s cookie', async () => {
     const { site, alice, bob } = await ready()
     alice.type('good')

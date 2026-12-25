@@ -13,6 +13,7 @@ export interface Held {
   field: string
   epoch: number
   published: boolean
+  beside?: string
   component: { version: number, html: Html }
   row: { iri: string, version: number } | undefined
 }
@@ -28,7 +29,7 @@ export function oneSave(doc: Y.Doc, held: Held, term: number, texts: Projection,
   const snapshot = Y.encodeSnapshot(Y.snapshot(doc))
   const html = texts.toHtml(doc)
   const htmlHash = texts.hash(html)
-  const state = encodeStateBlob({ y, epoch: held.epoch, term })
+  const state = encodeStateBlob({ y, epoch: held.epoch, term, beside: held.beside })
   const sent = { y, snapshot, html, htmlHash }
   if (html !== held.component.html) {
     return { state, sent, request: { kind: 'write', iri: held.iri, ...(held.published && { published: true }), ifMatch: `"${held.component.version}"`, background, body: { [held.field]: html, collaborationStates: { [held.field]: { state, htmlHash, ...(held.row && { version: held.row.version }) } } } } }

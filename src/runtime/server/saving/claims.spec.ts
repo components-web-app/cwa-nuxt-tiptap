@@ -232,7 +232,63 @@ describe('claims and saved', () => {
     expect([reread.at - askedAt! >= 9_900 && reread.at - askedAt! <= 10_200, next.request.headers.cookie, next.at - reread.at < 100, site.stored()]).toEqual([true, 'carol', true, '<p>Start carol bob</p>'])
   })
 
-  test('a claim is never retried forever against a dead relay', async () => {
+  test('a live relay whose two answers were lost is tried again 30 s later, and its typist\'s next words are saved with their own cookie', async () => {
+    const { site, bob } = await ready()
+    site.redis.messages.hold()
+    const deaf = ({ channel }: HeldMessage) => channel === `${SITE}:relay:b`
+    for (const word of ['lost', 'twice']) {
+      bob.type(word)
+      await passing(site, 25_000, deaf)
+    }
+    await passing(site, 31_000, () => false)
+    bob.type('again')
+    await passing(site, 5000, () => false)
+
+    expect([site.stored(), site.writes().at(-1)!.request.headers.cookie]).toEqual(['<p>Start lost twice again</p>', 'bob'])
+  })
+
+  test('any answer through a relay makes its other connections usable again at once', async () => {
+    const { site, bob } = await ready()
+    const bea = await site.open('b', 'bea')
+    await site.advance(1000)
+    site.redis.messages.hold()
+    const deaf = ({ channel }: HeldMessage) => channel === `${SITE}:relay:b`
+    for (const word of ['lost', 'twice']) {
+      bob.type(word)
+      await passing(site, 25_000, deaf)
+    }
+    bea.type('heard')
+    await passing(site, 3000, () => false)
+    bob.type('again')
+    await passing(site, 3000, () => false)
+
+    expect([site.stored(), site.writes().slice(-2).map(({ request }) => request.headers.cookie)]).toEqual(['<p>Start lost twice heard again</p>', ['bea', 'bob']])
+  })
+
+  test('a claim whose relay\'s presence has expired is never tried again', async () => {
+    const site = await createOwnerSite({ servers: ['a', 'b', 'c'] })
+    const alice = await site.open('a', 'alice')
+    await site.advance(1000)
+    const bob = await site.open('b', 'bob')
+    await site.open('c', 'carol')
+    await site.advance(1000)
+    site.redis.messages.hold()
+    const deaf = ({ channel }: HeldMessage) => channel === `${SITE}:relay:b`
+    for (const word of ['lost', 'twice']) {
+      bob.type(word)
+      await passing(site, 25_000, deaf)
+    }
+    await site.crash('b')
+    const from = site.redis.messages.waiting.filter(deaf).length
+    for (const word of ['one', 'two', 'three']) {
+      alice.type(word)
+      await passing(site, 40_000, deaf)
+    }
+
+    expect([site.redis.messages.waiting.filter(deaf).length - from, site.writes().at(-1)!.request.headers.cookie]).toEqual([0, 'alice'])
+  })
+
+  test('a relay that stays present but never answers is asked again only once every 30 s after two lost answers, and the text is saved with another cookie', async () => {
     const { site, bob } = await ready()
     site.redis.messages.hold()
     const deaf = ({ channel }: HeldMessage) => channel === `${SITE}:relay:b`
@@ -244,10 +300,10 @@ describe('claims and saved', () => {
 
     const asked = site.redis.messages.waiting.filter(message => deaf(message) && message.to === 'b:subscriber')
 
-    expect([asked.length, site.stored(), site.writes().at(-1)!.request.headers.cookie, site.writes().at(-1)!.request.headers['x-cwa-background']]).toEqual([2, `<p>Start ${words.join(' ')}</p>`, 'alice', '1'])
+    expect([asked.length, site.stored(), site.writes().at(-1)!.request.headers.cookie, site.writes().at(-1)!.request.headers['x-cwa-background']]).toEqual([8, `<p>Start ${words.join(' ')}</p>`, 'alice', '1'])
   })
 
-  test('with nobody on the owner\'s server, a dead relay is asked only the write and the one re-read it never answered', async () => {
+  test('with nobody on the owner\'s server, a present relay that never answers is asked the write, the re-read, and then once every 30 s', async () => {
     const site = await createOwnerSite({ servers: ['a', 'b', 'c'] })
     const alice = await site.open('a', 'alice')
     await site.advance(1000)
@@ -265,7 +321,7 @@ describe('claims and saved', () => {
     }
     const asked = site.redis.messages.waiting.filter(message => deaf(message) && message.to === 'b:subscriber')
 
-    expect([site.owners(), asked.length, site.stored(), site.writes().at(-1)!.request.headers.cookie]).toEqual([['a'], 3, `<p>Start ${words.join(' ')}</p>`, 'carol'])
+    expect([site.owners(), asked.length, site.stored(), site.writes().at(-1)!.request.headers.cookie]).toEqual([['a'], 7, `<p>Start ${words.join(' ')}</p>`, 'carol'])
   })
 
   test('the base a cut is given is the row\'s stored y and its snapshot after the last write that landed', async () => {
