@@ -352,7 +352,7 @@ export function createPipeline(core: PipelineCore) {
     const bases: Record<string, Uint8Array> = {}
     const live = [...run.rooms.values()].find(version => version.iri === core.text.iri)
     const liveFresh = live && reads.get(live)
-    const liveGone = !live ? false : !liveFresh || liveFresh.gone
+    const liveGone = !!liveFresh?.gone
     const surviving = [...run.rooms.values()].filter(version => !reads.get(version)?.gone)
     for (const version of surviving) {
       const fresh = reads.get(version) as Extract<Fresh, { version: number }> | undefined
