@@ -399,6 +399,45 @@ describe('handoff', () => {
       expect([unlockOf(alice)?.name, before, alice.html()]).toEqual([DRAFT, '<p>Start first</p>', '<p>Start</p>'])
     })
 
+    test('a join while it waits for its reset is held, told the lock, and opens on the reset text', async () => {
+      const { site, alice } = await ready()
+      site.fault(seedOfP, 500, 100)
+      answersLocks(await site.open('b', 'bob'))
+      await site.advance(1000)
+      alice.type('first')
+      await site.advance(5000)
+      const carol = await site.open('b', 'carol', { epoch: 0 })
+      let opened = false
+      carol.joined.then(() => opened = true)
+      await site.advance(5000)
+      const waiting = [opened, carol.inbox.map(({ type }) => type)]
+      await site.advance(15_000)
+
+      expect([waiting, opened, carol.html()]).toEqual([[false, ['lock']], true, '<p>Start</p>'])
+    })
+
+    test('a window that joins while it waits for its reset, on a server that never heard its lock, is told the lock, and its keys go in after the reset and are kept', async () => {
+      const { site, alice } = await ready()
+      site.fault(seedOfP, 500, 100)
+      alice.type('first')
+      await site.advance(5000)
+      const carol = await site.open('b', 'carol', { epoch: 0 })
+      const own = ownChanges(carol.doc, () => false)
+      const told = (type: string) => carol.inbox.some(message => message.type === type)
+      await site.advance(1000)
+      const locked = told('lock')
+      locked || carol.type('kept')
+      for (let waited = 0; waited < 25_000 && locked && !told('unlock'); waited += 100) {
+        await site.advance(100)
+      }
+      locked && carol.type('kept')
+      await site.advance(10_000)
+      const last = carol.inbox.filter(message => message.type === 'unlock').at(-1) as Extract<Window['inbox'][number], { type: 'unlock' }>
+      const stored = [wordsOf(site.api.draft?.html), wordsOf(site.api.live.html)].some(words => words.includes('kept'))
+
+      expect([locked, stored || (!!last.name && own.pastBase(last.base, last.prior) && wordsOf(carol.html()).includes('kept'))]).toEqual([true, true])
+    })
+
     test('a later op on it starts from its stored text while a window is still on it, and never hands the words on again', async () => {
       const { site, alice } = await ready()
       site.fault(seedOfP, 500, 100)

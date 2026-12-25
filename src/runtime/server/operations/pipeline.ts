@@ -26,7 +26,7 @@ const SEED_TRIES = 3
 
 type Html = string | null
 type Op = Messages['op']
-type OpBody = Op extends infer M ? M extends Op ? Omit<M, 'term'> : never : never
+export type OpBody = Op extends infer M ? M extends Op ? Omit<M, 'term'> : never : never
 
 export type Kind = Operation['kind'] | 'outside' | 'refuse'
 export type Started = { opId: string, kind: Kind, op?: Operation, iri?: string, server?: string, conn?: string, person?: string, refused?: { room: string, clientIds: number[], undo: Uint8Array } }

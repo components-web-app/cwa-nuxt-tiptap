@@ -25,7 +25,7 @@ import type { Text } from './names'
 import type { Bus } from './bus'
 import type { Clock, OpenRoom, Redis } from './ports'
 import { createPipeline } from '../operations/pipeline'
-import type { CutOutcome, Fresh } from '../operations/pipeline'
+import type { CutOutcome, Fresh, OpBody } from '../operations/pipeline'
 
 export const DEBOUNCE_MS = 500
 export const MAX_DEBOUNCE_MS = 2000
@@ -62,7 +62,7 @@ export interface Version {
   held?: boolean
   leaver?: Holder
   drafted?: { iri: string, y: Uint8Array }
-  spent?: { html: Html, stop: () => void }
+  spent?: { html: Html, stop: () => void, waiting: Set<string>, opId?: string, told?: Set<string> }
   unwatch?: () => void
 }
 
@@ -135,12 +135,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     origin,
     acting: () => state === 'owning' && lease.acting(),
     term: () => term,
-    send(body) {
-      const message = { ...body, term } as Op
-      if (publish(message)) {
-        toRelay(message)
-      }
-    },
+    send: body => sendOp(body),
     versions: () => [...versions.values()],
     present: () => [...(local().length ? [server] : []), ...[...remote].filter(([at, conns]) => at !== server && Object.keys(conns).length).map(([at]) => at)],
     hold(opVersion, on) {
@@ -207,10 +202,14 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       Object.assign(version, { timer: undefined, dirtySince: undefined, leaver: undefined })
       fresh && Object.assign(version, { component: { version: fresh.version, html: fresh.html }, row: fresh.row ?? version.row })
       claims.forEach((claim, conn) => claim.room === version.room && claims.delete(conn))
-      version.spent = { html: fresh ? fresh.html : storedHtml(version.saved.y), stop: moved ? clock.after(SPENT_MS, () => unspend(version)) : () => {} }
-      if (!moved || !windowsIn(version.room)) {
+      const waiting = moved ? windowsIn(version.room) : new Set<string>()
+      const opId = waiting.size ? `spent ${version.room} ${clock.now()}` : undefined
+      version.spent = { html: fresh ? fresh.html : storedHtml(version.saved.y), stop: opId ? clock.after(SPENT_MS, () => unspend(version)) : () => {}, waiting, opId }
+      if (!opId) {
         unspend(version)
+        return
       }
+      lockSpent(version)
     },
     unspend: opVersion => versions.get(opVersion.iri) && unspend(versions.get(opVersion.iri)!),
     adopt(opVersion, row, component) {
@@ -480,14 +479,40 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     texts.toHtml(version.doc) === spent.html || version.doc.transact(() => texts.replace(version.doc, spent.html), origin)
     const y = Y.encodeStateAsUpdate(version.doc)
     version.saved = { y, snapshot: snapshotOf(y) }
+    spent.opId && sendOp({ type: 'unlock', opId: spent.opId, epochs: { [version.room]: version.epoch }, bases: { [version.room]: Y.encodeSnapshot(version.saved.snapshot) } })
+  }
+
+  function lockSpent(version: Version) {
+    const spent = version.spent!
+    sendOp({ type: 'lock', opId: spent.opId!, rooms: { [version.room]: Y.encodeStateVector(version.doc) }, until: clock.now() + SPENT_MS, free: [...spent.waiting].map(key => key.split(' ')[1]!) })
   }
 
   function settleSpent() {
-    versions.forEach(version => version.spent && !windowsIn(version.room) && unspend(version))
+    versions.forEach((version) => {
+      const spent = version.spent
+      if (!spent) {
+        return
+      }
+      const still = windowsIn(version.room)
+      if (![...spent.waiting].some(key => still.has(key))) {
+        return unspend(version)
+      }
+      ;[...still].some(key => !spent.waiting.has(key) && !spent.told?.has(key)) && lockSpent(version)
+      spent.told = still
+    })
   }
 
   function windowsIn(room: string) {
-    return local().some(holder => holder.shows === room) || [...remote.values()].some(conns => Object.values(conns).includes(room))
+    const here = local().filter(holder => holder.shows === room).map(({ conn }) => `${server} ${conn}`)
+    const there = [...remote].flatMap(([at, conns]) => Object.entries(conns).filter(([, shown]) => shown === room).map(([conn]) => `${at} ${conn}`))
+    return new Set([...here, ...there])
+  }
+
+  function sendOp(body: OpBody) {
+    const message = { ...body, term } as Op
+    if (publish(message)) {
+      toRelay(message)
+    }
   }
 
   function dirty(version: Version) {

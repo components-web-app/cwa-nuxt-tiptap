@@ -1,4 +1,4 @@
-// One relay's answers to a text's operations: each lock passed once to its own windows on the locked rooms and acked, a reply for each window as its `locked` arrives, joins held until the unlock or 20 s without a renewal and told the lock and its unlock, the unlock passed on after a flush with each window's base, and go, fail, moved and ended passed to their windows.
+// One relay's answers to a text's operations: each lock passed once to its own windows on the locked rooms and acked, or to all but the windows it leaves free, unacked, a reply for each window as its `locked` arrives, joins held until the unlock or 20 s without a renewal and told the lock and its unlock, the unlock passed on after a flush with each window's base, and go, fail, moved and ended passed to their windows.
 import * as Y from 'yjs'
 import type { Messages, Operation } from '../../co-editing/protocol'
 import { parseRoom } from '../../co-editing/room-name'
@@ -13,7 +13,7 @@ type OpBody = Op extends infer M ? M extends Op ? Omit<M, 'term'> : never : neve
 
 export interface OpConnection { id: string, room: string, open: boolean, person: string, doc?: Y.Doc }
 
-interface Lock { opId: string, rooms: Map<string, Uint8Array>, until: number, acked: Set<string>, replied: Set<string>, expire: () => void }
+interface Lock { opId: string, rooms: Map<string, Uint8Array>, until: number, acked: Set<string>, replied: Set<string>, free?: Set<string>, expire: () => void }
 
 export interface RelayOpsDeps {
   server: string
@@ -115,10 +115,14 @@ export function createRelayOps({ server, live, clock, conns, send, tell, flush, 
     newerThanHeld(rooms)
     const known = locks.get(message.opId)
     known?.expire()
-    const held: Lock = known ?? { opId: message.opId, rooms: new Map(Object.entries(message.rooms)), until: message.until, acked: new Set(), replied: new Set(), expire: () => {} }
+    const held: Lock = known ?? { opId: message.opId, rooms: new Map(Object.entries(message.rooms)), until: message.until, acked: new Set(), replied: new Set(), free: message.free && new Set(message.free), expire: () => {} }
     held.until = message.until
     held.expire = clock.after(RELAY_LOCK_MS, () => expired(message.opId))
     locks.set(message.opId, held)
+    if (held.free) {
+      rooms.flatMap(windowsOn).filter(conn => !held.free!.has(conn.id)).forEach(conn => tell(conn.id, { type: 'lock', opId: message.opId, until: message.until }))
+      return
+    }
     const on = rooms.flatMap(windowsOn)
     if (!known) {
       on.forEach(conn => held.acked.add(conn.id))
@@ -132,6 +136,7 @@ export function createRelayOps({ server, live, clock, conns, send, tell, flush, 
       return
     }
     const rooms = Object.keys(message.epochs)
+    const free = locks.get(message.opId)?.free
     await Promise.all(rooms.map(room => flush(room).catch(() => {})))
     Object.entries(message.advanced ?? {}).forEach(([iri, epoch]) => learn(iri, epoch))
     rooms.forEach((room) => {
@@ -147,10 +152,10 @@ export function createRelayOps({ server, live, clock, conns, send, tell, flush, 
         ...(message.name && { name: message.name }),
         ...(message.notice && person !== message.actor && { notice: message.notice }),
       })
-      openOn(room).forEach(conn => tell(conn.id, told(conn.person)))
+      openOn(room).filter(conn => !free?.has(conn.id)).forEach(conn => tell(conn.id, told(conn.person)))
       joins.filter(join => join.room === room && join.conn).forEach(join => tell(join.conn!, told()))
     })
-    conns().filter(conn => conn.open && !conn.doc && !rooms.includes(conn.room)).forEach(conn => tell(conn.id, { type: 'unlock', opId: message.opId, epoch: 0, base: Y.encodeSnapshot(Y.emptySnapshot) }))
+    free || conns().filter(conn => conn.open && !conn.doc && !rooms.includes(conn.room)).forEach(conn => tell(conn.id, { type: 'unlock', opId: message.opId, epoch: 0, base: Y.encodeSnapshot(Y.emptySnapshot) }))
     end(message.opId)
   }
 
