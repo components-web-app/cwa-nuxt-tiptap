@@ -745,6 +745,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
         return
       case 'here':
         message.server !== server && remote.set(message.server, message.conns)
+        Object.keys(message.conns).forEach(conn => gone.delete(conn))
         Object.values(message.conns).forEach(room => stale(message.server, room))
         if (Object.keys(message.conns).length) {
           unread && outside(text.iri)
