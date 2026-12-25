@@ -212,6 +212,7 @@ The text stays read-only in your window until you choose. Anyone who had nothing
 - **Keep mine** replaces what others typed since the change, and they are told who kept their version. History keeps both.
 - Closing the page, or moving away, before you answer **Keep mine** or **Use theirs** loses your unsaved words.
 - Typing pauses for up to 1.5 seconds when a Publish, Delete, Restore or Keep mine starts, and when the first save into a published version makes its draft. Keys you press meanwhile are kept and go in once it is done.
+- Keys pressed while a Publish or Restore is starting go in at the nearest place in the new text, which can be inside a word.
 - Undo can't reach back past a Publish, Delete, Restore, Keep mine or a change made outside the editor.
 - A save is made as one admin, even when it carries others' words, so History names that admin for all of it.
 - The published version of a component with a draft has a text of its own, and nothing shows that someone is editing the draft meanwhile. Its edits aren't carried into the draft, so publishing the draft later replaces them; whoever typed there since its last save is shown their words and can keep them ([cwa-nuxt-module#855](https://github.com/components-web-app/cwa-nuxt-module/issues/855)).
