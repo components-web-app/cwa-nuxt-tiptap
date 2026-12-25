@@ -945,7 +945,7 @@ describe('CwaTipTapEditor while an operation locks its room', () => {
 
 describe('CwaTipTapEditor on a shared text the page stores again', () => {
   const NAME = textRoom(LIVE)
-  const refreshes = () => server.providers(NAME).flatMap(provider => provider.stateless).filter(payload => payload === 'refresh').length
+  const refreshes = () => server.heard(NAME).filter(({ type }) => type === 'refresh').length
 
   test('the page storing new HTML for the resource it shows asks the server to read the text again', async () => {
     const $cwa = useCwa()
@@ -1013,16 +1013,24 @@ describe('CwaTipTapEditor while another window types in the shared text', () => 
 })
 
 describe('CwaTipTapEditor editing alone while an Add runs', () => {
-  test('stays typeable, and still shows what another admin saved', async () => {
+  test('stays typeable through the module\'s Add, its typing is carried into the model, and it still shows what another admin saved', async () => {
     const $cwa = useCwa()
     $cwa.resourcesManager.storeResource({ resource: { ...live(), '@id': NEW } as never })
     const html = ref('<p>Hello</p>')
-    const wrapper = mount(CwaTipTapEditor, { props: { model: { ...model(() => NEW), model: computed({ get: () => html.value, set: () => {} }), busy: ref('adding') } as never, iri: NEW, field: 'html' }, attachTo: document.body })
+    const wrapper = mount(CwaTipTapEditor, { props: { model: { ...model(() => NEW), model: computed({ get: () => html.value, set: value => writes.push([NEW, value]) }) } as never, iri: NEW, field: 'html' }, attachTo: document.body })
     mounted.push(wrapper)
     await vi.waitFor(() => expect(editorOf(wrapper)).toBeDefined())
+    let added!: () => void
+    const adding = $cwa.events.run({ name: 'add', iri: NEW, targetIri: NEW }, () => new Promise<void>(resolve => added = resolve))
+    await vi.waitFor(() => expect(added).toBeDefined())
 
+    editorOf(wrapper)!.commands.insertContentAt(6, ' typed')
+    const typed = [locked(editorOf(wrapper)!), writes.at(-1)]
     html.value = '<p>Saved elsewhere</p>'
+    await vi.waitFor(() => expect(editorOf(wrapper)!.getHTML()).toBe('<p>Saved elsewhere</p>'))
+    added()
+    await adding
 
-    await vi.waitFor(() => expect([editorOf(wrapper)!.getHTML(), locked(editorOf(wrapper)!), wrapper.find('.cwa-tiptap-held').exists()]).toEqual(['<p>Saved elsewhere</p>', false, false]))
+    expect([typed, locked(editorOf(wrapper)!), wrapper.find('.cwa-tiptap-held').exists()]).toEqual([[false, [NEW, '<p>Hello typed</p>']], false, false])
   })
 })

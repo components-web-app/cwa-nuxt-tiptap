@@ -716,6 +716,17 @@ describe('CwaTipTapEditor: the field\'s saved state while the site\'s server sav
     expect([joined, saver.calls]).toEqual([[], [['pending', 'html'], ['pending', 'html']]])
   })
 
+  test('a change to the stored field the window did not make tells the text\'s server, as the protocol\'s refresh hint', async () => {
+    const { stored } = await connected()
+    const [provider] = server.providers(textRoom(LIVE))
+    provider!.stateless.length = 0
+
+    stored.value = '<p>Written by the API</p>'
+    await nextTick()
+
+    expect([server.heard(textRoom(LIVE)).filter(({ type }) => type === 'refresh'), provider!.stateless.includes('refresh')]).toEqual([[{ type: 'refresh' }], false])
+  })
+
   test('a failure is reported with a retry that asks the server to save again', async () => {
     const { editor, told } = await connected()
     editor().commands.insertContentAt(6, ' a')
