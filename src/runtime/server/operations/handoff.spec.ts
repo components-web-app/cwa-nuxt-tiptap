@@ -52,6 +52,16 @@ describe('handoff', () => {
     expect([heard.of('lock').map(({ rooms }) => Object.keys(rooms)), componentWrites(site).map(({ url, request }) => [url.endsWith(LIVE), request.query?.published]), site.api.live.html, site.api.draft?.html]).toEqual([[[alice.room]], [[true, undefined]], '<p>Start</p>', '<p>Start first</p>'])
   })
 
+  test('a handoff that finds nothing new unlocks every window on the same epoch at once, a cut one included, and writes nothing', async () => {
+    const { site, alice, heard } = await ready()
+    const bob = await site.open('b', 'bob')
+    await site.advance(1000)
+    startHandoff(alice)
+    await site.advance(3000)
+
+    expect([heard.of('cut').flatMap(({ conns }) => conns), [alice, bob].map(window => [unlockOf(window)?.epoch, window.cut]), componentWrites(site), site.api.draft]).toEqual([[bob.id], [[0, false], [0, false]], [], undefined])
+  })
+
   test('typing goes on into P\'s room until the handoff\'s lock', async () => {
     const { site, alice } = await ready()
     const bob = answersLocks(await site.open('b', 'bob'))
