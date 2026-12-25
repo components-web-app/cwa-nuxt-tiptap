@@ -1,14 +1,15 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 
-const made = vi.hoisted(() => ({ loaded: 0, created: [] as { hocuspocus: { handleConnection: ReturnType<typeof vi.fn> }, linked: Promise<void>, stop: ReturnType<typeof vi.fn> }[] }))
+const made = vi.hoisted(() => ({ loaded: 0, created: [] as { hocuspocus: { handleConnection: ReturnType<typeof vi.fn> }, stop: ReturnType<typeof vi.fn> }[] }))
 
 vi.mock('#imports', () => ({ defineWebSocketHandler: (hooks: unknown) => hooks, defineNitroPlugin: (plugin: unknown) => plugin }))
 function collaboration() {
   made.loaded++
   return {
-    createCollaboration: () => {
-      const server = { hocuspocus: { handleConnection: vi.fn((..._: unknown[]) => ({})) }, linked: new Promise<void>(resolve => setTimeout(resolve, 10)), stop: vi.fn(async () => {}) }
+    createCollaboration: async () => {
+      const server = { hocuspocus: { handleConnection: vi.fn((..._: unknown[]) => ({})) }, stop: vi.fn(async () => {}) }
       made.created.push(server)
+      await new Promise<void>(resolve => setTimeout(resolve, 10))
       return server
     },
   }

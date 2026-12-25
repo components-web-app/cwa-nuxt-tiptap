@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { createOpEntry } from './entry'
+import { createOpEntry, readOpRequest } from './entry'
 import { createOwnerSite, LIVE } from '../../../../test/utils/owner-site'
 import type { OwnerSite } from '../../../../test/utils/owner-site'
 import { answersLocks, heardOn, restore } from '../../../../test/utils/owner-ops'
@@ -58,5 +58,32 @@ describe('the entry route', () => {
     await site.advance(3000)
 
     expect([started(), heard.of('go'), heard.of('unlock').map(({ epochs }) => Object.values(epochs))]).toEqual([{ fail: 'closed' }, [], [[0]]])
+  })
+})
+
+describe('a plain request to start or finish an action', () => {
+  const start = (op: object) => ({ iri: LIVE, field: 'html', epoch: 2, body: { type: 'start', opId: 'op-1', op } })
+
+  test('is read for a publish, a delete or a restore, with the room\'s epoch', () => {
+    const read = ['publish', 'delete', 'restore'].map(kind => readOpRequest(start({ kind, iri: LIVE, targetIri: LIVE }))?.body)
+
+    expect(read).toEqual(['publish', 'delete', 'restore'].map(kind => ({ type: 'start', opId: 'op-1', op: { kind, iri: LIVE, targetIri: LIVE }, epoch: 2 })))
+  })
+
+  test('an unknown action kind is refused', () => {
+    expect([readOpRequest(start({ kind: 'handoff', room: `site.test${LIVE}#html@0` })), readOpRequest(start({ kind: 'moved', room: `site.test${LIVE}#html@0` }))]).toEqual([undefined, undefined])
+  })
+
+  test('a finish is read with its outcome, and anything else, or a field or text not named plainly, is refused', () => {
+    const done = { iri: LIVE, field: 'html', body: { type: 'done', opId: 'op-1', ok: false } }
+
+    expect([
+      readOpRequest(done)?.body,
+      readOpRequest({ ...done, body: { type: 'locked', opId: 'op-1' } }),
+      readOpRequest({ ...done, field: 'html.x' }),
+      readOpRequest({ ...done, iri: 'https://elsewhere.test/component/1' }),
+      readOpRequest({ ...done, epoch: -1 }),
+      readOpRequest(undefined),
+    ]).toEqual([{ type: 'done', opId: 'op-1', ok: false, epoch: 0 }, undefined, undefined, undefined, undefined, undefined])
   })
 })

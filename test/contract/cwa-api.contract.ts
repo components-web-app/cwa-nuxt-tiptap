@@ -1,8 +1,8 @@
 // The CWA API's rules the site's server relies on, each case named after the bundle test that shows it, for any API that claims them.
 import { describe, expect, test } from 'vitest'
 import type { $Fetch } from 'ofetch'
-import { createFieldApi } from '../../src/runtime/server/saving/api'
-import { statusOf } from '../../src/runtime/server/text/shared-field'
+import { createFieldApi } from './field-client'
+import { statusOf } from '../../src/runtime/server/saving/api-errors'
 
 export const UNIQUE_ENTITY = '23bd9dbf-6b9b-41cd-a99e-4844bcf3077f'
 export const UNRESOLVABLE_RELATION = '5c2e9a7d-3f1b-4e86-a0d4-8b7c6e1f2a93'

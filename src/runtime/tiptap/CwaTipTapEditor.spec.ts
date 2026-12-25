@@ -18,7 +18,8 @@ import type { CwaTipTapConfig } from './config'
 import CwaTipTapEditor from './CwaTipTapEditor.vue'
 import { axe } from '../../../test/utils/axe'
 import { answerFlush, FIELD, fakeRelay as server } from '../../../test/utils/fake-relay'
-import { appEvents } from '../../../test/utils/cwa-events-app'
+import { CwaEvents } from '#cwa/events/cwa-events'
+import { CWA_EVENTS } from '#cwa/events/event-map'
 import * as Y from 'yjs'
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from 'y-protocols/awareness'
 
@@ -63,6 +64,7 @@ const DRAFT = '/component/html_contents/1-draft'
 const OLD = '<p>An old version</p>'
 
 const current = vi.hoisted(() => ({ cwa: undefined as unknown }))
+const events = new CwaEvents(CWA_EVENTS)
 mockNuxtImport('useCwa', () => () => current.cwa)
 mockNuxtImport<typeof useCwaRealtime>('useCwaRealtime', () => () => ({ peers: computed(() => presence.value), send: () => true, on: () => () => {} }))
 
@@ -101,6 +103,7 @@ function resourceModel(html: string | null) {
 function cwaFor(html: (iri: string) => string | null | undefined, versions: { published?: (iri: string) => string | undefined, draft?: (iri: string) => string | undefined } = {}) {
   return {
     services: new CwaServices(),
+    events,
     auth: { user: { '@id': '/users/me' } },
     resourcesManager: { registerPendingUpdate: vi.fn(() => () => {}), storeResource: vi.fn() },
     resources: {
@@ -713,6 +716,17 @@ describe('CwaTipTapEditor: the field\'s saved state while the site\'s server sav
     expect([joined, saver.calls]).toEqual([[], [['pending', 'html'], ['pending', 'html']]])
   })
 
+  test('a change to the stored field the window did not make tells the text\'s server, as the protocol\'s refresh hint', async () => {
+    const { stored } = await connected()
+    const [provider] = server.providers(textRoom(LIVE))
+    provider!.stateless.length = 0
+
+    stored.value = '<p>Written by the API</p>'
+    await nextTick()
+
+    expect([server.heard(textRoom(LIVE)).filter(({ type }) => type === 'refresh'), provider!.stateless.includes('refresh')]).toEqual([[{ type: 'refresh' }], false])
+  })
+
   test('a failure is reported with a retry that asks the server to save again', async () => {
     const { editor, told } = await connected()
     editor().commands.insertContentAt(6, ' a')
@@ -806,7 +820,7 @@ describe('CwaTipTapEditor: the field\'s saved state while the site\'s server sav
   test('sign-out, heard through useCwaEvents().on, closes the connection and leaves the text read-only', async () => {
     const { editor } = await connected()
 
-    appEvents.events.tell('cwa:auth:signed-out', undefined)
+    events.tell('cwa:auth:signed-out', undefined)
 
     await vi.waitFor(() => expect([server.open(), isShared(editor()), editor().isEditable]).toEqual([[], false, false]))
     expect(saver.iri!()).toBeUndefined()
@@ -851,22 +865,22 @@ describe('CwaTipTapEditor: the field\'s saved state while the site\'s server sav
     server.providers(textRoom(LIVE)).forEach(provider => provider.emit('authenticationFailed', { reason: 'Refused' }))
     await vi.waitFor(() => expect(editor().isEditable).toBe(false))
 
-    appEvents.events.tell('cwa:auth:signed-in', { user: {}, method: 'password' })
+    events.tell('cwa:auth:signed-in', { user: {} as never, method: 'password' })
 
     await vi.waitFor(() => expect([isShared(editor()), editor().isEditable]).toEqual([true, true]))
   })
 
   test('sign-in, heard through useCwaEvents().on, rejoins the text, and an unmounted editor hears neither', async () => {
     const { editor, wrapper } = await connected()
-    appEvents.events.tell('cwa:auth:signed-out', undefined)
+    events.tell('cwa:auth:signed-out', undefined)
     await vi.waitFor(() => expect(isShared(editor())).toBe(false))
 
-    appEvents.events.tell('cwa:auth:signed-in', { user: {}, method: 'password' })
+    events.tell('cwa:auth:signed-in', { user: {} as never, method: 'password' })
 
     await vi.waitFor(() => expect([isShared(editor()), editor().isEditable]).toEqual([true, true]))
     wrapper.unmount()
     mounted.splice(mounted.indexOf(wrapper), 1)
-    expect([appEvents.events.listens('cwa:auth:signed-in'), appEvents.events.listens('cwa:auth:signed-out')]).toEqual([false, false])
+    expect([events.listens('cwa:auth:signed-in'), events.listens('cwa:auth:signed-out')]).toEqual([false, false])
   })
 })
 

@@ -1,11 +1,34 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { effectScope } from 'vue'
-import { createCwaEventsDouble, CWA_PRIORITY, CwaActionStopped } from './utils/cwa-events-double'
+import { createCwaEventsDouble, CWA_EVENTS, CWA_PRIORITY, CwaActionStopped, HANDLED_TIME_LIMIT, WRAPPER_TIME_LIMIT } from './utils/cwa-events-double'
 
 const PUBLISH = { name: 'publish', iri: '/a', targetIri: '/a' } as const
 
 afterEach(() => {
   vi.useRealTimers()
+})
+
+const installed = (file: string) => import(new URL(`../node_modules/@cwa/nuxt/dist/runtime/events/${file}`, import.meta.url).href)
+
+test('the double has the installed module\'s events, modes, priorities and time limits', async () => {
+  const [{ CWA_EVENTS: real }, dispatcher] = await Promise.all([installed('event-map.js'), installed('cwa-events.js')])
+
+  expect([CWA_EVENTS, CWA_PRIORITY, HANDLED_TIME_LIMIT, WRAPPER_TIME_LIMIT]).toEqual([real, dispatcher.CWA_PRIORITY, dispatcher.HANDLED_TIME_LIMIT, dispatcher.WRAPPER_TIME_LIMIT])
+})
+
+test('a wrapper of the double, as of the module, settles with the action itself once it has called next', async () => {
+  const { CwaEvents } = await installed('cwa-events.js')
+  const { CWA_EVENTS: real } = await installed('event-map.js')
+  const wrapped = async (events: { wrap: (name: 'publish', wrapper: (action: unknown, next: () => Promise<unknown>) => Promise<unknown>) => unknown, run: (action: typeof PUBLISH, perform: () => Promise<string>) => Promise<string> }) => {
+    events.wrap('publish', async (_action, next) => {
+      await next()
+      throw new Error('after the action')
+    })
+    return events.run(PUBLISH, async () => 'stored')
+  }
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+
+  expect([await wrapped(createCwaEventsDouble().events), await wrapped(new CwaEvents(real))]).toEqual(['stored', 'stored'])
 })
 
 describe('the double of the module\'s events: listeners', () => {

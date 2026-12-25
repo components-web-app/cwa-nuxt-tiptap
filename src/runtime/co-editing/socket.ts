@@ -1,4 +1,4 @@
-// The one WebSocket each tab opens to the site's server, the provider each room has in the tab, each with a new document, and the newest epoch the tab knows for each text.
+// The one WebSocket each tab opens to the site's server, the provider each room has in the tab, each with a new document, and the newest epoch the tab knows for each text it has co-edited.
 import { HocuspocusProvider, HocuspocusProviderWebsocket, WebSocketStatus } from '@hocuspocus/provider'
 import { COLLABORATION_ROUTE, siteTextName } from './shared-text'
 
@@ -74,8 +74,13 @@ export function createTab() {
     holdSharedText,
     closeTabSocket,
     epochOf: (text: string) => epochs.get(text) ?? 0,
+    knownTexts: () => [...epochs.keys()],
+    syncedProvider(text: string) {
+      const provider = texts.get(`${text}@${epochs.get(text) ?? 0}`)?.provider
+      return provider?.synced ? provider : undefined
+    },
     noteEpoch: (text: string, epoch: number) => epochs.set(text, Math.max(epoch, epochs.get(text) ?? 0)),
   }
 }
 
-export const { holdSharedText, closeTabSocket, epochOf, noteEpoch } = createTab()
+export const { holdSharedText, closeTabSocket, epochOf, noteEpoch, knownTexts, syncedProvider } = createTab()

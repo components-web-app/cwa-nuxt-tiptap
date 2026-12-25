@@ -1,8 +1,18 @@
-// The site a connection reached, as the proxy names it, and the text named for that site it may open.
+// The site a connection reached, as the proxy names it, whether a browser request came from that site's own pages, and the text named for that site it may open.
 import { readSharedTextName } from '../../co-editing/shared-text'
 
 export function siteHost(headers: Headers) {
   return (headers.get('x-forwarded-host') ?? headers.get('host'))?.trim().toLowerCase() || undefined
+}
+
+export function sameSite(headers: Headers) {
+  const origin = headers.get('origin')
+  try {
+    return !!origin && new URL(origin).host === siteHost(headers)
+  }
+  catch {
+    return false
+  }
 }
 
 export function textFor(name: string, headers: Headers) {

@@ -1,5 +1,6 @@
-// Answers the plain request a socketless admin sends to start or finish an operation: the open request is a connection of its own on the relay, a start is answered at go or fail, and a done once the operation unlocks.
+// Answers the plain request a socketless admin sends to start or finish an operation: only a publish, delete or restore is read from it, the open request is a connection of its own on the relay, a start is answered at go or fail, and a done once the operation unlocks.
 import { roomName } from '../../co-editing/room-name'
+import { decodeMessage } from '../../co-editing/protocol'
 import type { Messages, Operation } from '../../co-editing/protocol'
 import type { Text } from '../owning/names'
 import type { Clock } from '../owning/ports'
@@ -15,6 +16,23 @@ export type EntryBody = { type: 'start', opId: string, op: Operation, epoch?: nu
 export interface EntryRequest { text: Text, iri: string, cookie: string, body: EntryBody, closed: Promise<unknown> }
 
 export type EntryAnswer = { go: true } | { done: true } | { fail: string }
+
+export interface OpRequest { iri: string, field: string, body: EntryBody }
+
+const ACTIONS: Operation['kind'][] = ['publish', 'delete', 'restore']
+const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0
+
+export function readOpRequest(request: unknown): OpRequest | undefined {
+  const { iri, field, epoch, body } = (request ?? {}) as Record<string, unknown>
+  const message = decodeMessage('fromWindow', JSON.stringify(body ?? null))
+  if (typeof iri !== 'string' || !iri.startsWith('/') || typeof field !== 'string' || !/^\w+$/.test(field) || !isCount(epoch ?? 0)) {
+    return undefined
+  }
+  if (message?.type === 'start' && ACTIONS.includes(message.op.kind)) {
+    return { iri, field, body: { ...message, epoch: (epoch ?? 0) as number } }
+  }
+  return message?.type === 'done' ? { iri, field, body: { ...message, epoch: (epoch ?? 0) as number } } : undefined
+}
 
 export function createOpEntry({ relay, clock, newId }: { relay: Pick<Relay, 'join' | 'heard' | 'leave'>, clock: Clock, newId: () => string }) {
   const listening = new Map<string, (message: ToWindow) => void>()

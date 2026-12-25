@@ -1,4 +1,4 @@
-// One server's side of every shared text it holds connections to: its presence with each room's epoch, the typing claims it sends the owner, the cookies it keeps for the owner's writes, a refused typist's undo, sent to each new owner until its op moves the room, its windows' part in each operation, their refresh hints passed to the owner, and the lease taken whenever it is free.
+// One server's side of every shared text it holds connections to: its presence with each room's epoch, the typing claims it sends the owner, the cookies it keeps for the owner's writes, a refused typist's undo, sent to each new owner until its op moves the room, its windows' part in each operation, their refresh hints passed to the owner, each window's flush answered once a save holds its typing, and the lease taken whenever it is free.
 import type * as Y from 'yjs'
 import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
 import type { Messages } from '../../co-editing/protocol'
@@ -19,6 +19,8 @@ import type { ApiFetch, Clock, Redis } from './ports'
 
 export const PRESENCE_MS = 10_000
 export const LEAVING_MS = 10_000
+export const FLUSH_WAIT_MS = 8_000
+const FLUSH_POLL_MS = 100
 
 export interface Joining { id: string, text: Text, iri: string, room: string, doc?: Y.Doc, cookie: string, canWrite: boolean }
 
@@ -265,6 +267,19 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
         throw new Error(`${id} holds no text`)
       }
       return loadRoom(room, iri => rowOf(held, iri, id))
+    },
+    async flush(id: string) {
+      const until = clock.now() + FLUSH_WAIT_MS
+      while (conns.get(id)?.open && typists.claimed(id) && clock.now() < until) {
+        await new Promise<void>(resolve => clock.after(FLUSH_POLL_MS, resolve))
+      }
+      const conn = conns.get(id)
+      const held = heldOf(id)
+      if (!conn?.open || !held || typists.claimed(id)) {
+        return undefined
+      }
+      const answer = await writes.run(id, { kind: 'read', iri: conn.iri, ...(conn.iri === conn.published && { published: true }), background: true }, held.highest)
+      return answer.status === 200 ? answer.body : undefined
     },
     heardLocal(text: Text, message: Op) {
       const held = texts.get(namesOf(text).id)

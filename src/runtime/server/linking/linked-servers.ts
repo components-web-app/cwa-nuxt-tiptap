@@ -1,9 +1,8 @@
-// Links the site's servers through Redis when NUXT_CWA_REDIS_URL is set, so typing crosses between them at once; without it, or while Redis is away, each server carries on and saves still merge through the API.
-import { randomUUID } from 'node:crypto'
-import type { Extension, Hocuspocus } from '@hocuspocus/server'
-import { CATCH_UP_MS, createCatchUp } from './peer-catch-up'
-import { createRecordsLink } from './records-link'
-import type { Bus } from './peer-catch-up'
+// Links the site's servers through Redis when NUXT_CWA_REDIS_URL is set, so typing, leases and operations cross between them; without it, a lone server keeps them in this process, and while Redis is away each server carries on with what it holds.
+import type { Extension } from '@hocuspocus/server'
+import { HOCUSPOCUS_REDIS } from '../owning/hocuspocus'
+import type { Redis, Subscriber } from '../owning/ports'
+import { createLoneRedis } from './lone-redis'
 
 export interface RedisSetting {
   redisUrl?: string
@@ -20,37 +19,16 @@ type Payload = { documentName: string, document: object }
 type Hook = (payload: never) => Promise<unknown>
 
 interface RedisLike {
-  configuration: { lockTimeout: number }
   pub: { on: (event: 'error' | 'ready', listener: () => void) => unknown }
 }
 
-interface RedisClient {
+interface RedisClient extends Redis, Subscriber {
   duplicate: () => RedisClient
-  publish: (channel: string, message: string) => Promise<unknown>
-  subscribe: (...channels: string[]) => Promise<unknown>
-  pubsub: (command: 'NUMSUB', channel: string) => Promise<unknown>
-  on: (event: 'message' | 'ready' | 'error', listener: (...args: never[]) => void) => unknown
+  on: ((event: 'message', handler: (channel: string, message: string) => void) => unknown) & ((event: 'error', handler: () => void) => unknown)
 }
 
-export function busOf(client: RedisClient): Bus {
-  const [out, sub] = [client.duplicate(), client.duplicate()]
-  out.on('error', () => {})
-  sub.on('error', () => {})
-  return {
-    publish: (channel, message) => out.publish(channel, message),
-    async listen(handler, channels) {
-      sub.on('message', handler as never)
-      sub.on('ready', () => sub.subscribe(...channels).catch(() => {}))
-      await sub.subscribe(...channels).catch(() => {})
-    },
-    subscribers: async channel => Number(((await out.pubsub('NUMSUB', channel)) as [string, number])[1]),
-    ready: listener => sub.on('ready', listener),
-  }
-}
-
-const HOOKS = ['onLoadDocument', 'afterLoadDocument', 'afterStoreDocument', 'onChange', 'onAwarenessUpdate', 'beforeUnloadDocument', 'afterUnloadDocument', 'beforeBroadcastStateless'] as const
+const HOOKS = ['onLoadDocument', 'afterLoadDocument', 'onChange', 'onAwarenessUpdate', 'beforeUnloadDocument', 'afterUnloadDocument', 'beforeBroadcastStateless'] as const
 const RETRY_MS = 5000
-const LOCK_WAITS = 3
 
 export function redisConnection({ redisUrl, redisPassword }: RedisSetting): Connection | undefined {
   if (!redisUrl) {
@@ -74,21 +52,15 @@ export function redisConnection({ redisUrl, redisPassword }: RedisSetting): Conn
   }
 }
 
-function isSkip(error: unknown) {
-  return (error as Error | undefined)?.name === 'SkipFurtherHooksError'
-}
-
-export function keepEditingWithoutRedis(redis: RedisLike & Partial<Record<typeof HOOKS[number] | 'onStoreDocument', Hook>>, { warn, retryStore, isLoaded, alone, back = () => {} }: {
+export function keepEditingWithoutRedis(redis: RedisLike & Partial<Record<typeof HOOKS[number], Hook>>, { warn, isLoaded, back = () => {} }: {
   back?: () => void
   warn: (message: string) => void
-  retryStore: (payload: Payload) => void
   isLoaded: (documentName: string, document: object) => boolean
-  alone: (document: object) => boolean
 }) {
   let away = false
   const unlinked = new Map<string, Payload>()
   const lost = () => {
-    away || warn('Redis cannot be reached: each server carries on alone, and others\' typing reaches it only after a save, until Redis is back.')
+    away || warn('Redis cannot be reached: typing on this server may not reach the other servers, or be saved, until Redis is back.')
     away = true
   }
 
@@ -105,31 +77,6 @@ export function keepEditingWithoutRedis(redis: RedisLike & Partial<Record<typeof
     }) as Hook
   }
 
-  const store = redis.onStoreDocument?.bind(redis)
-  const lockRunsOut = () => new Promise(resolve => setTimeout(resolve, redis.configuration.lockTimeout + 100))
-  redis.onStoreDocument = (async (payload: Payload) => {
-    try {
-      for (let waits = 0; ; waits++) {
-        try {
-          return await store!(payload as never)
-        }
-        catch (error) {
-          if (!isSkip(error) || waits === LOCK_WAITS || !alone(payload.document)) {
-            throw error
-          }
-          await lockRunsOut()
-        }
-      }
-    }
-    catch (error) {
-      if (isSkip(error)) {
-        setTimeout(() => retryStore(payload), redis.configuration.lockTimeout + 100).unref?.()
-        throw error
-      }
-      lost()
-    }
-  }) as Hook
-
   redis.pub.on('error', lost)
   redis.pub.on('ready', async () => {
     back()
@@ -145,24 +92,17 @@ export function keepEditingWithoutRedis(redis: RedisLike & Partial<Record<typeof
   return redis
 }
 
-export async function linkServers(collaboration: Hocuspocus, setting: RedisSetting, { warn, retryStore, answeredCatchUp = () => {}, back = () => {} }: { warn: (message: string) => void, retryStore: (payload: Payload) => void, answeredCatchUp?: (name: string) => void, back?: () => void }) {
+export async function linkServers(setting: RedisSetting, { warn, isLoaded }: { warn: (message: string) => void, isLoaded: (documentName: string, document: object) => boolean }): Promise<{ redis: Redis, subscriber: Subscriber, extension?: Extension }> {
   const connection = redisConnection(setting)
   if (!connection) {
-    return undefined
+    return createLoneRedis()
   }
   const { Redis } = await import('@hocuspocus/extension-redis')
-  const redis = new Redis({ ...connection, prefix: 'hocuspocus' } as never)
-  keepEditingWithoutRedis(redis as never, {
-    warn,
-    retryStore,
-    isLoaded: (documentName, document) => collaboration.documents.get(documentName) === document,
-    alone: document => !(document as { getConnectionsCount: () => number }).getConnectionsCount(),
-    back,
-  })
-  const extensions: Extension[] = collaboration.configuration.extensions
-  extensions.unshift(redis as unknown as Extension)
-  await redis.onConfigure({ instance: collaboration } as never)
-  const bus = busOf((redis as unknown as { pub: RedisClient }).pub)
-  const [id, origin] = [randomUUID(), { source: 'redis' }]
-  return { catchUp: createCatchUp(bus, id, name => collaboration.documents.get(name), origin, CATCH_UP_MS, answeredCatchUp), records: createRecordsLink(bus, id, origin) }
+  const extension = new Redis({ ...connection, prefix: 'hocuspocus', ...HOCUSPOCUS_REDIS } as never)
+  keepEditingWithoutRedis(extension as never, { warn, isLoaded })
+  const pub = (extension as unknown as { pub: RedisClient }).pub
+  const [redis, subscriber] = [pub.duplicate(), pub.duplicate()]
+  redis.on('error', () => {})
+  subscriber.on('error', () => {})
+  return { redis, subscriber, extension: extension as unknown as Extension }
 }

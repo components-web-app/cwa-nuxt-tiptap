@@ -212,6 +212,7 @@ import { serverSavesFor } from '../co-editing/server-saves'
 import { conflictMessage, ENDED_MESSAGE, useConnection } from '../co-editing/connection'
 import type { Shared } from '../co-editing/connection'
 import { WAITING_TEXT } from '../co-editing/ladder'
+import { encodeMessage } from '../co-editing/protocol'
 import { caretFor, relabel } from './caret'
 import siteConfigs from '#build/cwa-tiptap-config'
 import { useCwa, useCwaEvents, useCwaFieldSaver, useCwaInlineEditor, useCwaRealtime, useRuntimeConfig } from '#imports'
@@ -490,7 +491,7 @@ function storedHtml(): string | null | undefined {
   return $cwa.resources.getResource(props.iri).value?.data?.[props.field]
 }
 
-watch(() => [props.iri, storedHtml()] as const, ([iri], [before]) => iri === before && shared.value?.provider.sendStateless('refresh'))
+watch(() => [props.iri, storedHtml()] as const, ([iri], [before]) => iri === before && shared.value?.provider.sendStateless(encodeMessage('fromWindow', { type: 'refresh' })))
 
 watch(me, user => editor.value?.commands.updateUser?.(user))
 watch(peers, () => editor.value && relabel(editor.value.view.dom, carets))

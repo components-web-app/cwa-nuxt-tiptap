@@ -59,7 +59,7 @@
     "vue": "^3.5.0"
   },
   "devDependencies": {
-    "@cwa/nuxt": "^2.0.0-alpha.88",
+    "@cwa/nuxt": "npm:@cwa/nuxt-edge@0.0.0-29969239.ea4cf75",
     "@nuxt/eslint-config": "^1.17.0",
     "@nuxt/module-builder": "^1.0.4",
     "@nuxt/schema": "^4.7.1",
