@@ -216,11 +216,10 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
       const hosted = server(at)
       let link: ReturnType<typeof connectWindow> | undefined
       let unlinked = false
-      const joined = hosted.owning.relay.join({ id, text, iri, room, doc: hosted.rooms.doc(room), cookie, canWrite })
       const window: Window & { unlink: () => void } = {
         id,
         inbox: [],
-        joined,
+        joined: Promise.resolve({}),
         cut: false,
         send: message => hosted.owning.relay.heard(id, message),
         unlink() {
@@ -249,6 +248,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
       }
       stories.set(id, window)
       prepare?.(window)
+      const joined = window.joined = hosted.owning.relay.join({ id, text, iri, room, doc: hosted.rooms.doc(room), cookie, canWrite })
       joined.then(({ moved, ended }) => moved === undefined && ended === undefined && !unlinked && (link = connectWindow(doc, hosted.rooms.doc(room), id)))
       await settled()
       return window as Window

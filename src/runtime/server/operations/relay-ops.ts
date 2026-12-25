@@ -1,4 +1,4 @@
-// One relay's answers to a text's operations: each lock passed once to its own windows on the locked rooms and acked, a reply for each window as its `locked` arrives, joins held until the unlock or 20 s without a renewal, the unlock passed on after a flush with each window's base, and go, fail, moved and ended passed to their windows.
+// One relay's answers to a text's operations: each lock passed once to its own windows on the locked rooms and acked, a reply for each window as its `locked` arrives, joins held until the unlock or 20 s without a renewal and told the lock and its unlock, the unlock passed on after a flush with each window's base, and go, fail, moved and ended passed to their windows.
 import * as Y from 'yjs'
 import type { Messages, Operation } from '../../co-editing/protocol'
 import { parseRoom } from '../../co-editing/room-name'
@@ -24,17 +24,18 @@ export interface RelayOpsDeps {
   tell: (conn: string, message: ToWindow) => void
   flush: (room: string) => Promise<void>
   epochOfRow: (iri: string, conn?: string) => Promise<number | undefined>
+  unlocked?: () => void
 }
 
 const iriOf = (room: string) => parseRoom(room)?.iri ?? ''
 const epochOfRoom = (room: string) => parseRoom(room)?.epoch ?? 0
 
-export function createRelayOps({ server, live, clock, conns, send, tell, flush, epochOfRow }: RelayOpsDeps) {
+export function createRelayOps({ server, live, clock, conns, send, tell, flush, epochOfRow, unlocked = () => {} }: RelayOpsDeps) {
   const locks = new Map<string, Lock>()
   const seen = new Set<string>()
   const epochs = new Map<string, number>()
   const gone = new Map<string, string>()
-  const joins: { room: string, resolve: () => void }[] = []
+  const joins: { room: string, conn?: string, resolve: () => void }[] = []
   const starts = new Map<string, { conn: string, person: string, op: Operation, went: boolean }>()
 
   const once = (key: string) => !seen.has(key) && !!seen.add(key)
@@ -61,6 +62,7 @@ export function createRelayOps({ server, live, clock, conns, send, tell, flush, 
     lock.expire()
     locks.delete(opId)
     letJoinsGo()
+    locks.size || unlocked()
   }
 
   function reply(lock: Lock, conn: OpConnection) {
@@ -81,6 +83,7 @@ export function createRelayOps({ server, live, clock, conns, send, tell, flush, 
     locks.delete(opId)
     letJoinsGo()
     await Promise.all([...lock.rooms.keys()].map(room => resync(room)))
+    locks.size || unlocked()
   }
 
   async function resync(room: string, conn?: string) {
@@ -134,15 +137,17 @@ export function createRelayOps({ server, live, clock, conns, send, tell, flush, 
       const epoch = message.epochs[room]!
       learn(message.name ?? iriOf(room), epoch)
       message.name && message.name !== iriOf(room) && iriOf(room) !== live && gone.set(iriOf(room), message.name)
-      openOn(room).forEach(conn => tell(conn.id, {
+      const told = (person?: string): ToWindow => ({
         type: 'unlock',
         opId: message.opId,
         epoch,
         base: message.bases[room] ?? Y.encodeSnapshot(Y.emptySnapshot),
         ...(message.priors?.[room] && { prior: message.priors[room] }),
         ...(message.name && { name: message.name }),
-        ...(message.notice && conn.person !== message.actor && { notice: message.notice }),
-      }))
+        ...(message.notice && person !== message.actor && { notice: message.notice }),
+      })
+      openOn(room).forEach(conn => tell(conn.id, told(conn.person)))
+      joins.filter(join => join.room === room && join.conn).forEach(join => tell(join.conn!, told()))
     })
     conns().filter(conn => conn.open && !conn.doc && !rooms.includes(conn.room)).forEach(conn => tell(conn.id, { type: 'unlock', opId: message.opId, epoch: 0, base: Y.encodeSnapshot(Y.emptySnapshot) }))
     end(message.opId)
@@ -209,9 +214,10 @@ export function createRelayOps({ server, live, clock, conns, send, tell, flush, 
       starts.delete(opId)
     },
     resync: (conn: OpConnection, room: string) => resync(room, conn.id),
-    async hold(room: string): Promise<{ epoch: number, name?: string } | { ended: string } | undefined> {
+    async hold(room: string, conn?: string): Promise<{ epoch: number, name?: string } | { ended: string } | undefined> {
       if (locking(room)) {
-        await new Promise<void>(resolve => joins.push({ room, resolve }))
+        conn && [...locks.values()].filter(held => held.rooms.has(room)).forEach(held => tell(conn, { type: 'lock', opId: held.opId, until: held.until }))
+        await new Promise<void>(resolve => joins.push({ room, conn, resolve }))
       }
       const ended = gone.get(iriOf(room))
       if (ended) {
@@ -222,6 +228,7 @@ export function createRelayOps({ server, live, clock, conns, send, tell, flush, 
       return newer !== undefined && newer > epochOfRoom(room) ? { epoch: newer } : undefined
     },
     locking,
+    holdsLock: () => locks.size > 0,
     stop() {
       locks.forEach(held => held.expire())
       locks.clear()
