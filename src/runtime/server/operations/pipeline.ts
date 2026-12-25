@@ -174,6 +174,7 @@ export function createPipeline(core: PipelineCore) {
 
   function unlockSame(run: Running) {
     core.send({ type: 'unlock', opId: run.started.opId, epochs: Object.fromEntries([...run.rooms].map(([room, version]) => [room, version.epoch])), bases: Object.fromEntries([...run.rooms].map(([room, version]) => [room, Y.encodeSnapshot(version.saved.snapshot)])) })
+    core.log?.('unlock', { op: run.started.opId, same: true })
   }
 
   async function cutAndSave(run: Running) {
