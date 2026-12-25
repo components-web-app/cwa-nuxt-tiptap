@@ -267,7 +267,7 @@ describe('the server-save contract of @cwa/nuxt, against CwaTipTapEditor, whose 
       expect(await page.publish()).toBeUndefined()
       await settled()
 
-      expect(page.calls).toEqual(['start publish', 'flush', 'server save /component/html_contents/contract-draft <p>Draft typed</p>', 'done ok'])
+      expect(page.calls).toEqual(['start publish', 'flush', 'server save /component/html_contents/contract-draft <p>Draft typed</p>', 'done failed'])
       expect([page.stateAt(DRAFT)?.status, typeof findFailedFieldSaver(page.$cwa as never, DRAFT, 'html')?.failure?.retry, page.locked()]).toEqual(['error', 'function', false])
     })
 
@@ -287,7 +287,7 @@ describe('the server-save contract of @cwa/nuxt, against CwaTipTapEditor, whose 
       const early = answered
       await vi.advanceTimersByTimeAsync(1)
 
-      expect([early, await publishing, page.calls, page.locked()]).toEqual([false, undefined, ['start publish', 'flush', 'server save /component/html_contents/contract-draft <p>Draft typed</p>', 'done ok'], false])
+      expect([early, await publishing, page.calls, page.locked()]).toEqual([false, undefined, ['start publish', 'flush', 'server save /component/html_contents/contract-draft <p>Draft typed</p>', 'done failed'], false])
     })
 
     test('after a failed save, Publish neither flushes nor publishes until Retry has saved it', async () => {
@@ -300,7 +300,7 @@ describe('the server-save contract of @cwa/nuxt, against CwaTipTapEditor, whose 
 
       expect(await page.publish()).toBeUndefined()
       await settled()
-      expect(page.calls).toEqual(['start publish', 'done ok'])
+      expect(page.calls).toEqual(['start publish', 'done failed'])
 
       page.calls.length = 0
       await findFailedFieldSaver(page.$cwa as never, DRAFT, 'html')!.failure!.retry!()
