@@ -182,6 +182,16 @@ function unpacked(text: string) {
   }
 }
 
+async function flushRedis(url: string) {
+  const { hostname, port } = new URL(url)
+  const socket = connect(Number(port), hostname)
+  await new Promise(resolve => socket.once('connect', resolve))
+  const answered = new Promise(resolve => socket.once('data', resolve))
+  socket.write('*1\r\n$8\r\nFLUSHALL\r\n')
+  await answered
+  socket.destroy()
+}
+
 export async function listenRedis(url: string) {
   const { hostname, port } = new URL(url)
   const socket = connect(Number(port), hostname)
@@ -326,6 +336,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
   linked: async ({ redis, linkedBrowsers }, use, testInfo) => {
     const env = { NUXT_CWA_REDIS_URL: redis, NUXT_PUBLIC_CWA_API_URL_BROWSER: `http://${LINKED_HOST}/_api` }
     const servers = SITE_PORTS.map((port, index) => new SiteServer(port, `http://${LINKED_HOST}`, () => linkedBrowsers[index]!, env)) as [SiteServer, SiteServer]
+    await flushRedis(redis)
     await Promise.all(servers.map(server => server.start()))
     await use(servers)
     await Promise.all(servers.map(server => server.stop('SIGKILL')))
