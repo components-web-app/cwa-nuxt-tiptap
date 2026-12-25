@@ -118,8 +118,8 @@ const deleteDraft = () => run({ name: 'delete', iri, targetIri: current.value, r
   const draft = await latest(iri)
   return $fetch(`/fake${draft['@id']}`, { method: 'DELETE', headers: versioned(draft) })
 })
-const restore = (html: string) => run({ name: 'restore', iri: current.value, targetIri: current.value, from: 'history' }, async () => {
-  const at = await latest(current.value)
+const restore = (html: string) => run({ name: 'restore', iri, targetIri: iri, from: 'history' }, async () => {
+  const at = await latest(iri)
   return $fetch(`/fake${at['@id']}`, { method: 'PATCH', body: { html }, headers: versioned(at) })
 })
 const trash = () => run({ name: 'delete', iri, targetIri: current.value, recoverable: true }, async () => trashed.value = true)

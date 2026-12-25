@@ -4,7 +4,7 @@ import { encodeMessage } from '../../co-editing/protocol'
 import { createOwnerSite } from '../../../../test/utils/owner-site'
 import type { OwnerSite } from '../../../../test/utils/owner-site'
 import type { HeldMessage } from '../../../../test/utils/fake-redis'
-import { answersLocks, heardOn, OP, passing, restore, runOp, startOp, untilGo } from '../../../../test/utils/owner-ops'
+import { answersLocks, DRAFT, heardOn, OP, passing, restore, runOp, startOp, untilGo } from '../../../../test/utils/owner-ops'
 
 async function ready(options: Parameters<typeof createOwnerSite>[0] = {}) {
   const site = await createOwnerSite(options)
@@ -45,6 +45,30 @@ describe('wait and cut', () => {
     const at = await goAfter(site, await startOp(site, 'a', restore()))
 
     expect(at).toBe(0)
+  })
+
+  test('a restore from History while one window\'s sends are lost cuts that window, restores the draft, unlocks everyone, and no later save writes the old text over it', async () => {
+    const site = await createOwnerSite({ publishable: true, draft: { iri: DRAFT, html: '<p>Draft</p>', version: 1 } })
+    const alice = answersLocks(await site.open('a', 'alice', { iri: DRAFT }))
+    const bob = await site.open('b', 'bob', { iri: DRAFT })
+    await site.advance(1000)
+    alice.type('two words')
+    await site.advance(5000)
+    bob.offline()
+    bob.type('mine')
+    const heard = heardOn(site)
+    const restored = () => site.api.draft = { iri: DRAFT, html: '<p>Earlier</p>', version: site.api.draft!.version + 1 }
+    await runOp(site, 'a', restore(), restored)
+    await site.advance(3000)
+    const unlocked = [alice, bob].map(window => window.inbox.some(message => message.type === 'unlock' && message.epoch === 1))
+    const told = bob.inbox.find(message => message.type === 'unlock')
+    const base = told?.type === 'unlock' ? Y.decodeSnapshot(told.base) : undefined
+    const mineSaved = (base?.sv.get(bob.doc.clientID) ?? 0) >= Y.getState(bob.doc.store, bob.doc.clientID)
+    bob.online()
+    bob.type('again')
+    await site.advance(15_000)
+
+    expect([heard.of('cut').map(({ conns }) => conns), unlocked, told?.type === 'unlock' && told.notice, mineSaved, site.api.draft?.html, site.projected(DRAFT)]).toEqual([[[bob.id]], [true, true], 'Restored', false, '<p>Earlier</p>', '<p>Earlier</p>'])
   })
 
   test('an unreplied connection is sent `cut`, and its relay keeps it on its room', async () => {

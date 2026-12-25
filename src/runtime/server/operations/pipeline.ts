@@ -138,9 +138,8 @@ export function createPipeline(core: PipelineCore) {
       case 'publish':
         return all
       case 'delete':
-        return started.op && 'targetIri' in started.op && started.op.targetIri === core.text.iri ? all : byIri(started.op && 'targetIri' in started.op ? started.op.targetIri : undefined)
       case 'restore':
-        return byIri(started.op && 'targetIri' in started.op ? started.op.targetIri : undefined)
+        return started.op && 'targetIri' in started.op && started.op.targetIri === core.text.iri ? all : byIri(started.op && 'targetIri' in started.op ? started.op.targetIri : undefined)
       case 'refuse':
         return all.filter(version => version.room === started.refused?.room)
       case 'keep':

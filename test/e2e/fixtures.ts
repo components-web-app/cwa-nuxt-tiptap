@@ -211,21 +211,23 @@ export async function listenRedis(url: string) {
 
 export interface OpenOptions { user?: string, path?: string, ready?: boolean, cuttable?: boolean }
 
-const cutOffs = new WeakMap<Page, { off: () => void, on: () => void }>()
+const cutOffs = new WeakMap<Page, { off: () => void, on: () => void, mute: () => void }>()
 
 async function routeSockets(page: Page) {
   const held: (() => void)[] = []
   let off = false
+  let muted = false
   const pass = (send: () => void) => off ? held.push(send) : send()
   await page.routeWebSocket(/.*/, (socket) => {
     const server = socket.connectToServer()
-    socket.onMessage(message => pass(() => server.send(message)))
+    socket.onMessage(message => muted || pass(() => server.send(message)))
     server.onMessage(message => pass(() => socket.send(message)))
     server.onClose(() => pass(() => socket.close()))
     socket.onClose(() => server.close())
   })
   cutOffs.set(page, {
     off: () => off = true,
+    mute: () => muted = true,
     on() {
       off = false
       held.splice(0).forEach(send => send())

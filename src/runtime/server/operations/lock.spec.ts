@@ -41,7 +41,7 @@ function relayOps() {
 }
 
 describe('lock, ack and reply', () => {
-  test('a publish locks D and P; a delete of D locks D; others lock their target', async () => {
+  test('a publish, or a restore naming the live version, locks D and P; a delete or restore of D locks D', async () => {
     const locked: string[][] = []
     for (const op of [publish(), deleteDraft(), restore(DRAFT), restore()]) {
       const { site, heard } = await ready(drafted)
@@ -49,7 +49,7 @@ describe('lock, ack and reply', () => {
       locked.push(Object.keys(heard.of('lock')[0]?.rooms ?? {}).sort())
     }
 
-    expect(locked).toEqual([[room(DRAFT, 0), room(LIVE, 0)].sort(), [room(DRAFT, 0)], [room(DRAFT, 0)], [room(LIVE, 0)]])
+    expect(locked).toEqual([[room(DRAFT, 0), room(LIVE, 0)].sort(), [room(DRAFT, 0)], [room(DRAFT, 0)], [room(DRAFT, 0), room(LIVE, 0)].sort()])
   })
 
   test('a lock goes on the op channel and to the owner\'s own connections', async () => {
@@ -179,12 +179,12 @@ describe('lock, ack and reply', () => {
 
   test('a relay acks at once, naming its connections on the locked rooms', async () => {
     const { site, heard } = await ready(drafted)
-    const bob = await site.open('b', 'bob')
-    await site.open('b', 'dora', { iri: DRAFT })
+    await site.open('b', 'bob')
+    const dora = await site.open('b', 'dora', { iri: DRAFT })
     await site.request('b', 'admin-2')
-    await startOp(site, 'a', restore())
+    await startOp(site, 'a', restore(DRAFT))
 
-    expect(heard.of('ack').map(({ server, conns }) => [server, conns])).toEqual([['a', [expect.stringMatching(/^a-window/)]], ['b', [bob.id]]])
+    expect(heard.of('ack').map(({ server, conns }) => [server, conns])).toEqual([['a', []], ['b', [dora.id]]])
   })
 
   test('a relay replies for each window as its `locked` arrives, with the update since `sv`', async () => {
@@ -233,9 +233,9 @@ describe('lock, ack and reply', () => {
     const { site, alice } = await ready(drafted)
     const bob = await site.open('b', 'bob')
     const dora = await site.open('b', 'dora', { iri: DRAFT })
-    await startOp(site, 'b', restore())
+    await startOp(site, 'b', restore(DRAFT))
 
-    expect([alice.inbox.map(({ type }) => type), bob.inbox.map(({ type }) => type), dora.inbox]).toEqual([['lock'], ['lock'], []])
+    expect([dora.inbox.map(({ type }) => type), alice.inbox, bob.inbox]).toEqual([['lock'], [], []])
   })
 
   test('an unreadable lock, ack, reply, cut, unlock or done is ignored', async () => {
