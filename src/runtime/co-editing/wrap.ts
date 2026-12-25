@@ -1,4 +1,4 @@
-// Runs a publish, delete or restore through the owner of each text of its component this tab has co-edited: starts it over the text's room when the tab holds it synced, or as a plain request when it doesn't, goes on only at `go`, and says once the action is done whether it worked.
+// Runs a publish, delete or restore through the owner of each text of its component this tab has co-edited: starts it over the text's room when the tab holds it synced, or as a plain request when it doesn't, goes on only at `go`, says once the action is done whether it worked, and holds the room until the owner unlocks it.
 import { decodeMessage, encodeMessage } from './protocol'
 import type { Messages, Operation } from './protocol'
 import { OP_ROUTE } from './shared-text'
@@ -31,7 +31,7 @@ export interface WrapperDeps {
 
 export class ActionRefused extends Error {}
 
-interface Started { done: (ok: boolean) => void }
+interface Started { done: (ok: boolean) => Promise<unknown> }
 
 export function passesThrough(action: Action) {
   return action.name === 'add' || (action.name === 'delete' && action.recoverable) || (action.name === 'restore' && action.from === 'trash')
@@ -42,6 +42,19 @@ export function operationOf(action: Exclude<Action, { name: 'add' }>): Operation
 }
 
 export function createActionWrapper({ targets, post, newId }: WrapperDeps) {
+  function untilUnlocked(room: Room, opId: string, send: () => void) {
+    return new Promise<void>((resolve) => {
+      const finish = () => {
+        clearTimeout(timer)
+        stop()
+        resolve()
+      }
+      const stop = room.heard(message => 'opId' in message && message.opId === opId && (message.type === 'unlock' || message.type === 'fail') && finish())
+      const timer = setTimeout(finish, GO_MS)
+      send()
+    })
+  }
+
   function overRoom(room: Room, op: Operation) {
     const opId = newId()
     return new Promise<Started>((resolve, reject) => {
@@ -55,7 +68,7 @@ export function createActionWrapper({ targets, post, newId }: WrapperDeps) {
         }
         if (message.type === 'go') {
           finish()
-          resolve({ done: ok => room.send({ type: 'done', opId, ok }) })
+          resolve({ done: ok => untilUnlocked(room, opId, () => room.send({ type: 'done', opId, ok })) })
         }
         else if (message.type === 'fail') {
           finish()
@@ -93,8 +106,7 @@ export function createActionWrapper({ targets, post, newId }: WrapperDeps) {
     const went = started.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
     const failed = started.find(result => result.status === 'rejected')
     if (failed) {
-      went.forEach(one => one.done(false))
-      letGo()
+      Promise.all(went.map(one => one.done(false))).finally(letGo)
       throw failed.reason
     }
     let ok = false
@@ -104,8 +116,7 @@ export function createActionWrapper({ targets, post, newId }: WrapperDeps) {
       return result
     }
     finally {
-      went.forEach(one => one.done(ok))
-      letGo()
+      Promise.all(went.map(one => one.done(ok))).finally(letGo)
     }
   }
 }

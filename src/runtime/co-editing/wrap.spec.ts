@@ -103,20 +103,39 @@ describe('the action wrapper', () => {
     expect([await running, before, otherGo, action.mock.calls.length, startOf(open.sent).op]).toEqual(['published', 0, 0, 1, { kind: 'publish', iri: LIVE, targetIri: DRAFT, at: '2027-01-01T00:00:00Z' }])
   })
 
-  test('the room an action runs over is held open until it has told the owner it is done, also when the editor closed', async () => {
+  test('the room an action runs over is held open until the owner unlocks it, so the owner can still read and seed through it after the action, also when the editor closed', async () => {
     const open = room()
     const release = vi.fn()
     const { wrapped } = wrapper([{ iri: DRAFT, field: 'html', epoch: 0, room: open.shared, release }])
-    let during: number | undefined
-    const running = wrapped(publish, async () => {
-      during = release.mock.calls.length
-      return 'published'
-    })
+    const running = wrapped(publish, async () => 'published')
+    await Promise.resolve()
+    const opId = startOf(open.sent).opId
+    open.tell({ type: 'go', opId })
+    const result = await running
+    const afterDone = [open.sent.at(-1)?.type, release.mock.calls.length]
+    open.tell({ type: 'unlock', opId: 'other-op', epoch: 1, base: new Uint8Array() })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const afterOther = release.mock.calls.length
+    open.tell({ type: 'unlock', opId, epoch: 1, base: new Uint8Array() })
+    await new Promise(resolve => setTimeout(resolve, 0))
+
+    expect([result, afterDone, afterOther, release.mock.calls.length]).toEqual(['published', ['done', 0], 0, 1])
+  })
+
+  test('a room whose unlock never comes is let go 15 s after the action', async () => {
+    vi.useFakeTimers()
+    const open = room()
+    const release = vi.fn()
+    const { wrapped } = wrapper([{ iri: DRAFT, field: 'html', epoch: 0, room: open.shared, release }])
+    const running = wrapped(publish, async () => 'published')
     await Promise.resolve()
     open.tell({ type: 'go', opId: startOf(open.sent).opId })
     await running
+    await vi.advanceTimersByTimeAsync(GO_MS - 1)
+    const before = release.mock.calls.length
+    await vi.advanceTimersByTimeAsync(1)
 
-    expect([during, release.mock.calls.length, open.sent.at(-1)?.type]).toEqual([0, 1, 'done'])
+    expect([before, release.mock.calls.length]).toEqual([0, 1])
   })
 
   test('fail, or 15 s with no go, throws and nothing runs, and the owner is told it is over so it never waits', async () => {
