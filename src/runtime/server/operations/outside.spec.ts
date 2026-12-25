@@ -115,6 +115,18 @@ describe('the outside op', () => {
     expect([afterOurs, heard.of('lock').length, site.stored()]).toEqual([[0, 0], 1, '<p>Outside</p>'])
   })
 
+  test('a refresh hint that finds no window open to read with is read again once one opens, and applied', async () => {
+    const { site, alice } = await ready()
+    writeOutside(site, '<p>Outside</p>')
+    hint(alice)
+    alice.close()
+    await site.settle()
+    const bob = await site.open('a', 'bob', { prepare: answersLocks })
+    await site.advance(5000)
+
+    expect([site.storedState()?.epoch, unlockOf(bob)?.notice, roomHtml(site, 'a', room(LIVE, 1))]).toEqual([1, 'Changed outside the editor', '<p>Outside</p>'])
+  })
+
   test('refresh hints for one text arriving together are taken as one', async () => {
     const { site, alice, heard } = await ready()
     const bob = answersLocks(await site.open('b', 'bob'))

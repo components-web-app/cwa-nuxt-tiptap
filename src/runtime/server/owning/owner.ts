@@ -102,6 +102,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
   const sent = new Map<string, Sent>()
   const gone = new Set<string>()
   const unanswered = new Map<string, { count: number, server: string, at: number }>()
+  let unread = false
   const usable = (conn: string) => {
     const missed = unanswered.get(conn)
     return !gone.has(conn) && (!missed || missed.count < RETRIES || clock.now() - missed.at >= UNHEARD_RETRY_MS)
@@ -228,6 +229,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       }
       closed(last) && gone.add(holder.conn)
     }
+    unread ||= (build.kind === 'read' || build.kind === 'rows') && last.status === MISDIRECTED && (!last.body || closed(last))
     return last
   }
 
@@ -356,6 +358,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
   }
 
   function outside(iri: string) {
+    unread = false
     hooks.outside?.(iri)
     pipeline.outside(iri)
   }
@@ -731,6 +734,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       case 'here':
         message.server !== server && remote.set(message.server, message.conns)
         Object.values(message.conns).forEach(room => stale(message.server, room))
+        Object.keys(message.conns).length && unread && outside(text.iri)
         return
       case 'left': {
         const version = versionOfRoom(message.room)
