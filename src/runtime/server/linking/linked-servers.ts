@@ -23,8 +23,19 @@ interface RedisLike {
 }
 
 interface RedisClient extends Redis, Subscriber {
+  status: string
   duplicate: () => RedisClient
   on: ((event: 'message', handler: (channel: string, message: string) => void) => unknown) & ((event: 'error', handler: () => void) => unknown)
+  once: (event: 'ready' | 'error', handler: () => void) => unknown
+}
+
+function settled(client: RedisClient) {
+  return client.status === 'ready'
+    ? Promise.resolve()
+    : new Promise<void>((resolve) => {
+        client.once('ready', resolve)
+        client.once('error', resolve)
+      })
 }
 
 const HOOKS = ['onLoadDocument', 'afterLoadDocument', 'onChange', 'onAwarenessUpdate', 'beforeUnloadDocument', 'afterUnloadDocument', 'beforeBroadcastStateless'] as const
@@ -104,5 +115,6 @@ export async function linkServers(setting: RedisSetting, { warn, isLoaded }: { w
   const [redis, subscriber] = [pub.duplicate(), pub.duplicate()]
   redis.on('error', () => {})
   subscriber.on('error', () => {})
+  await Promise.all([settled(redis), settled(subscriber)])
   return { redis, subscriber, extension: extension as unknown as Extension }
 }
