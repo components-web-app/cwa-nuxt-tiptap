@@ -1,8 +1,8 @@
 import type { Page } from '@playwright/test'
-import { START, control, count, editor, expect, expectEverywhere, field, fieldState, held, keepingMine, stored, test, text, typeWords } from './fixtures'
+import { START, conflict, control, count, editor, expect, expectEverywhere, field, fieldState, held, holdActions, keepingMine, ladder, networkOf, notice, outcome, plain, releaseActions, restore, stored, test, text, typeWords, version } from './fixtures'
+import { expectEditable, publishNow, watch } from './scenarios'
 
-const waitingNotice = (page: Page) => page.getByRole('status').filter({ hasText: 'Waiting for someone to choose which text to keep…' })
-const KEPT = 'What you type goes in once it is done.'
+const OLD = '<p>An old version</p>'
 
 test('two people typing at once keep every word, once, in both windows and the stored text', async ({ site, open }) => {
   const [a, b] = [await open(site), await open(site)]
@@ -29,17 +29,21 @@ test('a window closed mid-word loses none of the words the other types', async (
   expect(count(await stored(), 'b00')).toBe(1)
 })
 
-test('a window offline for five seconds while both type keeps everything when it is back', async ({ site, open }) => {
-  const offline = 5000
+test('plain typing offline for over 8 seconds shows no loader, and keeps everything once the window is back', async ({ site, open }) => {
   const [a, b] = [await open(site), await open(site)]
   const typing = typeWords(a, 'a', 20, 'end', 150)
   await expect(editor(b)).toContainText('a02')
+  const seen = await watch(b)
   await b.context().setOffline(true)
-  const typedOffline = typeWords(b, 'b', 10, 'start')
-  await b.waitForTimeout(offline)
+  const went = Date.now()
+  const typedOffline = await typeWords(b, 'b', 18, 'start', 500)
+  const offline = Date.now() - went
+  await expect(editor(b)).toContainText(typedOffline.at(-1)!)
   expect(count(await text(a), 'b00')).toBe(0)
   await b.context().setOffline(false)
-  await expectEverywhere([a, b], [...await typing, ...await typedOffline])
+
+  await expectEverywhere([a, b], [...await typing, ...typedOffline])
+  expect([offline > 8_000, (await seen()).filter(state => state.waiting || !state.editable)]).toEqual([true, []])
 })
 
 test('the server restarting while both type loses nothing, once each window has tried again after its longest wait', async ({ site, open }) => {
@@ -97,47 +101,39 @@ test('typing deselected at once while the API is down for 15 seconds shows its s
   expect((await control()).log.filter((line: string) => line.startsWith('PATCH html 200')).map((line: string) => line.split(' ')[3])).toEqual(['admin'])
 })
 
-test('a restored version reaches both windows, and typing after it is kept', async ({ site, open }) => {
-  const [a, b] = [await open(site), await open(site)]
+test('a restore reaches both windows, the other sees who restored it and the restorer sees no notice, and typing after it is kept', async ({ site, open }) => {
+  const [a, restorer] = [await open(site), await open(site, { user: 'other' })]
   const typed = await typeWords(a, 'a', 5, 'end')
-  await expectEverywhere([a, b], typed)
-  await control({ outside: '<p>An old version</p>' })
-  await expect.poll(async () => [await text(a), await text(b), await stored()], { timeout: 20_000 }).toEqual(['An old version', 'An old version', '<p>An old version</p>'])
-  const after = await typeWords(b, 'b', 3, 'end')
-  await expectEverywhere([a, b], after)
+  await expectEverywhere([a, restorer], typed)
+  await restore(restorer, OLD)
+  await expect(outcome(restorer)).toHaveText('restore done', { timeout: 20_000 })
+
+  await expect.poll(async () => [await text(a), await text(restorer), await stored()], { timeout: 20_000 }).toEqual(['An old version', 'An old version', OLD])
+  await expect(notice(a)).toHaveText('Restored by other')
+  expect([await notice(restorer).count(), await conflict(a).count()]).toEqual([0, 0])
+  const after = await typeWords(restorer, 'b', 3, 'end')
+  await expectEverywhere([a, restorer], after)
   const now = await text(a)
   expect(typed.filter(word => count(now, word))).toEqual([])
 })
 
-test('a restore while two people type asks only them, never the admin who restored: one keeps theirs, which every window then shows, the other loads the restore', async ({ site, open }) => {
+test('a restore while two people type saves their words before it, and asks nobody anything', async ({ site, open }) => {
   const [a, b, restorer] = [await open(site), await open(site, { user: 'other' }), await open(site, { user: 'third' })]
-  const typed = [...await typeWords(a, 'a', 3, 'end'), ...await typeWords(b, 'b', 3, 'start'), ...await typeWords(restorer, 'c', 2, 'end')]
-  await expectEverywhere([a, b, restorer], typed)
-  await control({ set: { refuse: 1000 } })
-  const unsaved = [...await typeWords(a, 'x', 2, 'end'), ...await typeWords(b, 'y', 2, 'start'), ...await typeWords(restorer, 'z', 2, 'end')]
-  await control({ outside: '<p>An old version</p>', by: '/_api/users/third' })
-  await expect.poll(async () => [await text(a), await text(b), await text(restorer)], { timeout: 3_000 }).toEqual(['An old version', 'An old version', 'An old version'])
-  await expect(a.getByTestId('remote-change-keep')).toBeVisible()
-  await expect(b.getByTestId('remote-change-accept')).toBeVisible()
-  await b.locator('.ProseMirror p').first().click()
-  await b.keyboard.type('blocked', { delay: 25 })
-  await expect(restorer.getByTestId('remote-change')).toHaveCount(0)
-  expect([await text(b), await text(a)]).toEqual(['An old version', 'An old version'])
-  await b.getByTestId('remote-change-accept').click()
-  await expect(b.getByTestId('remote-change')).toHaveCount(0)
-  for (const waiting of [b, restorer]) {
-    await expect(field(waiting)).toHaveAttribute('aria-readonly', 'true')
-    await expect(waitingNotice(waiting)).toBeVisible()
+  const typed = (await Promise.all([typeWords(a, 'a', 6, 'end', 100), typeWords(b, 'b', 6, 'start', 100)])).flat()
+  await restore(restorer, OLD)
+  await expect(outcome(restorer)).toHaveText('restore done', { timeout: 20_000 })
+
+  const { writes } = await control()
+  const restoredAt = writes.findIndex((write: { user: string }) => write.user === 'third')
+  const before = plain(String(writes.slice(0, restoredAt).filter((write: { html?: string }) => write.html).at(-1)?.html))
+  expect(typed.filter(word => count(before, word) !== 1)).toEqual([])
+  await expect.poll(async () => [await text(a), await text(b), await text(restorer)], { timeout: 20_000 }).toEqual(['An old version', 'An old version', 'An old version'])
+  for (const page of [a, b]) {
+    await expect(notice(page)).toHaveText('Restored by third')
   }
-  await restorer.locator('.ProseMirror p').first().click()
-  await restorer.keyboard.type('blocked', { delay: 25 })
-  expect([await text(restorer), await text(a), await text(b)]).toEqual(['An old version', 'An old version', 'An old version'])
-  await control({ set: { refuse: 0 } })
-  await a.getByTestId('remote-change-keep').click()
-  await expectEverywhere([a, b, restorer], [...typed, ...unsaved], 40_000)
   for (const page of [a, b, restorer]) {
-    await expect(page.getByTestId('remote-change')).toHaveCount(0)
-    await expect(editor(page)).not.toHaveAttribute('aria-readonly', 'true')
+    await expect(conflict(page)).toHaveCount(0)
+    await expect(field(page)).not.toHaveAttribute('aria-readonly', 'true')
   }
 })
 
@@ -153,16 +149,16 @@ test('a change made elsewhere is saved as somebody connected, never with no cook
   expect((await control()).log.filter((line: string) => / 40[13] undefined$/.test(line))).toEqual([])
 })
 
-test('a text with nothing new to save unloads as soon as its last window closes, waiting for nobody', async ({ site, open }) => {
+test('a text with nothing new to save unloads at the server\'s next check once its last window closes, waiting for nobody', async ({ site, open }) => {
   const a = await open(site)
   const typed = await typeWords(a, 'a', 2, 'end')
   await expectEverywhere([a], typed)
   await a.context().close()
 
-  await expect.poll(() => site.lines(/ (unloaded|waiting) /).map(line => line.split(' ')[2]), { timeout: 3_000 }).toEqual(['unloaded'])
+  await expect.poll(() => site.lines(/ (unloaded|waiting) /).map(line => line.split(' ')[2]), { timeout: 7_000 }).toEqual(['unloaded'])
 })
 
-test('a person who loses access elsewhere while another types on is sent away by the next save, and nothing they type after reaches anyone', async ({ site, open }) => {
+test('a person who loses access elsewhere while another types on is sent away by the next access check, and nothing they type after reaches anyone', async ({ site, open }) => {
   const [a, b] = [await open(site), await open(site, { user: 'other' })]
   await expectEverywhere([a, b], await typeWords(b, 'b', 3, 'start'))
   const saved = (await control({ set: { users: { admin: true, other: false, visitor: false } } })).log.length
@@ -171,7 +167,7 @@ test('a person who loses access elsewhere while another types on is sent away by
   await b.locator('.ProseMirror p').first().click()
   await b.keyboard.press('Home')
   await b.keyboard.type('Z')
-  await expect(field(b)).toHaveAttribute('contenteditable', 'false', { timeout: 15_000 })
+  await expect(field(b)).toHaveAttribute('contenteditable', 'false', { timeout: 25_000 })
   const late = await typeWords(b, 'late', 3, 'start')
 
   await expectEverywhere([a], await typing)
@@ -183,7 +179,7 @@ test('a person the server refuses sees their text go read-only at once, not afte
   const [a, b] = [await open(site), await open(site, { user: 'other' })]
   await expectEverywhere([a, b], await typeWords(b, 'b', 1, 'start'))
   await control({ set: { users: { admin: true, other: false, visitor: false } } })
-  const closed = () => site.lines(/ closed /).length
+  const closed = () => site.lines(/ refused/).length
   const before = closed()
   await typeWords(b, 'c', 1, 'start')
   await expect.poll(closed, { timeout: 10_000 }).toBe(before + 1)
@@ -206,18 +202,23 @@ test('typing kept in a draft is there again once the text has unloaded and is op
   expect((await control()).draft).toBeTruthy()
 })
 
-test('a publish from outside keeps every word saved before it, and both windows go on to type into the next draft, losing none', async ({ site, open }) => {
+test('a publish from outside keeps every word saved before it, and both windows follow it and go on to type into the next draft, losing none and asked nothing', async ({ site, open }) => {
   await control({ reset: { drafts: true, live: { html: START } }, set: { reword: 'none' } })
   const [a, b] = [await open(site), await open(site)]
   const before = (await Promise.all([typeWords(a, 'a', 5, 'end', 150), typeWords(b, 'b', 5, 'start', 150)])).flat()
   await expectEverywhere([a, b], before)
   await control({ publish: true })
   await expect.poll(async () => (await control()).live.html, { timeout: 15_000 }).toContain('a04')
+  for (const page of [a, b]) {
+    await expect(version(page)).toHaveText('Live', { timeout: 15_000 })
+    await expect.poll(() => text(page), { timeout: 15_000 }).toContain('a04')
+  }
 
   const after = (await Promise.all([typeWords(a, 'c', 8, 'end', 150), typeWords(b, 'd', 8, 'start', 150)])).flat()
 
   await expectEverywhere([a, b], [...before, ...after], 30_000)
-  expect((await control()).published).toBe(1)
+  await expect(version(a)).toHaveText('Draft', { timeout: 15_000 })
+  expect([(await control()).published, await conflict(a).count(), await conflict(b).count()]).toEqual([1, 0, 0])
 })
 
 test('a state the API refuses as invalid is reported once and tried again only with backoff, never in a loop', async ({ site, open }) => {
@@ -233,7 +234,7 @@ test('a state the API refuses as invalid is reported once and tried again only w
   await a.waitForTimeout(counted)
 
   const refusals = (await control()).log.slice(before).filter((line: string) => line.includes('state 422'))
-  const reported = site.log.slice(lines).filter(line => line.includes(' failed ') && line.includes('reason=htmlHash'))
+  const reported = site.log.slice(lines).filter(line => line.includes(' failed ') && line.includes('status=422'))
   expect([refusals.length > 0 && refusals.length <= 12, reported.length]).toEqual([true, 1])
 })
 
@@ -291,12 +292,13 @@ test('one socket per tab, and none for a visitor, who loads no editor code or st
 })
 
 test('two sites served by one server never share a text, even with the same address for it, and each site\'s calls name it', async ({ site: _site, siteClient }) => {
-  const [a, alsoA, b] = [siteClient('demo-a.test'), siteClient('demo-a.test'), siteClient('demo-b.test')]
-  await Promise.all([a.synced(), alsoA.synced(), b.synced()])
+  const [a, alsoA, b, alsoB] = [siteClient('demo-a.test'), siteClient('demo-a.test'), siteClient('demo-b.test'), siteClient('demo-b.test')]
+  await Promise.all([a.synced(), alsoA.synced(), b.synced(), alsoB.synced()])
   a.type(' Apart')
   await expect.poll(alsoA.text, { timeout: 5_000 }).toContain('Apart')
-  await b.flush('after-apart')
-  expect(b.text()).not.toContain('Apart')
+  alsoB.type(' Bpart')
+  await expect.poll(b.text, { timeout: 5_000 }).toContain('Bpart')
+  expect([b.text().includes('Apart'), a.text().includes('Bpart')]).toEqual([false, false])
   const sites = (await control()).sites as string[]
   expect([sites.includes('GET state demo-a.test'), sites.includes('GET state demo-b.test'), sites.filter(line => !/ demo-[ab]\.test$/.test(line))]).toEqual([true, true, []])
 })
@@ -316,72 +318,66 @@ test('the site\'s calls for a text name its site when joining, saving and checki
   expect(((await control()).sites as string[]).filter(line => !line.endsWith(` 127.0.0.1:${site.port}`))).toEqual([])
 })
 
-test('a text held by one window\'s Publish is read-only in every other window, showing why, keeps every word typed before and during the hold, in order, at the typist\'s caret, and is editable again once released', async ({ site, open, siteClient }) => {
-  const pages = [await open(site), await open(site)]
-  const publishing = siteClient(`127.0.0.1:${site.port}`)
-  await publishing.synced()
-  const typing = typeWords(pages[1]!, 'b', 16, 'end')
-  await expect(editor(pages[1]!)).toContainText('b01')
-  publishing.hold('publishing')
-  for (const page of pages) {
-    await expect(field(page)).toHaveAttribute('aria-readonly', 'true', { timeout: 10_000 })
-    await expect(held(page)).toHaveText(`Publishing… ${KEPT}`)
-  }
-  const typed = await typing
-  await expect(pages[1]!.locator('.ProseMirror')).toBeFocused()
-  publishing.hold(false)
-
-  for (const page of pages) {
-    await expect(field(page)).not.toHaveAttribute('aria-readonly', 'true', { timeout: 10_000 })
-    await expect(held(page)).toHaveCount(0)
-  }
-  await expectEverywhere(pages, typed)
-  const shown = await text(pages[1]!)
-  expect(shown).toBe(`FirstLast ${typed.join(' ')}`)
-  await pages[1]!.keyboard.type(' after', { delay: 25 })
-  await expect.poll(() => text(pages[0]!), { timeout: 10_000 }).toBe(`${shown} after`)
-  await expect.poll(async () => (await stored()).replace(/<[^>]+>/g, ''), { timeout: 20_000 }).toBe(`${shown} after`)
-})
-
-test('a change from outside while a save is refused asks the typist, makes every other window wait, and once kept every window shows the typing', async ({ site, open }) => {
-  const pages = [await open(site), await open(site)]
-  await expectEverywhere(pages, await typeWords(pages[1]!, 'b', 2, 'end'))
-  await control({ set: { refuse: 1000 } })
-  await pages[1]!.keyboard.type(' unsaved', { delay: 25 })
-  await expect.poll(() => text(pages[0]!), { timeout: 10_000 }).toContain('unsaved')
-  await control({ outside: '<p>An old version</p>', by: '/_api/users/third' })
-  await expect(pages[1]!.getByTestId('remote-change-keep')).toBeVisible({ timeout: 10_000 })
-  await expect(waitingNotice(pages[0]!)).toBeVisible()
-  await control({ set: { refuse: 0 } })
-  await pages[1]!.getByTestId('remote-change-keep').click()
-
-  await expectEverywhere(pages, ['b00', 'b01', 'unsaved'], 30_000)
-  for (const page of pages) {
-    await expect(waitingNotice(page)).toHaveCount(0)
-    await expect(editor(page)).not.toHaveAttribute('aria-readonly', 'true')
-  }
-})
-
-test('a Publish held and flushed on the draft\'s text while two windows type keeps every word they type, published or in the next draft once those asked keep theirs', async ({ site, open, siteClient }) => {
+test('keys pressed while someone publishes are held, then go in once it is done, in order, at the typist\'s caret, and the other person\'s caret comes back', async ({ site, open }) => {
   await control({ reset: { drafts: true, live: { html: START } }, set: { reword: 'none' } })
   const [a, b] = [await open(site), await open(site)]
+  await expectEverywhere([a, b], await typeWords(a, 'f', 1, 'end'))
+  await expect(version(a)).toHaveText('Draft', { timeout: 15_000 })
+  await b.locator('.ProseMirror p').last().click()
+  await b.keyboard.press('End')
+  await expect(a.locator('.cwa-tiptap-caret')).toHaveCount(1)
+  await holdActions(a)
+  await publishNow(a)
+  await expect(held(b)).toBeVisible({ timeout: 10_000 })
+  await expect(field(b)).toHaveAttribute('aria-readonly', 'true')
+  await b.keyboard.type(' h1 h2 h3', { delay: 40 })
+  expect(await text(b)).toBe('FirstLast f00')
+  await releaseActions(a)
+
+  await expect(held(b)).toHaveCount(0, { timeout: 15_000 })
+  await expect.poll(() => text(b), { timeout: 10_000 }).toBe('FirstLast f00 h1 h2 h3')
+  await expect(b.locator('.ProseMirror')).toBeFocused()
+  await expect(a.locator('.cwa-tiptap-caret')).toHaveCount(1, { timeout: 10_000 })
+  await expect.poll(async () => plain((await control()).live.html), { timeout: 15_000 }).toBe('First Last f00')
+  await expectEverywhere([a, b], ['f00', 'h1', 'h2', 'h3'])
+})
+
+test('a change from outside that cannot finish while the API fails keeps the typing not saved yet, and runs again once the API is back', async ({ site, open }) => {
+  const [a, b] = [await open(site), await open(site, { user: 'other' })]
+  await expectEverywhere([a, b], await typeWords(b, 'b', 2, 'end'))
+  await control({ fail: { mode: 500, ms: 6_000 } })
+  await b.keyboard.type(' unsaved', { delay: 25 })
+  await expect.poll(() => text(a), { timeout: 10_000 }).toContain('unsaved')
+  await control({ outside: OLD, by: '/_api/users/third' })
+  await expect.poll(async () => (await control()).failing, { timeout: 15_000 }).toBe(false)
+
+  await expect(conflict(b)).toBeVisible({ timeout: 20_000 })
+  await expect(conflict(b)).toHaveAccessibleName(/Changed outside the editor \(by third\)/)
+  await b.getByRole('button', { name: 'Keep mine' }).click()
+  await expectEverywhere([a, b], ['b00', 'b01', 'unsaved'], 30_000)
+  await expect(notice(a)).toHaveText('other kept their version')
+  for (const page of [a, b]) {
+    await expect(conflict(page)).toHaveCount(0)
+    await expect(field(page)).not.toHaveAttribute('aria-readonly', 'true')
+  }
+})
+
+test('a Publish while two windows type keeps every word they type, published or in the next draft, publishes once and asks nobody anything', async ({ site, open }) => {
+  await control({ reset: { drafts: true, live: { html: START } }, set: { reword: 'none' } })
+  const [a, b, publisher] = [await open(site), await open(site), await open(site)]
   const first = await typeWords(a, 'f', 2, 'end')
   await expectEverywhere([a, b], first)
-  const publishing = siteClient(`127.0.0.1:${site.port}`, undefined, undefined, (await control()).draft.iri)
-  await publishing.synced()
-  const keeping = keepingMine([a, b])
+  await expect(version(publisher)).toHaveText('Draft', { timeout: 15_000 })
+  const seen = [await watch(a), await watch(b)]
   const typing = Promise.all([typeWords(a, 'a', 24, 'end', 150), typeWords(b, 'b', 24, 'start', 150)])
   await expect(editor(a)).toContainText('a05')
   await expect(editor(a)).toContainText('b05')
-  publishing.hold('publishing')
-  await publishing.flush('f')
-  await control({ publish: true })
-  publishing.hold(false)
+  await publishNow(publisher)
   const typed = (await typing).flat()
 
   await expectEverywhere([a, b], [...first, ...typed], 30_000)
-  await keeping()
-  expect((await control()).published).toBe(1)
+  const states = [...await seen[0]!(), ...await seen[1]!()]
+  expect([(await control()).published, states.filter(state => state.conflict)]).toEqual([1, []])
 })
 
 type Dom = HTMLElement & { editor: { commands: { setTextSelection: (range: { from: number, to: number }) => void }, state: { doc: { textBetween: (from: number, to: number) => string }, selection: { from: number, to: number } } } }
@@ -410,19 +406,112 @@ async function dropFirstWordAtEnd(page: Page) {
   })
 }
 
-test('a selection dropped elsewhere in a window whose text is held moves nothing in either window or the store, and the same drag moves it once the hold ends', async ({ site, open, siteClient }) => {
-  await control({ reset: { live: { html: '<p>Drag me here</p><p>Drop target</p>' } }, set: { reword: 'none' } })
+test('a selection dropped elsewhere in a window whose text is locked moves nothing in either window or the store, and the same drag moves it once the lock ends', async ({ site, open }) => {
+  const DRAG = '<p>Drag me here</p><p>Drop target</p>'
+  await control({ reset: { live: { html: DRAG } }, set: { reword: 'none' } })
   const [a, b] = [await open(site), await open(site)]
-  const publishing = siteClient(`127.0.0.1:${site.port}`)
-  await publishing.synced()
-  publishing.hold('publishing')
+  await holdActions(b)
+  await restore(b, DRAG)
   await expect(field(a)).toHaveAttribute('aria-readonly', 'true', { timeout: 10_000 })
   await dropFirstWordAtEnd(a)
-  await publishing.flush('after-drop')
-  expect([await text(a), await text(b), await stored()]).toEqual(['Drag me hereDrop target', 'Drag me hereDrop target', '<p>Drag me here</p><p>Drop target</p>'])
-  publishing.hold(false)
+  expect(await text(a)).toBe('Drag me hereDrop target')
+  await releaseActions(b)
+  await expect(outcome(b)).toHaveText('restore done', { timeout: 15_000 })
   await expect(field(a)).not.toHaveAttribute('aria-readonly', 'true', { timeout: 10_000 })
+  expect([await text(a), await text(b), await stored()]).toEqual(['Drag me hereDrop target', 'Drag me hereDrop target', DRAG])
   await dropFirstWordAtEnd(a)
 
   await expect.poll(async () => [await text(a), await text(b), await stored()].map(found => [found.includes('Drag me'), found.includes('targetDrag')]), { timeout: 20_000 }).toEqual([[false, true], [false, true], [false, true]])
+})
+
+test('an API write while two people type tells each why the text changed, and keeps every word they typed before it', async ({ site, open }) => {
+  const [a, b] = [await open(site), await open(site, { user: 'other' })]
+  const keeping = keepingMine([a, b])
+  const seen = [await watch(a), await watch(b)]
+  const typing = Promise.all([typeWords(a, 'a', 8, 'end', 150), typeWords(b, 'b', 8, 'start', 150)])
+  await expect(editor(a)).toContainText('a04')
+  await expect(editor(a)).toContainText('b04')
+  await control({ outside: '<p>Written by the API</p>' })
+  const typed = (await typing).flatMap(words => words.slice(0, 5))
+
+  await expectEverywhere([a, b], typed, 30_000)
+  await keeping()
+  const told = await Promise.all(seen.map(async states => (await states()).some(state => state.notices.includes('Changed outside the editor') || state.conflict)))
+  expect(told).toEqual([true, true])
+})
+test('an API write that changes nothing shows no lock and no notice in any window', async ({ site, open }) => {
+  const [a, b] = [await open(site), await open(site)]
+  await expectEverywhere([a, b], await typeWords(a, 'a', 3, 'end'))
+  const seen = [await watch(a), await watch(b)]
+  const { live } = await control()
+  await control({ outside: live.html })
+  await expectEverywhere([a, b], await typeWords(b, 'b', 3, 'end'))
+
+  await expect.poll(async () => (await control()).rows[0].row?.forVersion, { timeout: 10_000 }).toBe((await control()).live.v)
+  const states = [...await seen[0]!(), ...await seen[1]!()]
+  expect(states.filter(state => !state.editable || state.notices || state.conflict)).toEqual([])
+})
+for (const choice of ['Keep mine', 'Use theirs'] as const) {
+  test(`a window whose messages are held up for over 1.5 s during a restore is shown its words afterwards, read-only, and ${choice} ${choice === 'Keep mine' ? 'puts its version back for everyone' : 'keeps the restore'}`, async ({ site, open }) => {
+    const [a, b] = [await open(site), await open(site, { user: 'other', cuttable: true })]
+    await expectEverywhere([a, b], await typeWords(b, 'b', 2, 'end'))
+    networkOf(b).off()
+    await b.keyboard.type(' offline1 offline2', { delay: 25 })
+    await restore(a, OLD)
+    await expect(outcome(a)).toHaveText('restore done', { timeout: 20_000 })
+    await expect.poll(() => text(a)).toBe('An old version')
+    networkOf(b).on()
+
+    await expect(conflict(b)).toBeVisible({ timeout: 40_000 })
+    await expect(field(b)).toHaveAttribute('aria-readonly', 'true')
+    await b.getByRole('button', { name: choice }).click()
+    await expect(conflict(b)).toHaveCount(0)
+    if (choice === 'Keep mine') {
+      await expectEverywhere([a, b], ['b00', 'b01', 'offline1', 'offline2'], 30_000)
+      await expect(notice(a)).toHaveText('other kept their version')
+    }
+    else {
+      await expect.poll(async () => [await text(a), await text(b), await stored()], { timeout: 10_000 }).toEqual(['An old version', 'An old version', OLD])
+    }
+    await expectEditable(b)
+    await expectEverywhere([a, b], await typeWords(b, 'c', 2, 'end'))
+  })
+}
+test('a window whose lock goes unanswered shows a loader after 2 s and "Waiting for the server…" after 8 s, holding its keys until it is done', async ({ site, open }) => {
+  const [a, b] = [await open(site), await open(site)]
+  await expectEverywhere([a, b], await typeWords(b, 'b', 1, 'end'))
+  const seen = await watch(b)
+  await holdActions(a)
+  await restore(a, (await control()).live.html)
+  await expect(held(b)).toBeVisible({ timeout: 10_000 })
+  const locked = Date.now()
+  await b.keyboard.type(' k1 k2', { delay: 40 })
+  await expect(b.getByRole('status').filter({ hasText: 'Waiting for the server…' })).toBeVisible({ timeout: 12_000 })
+  const waited = Date.now() - locked
+  expect(await text(b)).toBe('FirstLast b00')
+  await releaseActions(a)
+
+  await expect.poll(() => text(b), { timeout: 15_000 }).toBe('FirstLast b00 k1 k2')
+  await expect(ladder(b)).toHaveCount(0)
+  const states = (await seen()).filter(state => state.t >= locked)
+  const loader = states.find(state => state.waiting)!.t - locked
+  expect([loader >= 1_500 && loader < 3_000, waited >= 7_500]).toEqual([true, true])
+})
+test('a 500 at the cut leaves everyone editable, publishes nothing, and saves the typing once the API is back', async ({ site, open }) => {
+  await control({ reset: { drafts: true, live: { html: START } }, set: { reword: 'none' } })
+  const [a, b] = [await open(site, { path: '/editor?states' }), await open(site)]
+  await expectEverywhere([a, b], await typeWords(a, 'a', 2, 'end'))
+  await expect(version(a)).toHaveText('Draft', { timeout: 15_000 })
+  await control({ set: { refuse: 1000 } })
+  const typed = await typeWords(b, 'u', 2, 'end')
+  await expect.poll(() => text(a), { timeout: 10_000 }).toContain('u01')
+  await publishNow(a)
+
+  await expect(outcome(a)).toHaveText(/^publish failed/, { timeout: 20_000 })
+  await control({ set: { refuse: 0 } })
+  await expectEditable(a)
+  await expectEditable(b)
+  const after = await typeWords(b, 'v', 2, 'end')
+  await expectEverywhere([a, b], ['a00', 'a01', ...typed, ...after], 30_000)
+  expect([(await control()).published, (await control()).live.html, await conflict(a).count(), await conflict(b).count()]).toEqual([0, START, 0, 0])
 })

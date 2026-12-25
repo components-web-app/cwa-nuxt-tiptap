@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test'
 import { control, editor, expect } from './fixtures'
 
-export interface Seen { t: number, editable: boolean, text: string, notices: string, error: boolean, focused: boolean }
+export interface Seen { t: number, editable: boolean, text: string, notices: string, error: boolean, focused: boolean, waiting: boolean, conflict: boolean }
 
 export async function watch(page: Page) {
   await page.evaluate(() => {
@@ -17,6 +17,8 @@ export async function watch(page: Page) {
         notices: [...document.querySelectorAll('[role="status"]')].map(notice => notice.textContent).join(' '),
         error: !!document.querySelector('[data-testid="field-state"]')?.textContent?.includes('error'),
         focused: !!found?.contains(document.activeElement),
+        waiting: !!document.querySelector('.cwa-tiptap-waiting'),
+        conflict: !!document.querySelector('.cwa-tiptap-conflict'),
       }
       const last = recorded.__seen.at(-1)
       if (!last || JSON.stringify({ ...last, t: 0 }) !== JSON.stringify({ ...state, t: 0 })) {
