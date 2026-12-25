@@ -672,6 +672,15 @@ describe('CwaTipTapEditor: a draft and its published version', () => {
     expect([draft.writes, live.writes]).toEqual([[], []])
   })
 
+  test('the page moving the window off its draft, as when the draft was published elsewhere, tells the text\'s server, as the protocol\'s refresh hint', async () => {
+    const draft = await versionsOf(DRAFT)
+    await vi.waitFor(() => expect(isShared(draft.editor())).toBe(true))
+
+    await draft.wrapper.setProps({ iri: LIVE })
+
+    expect(server.heard(textRoom(DRAFT)).filter(({ type }) => type === 'refresh')).toEqual([{ type: 'refresh' }])
+  })
+
   test('two people on the same draft share one text', async () => {
     const first = await versionsOf(DRAFT, 'first')
     const second = await versionsOf(DRAFT, 'second')

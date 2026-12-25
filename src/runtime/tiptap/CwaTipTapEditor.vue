@@ -491,7 +491,7 @@ function storedHtml(): string | null | undefined {
   return $cwa.resources.getResource(props.iri).value?.data?.[props.field]
 }
 
-watch(() => [props.iri, storedHtml()] as const, ([iri], [before]) => iri === before && shared.value?.provider.sendStateless(encodeMessage('fromWindow', { type: 'refresh' })))
+watch(() => [props.iri, storedHtml()] as const, () => shared.value?.provider.sendStateless(encodeMessage('fromWindow', { type: 'refresh' })))
 
 watch(me, user => editor.value?.commands.updateUser?.(user))
 watch(peers, () => editor.value && relabel(editor.value.view.dom, carets))
