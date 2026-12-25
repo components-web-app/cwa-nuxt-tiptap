@@ -104,7 +104,11 @@ async function serve(req: IncomingMessage, res: ServerResponse) {
   const write = method !== 'GET'
   ;(state || (write && html)) && S.sites.push(`${method} ${state ? 'state' : 'html'} ${req.headers['x-site'] ?? '-'}`)
   const delay = typeof S.delay === 'number' ? S.delay : S.delay[0] + Math.random() * (S.delay[1] - S.delay[0])
+  const since = S
   delay && await new Promise(resolve => setTimeout(resolve, delay))
+  if (S !== since) {
+    return req.socket.destroy()
+  }
   const no = (code: number, line = `${method} ${path} ${code} ${user}`) => {
     S.log.push(line)
     return send(code)
