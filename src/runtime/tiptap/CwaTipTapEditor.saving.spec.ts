@@ -428,6 +428,16 @@ describe('CwaTipTapEditor when its field goes read-only or away while the site\'
     expect([openBefore, server.open(), $cwa.resources.getResource(DRAFT).value?.data?.html]).toEqual([[NAME], [], '<p>Hello!</p>'])
   })
 
+  test('deselected while its typing waits for the server, the text still answers a lock on it, so an op over it is never held up', async () => {
+    const { wrapper } = await savingOnLive()
+    await wrapper.setProps({ disabled: true })
+    await nextTick()
+
+    server.lock(NAME, 'op-quiet')
+
+    await vi.waitFor(() => expect(server.heard(NAME).filter(({ type }) => type === 'locked')).toEqual([{ type: 'locked', opId: 'op-quiet' }]))
+  })
+
   test('unmounted, with no editor mounted when the server answers, the draft its save made is still stored in the page', async () => {
     const { $cwa, wrapper, told } = await savingOnLive()
 

@@ -260,6 +260,13 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
         provider.forceSync()
       },
     })
+    const quietLock = windowLock({
+      provider,
+      sendLocked: opId => send(current, { type: 'locked', opId }),
+      answersAtOnce: () => false,
+      typist: () => false,
+      expired: () => {},
+    })
     const onUnlock = ({ opId, epoch: next, base, prior, name: to, notice: told }: Extract<Messages['toWindow'], { type: 'unlock' }>) => {
       ladder.end('locked')
       ladder.end(`start:${opId}`)
@@ -303,6 +310,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
         return
       }
       if (shared.value !== current) {
+        message.type === 'lock' ? quietLock.heard(message.opId) : message.type === 'unlock' && quietLock.end()
         return
       }
       switch (message.type) {
@@ -370,6 +378,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
       },
       release(options) {
         current.quiet()
+        quietLock.end()
         provider.off('stateless', onStateless)
         release(options)
       },
