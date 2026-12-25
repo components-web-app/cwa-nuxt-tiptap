@@ -58,6 +58,7 @@
 </template>
 
 <script setup lang="ts">
+import type { Ref } from 'vue'
 import { CwaManagerPanelArea } from '#cwa/test-utils/manager-panel-area'
 
 type Item = Record<string, any>
@@ -124,8 +125,15 @@ const restore = (html: string) => run({ name: 'restore', iri: current.value, tar
 const trash = () => run({ name: 'delete', iri, targetIri: current.value, recoverable: true }, async () => trashed.value = true)
 const signOut = () => $cwa.auth.signOut()
 
+function selectText() {
+  const stack = $cwa.admin.resourceStackManager as unknown as { currentResourceStack: Ref<Item[]>, showManager: Ref<boolean> }
+  stack.currentResourceStack.value = [{ iri, domElements: ref([]), displayName: 'Text', childIris: computed(() => []) }]
+  stack.showManager.value = true
+}
+
 onMounted(() => {
   read()
+  route.query.panel === undefined || selectText()
   const events = new EventSource(route.query.static === undefined ? '/fake/events' : 'data:text/event-stream,')
   events.onmessage = (event) => {
     const { resource: changed, text: of } = JSON.parse(event.data)
