@@ -200,6 +200,31 @@ describe('CwaTipTapEditor as its resource moves between a draft and the publishe
     expect(editor().view.hasFocus()).toBe(true)
   })
 
+  test('a window whose page moves on during a publish, onto a room locked before the published text is in it, keeps its caret where it was in its own text once the unlock brings that text', async () => {
+    const $cwa = useCwa()
+    $cwa.resourcesManager.storeResource({ resource: live('<p>Hi</p>') as never })
+    $cwa.resourcesManager.storeResource({ resource: draft(3, '<p>Hello there</p>') as never })
+    server.seeds[DRAFT_TEXT] = '<p>Hello there</p>'
+    server.seeds[LIVE_TEXT] = '<p>Hi</p>'
+    const { moveTo, editor } = await mountShared(DRAFT, 'me')
+    editor().commands.focus('end')
+    await vi.waitFor(() => expect(editor().isFocused).toBe(true))
+    const end = editor().state.selection.from
+
+    $cwa.resourcesManager.removeResource({ resource: DRAFT } as never)
+    await moveTo(LIVE)
+    await vi.waitFor(() => expect(server.providers(LIVE_TEXT).some(provider => provider.synced) && editor().getText() === 'Hi').toBe(true))
+    const base = server.save(LIVE_TEXT)
+    server.lock(LIVE_TEXT)
+    await vi.waitFor(() => expect(locked(editor())).toBe(true))
+    server.seedRoom(`${LIVE}#html@1`, LIVE_TEXT, '<p>Hello there</p>')
+    server.unlock(LIVE_TEXT, { opId: 'op-1', epoch: 1, base })
+    await vi.waitFor(() => expect([editor().getText(), locked(editor())]).toEqual(['Hello there', false]))
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    expect([editor().view.hasFocus(), editor().state.selection.from]).toEqual([true, end])
+  })
+
   test('a window on the draft whose text ended elsewhere is read-only until the page moves to the published version, then edits its text with the focus and caret kept', async () => {
     const $cwa = useCwa()
     $cwa.resourcesManager.storeResource({ resource: live() as never })
@@ -426,6 +451,16 @@ describe('CwaTipTapEditor when its field goes read-only or away while the site\'
     await nextTick()
 
     expect([openBefore, server.open(), $cwa.resources.getResource(DRAFT).value?.data?.html]).toEqual([[NAME], [], '<p>Hello!</p>'])
+  })
+
+  test('deselected while its typing waits for the server, the text still answers a lock on it, so an op over it is never held up', async () => {
+    const { wrapper } = await savingOnLive()
+    await wrapper.setProps({ disabled: true })
+    await nextTick()
+
+    server.lock(NAME, 'op-quiet')
+
+    await vi.waitFor(() => expect(server.heard(NAME).filter(({ type }) => type === 'locked')).toEqual([{ type: 'locked', opId: 'op-quiet' }]))
   })
 
   test('unmounted, with no editor mounted when the server answers, the draft its save made is still stored in the page', async () => {

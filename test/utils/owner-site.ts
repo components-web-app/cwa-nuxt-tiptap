@@ -211,17 +211,15 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
       await settled()
       return { id, cookie, room, inbox, send: (message: Messages['fromWindow']) => server(at).owning.relay.heard(id, message), close: () => server(at).owning.relay.leave(id) }
     },
-    async open(at: string, cookie = `user-${made + 1}`, { iri = LIVE, canWrite = true, epoch, doc = new Y.Doc(), prepare }: { iri?: string, canWrite?: boolean, epoch?: number, doc?: Y.Doc, prepare?: (window: Window) => void } = {}) {
-      const id = `${at}-window-${++made}`
+    async open(at: string, cookie = `user-${made + 1}`, { iri = LIVE, canWrite = true, epoch, doc = new Y.Doc(), prepare, id = `${at}-window-${++made}` }: { iri?: string, canWrite?: boolean, epoch?: number, doc?: Y.Doc, prepare?: (window: Window) => void, id?: string } = {}) {
       const room = roomName({ site: SITE, iri, field: 'html', epoch: epoch ?? epochOf(iri) })
       const hosted = server(at)
       let link: ReturnType<typeof connectWindow> | undefined
       let unlinked = false
-      const joined = hosted.owning.relay.join({ id, text, iri, room, doc: hosted.rooms.doc(room), cookie, canWrite })
       const window: Window & { unlink: () => void } = {
         id,
         inbox: [],
-        joined,
+        joined: Promise.resolve({}),
         cut: false,
         send: message => hosted.owning.relay.heard(id, message),
         unlink() {
@@ -250,6 +248,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
       }
       stories.set(id, window)
       prepare?.(window)
+      const joined = window.joined = hosted.owning.relay.join({ id, text, iri, room, doc: hosted.rooms.doc(room), cookie, canWrite })
       joined.then(({ moved, ended }) => moved === undefined && ended === undefined && !unlinked && (link = connectWindow(doc, hosted.rooms.doc(room), id)))
       await settled()
       return window as Window

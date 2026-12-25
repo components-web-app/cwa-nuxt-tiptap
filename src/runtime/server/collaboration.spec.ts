@@ -53,6 +53,19 @@ describe('the site\'s Hocuspocus, on the owner, relay and pipeline', { timeout: 
     expect([saves.map(({ cookie, method }) => [cookie, method]), site.fake.api.stateOf(LIVE)?.forVersion]).toEqual([[['session=a', 'PATCH']], site.fake.api.live.version])
   })
 
+  test('with its log on, the server writes a line as a window opens and closes, as its typing is saved and as its text unloads, with no cookie or text', async () => {
+    site.settings = { collaborationLog: true }
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    const world = await start()
+    const window = await typed(world, 'session=secret')
+    await until(() => world.stored() === '<p>Start typed</p>')
+    await world.close(window)
+    await until(() => info.mock.calls.some(([line]) => String(line).includes(' unloaded ')))
+    const lines = info.mock.calls.map(([line]) => String(line))
+
+    expect([[' opened ', ' saved ', ' closed '].map(event => lines.some(line => line.includes(event))), lines.filter(line => /secret|typed/.test(line))]).toEqual([[true, true, true], []])
+  })
+
   test('a window\'s flush is answered, to that window, with the stored item once the save holding its typing lands', async () => {
     const world = await start()
     const window = await typed(world)
@@ -88,6 +101,16 @@ describe('the site\'s Hocuspocus, on the owner, relay and pipeline', { timeout: 
     await until(() => visitor.refused && elsewhere.refused)
 
     expect([visitor.synced, elsewhere.synced]).toEqual([false, false])
+  })
+
+  test('a window whose typing the API refuses to save is told it is refused, so it goes read-only at once', async () => {
+    const world = await start()
+    const window = world.open('session=a')
+    await world.synced(window)
+    site.fake.api.roles['session=a'] = 'anonymous'
+    type(window, '<p>Start refused</p>')
+
+    await until(() => window.refused)
   })
 
   test('a restore started over a window\'s room locks the text, goes ahead, and unlocks it once done', async () => {

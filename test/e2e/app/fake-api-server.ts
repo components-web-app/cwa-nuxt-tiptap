@@ -10,10 +10,11 @@ const LIVE = `${TEXTS}1`
 
 interface Reset { live?: { html?: string, v?: number }, drafts?: boolean, texts?: Record<string, string> }
 interface Fail { mode: 500 | 'hang' | 'down', until: number }
-interface Settings { delay: number | [number, number], down: boolean, refuse: number, reword: 'tidy' | 'drop' | 'none', users: Record<string, boolean>, invalidState?: boolean }
+interface Settings { delay: number | [number, number], down: boolean, refuse: number, reword: 'tidy' | 'drop' | 'none', users: Record<string, boolean>, invalidState?: boolean, setCookie?: string }
 
 let core: FakeCwaApi
-let S: Settings & { log: string[], sites: string[], published: number, before?: string, fail?: Fail, texts: string[] }
+interface Write { at: number, method: string, iri: string, user?: string, html?: string, states: boolean }
+let S: Settings & { log: string[], sites: string[], writes: Write[], published: number, before?: string, fail?: Fail, texts: string[] }
 const listeners = new Set<ServerResponse>()
 
 const tidy = (html: string) => S.reword === 'tidy'
@@ -21,7 +22,7 @@ const tidy = (html: string) => S.reword === 'tidy'
   : S.reword === 'drop' ? html.replaceAll('Q', '') : html
 
 function reset(o: Reset = {}) {
-  S = { delay: 0, down: false, refuse: 0, reword: 'tidy', users: { admin: true, other: true, third: true, visitor: false }, log: [], sites: [], published: 0, texts: ['1', ...Object.keys(o.texts ?? {})] }
+  S = { delay: 0, down: false, refuse: 0, reword: 'tidy', users: { admin: true, other: true, third: true, visitor: false }, log: [], sites: [], writes: [], published: 0, texts: ['1', ...Object.keys(o.texts ?? {})] }
   core = createFakeCwaApi({ iri: LIVE, live: { html: o.live?.html ?? '<p>Start</p>', version: o.live?.v ?? 1 }, publishable: !!o.drafts, stores: html => html === null || html === undefined ? html : tidy(html) })
   Object.entries(o.texts ?? {}).forEach(([id, html]) => core.api.add(`${TEXTS}${id}`, html, { publishable: !!o.drafts }))
 }
@@ -29,6 +30,10 @@ reset()
 
 const current = (text = '1') => core.handle('admin', `${TEXTS}${text}`) as Record<string, any>
 const failing = () => !!S.fail && Date.now() < S.fail.until
+
+function wrote(iri: string, username: string) {
+  core.api.history[iri] = [{ user: { username }, agent: null }, ...core.api.history[iri] ?? []]
+}
 
 function changed(who: string, by?: string, text = '1') {
   const resource = by && { ...current(text), _metadata: { ...current(text)._metadata, lastWrite: { userId: by, clientId: 'restore', at: new Date().toISOString() } } }
@@ -48,6 +53,7 @@ function control(o: { reset?: Reset, set?: Partial<Settings>, outside?: string, 
   if ('outside' in o) {
     const at = core.api.draft ?? core.api.live
     Object.assign(at, { html: o.outside, version: at.version + 1 })
+    o.by && wrote(core.api.draft?.iri ?? LIVE, o.by.split('/').at(-1)!)
     changed('outside', o.by)
   }
   if (o.publish && core.api.draft) {
@@ -58,7 +64,7 @@ function control(o: { reset?: Reset, set?: Partial<Settings>, outside?: string, 
   }
   o.deleteDraft && core.api.discard() && changed('delete')
   const { live, draft, state } = core.api
-  return { published: S.published, live: { html: live.html, v: live.version }, draft: draft && { iri: draft.iri, html: draft.html, v: draft.version }, texts: Object.fromEntries(S.texts.map(text => [text, shown(text)])), state: state && { v: state.version, htmlHash: state.htmlHash }, failing: failing(), log: S.log, sites: S.sites }
+  return { published: S.published, live: { html: live.html, v: live.version }, draft: draft && { iri: draft.iri, html: draft.html, v: draft.version }, texts: Object.fromEntries(S.texts.map(text => [text, shown(text)])), state: state && { v: state.version, htmlHash: state.htmlHash }, rows: [live, draft].flatMap(at => at ? [{ html: at.html, version: at.version, row: core.api.stateOf(at === live ? LIVE : draft!.iri) }] : []), writes: S.writes, failing: failing(), log: S.log, sites: S.sites }
 }
 
 async function serve(req: IncomingMessage, res: ServerResponse) {
@@ -68,7 +74,7 @@ async function serve(req: IncomingMessage, res: ServerResponse) {
   }
   const url = new URL(req.url!, 'http://x')
   const send = (code: number, body?: unknown) => {
-    res.writeHead(code, { 'content-type': 'application/ld+json' })
+    res.writeHead(code, { 'content-type': 'application/ld+json', ...(S.setCookie && { 'set-cookie': `session=${S.setCookie}; Path=/; HttpOnly` }) })
     res.end(code === 204 ? undefined : JSON.stringify(body ?? {}))
   }
   if (url.pathname === '/control') {
@@ -98,13 +104,25 @@ async function serve(req: IncomingMessage, res: ServerResponse) {
   const write = method !== 'GET'
   ;(state || (write && html)) && S.sites.push(`${method} ${state ? 'state' : 'html'} ${req.headers['x-site'] ?? '-'}`)
   const delay = typeof S.delay === 'number' ? S.delay : S.delay[0] + Math.random() * (S.delay[1] - S.delay[0])
+  const since = S
   delay && await new Promise(resolve => setTimeout(resolve, delay))
+  if (S !== since) {
+    return req.socket.destroy()
+  }
   const no = (code: number, line = `${method} ${path} ${code} ${user}`) => {
     S.log.push(line)
     return send(code)
   }
+  if (path === '/logout') {
+    S.log.push(`LOGOUT ${user}`)
+    S.writes.push({ at: Date.now(), method: 'LOGOUT', iri: path, user, states: false })
+    return send(200, {})
+  }
   if (path === '/me') {
     return user && S.users[user] ? send(200, { '@id': `${P}/users/${user}`, 'username': user, 'roles': ['ROLE_ADMIN'] }) : no(401)
+  }
+  if (path.startsWith('/_/change_history_entries')) {
+    return send(200, core.handle(user ?? '', `${url.pathname}${url.search}`))
   }
   if (!state && !html) {
     return send(200, { member: [] })
@@ -119,7 +137,7 @@ async function serve(req: IncomingMessage, res: ServerResponse) {
     S.refuse--
     return no(500)
   }
-  if (state && write && S.invalidState) {
+  if (write && S.invalidState && (state || (html && !!text && 'collaborationStates' in (JSON.parse(text) ?? {})))) {
     S.log.push(`${method} state 422 ${user}`)
     return send(422, { violations: [{ propertyPath: 'htmlHash', message: 'This value is too long. It should have 255 characters or less.' }] })
   }
@@ -130,6 +148,8 @@ async function serve(req: IncomingMessage, res: ServerResponse) {
   try {
     const item = core.handle(user ?? '', `${url.pathname}${url.search}`, { method, headers, body })
     const text = /^\/component\/html_contents\/(\d+)/.exec(path)?.[1] ?? '1'
+    html && write && S.writes.push({ at: Date.now(), method: body?.publishedAt ? 'PUBLISH' : method, iri: `${P}${path}`, user, html: body?.html, states: !!body?.collaborationStates })
+    html && write && user && wrote(method === 'DELETE' || body?.publishedAt ? `${TEXTS}${text}` : String((item as Record<string, unknown> | undefined)?.['@id'] ?? `${P}${path}`), user)
     if (html && method === 'DELETE') {
       S.log.push(`DELETE html 204 ${user}`)
       send(204)

@@ -1,7 +1,8 @@
 <template>
   <ClientOnly>
     <LazyCwaTipTapEditor
-      :model="model"
+      v-if="!trashed"
+      :model="resourceModel"
       :iri="current"
       field="html"
       :disabled="deselected"
@@ -11,20 +12,30 @@
     </button>
     <button
       v-if="version === 'Draft'"
-      :disabled="!!busy"
       @click="publish"
     >
       Publish now
     </button>
     <button
       v-if="version === 'Draft'"
-      :disabled="!!busy"
       @click="deleteDraft"
     >
       Permanently delete draft
     </button>
+    <button
+      v-if="!trashed"
+      @click="trash"
+    >
+      Move to Trash
+    </button>
+    <button @click="signOut">
+      Sign out
+    </button>
     <p data-testid="version">
       {{ version }}
+    </p>
+    <p data-testid="action">
+      {{ outcome }}
     </p>
     <p
       v-if="states"
@@ -39,6 +50,7 @@
       field="html"
       :disabled="false"
     />
+    <CwaManagerPanelArea v-if="$route.query.panel !== undefined" />
     <p data-testid="stored">
       {{ stored }}
     </p>
@@ -46,8 +58,8 @@
 </template>
 
 <script setup lang="ts">
-import { holdSharedText } from '../../../../../src/runtime/co-editing/socket'
-import { sharedTextName } from '../../../../../src/runtime/co-editing/shared-text'
+import type { Ref } from 'vue'
+import { CwaManagerPanelArea } from '#cwa/test-utils/manager-panel-area'
 
 type Item = Record<string, any>
 const route = useRoute()
@@ -59,17 +71,18 @@ const resource = computed(() => $cwa.resources.getResource(current.value).value?
 const stored = computed(() => resource.value?.html)
 const version = computed(() => resource.value && (current.value === iri ? 'Live' : 'Draft'))
 const deselected = ref(false)
-const busy = ref<false | 'publishing' | 'deleting'>(false)
+const trashed = ref(false)
+const outcome = ref('')
 const states = route.query.states !== undefined
 const fieldState = computed(() => {
   const state = ($cwa.resources.getResource(current.value).value as { fieldStates?: Record<string, { status?: string, error?: { message?: string } }> } | undefined)?.fieldStates?.html
   return [state?.status, state?.error?.message].filter(Boolean).join(': ')
 })
 const { resourceModel } = useCwaHtmlField(current, 'html')
-const model = { ...resourceModel, busy }
-const baseURL = useRuntimeConfig().app.baseURL
 const LD = { 'accept': 'application/ld+json', 'content-type': 'application/merge-patch+json' }
 const store = (item: Item) => $cwa.resourcesManager.storeResource({ resource: item as any })
+let gate: Promise<void> | undefined
+let open = () => {}
 
 async function read() {
   const [seen, live] = await Promise.all([$fetch<Item>(`/fake${iri}`, { headers: LD }), $fetch<Item>(`/fake${iri}?published=true`, { headers: LD })])
@@ -79,47 +92,61 @@ async function read() {
   seen['@id'] === iri || store(seen)
 }
 
-function flushed(provider: ReturnType<typeof holdSharedText>['provider']) {
-  return new Promise<void>((resolve) => {
-    const id = `page-${Date.now().toString(36)}`
-    const heard = ({ payload }: { payload: string }) => payload.includes(`"flushed":"${id}"`) && done()
-    const timer = setTimeout(() => done(), 10_000)
-    function done() {
-      clearTimeout(timer)
-      provider.off('stateless', heard)
-      resolve()
-    }
-    provider.on('stateless', heard)
-    provider.sendStateless(JSON.stringify({ flush: id }))
-  })
-}
+const versioned = (item: Item) => ({ ...LD, 'if-match': `"${item._metadata.version}"` })
+const latest = (at: string) => $fetch<Item>(`/fake${at}`, { headers: LD })
 
-async function settled(reason: 'publishing' | 'deleting', change: (draft: Item) => Promise<unknown>) {
-  busy.value = reason
-  const { provider, release } = holdSharedText(sharedTextName(current.value, 'html'), baseURL)
+async function run(action: Parameters<typeof $cwa.events.run>[0], change: () => Promise<unknown>) {
+  outcome.value = `${action.name} running`
   try {
-    await flushed(provider)
-    const draft = await $fetch<Item>(`/fake${iri}`, { headers: LD })
-    draft['@id'] !== iri && await change(draft)
-    await read()
+    await $cwa.events.run(action, async () => {
+      await gate
+      return change()
+    })
+    outcome.value = `${action.name} done`
   }
-  finally {
-    release()
-    busy.value = false
+  catch (error) {
+    outcome.value = `${action.name} failed: ${(error as Error).message}`
   }
+  await read()
 }
 
-const versioned = (draft: Item) => ({ ...LD, 'if-match': `"${draft._metadata.version}"` })
-const publish = () => settled('publishing', draft => $fetch(`/fake${draft['@id']}`, { method: 'PATCH', body: { publishedAt: 'now' }, headers: versioned(draft) }))
-const deleteDraft = () => settled('deleting', draft => $fetch(`/fake${draft['@id']}`, { method: 'DELETE', headers: versioned(draft) }))
+const publish = () => run({ name: 'publish', iri, targetIri: current.value }, async () => {
+  const draft = await latest(iri)
+  return $fetch(`/fake${draft['@id']}`, { method: 'PATCH', body: { publishedAt: 'now' }, headers: versioned(draft) })
+})
+const deleteDraft = () => run({ name: 'delete', iri, targetIri: current.value, recoverable: false }, async () => {
+  const draft = await latest(iri)
+  return $fetch(`/fake${draft['@id']}`, { method: 'DELETE', headers: versioned(draft) })
+})
+const restore = (html: string) => run({ name: 'restore', iri: current.value, targetIri: current.value, from: 'history' }, async () => {
+  const at = await latest(current.value)
+  return $fetch(`/fake${at['@id']}`, { method: 'PATCH', body: { html }, headers: versioned(at) })
+})
+const trash = () => run({ name: 'delete', iri, targetIri: current.value, recoverable: true }, async () => trashed.value = true)
+const signOut = () => $cwa.auth.signOut()
+
+function selectText() {
+  const stack = $cwa.admin.resourceStackManager as unknown as { currentResourceStack: Ref<Item[]>, showManager: Ref<boolean> }
+  stack.currentResourceStack.value = [{ iri, domElements: ref([]), displayName: 'Text', childIris: computed(() => []) }]
+  stack.showManager.value = true
+}
 
 onMounted(() => {
   read()
-  const events = new EventSource('/fake/events')
+  route.query.panel === undefined || selectText()
+  const events = new EventSource(route.query.static === undefined ? '/fake/events' : 'data:text/event-stream,')
   events.onmessage = (event) => {
     const { resource: changed, text: of } = JSON.parse(event.data)
     of === text && (changed ? store(changed) : read())
   }
   onBeforeUnmount(() => events.close())
+  Object.assign(window, {
+    restore,
+    holdActions: () => gate = new Promise(resolve => open = resolve),
+    releaseActions: () => {
+      gate = undefined
+      open()
+    },
+  })
 })
 </script>

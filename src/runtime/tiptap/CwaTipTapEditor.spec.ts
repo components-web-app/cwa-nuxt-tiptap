@@ -464,7 +464,7 @@ describe('CwaTipTapEditor: keys pressed before the shared text arrives', () => {
     document.getSelection()!.collapse(on.editor().view.dom.querySelector('p:last-of-type')!.firstChild!, offset)
     server.latency.ms = latency
     await on.wrapper.setProps({ disabled: false })
-    const ready = () => vi.waitFor(() => expect([isShared(on.editor()), on.editor().isFocused]).toEqual([true, true]))
+    const ready = () => vi.waitFor(() => expect([isShared(on.editor()), on.editor().isInitialized, on.editor().isFocused]).toEqual([true, true, true]))
     return { ...on, ready }
   }
 
@@ -525,8 +525,7 @@ describe('CwaTipTapEditor: keys pressed before the shared text arrives', () => {
     press('x')
     other.focus()
     const there = press('y')
-    await vi.waitFor(() => expect(isShared(editor())).toBe(true))
-    await wait(20)
+    await vi.waitFor(() => expect([isShared(editor()), editor().isInitialized]).toEqual([true, true]))
 
     expect(there.defaultPrevented).toBe(false)
     expect(document.activeElement).toBe(other)
@@ -671,6 +670,15 @@ describe('CwaTipTapEditor: a draft and its published version', () => {
     expect([draft.editor().getHTML(), live.editor().getHTML()]).toEqual(['<p>Draft drafted</p>', '<p>Live typed</p>'])
     expect([server.serverText(textRoom(DRAFT)), server.serverText(textRoom(LIVE))]).toEqual(['<paragraph>Draft drafted</paragraph>', '<paragraph>Live typed</paragraph>'])
     expect([draft.writes, live.writes]).toEqual([[], []])
+  })
+
+  test('the page moving the window off its draft, as when the draft was published elsewhere, tells the text\'s server, as the protocol\'s refresh hint', async () => {
+    const draft = await versionsOf(DRAFT)
+    await vi.waitFor(() => expect(isShared(draft.editor())).toBe(true))
+
+    await draft.wrapper.setProps({ iri: LIVE })
+
+    expect(server.heard(textRoom(DRAFT)).filter(({ type }) => type === 'refresh')).toEqual([{ type: 'refresh' }])
   })
 
   test('two people on the same draft share one text', async () => {

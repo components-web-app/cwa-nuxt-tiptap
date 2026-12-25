@@ -31,6 +31,19 @@ async function publishIt(site: OwnerSite) {
 }
 
 describe('publish and delete of D', () => {
+  test.each([['the owner\'s server', 'a'], ['a linked server', 'b']])('a publish from %s whose windows all leave as it runs seeds what it published as its own work, through the publishing connection, with no outside op and no "Changed outside the editor"', async (_, at) => {
+    const { site, dora, pat, heard } = await handedOff()
+    const request = await startOp(site, at, publish())
+    await untilGo(site, request)
+    site.api.publish()
+    dora.close()
+    pat.close()
+    request.send({ type: 'done', opId: request.opId, ok: true })
+    await site.advance(5000)
+
+    expect([heard.of('lock').length, site.storedState()?.epoch, request.inbox.flatMap(message => message.type === 'unlock' ? [message.notice ?? ''] : [])]).toEqual([1, 2, ['']])
+  })
+
   test('a publish moves D\'s and P\'s windows to P\'s new room, and D\'s row goes', async () => {
     const { site, dora, pat } = await handedOff()
     await publishIt(site)
@@ -39,13 +52,13 @@ describe('publish and delete of D', () => {
     expect([[unlockOf(dora)?.name, unlockOf(dora)?.epoch], [unlockOf(pat)?.name, unlockOf(pat)?.epoch], epoch, site.api.stateOf(DRAFT), site.api.live.html, site.owner('a')!.versions().map(({ room: at }) => at)]).toEqual([[LIVE, 2], [LIVE, 2], 2, undefined, '<p>Start first</p>', [room(LIVE, 2)]])
   })
 
-  test('a publish locks and cuts P\'s own connections too', async () => {
+  test('a publish locks and cuts P\'s own connections too, and keeps them on their rooms', async () => {
     const { site, heard } = await handedOff()
     const silent = await site.open('a', 'silent')
     await site.advance(1000)
     await publishIt(site)
 
-    expect([Object.keys(heard.of('lock')[0]!.rooms).sort(), heard.of('cut').flatMap(({ conns }) => conns), silent.cut]).toEqual([[room(DRAFT, 0), room(LIVE, 1)].sort(), [silent.id], true])
+    expect([Object.keys(heard.of('lock')[0]!.rooms).sort(), heard.of('cut').flatMap(({ conns }) => conns), silent.cut]).toEqual([[room(DRAFT, 0), room(LIVE, 1)].sort(), [silent.id], false])
   })
 
   test('after a publish, the first typing is a handoff again', async () => {

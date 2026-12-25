@@ -90,6 +90,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   const excused = new Set<string>()
   const discarded = new Set<string>()
   const removedByOp = new Set<string>()
+  const deletedFromDraft = new Set<string>()
   const keepable = new Set<string>()
   const outsideWords = new Set<string>()
   const crashed = new Set<string>()
@@ -472,6 +473,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       }
       else if (draft) {
         removes(draft.html, site.stored())
+        wordsOf(draft.html).filter(word => removedByOp.has(word)).forEach(word => deletedFromDraft.add(word))
         site.api.discard()
       }
       note(site.stored())
@@ -705,6 +707,12 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       lastTerm = Math.max(lastTerm, blob.term)
     }
     checkWrites()
+    for (const name of live().filter(at => site.owner(at)?.acting())) {
+      for (const version of site.owner(name)!.versions().filter(({ iri, held }) => !held && [LIVE, site.api.draft?.iri].includes(iri))) {
+        const back = wordsOf(site.texts.toHtml(version.doc)).filter(word => deletedFromDraft.has(word) && removedByOp.has(word))
+        back.length && fail('I7', `${back.join(', ')} came back into ${name}'s room ${version.room} after the draft holding them was deleted`)
+      }
+    }
     const present = new Set(wordsOf(storedHtml()))
     const gone = [...outsideWords].filter(word => !present.has(word) && !removedByOp.has(word) && !erased.has(word) && !keepable.has(word) && ![...seen.values()].some(one => one.keeping?.words.includes(word)))
     gone.length && fail('I10', `${gone.join(', ')} written outside but no longer stored (${stored})`)

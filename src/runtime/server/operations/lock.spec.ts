@@ -34,7 +34,6 @@ function relayOps() {
     conns: () => conns,
     send: message => sent.push(message),
     tell: (conn, message) => told.push([conn, message.type, 'epoch' in message ? message.epoch : undefined]),
-    close: () => {},
     flush: async () => {},
     epochOfRow: async () => undefined,
   })
@@ -86,6 +85,36 @@ describe('lock, ack and reply', () => {
     await site.advance(1000)
 
     expect([held, joined, site.server('b').owning.relay.holds(bob.id)]).toEqual([false, true, true])
+  })
+
+  test('a window whose join is held, as its room was already synced to it, is told the lock at once and gets the unlock with everyone, so it holds its keys and never stays read-only', async () => {
+    const { site } = await ready()
+    const request = await startOp(site, 'b', restore())
+    await site.advance(2000)
+    const bob = await site.open('b', 'bob')
+    await site.advance(500)
+    const during = bob.inbox.map(({ type }) => type)
+    request.send({ type: 'done', opId: 'op-1', ok: true })
+    await site.advance(1000)
+
+    expect([during, bob.inbox.filter(({ type }) => type === 'unlock').map(message => 'opId' in message && message.opId)]).toEqual([['lock'], ['op-1']])
+  })
+
+  test('a server whose last window on a locked text leaves still knows the lock, so a window joining it next is held and told the lock', async () => {
+    const { site } = await ready()
+    const bob = answersLocks(await site.open('b', 'bob'))
+    await site.advance(1000)
+    const request = await startOp(site, 'a', restore())
+    await site.advance(500)
+    bob.close()
+    await site.advance(100)
+    const carol = await site.open('b', 'carol')
+    await site.advance(500)
+    const during = carol.inbox.map(({ type }) => type)
+    request.send({ type: 'done', opId: 'op-1', ok: true })
+    await site.advance(1000)
+
+    expect([during, carol.inbox.filter(({ type }) => type === 'unlock').map(message => 'opId' in message && message.opId)]).toEqual([['lock'], ['op-1']])
   })
 
   test('a window that closes while its join is held is never connected, and its cookie is never used', async () => {

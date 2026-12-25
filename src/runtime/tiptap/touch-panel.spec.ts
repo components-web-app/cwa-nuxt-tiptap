@@ -102,6 +102,21 @@ describe('the text panel: when it shows', () => {
     expect([title(), menus(wrapper)]).toEqual([undefined, [true, true]])
   })
 
+  test('it stays open, never taken away for a moment, while the text it is on is rebuilt with the focus kept, as when a publish moves it', async () => {
+    const { wrapper, editor, title, tap } = await show()
+    await tap()
+    const before = editor()
+    let gone = false
+    const watching = new MutationObserver(() => document.querySelector('[data-cwa-tiptap-panel]') || (gone = true))
+    watching.observe(document.body, { subtree: true, childList: true })
+    await wrapper.setProps({ iri: '/component/html_contents/2' })
+    await vi.waitFor(() => expect(editor() !== before && editor().isFocused).toBe(true))
+    await settled()
+    watching.disconnect()
+
+    expect([gone, title()]).toEqual([false, 'Text'])
+  })
+
   test('leaving the text closes it', async () => {
     const { title, tap } = await show()
     await tap()

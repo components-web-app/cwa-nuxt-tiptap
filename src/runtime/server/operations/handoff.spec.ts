@@ -5,12 +5,15 @@ import { roomName } from '../../co-editing/room-name'
 import { snapshotOf } from '../saving/save'
 import { decodeStateBlob } from '../text/state-blob'
 import { createOwnerSite, LIVE, SITE } from '../../../../test/utils/owner-site'
-import type { OwnerSite, Window } from '../../../../test/utils/owner-site'
-import { answersLocks, DRAFT, heardOn, publish, restore, runOp, startOp, untilGo } from '../../../../test/utils/owner-ops'
+import type { Call, OwnerSite, Window } from '../../../../test/utils/owner-site'
+import type { HeldMessage } from '../../../../test/utils/fake-redis'
+import { answersLocks, deleteDraft, DRAFT, heardOn, OP, passing, publish, restore, runOp, startOp, untilGo } from '../../../../test/utils/owner-ops'
 
 const room = (iri: string, epoch: number) => roomName({ site: SITE, iri, field: 'html', epoch })
 const wordsOf = (html: string | null | undefined) => (html ?? '').replace(/<[^>]+>/g, ' ').split(/\s+/).filter(Boolean)
 const componentWrites = (site: OwnerSite) => site.writes().filter(({ url }) => url.endsWith(LIVE) || url.endsWith(DRAFT))
+const seedOfP = ({ url, request }: Call) => request.method === 'PATCH' && url.includes('/_/collaboration_states/') && (request.body as Record<string, unknown>).forVersion !== undefined
+const opTo = (server: string) => ({ to, channel }: HeldMessage) => to === `${server}:subscriber` && channel === OP
 const unlockOf = (window: Window) => window.inbox.find(({ type }) => type === 'unlock') as Extract<Window['inbox'][number], { type: 'unlock' }> | undefined
 
 async function ready(options: Parameters<typeof createOwnerSite>[0] = {}) {
@@ -22,6 +25,14 @@ async function ready(options: Parameters<typeof createOwnerSite>[0] = {}) {
 
 function startHandoff(window: Window, opId = `handoff-${window.id}`) {
   window.send({ type: 'start', opId, op: { kind: 'handoff', room: window.room } })
+}
+
+function leavesWhenMoved(window: Window) {
+  window.heard = (message) => {
+    message.type === 'lock' && window.send({ type: 'locked', opId: message.opId })
+    message.type === 'unlock' && message.name && window.close()
+  }
+  return window
 }
 
 function follows(site: OwnerSite, window: Window, typedWhileLocked: string[]) {
@@ -50,6 +61,16 @@ describe('handoff', () => {
     await site.advance(3000)
 
     expect([heard.of('lock').map(({ rooms }) => Object.keys(rooms)), componentWrites(site).map(({ url, request }) => [url.endsWith(LIVE), request.query?.published]), site.api.live.html, site.api.draft?.html]).toEqual([[[alice.room]], [[true, undefined]], '<p>Start</p>', '<p>Start first</p>'])
+  })
+
+  test('a handoff that finds nothing new unlocks every window on the same epoch at once, a cut one included, and writes nothing', async () => {
+    const { site, alice, heard } = await ready()
+    const bob = await site.open('b', 'bob')
+    await site.advance(1000)
+    startHandoff(alice)
+    await site.advance(3000)
+
+    expect([heard.of('cut').flatMap(({ conns }) => conns), [alice, bob].map(window => [unlockOf(window)?.epoch, window.cut]), componentWrites(site), site.api.draft]).toEqual([[bob.id], [[0, false], [0, false]], [], undefined])
   })
 
   test('typing goes on into P\'s room until the handoff\'s lock', async () => {
@@ -289,6 +310,49 @@ describe('handoff', () => {
     expect([unlockOf(alice)?.name, site.api.draft?.html, heard.of('lock').length <= 6]).toEqual([DRAFT, '<p>Start first</p>', true])
   })
 
+  test('a window that comes back to P\'s room from before a handoff, on any server, is moved on at once, so the handed-off words in that room never come back', async () => {
+    const { site, alice } = await ready()
+    const bob = answersLocks(await site.open('b', 'bob'))
+    await site.advance(1000)
+    alice.type('first')
+    await site.advance(3000)
+    const [onA, onB] = [await site.open('a', 'carol', { epoch: 0 }), await site.open('b', 'dan', { epoch: 0 })]
+    await site.advance(500)
+
+    expect([unlockOf(bob)?.name, await onA.joined, await onB.joined]).toEqual([DRAFT, { moved: 1 }, { moved: 1 }])
+  })
+
+  test('a room a handoff cut is spent: when P\'s seed cannot be written and D is then deleted, the retry makes no new draft and P holds its stored text', async () => {
+    const { site, alice } = await ready()
+    leavesWhenMoved(alice)
+    site.fault(({ url, request }) => request.method === 'PATCH' && url.includes('/_/collaboration_states/') && (request.body as Record<string, unknown>).forVersion !== undefined, 500, 100)
+    alice.type('first')
+    await site.advance(3000)
+    const handedOff = componentWrites(site).length
+    await runOp(site, 'a', deleteDraft(), () => site.api.discard())
+    await site.advance(10_000)
+    const live = site.owner('a')!.version(LIVE)!
+
+    expect([handedOff, componentWrites(site).length, site.api.draft, site.texts.toHtml(live.doc), site.api.live.html]).toEqual([1, 1, undefined, '<p>Start</p>', '<p>Start</p>'])
+  })
+
+  test('two handoffs at once whose seed of P cannot be written put both windows\' words in D once, and leave P\'s room with its stored text', async () => {
+    const { site, alice } = await ready()
+    const bob = await site.open('b', 'bob')
+    ;[alice, bob].forEach(leavesWhenMoved)
+    await site.advance(1000)
+    site.fault(({ url, request }) => request.method === 'PATCH' && url.includes('/_/collaboration_states/') && (request.body as Record<string, unknown>).forVersion !== undefined, 500, 100)
+    site.redis.messages.hold()
+    alice.type('first')
+    bob.type('second')
+    startHandoff(alice)
+    startHandoff(bob)
+    site.redis.messages.release()
+    await site.advance(15_000)
+
+    expect([wordsOf(site.api.draft?.html).filter(word => word === 'first' || word === 'second').sort(), [alice, bob].map(window => unlockOf(window)?.name), ['a', 'b'].map(at => site.texts.toHtml(site.server(at).rooms.doc(alice.room)))]).toEqual([['first', 'second'], [DRAFT, DRAFT], ['<p>Start</p>', '<p>Start</p>']])
+  })
+
   test('P\'s room after a handoff never holds the handed-off words', async () => {
     const { site, alice } = await ready()
     alice.type('first')
@@ -296,5 +360,151 @@ describe('handoff', () => {
     const live = site.owner('a')!.version(LIVE)!
 
     expect([live.room, site.texts.toHtml(live.doc), live.published]).toEqual([room(LIVE, 1), '<p>Start</p>', true])
+  })
+
+  describe('a room a handoff made a draft from and could not move on', () => {
+    test('is set back only once its windows have left, so a window whose unlock is held still holds its words, and its late ones go past the base', async () => {
+      const { site, alice } = await ready()
+      leavesWhenMoved(alice)
+      const bob = await site.open('b', 'bob')
+      const own = ownChanges(bob.doc, () => false)
+      await site.advance(1000)
+      site.fault(seedOfP, 500, 100)
+      bob.type('second')
+      await site.advance(1000)
+      site.redis.messages.hold()
+      alice.type('first')
+      await passing(site, 2500, opTo('b'))
+      bob.type('late')
+      await passing(site, 8000, opTo('b'))
+      site.redis.messages.release()
+      await site.settle()
+      const unlock = unlockOf(bob)!
+      const shown = wordsOf(bob.html())
+      const carried = own.pastBase(unlock.base, unlock.prior)
+      bob.close()
+      await site.advance(1000)
+
+      expect([unlock.name, ['second', 'late'].map(word => shown.includes(word)), carried, wordsOf(site.api.draft?.html).includes('late'), site.texts.toHtml(site.server('a').rooms.doc(alice.room))]).toEqual([DRAFT, [true, true], true, false, '<p>Start</p>'])
+    })
+
+    test('is set back 20 s after its unlock even when a window it moved never leaves', async () => {
+      const { site, alice } = await ready()
+      site.fault(seedOfP, 500, 100)
+      alice.type('first')
+      await site.advance(5000)
+      const before = alice.html()
+      await site.advance(20_000)
+
+      expect([unlockOf(alice)?.name, before, alice.html()]).toEqual([DRAFT, '<p>Start first</p>', '<p>Start</p>'])
+    })
+
+    test('a join while it waits for its reset is held, told the lock, and opens on the reset text', async () => {
+      const { site, alice } = await ready()
+      site.fault(seedOfP, 500, 100)
+      answersLocks(await site.open('b', 'bob'))
+      await site.advance(1000)
+      alice.type('first')
+      await site.advance(5000)
+      const carol = await site.open('b', 'carol', { epoch: 0 })
+      let opened = false
+      carol.joined.then(() => opened = true)
+      await site.advance(5000)
+      const waiting = [opened, carol.inbox.map(({ type }) => type)]
+      await site.advance(15_000)
+
+      expect([waiting, opened, carol.html()]).toEqual([[false, ['lock']], true, '<p>Start</p>'])
+    })
+
+    test('a window that joins while it waits for its reset, on a server that never heard its lock, is told the lock, and its keys go in after the reset and are kept', async () => {
+      const { site, alice } = await ready()
+      site.fault(seedOfP, 500, 100)
+      alice.type('first')
+      await site.advance(5000)
+      const carol = await site.open('b', 'carol', { epoch: 0 })
+      const own = ownChanges(carol.doc, () => false)
+      const told = (type: string) => carol.inbox.some(message => message.type === type)
+      await site.advance(1000)
+      const locked = told('lock')
+      locked || carol.type('kept')
+      for (let waited = 0; waited < 25_000 && locked && !told('unlock'); waited += 100) {
+        await site.advance(100)
+      }
+      locked && carol.type('kept')
+      await site.advance(10_000)
+      const last = carol.inbox.filter(message => message.type === 'unlock').at(-1) as Extract<Window['inbox'][number], { type: 'unlock' }>
+      const stored = [wordsOf(site.api.draft?.html), wordsOf(site.api.live.html)].some(words => words.includes('kept'))
+
+      expect([locked, stored || (!!last.name && own.pastBase(last.base, last.prior) && wordsOf(carol.html()).includes('kept'))]).toEqual([true, true])
+    })
+
+    test('a later op on it starts from its stored text while a window is still on it, and never hands the words on again', async () => {
+      const { site, alice } = await ready()
+      site.fault(seedOfP, 500, 100)
+      alice.type('first')
+      await site.advance(5000)
+      await runOp(site, 'a', restore())
+      await site.advance(1000)
+
+      expect([unlockOf(alice)?.name, componentWrites(site).length, site.texts.toHtml(site.owner('a')!.version(LIVE)!.doc), site.api.live.html, wordsOf(site.api.draft?.html).includes('first')]).toEqual([DRAFT, 1, '<p>Start</p>', '<p>Start</p>', true])
+    })
+
+    test('is set back to P as read after the draft was made, not as it was cut', async () => {
+      const { site, alice } = await ready()
+      leavesWhenMoved(alice)
+      site.fault(seedOfP, 500, 100)
+      site.fault(({ url, request }) => request.method === 'GET' && url.endsWith(LIVE) && !!site.api.draft, () => {
+        site.api.live = { html: '<p>Changed</p>', version: site.api.live.version + 1 }
+        return undefined
+      })
+      alice.type('first')
+      await site.advance(10_000)
+
+      expect([unlockOf(alice)?.name, site.texts.toHtml(site.server('a').rooms.doc(alice.room))]).toEqual([DRAFT, '<p>Changed</p>'])
+    })
+
+    test.each([
+      ['D cannot be read once made', (_site: OwnerSite) => ({ url, request }: Call) => request.method === 'GET' && url.endsWith(DRAFT)],
+      ['P cannot be read once D is made', (site: OwnerSite) => ({ url, request }: Call) => request.method === 'GET' && url.endsWith(LIVE) && !!site.api.draft],
+    ])('when %s, its windows stay and it is set back to its stored text at once, the words staying in D', async (_, when) => {
+      const { site, alice } = await ready()
+      site.fault(when(site), 500, 100)
+      alice.type('first')
+      await site.advance(10_000)
+
+      expect([unlockOf(alice)?.name, alice.html(), site.texts.toHtml(site.owner('a')!.version(LIVE)!.doc), wordsOf(site.api.draft?.html).includes('first'), componentWrites(site).length]).toEqual([undefined, '<p>Start</p>', '<p>Start</p>', true, 1])
+    })
+
+    test.each([
+      ['a 412', 412],
+      ['a 503', 503],
+      ['a 412 then 503s until the tries run out', 'mixed'],
+    ] as const)('when P\'s seed fails with %s, every room and window agrees and every word is in D or carried', async (_, fault) => {
+      const { site, alice } = await ready()
+      const bob = await site.open('b', 'bob')
+      const own = new Map([alice, bob].map(window => [window, ownChanges(window.doc, () => false)]))
+      const moved = [alice, bob].map(window => follows(site, window, []))
+      await site.advance(1000)
+      let tries = 0
+      site.fault(seedOfP, fault === 'mixed' ? () => ({ status: tries++ ? 503 : 412, headers: {}, body: { detail: 'fault' } }) : fault, 100)
+      bob.type('second')
+      await site.advance(1000)
+      site.redis.messages.hold()
+      alice.type('first')
+      await passing(site, 2500, opTo('b'))
+      bob.type('late')
+      await passing(site, 8000, opTo('b'))
+      site.redis.messages.release()
+      await site.advance(5000)
+      const carried = [alice, bob].flatMap((window) => {
+        const unlock = unlockOf(window)!
+        return own.get(window)!.pastBase(unlock.base, unlock.prior) ? wordsOf(window.html()) : []
+      })
+      const windows = moved.map(({ to }) => to.window!)
+      const rooms = [alice.room, windows[0]!.room].map(name => ['a', 'b'].map(at => site.texts.toHtml(site.server(at).rooms.doc(name))))
+      const draft = wordsOf(site.api.draft?.html)
+
+      expect([rooms.map(([onA, onB]) => onA === onB), rooms[0]![0], windows.map(window => window.html() === rooms[1]![0]), ['first', 'second', 'late'].filter(word => !draft.includes(word) && !carried.includes(word))]).toEqual([[true, true], '<p>Start</p>', [true, true], []])
+    })
   })
 })

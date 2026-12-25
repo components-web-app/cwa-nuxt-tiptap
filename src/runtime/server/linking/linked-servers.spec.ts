@@ -2,6 +2,17 @@ import { EventEmitter } from 'node:events'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { keepEditingWithoutRedis, linkServers, redisConnection } from './linked-servers'
 
+const clients = vi.hoisted(() => [] as (import('node:events').EventEmitter & { status: string })[])
+vi.mock('@hocuspocus/extension-redis', async () => {
+  const { EventEmitter: Emitter } = await import('node:events')
+  const client = () => {
+    const made = Object.assign(new Emitter(), { status: 'connecting', duplicate: client })
+    clients.push(made)
+    return made
+  }
+  return { Redis: class { pub = client() } }
+})
+
 afterEach(() => {
   vi.useRealTimers()
 })
@@ -110,4 +121,18 @@ test('with no Redis set, the servers are not linked and a lone server keeps its 
   await new Promise(resolve => setTimeout(resolve, 0))
 
   expect([lone.extension, heard, await lone.redis.set('lease', 'a', 'PX', 1000, 'NX'), await lone.redis.set('lease', 'b', 'PX', 1000, 'NX')]).toEqual([undefined, ['hello'], 'OK', null])
+})
+
+test.each([['is ready', 'ready'], ['cannot be reached', 'error']])('with Redis set, the servers are linked only once each of its clients is ready or Redis cannot be reached, so no channel is asked for too soon, when Redis %s', async (_, event) => {
+  clients.length = 0
+  let linked = false
+  const linking = linkServers({ redisUrl: 'redis://127.0.0.1:6390' }, { warn: () => {}, isLoaded: () => false }).then(() => linked = true)
+  await vi.waitFor(() => expect(clients.length).toBe(3))
+  clients[1]!.emit(event)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  const early = linked
+  clients[2]!.emit(event)
+  await linking
+
+  expect([early, linked]).toEqual([false, true])
 })

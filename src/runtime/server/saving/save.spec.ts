@@ -238,6 +238,19 @@ describe('the one-write save', () => {
     expect(warn.mock.calls).toEqual([[[alice.room]]])
   })
 
+  test('on shutdown with the API refusing at once, the owner names what stays unsaved', async () => {
+    const { site, alice } = await ready()
+    site.fault(() => true, 503, 10)
+    alice.type('one')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const warn = vi.fn()
+    const stopping = site.owner('a')!.shutdown(1000, warn)
+    await vi.advanceTimersByTimeAsync(1000)
+    await stopping
+
+    expect(warn.mock.calls).toEqual([[[alice.room]]])
+  })
+
   test('Hocuspocus\'s own store never writes, and its lock is off (lockTimeout: 0)', async () => {
     const { site } = await ready()
     const from = site.calls.length
@@ -256,6 +269,20 @@ describe('the one-write save', () => {
     await site.advance(30_000)
 
     expect([site.writes().length - from, failed.mock.calls]).toEqual([1, [[LIVE, 422, 'htmlHash: This value is too long. It should have 255 characters or less.']]])
+  })
+
+  test('a state the API refuses as invalid while someone types on is tried again only as they type, and reported once', async () => {
+    const failed = vi.fn()
+    const { site, alice } = await ready({ hooks: () => ({ failed }) })
+    const from = site.writes().length
+    site.fault(() => true, () => ({ status: 422, headers: {}, body: { violations: [{ propertyPath: 'htmlHash', message: 'This value is too long. It should have 255 characters or less.' }] } }), 1000)
+    for (let word = 0; word < 10; word++) {
+      alice.type(`w${word}`)
+      await site.advance(400)
+    }
+    await site.advance(10_000)
+
+    expect([site.writes().length - from <= 4, failed.mock.calls.length]).toEqual([true, 1])
   })
 
   test('a save refused as too large is not retried; one that found the API down is', async () => {
@@ -284,6 +311,38 @@ describe('the one-write save', () => {
     await site.advance(61_000 + 5000)
 
     expect([held, site.owners(), await site.lease(), site.stored()]).toEqual([[['a'], '<p>Start unsaved</p>'], [], null, '<p>Start</p>'])
+  })
+
+  test('a save that failed with nobody connected is saved once someone comes back to the text', async () => {
+    const site = await createOwnerSite()
+    const alice = await site.open('a', 'alice')
+    await site.advance(1000)
+    let down = true
+    site.fault(() => down, 503, 1000)
+    alice.type('unsaved')
+    alice.close()
+    await site.advance(15_000)
+    down = false
+    await site.open('a', 'alice')
+    await site.advance(5000)
+
+    expect(site.stored()).toBe('<p>Start unsaved</p>')
+  })
+
+  test('a save that failed with nobody connected is saved once the same tab comes back to the text', async () => {
+    const site = await createOwnerSite()
+    const alice = await site.open('a', 'alice')
+    await site.advance(1000)
+    let down = true
+    site.fault(() => down, 503, 1000)
+    alice.type('unsaved')
+    alice.close()
+    await site.advance(15_000)
+    down = false
+    await site.open('a', 'alice', { id: alice.id })
+    await site.advance(5000)
+
+    expect(site.stored()).toBe('<p>Start unsaved</p>')
   })
 
   test('saving, saved and failed reach useCwaFieldSaver', async () => {

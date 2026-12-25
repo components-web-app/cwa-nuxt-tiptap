@@ -27,7 +27,7 @@ export interface OwningServerDeps {
 }
 
 export async function createOwningServer({ site, server, redis, subscriber, clock, apiUrl, fetch, openRoom, texts, origin, connectionOf, ownerHooks = () => ({}), relayHooks, windows }: OwningServerDeps) {
-  const bus = createBus(redis, subscriber)
+  const bus = createBus(redis, subscriber, clock)
   const owners = new Map<string, Owner>()
 
   function own(text: Text) {

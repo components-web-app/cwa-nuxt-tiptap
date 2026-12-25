@@ -4,7 +4,7 @@ import { encodeMessage } from '../../co-editing/protocol'
 import { createOwnerSite } from '../../../../test/utils/owner-site'
 import type { OwnerSite } from '../../../../test/utils/owner-site'
 import type { HeldMessage } from '../../../../test/utils/fake-redis'
-import { answersLocks, heardOn, OP, restore, runOp, startOp, untilGo } from '../../../../test/utils/owner-ops'
+import { answersLocks, heardOn, OP, passing, restore, runOp, startOp, untilGo } from '../../../../test/utils/owner-ops'
 
 async function ready(options: Parameters<typeof createOwnerSite>[0] = {}) {
   const site = await createOwnerSite(options)
@@ -19,15 +19,6 @@ async function goAfter(site: OwnerSite, request: Awaited<ReturnType<typeof start
     await site.advance(100)
   }
   return site.clock.now() - from
-}
-
-async function passing(site: OwnerSite, ms: number, held: (message: HeldMessage) => boolean) {
-  for (let at = 0; at < ms; at += 100) {
-    site.redis.messages.deliver(message => !held(message))
-    await site.advance(100)
-  }
-  site.redis.messages.deliver(message => !held(message))
-  await site.settle()
 }
 
 const clientsIn = (y: Uint8Array) => [...Y.decodeStateVector(Y.encodeStateVectorFromUpdate(y)).keys()]
@@ -56,12 +47,12 @@ describe('wait and cut', () => {
     expect(at).toBe(0)
   })
 
-  test('an unreplied connection is sent `cut`, and its relay closes it', async () => {
+  test('an unreplied connection is sent `cut`, and its relay keeps it on its room', async () => {
     const { site, heard } = await ready()
     const bob = await site.open('b', 'bob')
     await runOp(site, 'a', restore())
 
-    expect([heard.of('cut').map(({ conns }) => conns), bob.cut, site.server('b').owning.relay.holds(bob.id)]).toEqual([[[bob.id]], true, false])
+    expect([heard.of('cut').map(({ conns }) => conns), bob.cut, site.server('b').owning.relay.holds(bob.id)]).toEqual([[[bob.id]], false, true])
   })
 
   test('a relay that never acked is fenced by the epoch, and its windows learn by `moved`', async () => {

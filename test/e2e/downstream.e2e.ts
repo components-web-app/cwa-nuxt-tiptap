@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
-import { START, control, count, editor, expect, field, fieldState, held, keepingMine, plain, stored, test, text, version } from './fixtures'
+import { API, LOCKED, START, conflict, control, count, editor, expect, field, fieldState, held, holdActions, notice, outcome, plain, releaseActions, stored, test, text, version } from './fixtures'
+import { hashText } from '../../src/runtime/server/text/hash'
 import { DELETED_DRAFT, deleteDraft, done, edit, everyStored, expectEditable, inOrder, problems, publishNow, typeAtEnd, watch } from './scenarios'
 
 const STATES = '/editor?states'
@@ -63,18 +64,19 @@ test('themes tcold STAY: typing at once after deleting a draft waits for the pub
 })
 
 for (const reselect of ['clicked again', 'not clicked']) {
-  test(`themes tdraft: deleting a draft while its text is ${reselect} is never editable with the deleted word after it locks, ends editable without it and with no failed save, and types again after Done and Edit`, async ({ site, open }) => {
+  test(`themes tdraft: deleting a draft while its text is ${reselect} locks it, never writes the deleted word after, ends editable without it and with no failed save, and types again after Done and Edit`, async ({ site, open }) => {
     const a = await open(site, { path: STATES })
     const errors = problems(a, DELETED_DRAFT)
     await draftWith(a, 'DD1234')
     const states = await watch(a)
+    const writesBefore = (await control()).writes.length
     await deleteDraft(a)
     reselect === 'clicked again' ? await a.locator('.ProseMirror p').first().click() : await a.mouse.click(4, 400)
 
     await expect.poll(async () => (await states()).at(-1), { timeout: 45_000 }).toMatchObject({ editable: true, text: 'FirstLast' })
     const seen = await states()
-    const locked = seen.findIndex(state => !state.editable)
-    expect([locked >= 0, seen.slice(locked).filter(state => state.editable && state.text.includes('DD1234')), seen.filter(state => state.error), await version(a).textContent()]).toEqual([true, [], [], 'Live'])
+    const after = (await control()).writes.slice(writesBefore).filter((write: { html?: string }) => write.html?.includes('DD1234'))
+    expect([seen.some(state => !state.editable), after, seen.filter(state => state.error), await version(a).textContent()]).toEqual([true, [], [], 'Live'])
     await done(a)
     await edit(a)
     await a.locator('.ProseMirror p').first().click()
@@ -86,40 +88,48 @@ for (const reselect of ['clicked again', 'not clicked']) {
   })
 }
 
-test('themes lock: a Publish in one window while another types shows the other why, publishes the words before it, and keeps every one of the other\'s 40 words in order in its next draft, which a visitor never sees', async ({ site, open, browser }) => {
+test('themes lock: keys typed while someone publishes go into the next draft in order, and a visitor never sees them, nor any editor', async ({ site, open, browser }) => {
   const [a, b] = [await open(site, { path: STATES }), await open(site, { path: STATES })]
   const errors = [...problems(a), ...problems(b)]
   await typeAtEnd(b, ' warm', 60)
   await expect.poll(stored, { timeout: 20_000 }).toContain('warm')
   await expect(version(a)).toHaveText('Draft')
   const states = await watch(b)
-  const words = Array.from({ length: 40 }, (_, index) => `w${index}`)
+  const words = Array.from({ length: 30 }, (_, index) => `w${index}`)
+  let typed = 0
   const typing = (async () => {
     for (const word of words) {
       await b.keyboard.type(` ${word}`, { delay: 30 })
+      typed++
       await b.waitForTimeout(120)
     }
   })()
   await expect(editor(b)).toContainText('w5')
+  await holdActions(a)
   await publishNow(a)
+  await expect(held(b)).toBeVisible({ timeout: 10_000 })
+  const lockedAt = typed
+  await expect.poll(() => typed, { timeout: 10_000 }).toBeGreaterThan(lockedAt + 4)
+  await releaseActions(a)
   await typing
 
   await expect.poll(async () => inOrder(await text(b), words.map(word => ` ${word}`)), { timeout: 20_000 }).toEqual([])
+  await expect(version(b)).toHaveText('Draft', { timeout: 20_000 })
   await expect.poll(async () => inOrder(plain(await stored()), words.map(word => ` ${word}`)), { timeout: 20_000 }).toEqual([])
-  const seen = await states()
-  const shownHeld = seen.findIndex(state => state.notices.includes('Publishing… What you type goes in once it is done.'))
   const published = plain((await control()).live.html)
-  const before = words.filter(word => count(published, word) === 1)
+  const during = words.slice(lockedAt + 1, lockedAt + 4)
   const shown = await text(b)
-  expect([shownHeld >= 0, seen.slice(shownHeld).some(state => !state.notices.includes('Publishing…')), published.includes('warm'), before, words.map(word => count(shown, word))]).toEqual([true, true, true, words.slice(0, before.length), words.map(() => 1)])
-  before.length < words.length && await expect(version(b)).toHaveText('Draft', { timeout: 20_000 })
+  const seen = await states()
+  const lockShown = seen.findIndex(state => state.notices.includes(LOCKED))
+  expect([lockShown >= 0, seen.at(-1)!.notices.includes(LOCKED), published.includes('warm'), during.filter(word => count(published, word)), words.map(word => count(shown, word))]).toEqual([true, false, true, [], words.map(() => 1)])
 
   const visitor = await (await browser.newContext()).newPage()
   let sockets = 0
   visitor.on('websocket', () => sockets++)
   await visitor.goto(`${site.origin}/live`)
   await expect(visitor.locator('article')).toContainText('warm')
-  expect([await visitor.locator('.ProseMirror').count(), sockets, errors]).toEqual([0, 0, []])
+  expect([await visitor.locator('.ProseMirror').count(), sockets, during.filter(word => count(plain(String(published)), word)), errors]).toEqual([0, 0, [], []])
+  await expect(visitor.locator('article')).not.toContainText(during[0]!)
   await visitor.context().close()
 })
 
@@ -148,7 +158,7 @@ for (const variant of ['at once', 'after Done then Edit']) {
   })
 }
 
-test('template lock survives reload: a fresh window opened after a draft was deleted and its window closed types at its first try, within 5 s of being ready', async ({ site, open }) => {
+test('template lock survives reload: a fresh window opened after a draft was deleted and its window closed types at its first try, within 5 s of being ready, and that first key lands in the new draft', async ({ site, open }) => {
   const a = await open(site, { path: STATES })
   await draftWith(a, 'lockprobe')
   await deleteDraft(a)
@@ -157,11 +167,61 @@ test('template lock survives reload: a fresh window opened after a draft was del
   await a.context().close()
   const b = await open(site, { path: STATES })
   const ready = Date.now()
-  await typeAtEnd(b, ' z1', 20)
+  await typeAtEnd(b, 'z', 20)
 
-  await expect(editor(b)).toContainText('z1', { timeout: 5_000 })
+  await expect(editor(b)).toContainText('Lastz', { timeout: 5_000 })
   expect(Date.now() - ready).toBeLessThan(5_000)
   await expect(version(b)).toHaveText('Draft', { timeout: 20_000 })
+  await expect.poll(async () => (await control()).draft?.html, { timeout: 20_000 }).toBe('<p>First</p><p>Lastz</p>')
+  expect((await control()).live.html).toBe(START)
+})
+
+test('the pause while the first save makes the draft is under 2 s for every key, from pressing it to seeing it', async ({ site, open }) => {
+  const a = await open(site, { path: STATES })
+  await expect(version(a)).toHaveText('Live')
+  await a.locator('.ProseMirror p').last().click()
+  await a.keyboard.press('End')
+  const states = await watch(a)
+  const keys = '1234567890abcdefghij'
+  const pressed: number[] = []
+  for (const key of keys) {
+    pressed.push(Date.now())
+    await a.keyboard.type(key)
+    await a.waitForTimeout(100)
+  }
+  await expect(editor(a)).toContainText(`Last${keys}`, { timeout: 5_000 })
+  await expect(version(a)).toHaveText('Draft', { timeout: 20_000 })
+
+  const seen = await states()
+  const shownAfter = [...keys].map((_, index) => seen.find(state => state.text.includes(`Last${keys.slice(0, index + 1)}`))!.t - pressed[index]!)
+  await expect.poll(async () => (await control()).draft?.html, { timeout: 20_000 }).toBe(`<p>First</p><p>Last${keys}</p>`)
+  expect(shownAfter.filter(waited => waited >= 2_000)).toEqual([])
+})
+
+test('a draft made in another tab moves the published text\'s windows onto it, losing nothing typed', async ({ site, open }) => {
+  const a = await open(site, { path: STATES })
+  await expect(version(a)).toHaveText('Live')
+  await fetch(`${API}/_api/component/html_contents/1`, { method: 'PATCH', headers: { 'cookie': 'user=third', 'accept': 'application/ld+json', 'content-type': 'application/merge-patch+json' }, body: JSON.stringify({ html: '<p>First</p><p>Last</p><p>Other tab</p>' }) })
+  await typeAtEnd(a, ' mine', 40, 1)
+
+  await expect(version(a)).toHaveText('Draft', { timeout: 20_000 })
+  await expect.poll(async () => (await control()).draft?.html, { timeout: 20_000 }).toBe('<p>First</p><p>Last mine</p><p>Other tab</p>')
+  await expect.poll(() => text(a)).toBe('FirstLast mineOther tab')
+  expect((await control()).live.html).toBe(START)
+})
+
+test('a window on a draft published elsewhere, whose page never hears of it, follows to the published text, and words it typed after shows as a conflict that Keep mine puts in a new draft', async ({ site, open }) => {
+  const a = await open(site, { path: `${STATES}&static` })
+  await draftWith(a, 'drafted')
+  await control({ publish: true })
+  await typeAtEnd(a, ' after')
+
+  await expect(conflict(a)).toBeVisible({ timeout: 15_000 })
+  expect((await control()).live.html).toBe('<p>First</p><p>Last drafted</p>')
+  await a.getByRole('button', { name: 'Keep mine' }).click()
+  await expect.poll(async () => (await control()).draft?.html, { timeout: 20_000 }).toBe('<p>First</p><p>Last drafted after</p>')
+  await expectEditable(a)
+  expect([await text(a), (await control()).live.html]).toEqual(['FirstLast drafted after', '<p>First</p><p>Last drafted</p>'])
 })
 
 const TOPIC = '<p>This text belongs to the topic.</p><ul><li><p>One</p></li><li><p>Two</p></li></ul>'
@@ -229,12 +289,11 @@ async function keyed(page: Page, word: string, keys: Record<string, boolean[]>, 
   typed.push({ word, from, to: Date.now() })
 }
 
-test('tryCWA round 14: one window publishing while both type, keystroke by keystroke, keeps each typist\'s words whole once those asked about typing the publish did not take keep theirs, once and in their order in either window and the store, split only by the other\'s run typed at once at the same spot, and never takes the other\'s cursor', async ({ site, open }) => {
+test('tryCWA round 14: one window publishing while both type, keystroke by keystroke, keeps each typist\'s words whole, asking nobody anything, once and in their order in either window and the store, split only by the other\'s run typed at once at the same spot, and never takes the other\'s cursor', async ({ site, open }) => {
   test.setTimeout(180_000)
   await control({ reset: { drafts: true, live: { html: TOPIC } }, set: { reword: 'none' } })
   const [a, b] = [await open(site, { path: STATES }), await open(site, { path: STATES })]
   const errors = [...problems(a), ...problems(b)]
-  const keeping = keepingMine([a, b])
   const keys: Record<string, boolean[]> = {}
   const away: string[] = []
   const typedA: Typed[] = []
@@ -250,10 +309,10 @@ test('tryCWA round 14: one window publishing while both type, keystroke by keyst
       await a.waitForTimeout(250)
       if (wordsA === 10) {
         await publishNow(a)
-        await expect(version(a)).toHaveText('Live', { timeout: 20_000 })
+        await expect(outcome(a)).toHaveText('publish done', { timeout: 20_000 })
         const clicked = Date.now()
         await a.locator('.ProseMirror li').last().click()
-        await expectEditable(a, 4_000)
+        await expectEditable(a, 2_000)
         editableAfter = Date.now() - clicked
         await a.keyboard.press('End')
       }
@@ -269,13 +328,13 @@ test('tryCWA round 14: one window publishing while both type, keystroke by keyst
   await alpha
 
   await expect.poll(async () => [byTypist(await text(a), typedA, typedB), byTypist(await text(b), typedA, typedB), byTypist(await stored(), typedA, typedB)], { timeout: 30_000 }).toEqual([[], [], []])
-  await keeping()
   const kept = await stored()
   const missing = [placed(kept, typedA, typedB), placed(kept, typedB, typedA)].sort((x, y) => x.length - y.length)[0]!.join(' ')
   const wiped = Object.entries(keys).filter(([word, got]) => got.some(Boolean) && missing.includes(`${word} 0 times`)).map(([word]) => word)
   expect([wiped, away, editableAfter >= 0, errors]).toEqual([[], [], true, []])
   await expect(fieldState(a)).not.toContainText('error')
   await expect(fieldState(b)).not.toContainText('error')
+  expect([await conflict(a).count(), await conflict(b).count()]).toEqual([0, 0])
 })
 
 test('tryCWA dd87: after a draft is deleted the text is editable at the first click, again after Done and Edit, and typing then is shown and stored without the deleted word', async ({ site, open }) => {
@@ -337,16 +396,19 @@ test('module 88: a first edit of a published text makes a draft, and publishing 
   expect([draft, live.html]).toEqual([undefined, '<p>First</p><p>Last!</p>'])
 })
 
-test('module hand-off 1: every save of a co-edited text stores its shared state after its HTML', async ({ site, open }) => {
+test('module hand-off 1: every save of a co-edited text writes its HTML and shared state in one write, and a server killed just after typing leaves the two agreeing', async ({ site, open }) => {
   const a = await open(site)
   await typeAtEnd(a, ' one')
   await expect.poll(stored, { timeout: 20_000 }).toContain('one')
   await typeAtEnd(a, ' two')
   await expect.poll(stored, { timeout: 20_000 }).toContain('two')
+  await typeAtEnd(a, ' three', 10)
+  await site.stop('SIGKILL')
 
-  const writes = ((await control()).sites as string[]).map(line => line.split(' ').slice(0, 2).join(' ')).filter(line => line !== 'GET state')
-  const html = writes.flatMap((line, index) => line === 'PATCH html' ? [writes[index + 1]] : [])
-  expect([html.length, html.every(next => next === 'PATCH state')]).toEqual([2, true])
+  const { writes, rows } = await control()
+  const saves = writes.filter((write: { method: string, html?: string }) => write.method === 'PATCH' && write.html !== undefined)
+  expect([saves.length >= 2, saves.filter((write: { states: boolean }) => !write.states)]).toEqual([true, []])
+  expect(rows.map(({ row }: { row?: { htmlHash: string, forVersion: number } }) => [row?.htmlHash, row?.forVersion])).toEqual(rows.map(({ html, version }: { html: string, version: number }) => [hashText(html).toString(36), version]))
 })
 
 test('module hand-off 2: Link opens its popover on the selected words with the address focused, and Enter links them and saves', async ({ site, open }) => {
@@ -393,14 +455,83 @@ test('ops 1 (scenario 87): on three published texts, deleting the draft and clic
   }
 })
 
-test.describe('the publish lock with a held window', () => {
-  test('a window that Publishes shows its own notice while it runs and none after', async ({ site, open }) => {
+test.describe('the publish lock in the publishing window', () => {
+  test('a window that Publishes shows the lock while it runs, and no notice after', async ({ site, open }) => {
     const a = await open(site, { path: STATES })
     await draftWith(a, 'mine')
-    const states = await watch(a)
+    await holdActions(a)
     await publishNow(a)
+    await expect(held(a)).toBeVisible({ timeout: 10_000 })
+    await releaseActions(a)
+
     await expect(version(a)).toHaveText('Live', { timeout: 20_000 })
     await expect(held(a)).toHaveCount(0)
-    expect((await states()).some(state => state.notices.includes('Publishing…'))).toBe(true)
+    await expect(outcome(a)).toHaveText('publish done')
+    await expect(notice(a)).toHaveCount(0)
   })
+})
+
+test('Done, then Publish with no editor open, publishes the last words typed', async ({ site, open }) => {
+  const a = await open(site, { path: STATES })
+  await draftWith(a, 'first')
+  await typeAtEnd(a, ' last1 last2', 20)
+  await done(a)
+  await publishNow(a)
+
+  await expect(outcome(a)).toHaveText('publish done', { timeout: 20_000 })
+  const { live, draft, published } = await control()
+  expect([plain(live.html), draft, published]).toEqual(['First Last first last1 last2', undefined, 1])
+})
+
+test('Move to Trash closes the editor and saves its typing at once, with no lock in any window', async ({ site, open }) => {
+  const [a, b] = [await open(site, { path: STATES }), await open(site)]
+  await draftWith(a, 'first')
+  await expect.poll(() => text(b), { timeout: 10_000 }).toContain('first')
+  const seen = await watch(b)
+  await typeAtEnd(a, ' trashed1', 20)
+  await a.getByRole('button', { name: 'Move to Trash' }).click()
+  const clicked = Date.now()
+
+  await expect(editor(a)).toHaveCount(0)
+  await expect.poll(stored, { timeout: 5_000 }).toContain('trashed1')
+  const savedIn = Date.now() - clicked
+  await expect(outcome(a)).toHaveText('delete done')
+  expect([savedIn < 1_500, (await seen()).filter(state => !state.editable || state.notices)]).toEqual([true, []])
+})
+
+test('signing out mid-typing stores the typing before signing out', async ({ site, open }) => {
+  const a = await open(site)
+  await typeAtEnd(a, ' bye1 bye2', 20)
+  await a.getByRole('button', { name: 'Sign out' }).click()
+
+  await expect.poll(async () => (await control()).log, { timeout: 20_000 }).toContain('LOGOUT admin')
+  const { writes } = await control()
+  const left = writes.findIndex((write: { method: string }) => write.method === 'LOGOUT')
+  const saved = writes.findIndex((write: { html?: string }) => write.html?.includes('bye2'))
+  expect([saved >= 0, saved < left]).toEqual([true, true])
+})
+
+test('touch: the text panel stays open across a publish made in another window', async ({ site, open, browser }) => {
+  const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
+  await context.addCookies([{ name: 'user', value: 'admin', url: site.origin }])
+  const touch = await context.newPage()
+  await touch.goto(`${site.origin}${STATES}&panel`)
+  await expect(editor(touch)).toBeVisible({ timeout: 20_000 })
+  const publisher = await open(site, { path: STATES })
+  await draftWith(publisher, 'touched')
+  await touch.locator('.ProseMirror p').last().tap()
+  const panel = touch.locator('[data-cwa-tiptap-panel]')
+  await expect(panel).toBeVisible({ timeout: 10_000 })
+  await touch.evaluate(() => {
+    const seen = window as unknown as { panelGone: boolean }
+    seen.panelGone = false
+    new MutationObserver(() => document.querySelector('[data-cwa-tiptap-panel]') || (seen.panelGone = true)).observe(document.body, { subtree: true, childList: true })
+  })
+  await publishNow(publisher)
+
+  await expect(outcome(publisher)).toHaveText('publish done', { timeout: 20_000 })
+  await expect(version(touch)).toHaveText('Live', { timeout: 20_000 })
+  await expect(panel).toBeVisible()
+  expect(await touch.evaluate(() => (window as unknown as { panelGone: boolean }).panelGone)).toBe(false)
+  await context.close()
 })

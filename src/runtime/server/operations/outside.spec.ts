@@ -115,6 +115,18 @@ describe('the outside op', () => {
     expect([afterOurs, heard.of('lock').length, site.stored()]).toEqual([[0, 0], 1, '<p>Outside</p>'])
   })
 
+  test('a refresh hint that finds no window open to read with is read again once one opens, and applied', async () => {
+    const { site, alice } = await ready()
+    writeOutside(site, '<p>Outside</p>')
+    hint(alice)
+    alice.close()
+    await site.settle()
+    const bob = await site.open('a', 'bob', { prepare: answersLocks })
+    await site.advance(5000)
+
+    expect([site.storedState()?.epoch, unlockOf(bob)?.notice, roomHtml(site, 'a', room(LIVE, 1))]).toEqual([1, 'Changed outside the editor', '<p>Outside</p>'])
+  })
+
   test('refresh hints for one text arriving together are taken as one', async () => {
     const { site, alice, heard } = await ready()
     const bob = answersLocks(await site.open('b', 'bob'))
@@ -175,9 +187,10 @@ describe('the outside op', () => {
     expect([lockingIn(alice), lockingIn(admin), unlockOf(admin)?.notice]).toEqual([['lock', 'unlock'], ['lock', 'unlock'], 'Changed outside the editor (by admin)'])
   })
 
-  test('typing from a cut window or old room never reaches the applied text', async () => {
+  test('a cut window stays on its old room and gets the unlock with everyone else, and its typing after the cut is in neither the applied text nor the base, so it is shown, never applied', async () => {
     const { site, alice } = await ready()
     const bob = await site.open('b', 'bob')
+    const own = ownChanges(bob.doc, () => false)
     await site.advance(1000)
     writeOutside(site, '<p>Outside</p>')
     hint(alice)
@@ -186,8 +199,9 @@ describe('the outside op', () => {
     await site.advance(4000)
     alice.type('stale')
     await site.advance(5000)
+    const unlock = unlockOf(bob)
 
-    expect([bob.inbox.map(({ type }) => type).includes('unlock'), roomHtml(site, 'a', room(LIVE, 1)), roomHtml(site, 'b', room(LIVE, 1)), site.stored()]).toEqual([false, '<p>Outside</p>', '<p>Outside</p>', '<p>Outside</p>'])
+    expect([bob.cut, unlock?.epoch, own.pastBase(unlock!.base), roomHtml(site, 'a', room(LIVE, 1)), roomHtml(site, 'b', room(LIVE, 1)), site.stored()]).toEqual([false, 1, true, '<p>Outside</p>', '<p>Outside</p>', '<p>Outside</p>'])
   })
 
   test('an outside op that aborts runs again at the next save\'s 412', async () => {
@@ -248,6 +262,21 @@ describe('no change, and what else takes this path', () => {
     await site.advance(5000)
 
     expect([heard.of('lock').map(({ rooms }) => Object.keys(rooms).sort()), site.stored(), site.projected(), unlockOf(pat)?.epoch, unlockOf(dora)?.name, unlockOf(dora)?.epoch]).toEqual([[[pat.room, dora.room].sort()], '<p>Draft</p>', '<p>Draft</p>', 1, LIVE, 1])
+  })
+
+  test('a publish from outside reports the published version saved only to the rooms whose typing it holds, so a draft window with unsaved words is never told they saved', async () => {
+    const reports: [string, string][] = []
+    const site = await createOwnerSite({ ...drafted(), hooks: () => ({ report: (at, message) => reports.push([at, message]) }) })
+    const pat = answersLocks(await site.open('a', 'pat'))
+    const dora = answersLocks(await site.open('b', 'dora', { iri: DRAFT }))
+    await site.advance(1000)
+    site.api.publish()
+    dora.type('unsaved')
+    hint(pat)
+    await site.advance(5000)
+    const savedIn = (at: string) => reports.filter(([where, message]) => where === at && message.startsWith('{"saved"')).length
+
+    expect([unlockOf(dora)?.name, savedIn(pat.room), savedIn(dora.room)]).toEqual([LIVE, 1, 0])
   })
 
   test('a cascade delete runs as an outside op', async () => {

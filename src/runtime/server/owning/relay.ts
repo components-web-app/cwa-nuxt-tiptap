@@ -44,7 +44,7 @@ export interface RelayHooks {
 
 export interface WindowPorts {
   tell: (conn: string, message: Messages['toWindow']) => void
-  close: (conn: string) => void
+  close: (conn: string, refused?: boolean) => void
   flush: (room: string) => Promise<void>
   allowed: (conn: string) => Promise<boolean>
 }
@@ -87,7 +87,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
     const answer = await writes.run(id, request, term)
     const conn = conns.get(id)
     if (conn && [401, 403].includes(answer.status) && typists.claimed(id)) {
-      conn.open && windows.close(id)
+      conn.open && windows.close(id, true)
       relay.refuse(id)
       return answer
     }
@@ -171,12 +171,9 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
       conns: () => [...held.conns].flatMap(id => conns.has(id) ? [opConn(conns.get(id)!)] : []),
       send: message => send(held, { ...message, term: held.highest } as Op),
       tell: windows.tell,
-      close: (id) => {
-        windows.close(id)
-        relay.leave(id)
-      },
       flush: windows.flush,
       epochOfRow: async (iri, conn) => (await rowOf(held, iri, conn))?.epoch,
+      unlocked: () => held.conns.size || leaveText(held),
     })
     texts.set(names.id, held)
     held.stop = await bus.listen(names.op, raw => heard(held, raw))
@@ -192,12 +189,17 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
     typists.forget(id)
     const held = texts.get(conn.key)
     held?.conns.delete(id)
-    if (held && !held.conns.size) {
-      held.ops.stop()
-      held.stop()
-      held.renewal?.()
-      texts.delete(conn.key)
+    held && !held.conns.size && !held.ops.holdsLock() && leaveText(held)
+  }
+
+  function leaveText(held: Held) {
+    if (texts.get(held.names.id) !== held) {
+      return
     }
+    held.ops.stop()
+    held.stop()
+    held.renewal?.()
+    texts.delete(held.names.id)
   }
 
   const relay = {
@@ -206,7 +208,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
       const key = namesOf(text).id
       joining.add(id)
       const held = texts.get(key) ?? await enter(text)
-      const newer = doc ? await held.ops.hold(room) : undefined
+      const newer = doc ? await held.ops.hold(room, id) : undefined
       const current = newer || !joining.has(id) ? undefined : texts.get(key) ?? await enter(text)
       if (!joining.delete(id)) {
         return {}
@@ -321,7 +323,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
       renew(held)
       hooks.refused?.(id)
     },
-    holders: (text: Text) => [...texts.get(namesOf(text).id)?.conns ?? []].filter(id => conns.get(id)?.open).map(conn => ({ server, conn })),
+    holders: (text: Text) => [...texts.get(namesOf(text).id)?.conns ?? []].filter(id => conns.get(id)?.open).map(conn => ({ server, conn, shows: conns.get(conn)!.doc && conns.get(conn)!.room })),
     claimed: (id: string) => typists.claimed(id),
     holds: (id: string) => conns.has(id),
   }

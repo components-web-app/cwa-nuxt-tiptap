@@ -25,11 +25,13 @@ import type { Text } from './names'
 import type { Bus } from './bus'
 import type { Clock, OpenRoom, Redis } from './ports'
 import { createPipeline } from '../operations/pipeline'
-import type { CutOutcome, Fresh } from '../operations/pipeline'
+import type { CutOutcome, Fresh, OpBody } from '../operations/pipeline'
 
 export const DEBOUNCE_MS = 500
 export const MAX_DEBOUNCE_MS = 2000
 export const RETRY_MS = 2000
+const MAX_INVALID_WAIT_MS = 60_000
+export const SPENT_MS = 20_000
 const RETRIES = 2
 const UNHEARD_RETRY_MS = 30_000
 
@@ -55,9 +57,12 @@ export interface Version {
   timer?: () => void
   dirtySince?: number
   failed?: number
+  stranded?: boolean
+  invalid?: { wait: number, until: number }
   held?: boolean
   leaver?: Holder
   drafted?: { iri: string, y: Uint8Array }
+  spent?: { html: Html, stop: () => void, waiting: Set<string>, opId?: string, told?: Set<string> }
   unwatch?: () => void
 }
 
@@ -83,7 +88,7 @@ export interface OwnerDeps {
   proxy: Proxy
   texts: OwnerTexts
   origin: unknown
-  here: () => Holder[]
+  here: () => (Holder & { shows?: string })[]
   hooks?: OwnerHooks
   local?: (message: Op) => void
 }
@@ -102,6 +107,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
   const sent = new Map<string, Sent>()
   const gone = new Set<string>()
   const unanswered = new Map<string, { count: number, server: string, at: number }>()
+  let unread = false
   const usable = (conn: string) => {
     const missed = unanswered.get(conn)
     return !gone.has(conn) && (!missed || missed.count < RETRIES || clock.now() - missed.at >= UNHEARD_RETRY_MS)
@@ -129,12 +135,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     origin,
     acting: () => state === 'owning' && lease.acting(),
     term: () => term,
-    send(body) {
-      const message = { ...body, term } as Op
-      if (publish(message)) {
-        toRelay(message)
-      }
-    },
+    send: body => sendOp(body),
     versions: () => [...versions.values()],
     present: () => [...(local().length ? [server] : []), ...[...remote].filter(([at, conns]) => at !== server && Object.keys(conns).length).map(([at]) => at)],
     hold(opVersion, on) {
@@ -191,6 +192,26 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       version.disconnect()
     },
     outside: iri => outside(iri),
+    spend(opVersion, fresh, moved) {
+      const version = versions.get(opVersion.iri)
+      if (!version) {
+        return
+      }
+      version.timer?.()
+      version.spent?.stop()
+      Object.assign(version, { timer: undefined, dirtySince: undefined, leaver: undefined })
+      fresh && Object.assign(version, { component: { version: fresh.version, html: fresh.html }, row: fresh.row ?? version.row })
+      claims.forEach((claim, conn) => claim.room === version.room && claims.delete(conn))
+      const waiting = moved ? windowsIn(version.room) : new Set<string>()
+      const opId = waiting.size ? `spent ${version.room} ${clock.now()}` : undefined
+      version.spent = { html: fresh ? fresh.html : storedHtml(version.saved.y), stop: opId ? clock.after(SPENT_MS, () => unspend(version)) : () => {}, waiting, opId }
+      if (!opId) {
+        unspend(version)
+        return
+      }
+      lockSpent(version)
+    },
+    unspend: opVersion => versions.get(opVersion.iri) && unspend(versions.get(opVersion.iri)!),
     adopt(opVersion, row, component) {
       const version = versions.get(opVersion.iri)
       version && Object.assign(version, { row, component })
@@ -228,6 +249,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       }
       closed(last) && gone.add(holder.conn)
     }
+    unread ||= (build.kind === 'read' || build.kind === 'rows') && last.status === MISDIRECTED && (!last.body || closed(last))
     return last
   }
 
@@ -352,10 +374,11 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     besides()
     watch(version)
     claims.forEach((claim, conn) => claim.room === old.room && claims.delete(conn))
-    await old.disconnect()
+    old.disconnect().catch(() => {})
   }
 
   function outside(iri: string) {
+    unread = false
     hooks.outside?.(iri)
     pipeline.outside(iri)
   }
@@ -427,6 +450,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
   async function stillHere() {
     const keys = await Promise.all([...remote.keys()].map(async at => [at, await redis.get(names.here(at)).catch(() => 'unknown')] as const))
     keys.forEach(([at, value]) => value === null && remote.delete(at))
+    settleSpent()
     return present()
   }
 
@@ -445,18 +469,64 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     held || (held = holding.holds(self))
   }
 
+  function unspend(version: Version) {
+    const spent = version.spent
+    if (!spent) {
+      return
+    }
+    spent.stop()
+    version.spent = undefined
+    texts.toHtml(version.doc) === spent.html || version.doc.transact(() => texts.replace(version.doc, spent.html), origin)
+    const y = Y.encodeStateAsUpdate(version.doc)
+    version.saved = { y, snapshot: snapshotOf(y) }
+    spent.opId && sendOp({ type: 'unlock', opId: spent.opId, epochs: { [version.room]: version.epoch }, bases: { [version.room]: Y.encodeSnapshot(version.saved.snapshot) } })
+  }
+
+  function lockSpent(version: Version) {
+    const spent = version.spent!
+    sendOp({ type: 'lock', opId: spent.opId!, rooms: { [version.room]: Y.encodeStateVector(version.doc) }, until: clock.now() + SPENT_MS, free: [...spent.waiting].map(key => key.split(' ')[1]!) })
+  }
+
+  function settleSpent() {
+    versions.forEach((version) => {
+      const spent = version.spent
+      if (!spent) {
+        return
+      }
+      const still = windowsIn(version.room)
+      if (![...spent.waiting].some(key => still.has(key))) {
+        return unspend(version)
+      }
+      ;[...still].some(key => !spent.waiting.has(key) && !spent.told?.has(key)) && lockSpent(version)
+      spent.told = still
+    })
+  }
+
+  function windowsIn(room: string) {
+    const here = local().filter(holder => holder.shows === room).map(({ conn }) => `${server} ${conn}`)
+    const there = [...remote].flatMap(([at, conns]) => Object.entries(conns).filter(([, shown]) => shown === room).map(([conn]) => `${at} ${conn}`))
+    return new Set([...here, ...there])
+  }
+
+  function sendOp(body: OpBody) {
+    const message = { ...body, term } as Op
+    if (publish(message)) {
+      toRelay(message)
+    }
+  }
+
   function dirty(version: Version) {
     return !Y.equalSnapshots(Y.snapshot(version.doc), version.saved.snapshot)
   }
 
   function changed(version: Version) {
-    if (state !== 'owning' || version.held || !dirty(version)) {
+    if (state !== 'owning' || version.held || version.spent || !dirty(version)) {
       return
     }
     const now = clock.now()
     version.dirtySince ??= now
     version.timer?.()
-    const wait = Math.max(0, Math.min(DEBOUNCE_MS, version.dirtySince + MAX_DEBOUNCE_MS - now))
+    const wait = Math.max(0, Math.min(DEBOUNCE_MS, version.dirtySince + MAX_DEBOUNCE_MS - now), (version.invalid?.until ?? 0) - now)
     version.timer = clock.after(wait, () => {
       version.timer = undefined
       save(version.iri)
@@ -484,8 +554,10 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     component && (version.component = component)
     version.dirtySince = undefined
     version.failed = undefined
+    version.invalid = undefined
     claims.forEach((claim, conn) => claim.room === version.room && claim.at <= takenAt && claims.delete(conn))
     publish({ type: 'saved', term, room: version.room, version: version.row?.version ?? 0, snapshot: done.snapshot })
+    hooks.log?.('saved', { document: version.room, version: version.component.version })
     reportSaved(windowsOf(version), item)
   }
 
@@ -510,6 +582,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     }
     const chosen = leaving ?? typist(version)
     const holder = chosen ? { server: chosen.server, conn: chosen.conn } : readers(version.iri)[0]
+    version.stranded = !holder
     if (!holder) {
       return 'unsaved'
     }
@@ -572,7 +645,13 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       return 'outside'
     }
     const refused = [401, 403].includes(answer.status)
-    failed(version, answer.status, holder.conn, answer.status === 422 ? invalidReason({ data: answer.body }) : undefined)
+    const invalid = answer.status >= 400 && answer.status < 500 && !refused
+    const reported = invalid && !!version.invalid
+    if (invalid) {
+      const wait = Math.min((version.invalid?.wait ?? RETRY_MS / 2) * 2, MAX_INVALID_WAIT_MS)
+      version.invalid = { wait, until: clock.now() + wait }
+    }
+    reported || failed(version, answer.status, holder.conn, answer.status === 422 ? invalidReason({ data: answer.body }) : undefined)
     if (refused) {
       claims.delete(holder.conn)
       gone.add(holder.conn)
@@ -632,6 +711,9 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     if (version.held && !source) {
       leaving && (version.leaver = leaving)
       return Promise.resolve('unsaved')
+    }
+    if (version.spent && !source) {
+      return Promise.resolve('nothing')
     }
     version.timer?.()
     version.timer = undefined
@@ -730,7 +812,13 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
         return
       case 'here':
         message.server !== server && remote.set(message.server, message.conns)
+        settleSpent()
+        Object.keys(message.conns).forEach(conn => gone.delete(conn))
         Object.values(message.conns).forEach(room => stale(message.server, room))
+        if (Object.keys(message.conns).length) {
+          unread && outside(text.iri)
+          versions.forEach(version => version.stranded && !version.timer && changed(version))
+        }
         return
       case 'left': {
         const version = versionOfRoom(message.room)
@@ -821,6 +909,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       const stopping = createStopping<Version>({ name: version => version.room, unsaved: dirty })
       await stopping.stop(async () => {
         await flush()
+        versions.forEach(version => stopping.unloading(version))
         await release()
       }, () => [...versions.values()], within, warn)
     },
