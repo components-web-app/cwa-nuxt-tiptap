@@ -29,7 +29,7 @@ type ToWindow = Messages['toWindow']
 export interface Window {
   id: string
   inbox: ToWindow[]
-  joined: Promise<{ moved?: number, ended?: string }>
+  joined: Promise<{ moved?: number, name?: string, ended?: string }>
   heard?: (message: ToWindow) => void
   send: (message: Messages['fromWindow']) => void
   cut: boolean

@@ -200,7 +200,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
 
   const relay = {
     run,
-    async join({ id, text, iri, room, doc, cookie, canWrite }: Joining): Promise<{ moved?: number, ended?: string }> {
+    async join({ id, text, iri, room, doc, cookie, canWrite }: Joining): Promise<{ moved?: number, name?: string, ended?: string }> {
       const key = namesOf(text).id
       joining.add(id)
       const held = texts.get(key) ?? await enter(text)
@@ -215,7 +215,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
       }
       if (newer) {
         windows.tell(id, { type: 'moved', epoch: newer.epoch, ...(newer.name && { name: newer.name }) })
-        return { moved: newer.epoch }
+        return { moved: newer.epoch, ...(newer.name && { name: newer.name }) }
       }
       if (!current) {
         return {}
