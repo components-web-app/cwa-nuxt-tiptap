@@ -299,6 +299,22 @@ describe('the one-write save', () => {
     expect([held, site.owners(), await site.lease(), site.stored()]).toEqual([[['a'], '<p>Start unsaved</p>'], [], null, '<p>Start</p>'])
   })
 
+  test('a save that failed with nobody connected is saved once someone comes back to the text', async () => {
+    const site = await createOwnerSite()
+    const alice = await site.open('a', 'alice')
+    await site.advance(1000)
+    let down = true
+    site.fault(() => down, 503, 1000)
+    alice.type('unsaved')
+    alice.close()
+    await site.advance(15_000)
+    down = false
+    await site.open('a', 'alice')
+    await site.advance(5000)
+
+    expect(site.stored()).toBe('<p>Start unsaved</p>')
+  })
+
   test('saving, saved and failed reach useCwaFieldSaver', async () => {
     const report = vi.fn()
     const { site, alice } = await ready({ hooks: () => ({ report }) })

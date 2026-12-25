@@ -55,6 +55,7 @@ export interface Version {
   timer?: () => void
   dirtySince?: number
   failed?: number
+  stranded?: boolean
   held?: boolean
   leaver?: Holder
   drafted?: { iri: string, y: Uint8Array }
@@ -514,6 +515,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     }
     const chosen = leaving ?? typist(version)
     const holder = chosen ? { server: chosen.server, conn: chosen.conn } : readers(version.iri)[0]
+    version.stranded = !holder
     if (!holder) {
       return 'unsaved'
     }
@@ -735,7 +737,10 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       case 'here':
         message.server !== server && remote.set(message.server, message.conns)
         Object.values(message.conns).forEach(room => stale(message.server, room))
-        Object.keys(message.conns).length && unread && outside(text.iri)
+        if (Object.keys(message.conns).length) {
+          unread && outside(text.iri)
+          versions.forEach(version => version.stranded && !version.timer && changed(version))
+        }
         return
       case 'left': {
         const version = versionOfRoom(message.room)
