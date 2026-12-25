@@ -5,8 +5,8 @@ export const LEASE_MS = 15_000
 export const RENEW_MS = 5_000
 export const ACTING_MS = 10_000
 
-const EXPIRE = `if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end`
-const DELETE = `if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end`
+export const EXPIRE = `if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end`
+export const DELETE = `if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end`
 
 export function termAbove(counted: number, rowTerms: number[]) {
   return Math.max(counted, ...rowTerms.map(term => term + 1))

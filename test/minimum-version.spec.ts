@@ -22,8 +22,14 @@ function withCwaNuxt(name: string, version: string) {
   return loadNuxt({ cwd: app, ready: true, overrides: { modules: ['@cwa/nuxt', join(root, 'src/module')] } })
 }
 
-test('an older @cwa/nuxt stops the build, naming the version found and the one needed', async () => {
-  await expect(withCwaNuxt('@cwa/nuxt', '2.0.0-alpha.87')).rejects.toThrow('`2.0.0-alpha.87`) does not satisfy `>=2.0.0-alpha.88')
+test.each(['2.0.0-alpha.88', '2.0.0-beta.1'])('@cwa/nuxt %s, without the action events, stops the build, naming the version found and the one needed', async (version) => {
+  await expect(withCwaNuxt('@cwa/nuxt', version)).rejects.toThrow(`\`${version}\`) does not satisfy \`>=2.0.0-beta.2`)
+})
+
+test('@cwa/nuxt 2.0.0-beta.2 builds', async () => {
+  const nuxt = await withCwaNuxt('@cwa/nuxt', '2.0.0-beta.2')
+
+  await nuxt.close()
 })
 
 test('the module\'s edge release installed as @cwa/nuxt, whose versions start 0.0.0-, builds', async () => {

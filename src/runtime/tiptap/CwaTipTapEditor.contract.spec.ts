@@ -11,7 +11,6 @@ import CwaTipTapEditor from './CwaTipTapEditor.vue'
 import { FLUSH_MS } from '../co-editing/server-saves'
 import { answerFlush, fakeRelay as server } from '../../../test/utils/fake-relay'
 import type { FakeProvider } from '../../../test/utils/fake-relay'
-import { moduleIsAtLeastAlpha } from '../../../test/utils/installed-module'
 import { createTexts } from '../server/text/text'
 
 vi.mock('#build/cwa-tiptap-config', () => ({ default: [] }))
@@ -40,7 +39,6 @@ const DRAFT = '/component/html_contents/contract-draft'
 const textRoom = (iri: string, epoch = 0) => `${iri}#html@${epoch}`
 let NAME = textRoom(DRAFT)
 const texts = createTexts([])
-const withBusy = moduleIsAtLeastAlpha(89)
 const mounted: VueWrapper[] = []
 
 type Stored = { '@id': string, '_metadata': { version: number } & Record<string, unknown> } & Record<string, unknown>
@@ -107,6 +105,17 @@ function contract({ seeded = [live(), draft()], on = DRAFT }: { seeded?: Stored[
     }
   }
 
+  const actions = new Set<string>()
+  const refusing = { actions: false }
+  server.answer.window = (provider, message) => {
+    if (message.type === 'start' && 'iri' in message.op) {
+      actions.add(message.opId)
+      calls.push(`start ${message.op.kind}`)
+      provider.emit('stateless', { payload: JSON.stringify(refusing.actions ? { type: 'fail', opId: message.opId, reason: 'busy' } : { type: 'go', opId: message.opId }) })
+    }
+    message.type === 'done' && actions.has(message.opId) && calls.push(`done ${message.ok ? 'ok' : 'failed'}`)
+  }
+
   server.answer.stateless = (provider, payload) => {
     if (payload.startsWith('{') && (JSON.parse(payload) as { flush?: string }).flush) {
       calls.push('flush')
@@ -156,6 +165,7 @@ function contract({ seeded = [live(), draft()], on = DRAFT }: { seeded?: Stored[
       return open
     },
     failServer: () => gates.push({ fail: true }),
+    refuseActions: () => refusing.actions = true,
     neverAnswer: () => gates.push({ never: true }),
     async publishElsewhere() {
       const to = textRoom(LIVE, 1)
@@ -217,20 +227,35 @@ describe('the server-save contract of @cwa/nuxt, against CwaTipTapEditor, whose 
   })
 
   describe('Publish', () => {
-    test('asks the server to save the waiting typing, stores its answer, then publishes with that version', async () => {
+    test('starts the publish with the text\'s server, asks it to save the waiting typing, stores its answer, publishes with that version, then tells the server it is done', async () => {
       const page = contract()
       await page.ready()
       await page.type(' typed')
 
       await page.publish()
+      await settled()
 
       expect(page.steps).toEqual(['pending', 'saving', 'saved /component/html_contents/contract-draft v2'])
       expect(page.calls).toEqual([
+        'start publish',
         'flush',
         'server save /component/html_contents/contract-draft <p>Draft typed</p>',
         'server answered /component/html_contents/contract-draft v2',
         'publish /component/html_contents/contract-draft If-Match "2"',
+        'done ok',
       ])
+    })
+
+    test('publishes nothing, and saves nothing for it, when the text\'s server will not let the publish go ahead', async () => {
+      const page = contract()
+      await page.ready()
+      await page.type(' typed')
+      page.refuseActions()
+
+      const published = await page.publish().catch(() => undefined)
+      await settled()
+
+      expect([published, page.calls, page.locked()]).toEqual([undefined, ['start publish'], false])
     })
 
     test('publishes nothing when the server refuses the save, and leaves the field in error, free to Retry', async () => {
@@ -240,9 +265,9 @@ describe('the server-save contract of @cwa/nuxt, against CwaTipTapEditor, whose 
       page.failServer()
 
       expect(await page.publish()).toBeUndefined()
-      await nextTick()
+      await settled()
 
-      expect(page.calls).toEqual(['flush', 'server save /component/html_contents/contract-draft <p>Draft typed</p>'])
+      expect(page.calls).toEqual(['start publish', 'flush', 'server save /component/html_contents/contract-draft <p>Draft typed</p>', 'done ok'])
       expect([page.stateAt(DRAFT)?.status, typeof findFailedFieldSaver(page.$cwa as never, DRAFT, 'html')?.failure?.retry, page.locked()]).toEqual(['error', 'function', false])
     })
 
@@ -262,7 +287,7 @@ describe('the server-save contract of @cwa/nuxt, against CwaTipTapEditor, whose 
       const early = answered
       await vi.advanceTimersByTimeAsync(1)
 
-      expect([early, await publishing, page.calls, page.locked()]).toEqual([false, undefined, ['flush', 'server save /component/html_contents/contract-draft <p>Draft typed</p>'], false])
+      expect([early, await publishing, page.calls, page.locked()]).toEqual([false, undefined, ['start publish', 'flush', 'server save /component/html_contents/contract-draft <p>Draft typed</p>', 'done ok'], false])
     })
 
     test('after a failed save, Publish neither flushes nor publishes until Retry has saved it', async () => {
@@ -274,22 +299,27 @@ describe('the server-save contract of @cwa/nuxt, against CwaTipTapEditor, whose 
       page.calls.length = 0
 
       expect(await page.publish()).toBeUndefined()
-      expect(page.calls).toEqual([])
+      await settled()
+      expect(page.calls).toEqual(['start publish', 'done ok'])
 
+      page.calls.length = 0
       await findFailedFieldSaver(page.$cwa as never, DRAFT, 'html')!.failure!.retry!()
       await settled()
       expect(await page.publish()).toMatchObject({ '@id': LIVE })
+      await settled()
       expect(page.calls).toEqual([
         'flush',
         'server save /component/html_contents/contract-draft <p>Draft typed</p>',
         'server answered /component/html_contents/contract-draft v2',
+        'start publish',
         'publish /component/html_contents/contract-draft If-Match "2"',
+        'done ok',
       ])
     })
   })
 
-  describe.runIf(withBusy)('signing out, which settles every waiting save first', () => {
-    const settleEverything = (page: ReturnType<typeof contract>) => (page.$cwa.resourcesManager as unknown as { settleEverything: () => Promise<void> }).settleEverything()
+  describe('signing out, which settles every waiting save first', () => {
+    const settleEverything = (page: ReturnType<typeof contract>) => (page.$cwa.auth as unknown as { settleWrites: () => Promise<void> }).settleWrites()
 
     test('sends the waiting typing through the server and waits for its answer', async () => {
       const page = contract()
@@ -308,7 +338,7 @@ describe('the server-save contract of @cwa/nuxt, against CwaTipTapEditor, whose 
   })
 
   describe('after its editor unmounts, as Done unmounts it', () => {
-    test('is never flushed and holds no Publish', async () => {
+    test('is never flushed and holds no Publish, which still goes through the text\'s server', async () => {
       const page = contract()
       await page.ready()
       await page.type(' typed')
@@ -318,7 +348,8 @@ describe('the server-save contract of @cwa/nuxt, against CwaTipTapEditor, whose 
       await nextTick()
 
       expect(await page.publish()).toMatchObject({ '@id': LIVE })
-      expect(page.calls).toEqual(['publish /component/html_contents/contract-draft If-Match "1"'])
+      await settled()
+      expect(page.calls).toEqual(['start publish', 'publish /component/html_contents/contract-draft If-Match "1"', 'done ok'])
     })
   })
 

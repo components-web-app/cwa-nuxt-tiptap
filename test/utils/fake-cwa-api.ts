@@ -1,6 +1,4 @@
 // One fake of the CWA API, with the real one's rules for versions, drafts and collaboration states, held to them by test/contract/cwa-api.contract.ts.
-import type { $Fetch } from 'ofetch'
-import { createFieldApi } from '../../src/runtime/server/saving/api'
 import { httpError } from './http-error'
 import { forVersionViolations, stateViolations } from './collaboration-state'
 
@@ -367,7 +365,7 @@ export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1
 
   const fetchFor = (cookie: string) => async (request: string, options?: FetchOptions) => structuredClone(handle(cookie, request, options))
 
-  return { api, handle, fetchFor, fields: createFieldApi(fetchFor as unknown as (cookie: string) => $Fetch), writesBy: () => api.requests.filter(({ method }) => method !== 'GET').map(({ cookie }) => cookie) }
+  return { api, handle, fetchFor, writesBy: () => api.requests.filter(({ method }) => method !== 'GET').map(({ cookie }) => cookie) }
 }
 
 export type FakeCwaApi = ReturnType<typeof createFakeCwaApi>

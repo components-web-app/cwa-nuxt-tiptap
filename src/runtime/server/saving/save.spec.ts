@@ -190,6 +190,41 @@ describe('the one-write save', () => {
     expect([early, answered, site.stored()]).toEqual([false, true, '<p>Start one</p>'])
   })
 
+  test('a window\'s flush through its own server is answered with the stored item once a save holds its typing', async () => {
+    const { site, bob } = await ready()
+    site.fault(component, { delay: 3000 })
+    bob.type('two')
+    let answer: unknown = 'waiting'
+    site.server('b').owning.relay.flush(bob.id).then(item => answer = item)
+    await site.advance(2900)
+    const early = answer
+    await site.advance(1000)
+
+    expect([early, answer]).toEqual(['waiting', expect.objectContaining({ '@id': LIVE, 'html': '<p>Start two</p>' })])
+  })
+
+  test('a window\'s flush whose typing no save holds within 8 s is answered with nothing, so its saver shows it unsaved', async () => {
+    const { site, bob } = await ready()
+    site.fault(component, 500, 20)
+    bob.type('two')
+    let answer: unknown = 'waiting'
+    site.server('b').owning.relay.flush(bob.id).then(item => answer = item)
+    await site.advance(7900)
+    const early = answer
+    await site.advance(200)
+
+    expect([early, answer]).toEqual(['waiting', undefined])
+  })
+
+  test('a window that typed nothing is answered at once with the stored item', async () => {
+    const { site, bob } = await ready()
+    let answer: unknown
+    site.server('b').owning.relay.flush(bob.id).then(item => answer = item)
+    await site.settle()
+
+    expect(answer).toEqual(expect.objectContaining({ '@id': LIVE, 'html': '<p>Start</p>' }))
+  })
+
   test('on shutdown the owner saves within the limit, naming what stays unsaved', async () => {
     const { site, alice } = await ready()
     site.fault(() => true, 'hang', 10)

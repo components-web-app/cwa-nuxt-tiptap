@@ -1,0 +1,213 @@
+import { afterEach, describe, expect, test, vi } from 'vitest'
+import { createCwaEventsDouble, CWA_PRIORITY } from '../../../test/utils/cwa-events-double'
+import { wrapActions, WRAPPED } from './actions'
+import { createActionWrapper, GO_MS, opUrl, postOver, tabTargets } from './wrap'
+import type { Action, OpAnswer, OpRequest, Room, Target } from './wrap'
+import type { Messages } from './protocol'
+
+const made = vi.hoisted(() => ({ known: [] as string[], synced: new Map<string, unknown>(), epochs: new Map<string, number>() }))
+vi.mock('./socket', () => ({
+  knownTexts: () => made.known,
+  syncedProvider: (text: string) => made.synced.get(text),
+  epochOf: (text: string) => made.epochs.get(text) ?? 0,
+}))
+
+const LIVE = '/component/html_contents/1'
+const DRAFT = '/component/html_contents/1-draft'
+const OTHER = '/component/html_contents/2'
+const publish: Action = { name: 'publish', iri: LIVE, targetIri: DRAFT }
+
+afterEach(() => {
+  vi.useRealTimers()
+  made.known = []
+  made.synced.clear()
+  made.epochs.clear()
+})
+
+function room() {
+  const sent: Messages['fromWindow'][] = []
+  const listeners = new Set<(message: Messages['toWindow']) => void>()
+  const shared: Room = {
+    send: message => sent.push(message),
+    heard: (listener) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+  }
+  return { shared, sent, tell: (message: Messages['toWindow']) => [...listeners].forEach(listener => listener(message)) }
+}
+
+function wrapper(targets: Target[], answers: OpAnswer[] = []) {
+  const posted: OpRequest[] = []
+  let ids = 0
+  const wrapped = createActionWrapper({
+    targets: () => targets,
+    post: async (request) => {
+      posted.push(request)
+      return answers.shift() ?? { done: true }
+    },
+    newId: () => `op-${++ids}`,
+  })
+  return { wrapped, posted }
+}
+
+const startOf = (sent: Messages['fromWindow'][]) => sent.find(message => message.type === 'start') as Extract<Messages['fromWindow'], { type: 'start' }>
+
+describe('the action wrapper', () => {
+  test('the plugin registers one INNERMOST wrap for each of publish, delete and restore, and loads its runner only when one runs', async () => {
+    const { events } = createCwaEventsDouble()
+    const order: string[] = []
+    const run = vi.fn(async (_action: never, next: () => Promise<unknown>) => {
+      order.push('ours')
+      return next()
+    })
+    events.wrap('publish', async (_action, next) => {
+      order.push('outer')
+      return next()
+    })
+    wrapActions(events as never, CWA_PRIORITY.INNERMOST, run)
+    const loadedBefore = run.mock.calls.length
+
+    await events.run(publish, async () => order.push('action'))
+    await events.run({ name: 'delete', iri: LIVE, targetIri: LIVE, recoverable: false }, async () => undefined)
+    await events.run({ name: 'restore', iri: LIVE, targetIri: LIVE, from: 'history' }, async () => undefined)
+    await events.run({ name: 'add', iri: LIVE, targetIri: LIVE }, async () => undefined)
+
+    expect([WRAPPED, loadedBefore, run.mock.calls.length, order.slice(0, 3)]).toEqual([['publish', 'delete', 'restore'], 0, 3, ['outer', 'ours', 'action']])
+  })
+
+  test.each([
+    ['a delete to Trash', { name: 'delete', iri: LIVE, targetIri: LIVE, recoverable: true }],
+    ['a restore from Trash', { name: 'restore', iri: LIVE, targetIri: LIVE, from: 'trash' }],
+    ['an add', { name: 'add', iri: LIVE, targetIri: LIVE }],
+  ] as [string, Action][])('%s just calls next(), with nothing sent', async (_, action) => {
+    const open = room()
+    const { wrapped, posted } = wrapper([{ iri: LIVE, field: 'html', epoch: 0, room: open.shared }, { iri: LIVE, field: 'title', epoch: 0 }])
+
+    expect([await wrapped(action, async () => 'done'), open.sent, posted]).toEqual(['done', [], []])
+  })
+
+  test('any other action sends start for its text, and calls next() only on go', async () => {
+    const open = room()
+    const { wrapped } = wrapper([{ iri: DRAFT, field: 'html', epoch: 2, room: open.shared }])
+    const action = vi.fn(async () => 'published')
+
+    const running = wrapped({ ...publish, at: '2027-01-01T00:00:00Z' }, action)
+    await Promise.resolve()
+    const before = action.mock.calls.length
+    open.tell({ type: 'go', opId: 'other-op' })
+    await Promise.resolve()
+    const otherGo = action.mock.calls.length
+    open.tell({ type: 'go', opId: startOf(open.sent).opId })
+
+    expect([await running, before, otherGo, action.mock.calls.length, startOf(open.sent).op]).toEqual(['published', 0, 0, 1, { kind: 'publish', iri: LIVE, targetIri: DRAFT, at: '2027-01-01T00:00:00Z' }])
+  })
+
+  test('fail, or 15 s with no go, throws and nothing runs, and the owner is told it is over so it never waits', async () => {
+    vi.useFakeTimers()
+    const failing = room()
+    const silent = room()
+    const action = vi.fn(async () => 'published')
+    const failed = wrapper([{ iri: LIVE, field: 'html', epoch: 0, room: failing.shared }]).wrapped(publish, action).catch(error => error.message)
+    failing.tell({ type: 'fail', opId: startOf(failing.sent).opId, reason: 'refused' })
+    const timedOut = wrapper([{ iri: LIVE, field: 'html', epoch: 0, room: silent.shared }]).wrapped(publish, action).catch(error => error.message)
+    await vi.advanceTimersByTimeAsync(GO_MS - 1)
+    let early = true
+    timedOut.then(() => early = false)
+    await Promise.resolve()
+    const waited = early
+    await vi.advanceTimersByTimeAsync(1)
+
+    expect([await failed, waited, await timedOut, action.mock.calls.length, silent.sent.at(-1)]).toEqual(['refused', true, 'timeout', 0, { type: 'done', opId: startOf(silent.sent).opId, ok: false }])
+  })
+
+  test('a text that fails stops the action for every text, and those that went are told it did not run', async () => {
+    const one = room()
+    const other = room()
+    const action = vi.fn(async () => 'published')
+    const running = wrapper([{ iri: LIVE, field: 'html', epoch: 0, room: one.shared }, { iri: LIVE, field: 'title', epoch: 0, room: other.shared }]).wrapped(publish, action).catch(error => error.message)
+    one.tell({ type: 'go', opId: startOf(one.sent).opId })
+    other.tell({ type: 'fail', opId: startOf(other.sent).opId, reason: 'refused' })
+
+    expect([await running, action.mock.calls.length, one.sent.at(-1)]).toEqual(['refused', 0, { type: 'done', opId: startOf(one.sent).opId, ok: false }])
+  })
+
+  test.each([
+    ['worked', async () => 'published', true],
+    ['failed', async () => Promise.reject(new Error('412')), false],
+  ] as [string, () => Promise<unknown>, boolean][])('after next() the wrapper sends done saying the action %s', async (_, action, ok) => {
+    const open = room()
+    const running = wrapper([{ iri: LIVE, field: 'html', epoch: 0, room: open.shared }]).wrapped(publish, action).catch(() => undefined)
+    open.tell({ type: 'go', opId: startOf(open.sent).opId })
+    await running
+
+    expect(open.sent.map(message => message.type === 'done' ? message.ok : message.type)).toEqual(['start', ok])
+  })
+
+  test('with no editor open, start goes as a plain request, and done follows it once the action has run', async () => {
+    const { wrapped, posted } = wrapper([{ iri: DRAFT, field: 'html', epoch: 3 }], [{ go: true }])
+
+    expect(await wrapped(publish, async () => 'published')).toBe('published')
+    expect(posted.map(({ iri, field, epoch, body }) => [iri, field, epoch, body.type, body.type === 'done' ? body.ok : body.op.kind])).toEqual([[DRAFT, 'html', 3, 'start', 'publish'], [DRAFT, 'html', 3, 'done', true]])
+  })
+
+  test('a plain request goes to the site\'s own route, with the admin\'s cookie and the message as the room would carry it', async () => {
+    const fetch = vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify({ go: true })))
+    vi.stubGlobal('fetch', fetch)
+    const signal = new AbortController().signal
+
+    const answer = await postOver('/admin/')({ iri: DRAFT, field: 'html', epoch: 1, body: { type: 'start', opId: 'op-1', op: { kind: 'delete', iri: LIVE, targetIri: DRAFT } } }, signal)
+
+    const [url, init] = fetch.mock.calls[0]!
+    expect([answer, url, init.method, init.credentials, init.signal, JSON.parse(init.body as string)]).toEqual([{ go: true }, '/admin/_cwa/collaboration/op', 'POST', 'same-origin', signal, { iri: DRAFT, field: 'html', epoch: 1, body: { type: 'start', opId: 'op-1', op: { kind: 'delete', iri: LIVE, targetIri: DRAFT } } }])
+    expect(opUrl('/')).toBe('/_cwa/collaboration/op')
+  })
+
+  test('a plain request unanswered within 15 s is given up, so its server aborts the operation', async () => {
+    vi.useFakeTimers()
+    let aborted = false
+    const action = vi.fn(async () => 'published')
+    const wrapped = createActionWrapper({
+      targets: () => [{ iri: LIVE, field: 'html', epoch: 0 }],
+      post: (_request, signal) => new Promise((_, reject) => signal.addEventListener('abort', () => {
+        aborted = true
+        reject(new Error('aborted'))
+      })),
+      newId: () => 'op-1',
+    })
+    const running = wrapped(publish, action).catch(error => error.message)
+    await vi.advanceTimersByTimeAsync(GO_MS)
+
+    expect([await running, aborted, action.mock.calls.length]).toEqual(['unanswered', true, 0])
+  })
+})
+
+describe('the texts an action runs through', () => {
+  const published = (iri: string) => iri === DRAFT ? LIVE : undefined
+
+  test('a wrap around another component\'s action never locks this text', async () => {
+    made.known = [`${LIVE}#html`, `${OTHER}#html`]
+    const open = room()
+    const { wrapped } = createActionWrapperFor(tabTargets(published), open.shared)
+
+    await wrapped({ name: 'restore', iri: '/component/html_contents/3', targetIri: '/component/html_contents/3', from: 'history' }, async () => 'restored')
+
+    expect(tabTargets(published)({ ...publish, iri: OTHER, targetIri: OTHER }).map(({ iri }) => iri)).toEqual([OTHER])
+    expect(open.sent).toEqual([])
+  })
+
+  test('the live and draft names of one text are one target, on the room the tab holds synced', () => {
+    const provider = { sendStateless: vi.fn(), on: vi.fn(), off: vi.fn() }
+    made.known = [`${DRAFT}#html`, `${LIVE}#html`, `${DRAFT}#title`]
+    made.synced.set(`${DRAFT}#html`, provider)
+    made.epochs.set(`${DRAFT}#html`, 4)
+
+    const targets = tabTargets(published)(publish)
+
+    expect(targets.map(({ iri, field, epoch, room }) => [iri, field, epoch, !!room])).toEqual([[DRAFT, 'html', 4, true], [DRAFT, 'title', 0, false]])
+  })
+})
+
+function createActionWrapperFor(targets: (action: Action) => Target[], shared: Room) {
+  return { wrapped: createActionWrapper({ targets: action => targets(action).map(target => ({ ...target, room: shared })), post: async () => ({ fail: 'unused' }), newId: () => 'op-1' }) }
+}

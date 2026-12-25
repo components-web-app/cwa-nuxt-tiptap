@@ -1,4 +1,4 @@
-// A stand-in for the site's server as a window sees it: rooms by name, the providers each tab's socket code makes, and a relay that speaks the co-editing messages over each provider's stateless channel.
+// A stand-in for the site's server as a window sees it: rooms by name, the providers each tab's socket code makes, and a relay that speaks the co-editing messages over each provider's stateless channel, saying go to each start of an action.
 import * as Y from 'yjs'
 import { Awareness } from 'y-protocols/awareness'
 import { createDocument, getSchema } from '@tiptap/core'
@@ -61,6 +61,10 @@ export function textOf(doc: Y.Doc) {
   return node.textBetween(0, node.content.size, ' ')
 }
 
+function goesAhead(provider: FakeProvider, message: FromWindow) {
+  message.type === 'start' && queueMicrotask(() => provider.emit('stateless', { payload: encodeMessage('toWindow', { type: 'go', opId: message.opId }) }))
+}
+
 export function createFakeRelay() {
   const rooms = new Map<string, Room>()
   const tabs = new Map<string, Tab>()
@@ -71,7 +75,7 @@ export function createFakeRelay() {
   const storedItem = (name: string) => ({ '@id': name.replace(/#.*/, ''), 'html': seeds[name] ?? null, '_metadata': { version: 1 } })
   const answer: { stateless: (provider: FakeProvider, payload: string) => unknown, window: (provider: FakeProvider, message: FromWindow) => void } = {
     stateless: (provider, payload) => answerFlush(provider, payload, { saved: storedItem(provider.name) }),
-    window: () => {},
+    window: goesAhead,
   }
   let tab = 'me'
   const later = (job: () => void) => latency.ms ? setTimeout(job, latency.ms) : queueMicrotask(job)
@@ -210,6 +214,8 @@ export function createFakeRelay() {
       holdSharedText: (name: string, baseURL: string) => tabNow(socket).holdSharedText(name, baseURL),
       epochOf: (text: string) => tabNow(socket).epochOf(text),
       noteEpoch: (text: string, epoch: number) => tabNow(socket).noteEpoch(text, epoch),
+      knownTexts: () => tabNow(socket).knownTexts(),
+      syncedProvider: (text: string) => tabNow(socket).syncedProvider(text),
       closeTabSocket: () => {
         tabNow(socket).closeTabSocket()
         tabs.delete(tab)
@@ -283,7 +289,7 @@ export function createFakeRelay() {
       Object.keys(seeds).forEach(key => delete seeds[key])
       latency.ms = 0
       answer.stateless = (provider, payload) => answerFlush(provider, payload, { saved: storedItem(provider.name) })
-      answer.window = () => {}
+      answer.window = goesAhead
       tab = 'me'
     },
   }
