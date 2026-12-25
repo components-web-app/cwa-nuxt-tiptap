@@ -6,7 +6,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
-- A Restore from History while a draft is open locks and restores the draft, so everyone reaches the restored text with the notice "Restored by X", also when a window's messages are lost
+- A Restore from History while a draft is open locks and restores the draft, so everyone reaches the restored text with the notice "Restored by X", also when a window's messages are lost [#24](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/24)
 
 ### Changed
 
