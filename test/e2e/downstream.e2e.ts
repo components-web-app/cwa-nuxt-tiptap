@@ -309,7 +309,7 @@ test('tryCWA round 14: one window publishing while both type, keystroke by keyst
       await a.waitForTimeout(250)
       if (wordsA === 10) {
         await publishNow(a)
-        await expect(version(a)).toHaveText('Live', { timeout: 20_000 })
+        await expect(outcome(a)).toHaveText('publish done', { timeout: 20_000 })
         const clicked = Date.now()
         await a.locator('.ProseMirror li').last().click()
         await expectEditable(a, 2_000)
