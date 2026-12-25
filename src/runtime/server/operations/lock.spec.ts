@@ -34,7 +34,6 @@ function relayOps() {
     conns: () => conns,
     send: message => sent.push(message),
     tell: (conn, message) => told.push([conn, message.type, 'epoch' in message ? message.epoch : undefined]),
-    close: () => {},
     flush: async () => {},
     epochOfRow: async () => undefined,
   })

@@ -1,4 +1,4 @@
-// One relay's answers to a text's operations: each lock passed once to its own windows on the locked rooms and acked, a reply for each window as its `locked` arrives, joins held until the unlock or 20 s without a renewal, cut windows closed, the unlock passed on after a flush with each window's base, and go, fail, moved and ended passed to their windows.
+// One relay's answers to a text's operations: each lock passed once to its own windows on the locked rooms and acked, a reply for each window as its `locked` arrives, joins held until the unlock or 20 s without a renewal, the unlock passed on after a flush with each window's base, and go, fail, moved and ended passed to their windows.
 import * as Y from 'yjs'
 import type { Messages, Operation } from '../../co-editing/protocol'
 import { parseRoom } from '../../co-editing/room-name'
@@ -22,7 +22,6 @@ export interface RelayOpsDeps {
   conns: () => OpConnection[]
   send: (message: OpBody) => void
   tell: (conn: string, message: ToWindow) => void
-  close: (conn: string) => void
   flush: (room: string) => Promise<void>
   epochOfRow: (iri: string, conn?: string) => Promise<number | undefined>
 }
@@ -30,7 +29,7 @@ export interface RelayOpsDeps {
 const iriOf = (room: string) => parseRoom(room)?.iri ?? ''
 const epochOfRoom = (room: string) => parseRoom(room)?.epoch ?? 0
 
-export function createRelayOps({ server, live, clock, conns, send, tell, close, flush, epochOfRow }: RelayOpsDeps) {
+export function createRelayOps({ server, live, clock, conns, send, tell, flush, epochOfRow }: RelayOpsDeps) {
   const locks = new Map<string, Lock>()
   const seen = new Set<string>()
   const epochs = new Map<string, number>()
@@ -156,11 +155,6 @@ export function createRelayOps({ server, live, clock, conns, send, tell, close, 
           return lock(message)
         case 'unlock':
           return unlock(message)
-        case 'cut':
-          if (once(`cut ${message.opId}`)) {
-            message.conns.filter(id => conns().some(conn => conn.id === id && conn.open)).forEach(close)
-          }
-          return
         case 'go': {
           const started = starts.get(message.opId)
           if (started && !started.went) {

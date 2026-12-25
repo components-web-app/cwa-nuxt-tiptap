@@ -56,12 +56,12 @@ describe('wait and cut', () => {
     expect(at).toBe(0)
   })
 
-  test('an unreplied connection is sent `cut`, and its relay closes it', async () => {
+  test('an unreplied connection is sent `cut`, and its relay keeps it on its room', async () => {
     const { site, heard } = await ready()
     const bob = await site.open('b', 'bob')
     await runOp(site, 'a', restore())
 
-    expect([heard.of('cut').map(({ conns }) => conns), bob.cut, site.server('b').owning.relay.holds(bob.id)]).toEqual([[[bob.id]], true, false])
+    expect([heard.of('cut').map(({ conns }) => conns), bob.cut, site.server('b').owning.relay.holds(bob.id)]).toEqual([[[bob.id]], false, true])
   })
 
   test('a relay that never acked is fenced by the epoch, and its windows learn by `moved`', async () => {

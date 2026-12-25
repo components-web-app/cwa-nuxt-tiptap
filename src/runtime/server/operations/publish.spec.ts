@@ -39,13 +39,13 @@ describe('publish and delete of D', () => {
     expect([[unlockOf(dora)?.name, unlockOf(dora)?.epoch], [unlockOf(pat)?.name, unlockOf(pat)?.epoch], epoch, site.api.stateOf(DRAFT), site.api.live.html, site.owner('a')!.versions().map(({ room: at }) => at)]).toEqual([[LIVE, 2], [LIVE, 2], 2, undefined, '<p>Start first</p>', [room(LIVE, 2)]])
   })
 
-  test('a publish locks and cuts P\'s own connections too', async () => {
+  test('a publish locks and cuts P\'s own connections too, and keeps them on their rooms', async () => {
     const { site, heard } = await handedOff()
     const silent = await site.open('a', 'silent')
     await site.advance(1000)
     await publishIt(site)
 
-    expect([Object.keys(heard.of('lock')[0]!.rooms).sort(), heard.of('cut').flatMap(({ conns }) => conns), silent.cut]).toEqual([[room(DRAFT, 0), room(LIVE, 1)].sort(), [silent.id], true])
+    expect([Object.keys(heard.of('lock')[0]!.rooms).sort(), heard.of('cut').flatMap(({ conns }) => conns), silent.cut]).toEqual([[room(DRAFT, 0), room(LIVE, 1)].sort(), [silent.id], false])
   })
 
   test('after a publish, the first typing is a handoff again', async () => {
