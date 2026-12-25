@@ -137,7 +137,10 @@ export async function createCollaboration() {
           relayHooks: { moved: conns => log('moved', { windows: conns.length }), refused: () => log('refused') },
           windows: {
             tell: (conn, message) => made.entry?.tell(conn, message) || connections.get(conn)?.sendStateless(encodeMessage('toWindow', message)),
-            close: conn => connections.get(conn)?.close(),
+            close: (conn, refused) => {
+              const connection = connections.get(conn)
+              connection && (refused ? refuse(connection) : connection.close())
+            },
             flush: async (room) => {
               hocuspocus.documents.get(room)?.flush()
             },

@@ -103,6 +103,16 @@ describe('the site\'s Hocuspocus, on the owner, relay and pipeline', { timeout: 
     expect([visitor.synced, elsewhere.synced]).toEqual([false, false])
   })
 
+  test('a window whose typing the API refuses to save is told it is refused, so it goes read-only at once', async () => {
+    const world = await start()
+    const window = world.open('session=a')
+    await world.synced(window)
+    site.fake.api.roles['session=a'] = 'anonymous'
+    type(window, '<p>Start refused</p>')
+
+    await until(() => window.refused)
+  })
+
   test('a restore started over a window\'s room locks the text, goes ahead, and unlocks it once done', async () => {
     const world = await start()
     const window = world.open('session=a')

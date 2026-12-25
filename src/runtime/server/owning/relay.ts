@@ -44,7 +44,7 @@ export interface RelayHooks {
 
 export interface WindowPorts {
   tell: (conn: string, message: Messages['toWindow']) => void
-  close: (conn: string) => void
+  close: (conn: string, refused?: boolean) => void
   flush: (room: string) => Promise<void>
   allowed: (conn: string) => Promise<boolean>
 }
@@ -87,7 +87,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
     const answer = await writes.run(id, request, term)
     const conn = conns.get(id)
     if (conn && [401, 403].includes(answer.status) && typists.claimed(id)) {
-      conn.open && windows.close(id)
+      conn.open && windows.close(id, true)
       relay.refuse(id)
       return answer
     }
