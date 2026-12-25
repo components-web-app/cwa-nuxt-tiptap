@@ -324,6 +324,24 @@ describe('handoff', () => {
     expect([handedOff, componentWrites(site).length, site.api.draft, site.texts.toHtml(live.doc), site.api.live.html]).toEqual([1, 1, undefined, '<p>Start</p>', '<p>Start</p>'])
   })
 
+  test('two handoffs at once whose seed of P cannot be written put both windows\' words in D once, and leave P\'s room with its stored text', async () => {
+    const { site, alice } = await ready()
+    const bob = answersLocks(await site.open('b', 'bob'))
+    await site.advance(1000)
+    site.fault(({ url, request }) => request.method === 'PATCH' && url.includes('/_/collaboration_states/') && (request.body as Record<string, unknown>).forVersion !== undefined, 500, 100)
+    site.redis.messages.hold()
+    alice.type('first')
+    bob.type('second')
+    startHandoff(alice)
+    startHandoff(bob)
+    site.redis.messages.release()
+    await site.advance(15_000)
+
+    const live = site.owner('a')!.version(LIVE)!
+
+    expect([wordsOf(site.api.draft?.html).filter(word => word === 'first' || word === 'second').sort(), [alice, bob].map(window => unlockOf(window)?.name), site.texts.toHtml(live.doc)]).toEqual([['first', 'second'], [DRAFT, DRAFT], '<p>Start</p>'])
+  })
+
   test('P\'s room after a handoff never holds the handed-off words', async () => {
     const { site, alice } = await ready()
     alice.type('first')
