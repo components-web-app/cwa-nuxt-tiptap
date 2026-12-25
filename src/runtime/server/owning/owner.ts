@@ -195,6 +195,18 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       version.disconnect()
     },
     outside: iri => outside(iri),
+    spend(opVersion) {
+      const version = versions.get(opVersion.iri)
+      if (!version) {
+        return
+      }
+      version.timer?.()
+      Object.assign(version, { timer: undefined, dirtySince: undefined, leaver: undefined })
+      claims.forEach((claim, conn) => claim.room === version.room && claims.delete(conn))
+      texts.toHtml(version.doc) === version.component.html || version.doc.transact(() => texts.replace(version.doc, version.component.html), origin)
+      const y = Y.encodeStateAsUpdate(version.doc)
+      version.saved = { y, snapshot: snapshotOf(y) }
+    },
     adopt(opVersion, row, component) {
       const version = versions.get(opVersion.iri)
       version && Object.assign(version, { row, component })

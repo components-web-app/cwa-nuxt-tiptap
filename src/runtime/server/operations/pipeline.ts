@@ -72,6 +72,7 @@ export interface PipelineCore {
   retire: (version: OpVersion, to?: string) => void
   outside: (iri: string) => void
   adopt: (version: OpVersion, row: Row, component: { version: number, html: Html }) => void
+  spend: (version: OpVersion) => void
   log?: (event: string, fields?: Record<string, string | number | boolean | undefined>) => void
 }
 
@@ -320,6 +321,9 @@ export function createPipeline(core: PipelineCore) {
     if (row) {
       await core.advance(live, { epoch, y, row, component: { version: fresh.version, html: fresh.html }, beside: iri })
       run.movedTo = iri
+    }
+    else {
+      core.spend(live)
     }
     const base = Y.encodeSnapshot(descends(draft.saved.y, before.snapshot) ? draft.saved.snapshot : before.snapshot)
     const notice = started.kind === 'keep' ? noticeOf('keep', await nameFor(iri)) : undefined

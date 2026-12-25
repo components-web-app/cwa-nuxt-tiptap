@@ -6,7 +6,7 @@ import { snapshotOf } from '../saving/save'
 import { decodeStateBlob } from '../text/state-blob'
 import { createOwnerSite, LIVE, SITE } from '../../../../test/utils/owner-site'
 import type { OwnerSite, Window } from '../../../../test/utils/owner-site'
-import { answersLocks, DRAFT, heardOn, publish, restore, runOp, startOp, untilGo } from '../../../../test/utils/owner-ops'
+import { answersLocks, deleteDraft, DRAFT, heardOn, publish, restore, runOp, startOp, untilGo } from '../../../../test/utils/owner-ops'
 
 const room = (iri: string, epoch: number) => roomName({ site: SITE, iri, field: 'html', epoch })
 const wordsOf = (html: string | null | undefined) => (html ?? '').replace(/<[^>]+>/g, ' ').split(/\s+/).filter(Boolean)
@@ -309,6 +309,19 @@ describe('handoff', () => {
     await site.advance(500)
 
     expect([unlockOf(bob)?.name, await onA.joined, await onB.joined]).toEqual([DRAFT, { moved: 1 }, { moved: 1 }])
+  })
+
+  test('a room a handoff cut is spent: when P\'s seed cannot be written and D is then deleted, the retry makes no new draft and P holds its stored text', async () => {
+    const { site, alice } = await ready()
+    site.fault(({ url, request }) => request.method === 'PATCH' && url.includes('/_/collaboration_states/') && (request.body as Record<string, unknown>).forVersion !== undefined, 500, 100)
+    alice.type('first')
+    await site.advance(3000)
+    const handedOff = componentWrites(site).length
+    await runOp(site, 'a', deleteDraft(), () => site.api.discard())
+    await site.advance(10_000)
+    const live = site.owner('a')!.version(LIVE)!
+
+    expect([handedOff, componentWrites(site).length, site.api.draft, site.texts.toHtml(live.doc), site.api.live.html]).toEqual([1, 1, undefined, '<p>Start</p>', '<p>Start</p>'])
   })
 
   test('P\'s room after a handoff never holds the handed-off words', async () => {
