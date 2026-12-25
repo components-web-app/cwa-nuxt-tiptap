@@ -5,7 +5,7 @@ import { conflictMessage } from './connection'
 import { B, D, H, P, peer, saveOf, seed, sync } from '../../../test/utils/y-peers'
 import type { Peer } from '../../../test/utils/y-peers'
 import { fakeRelay as relay, textOf } from '../../../test/utils/fake-relay'
-import { connected, deleteIn, room, siteRoom, typeInto } from '../../../test/utils/connected-window'
+import { connected, DRAFT, DRAFT_TEXT, deleteIn, room, siteRoom, typeInto } from '../../../test/utils/connected-window'
 
 vi.mock('@hocuspocus/provider', async () => (await import('../../../test/utils/fake-relay')).fakeRelay.hocuspocus)
 vi.mock('./socket', async importOriginal => (await import('../../../test/utils/fake-relay')).fakeRelay.tabbed(await importOriginal<typeof import('./socket')>()))
@@ -451,6 +451,27 @@ describe('Keep mine, Use theirs and Copy', () => {
     relay.fail(room(1), opId, 'outside')
 
     expect([window.connection.keeping.value, window.connection.conflict.value?.text]).toEqual([undefined, 'mine Hello'])
+  })
+
+  test('a keep sent to the draft beside it moves the window to the draft with the message still open, and Keep mine there starts a keep in the draft', async () => {
+    const window = await lockedWindow()
+    await restoredOver(window)
+    window.connection.keepMine()
+    await window.settle()
+    const { opId } = relay.heard(room(1)).at(-1) as { opId: string }
+    relay.seeds[room(0, DRAFT_TEXT)] = '<p>Draft</p>'
+
+    relay.fail(room(1), opId, 'moved')
+    relay.moved(room(1), 0, DRAFT)
+    await window.settle()
+    const shown = window.connection.conflict.value?.text
+    window.connection.keepMine()
+    await window.settle()
+    const start = relay.heard(room(0, DRAFT_TEXT)).at(-1) as { op: { kind: string, room: string, update: Uint8Array } }
+    const kept = new Y.Doc()
+    Y.applyUpdate(kept, start.op.update)
+
+    expect([window.connection.shared.value?.text, shown, start.op.kind, start.op.room, textOf(kept)]).toEqual([DRAFT_TEXT, 'mine Hello', 'keep', siteRoom(0, DRAFT_TEXT), 'mine Hello'])
   })
 
   test('Use theirs discards the old doc, changes nothing in the text and leaves nothing of this window to save', async () => {

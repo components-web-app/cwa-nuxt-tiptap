@@ -171,7 +171,10 @@ export function createRelayOps({ server, live, clock, conns, send, tell, close, 
         }
         case 'fail': {
           const started = starts.get(message.opId)
-          started && once(`fail ${message.opId}`) && tell(started.conn, { type: 'fail', opId: message.opId, reason: message.reason })
+          if (started && once(`fail ${message.opId}`)) {
+            tell(started.conn, { type: 'fail', opId: message.opId, reason: message.reason })
+            message.movedTo && message.epoch !== undefined && tell(started.conn, { type: 'moved', epoch: message.epoch, name: message.movedTo })
+          }
           starts.delete(message.opId)
           return
         }

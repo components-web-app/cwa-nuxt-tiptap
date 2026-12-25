@@ -211,6 +211,47 @@ describe('handoff', () => {
     expect([heard.of('lock').length, unlockOf(stale)?.name, pat.room, site.api.live.html, site.api.draft?.html, componentWrites(site).map(({ request }) => request.query?.published)]).toEqual([1, DRAFT, room(LIVE, 1), '<p>Start live</p>', '<p>Draft</p>', [undefined, 'true']])
   })
 
+  async function besideDraft(servers = ['a', 'b']) {
+    const site = await createOwnerSite({ publishable: true, servers, draft: { iri: DRAFT, html: '<p>Draft</p>', version: 1 } })
+    const stale = answersLocks(await site.open('a', 'stale'))
+    await site.advance(1000)
+    stale.type('first')
+    await site.advance(3000)
+    const pat = answersLocks(await site.open('b', 'pat'))
+    await site.advance(1000)
+    return { site, pat }
+  }
+
+  function keepMine(site: OwnerSite, window: Window, html: string) {
+    const mine = new Y.Doc()
+    site.texts.replace(mine, html)
+    window.send({ type: 'start', opId: 'keep-1', op: { kind: 'keep', room: window.room, update: Y.encodeStateAsUpdate(mine) } })
+  }
+
+  const keepAnswers = (window: Window) => window.inbox.filter(({ type }) => type === 'fail' || type === 'moved' || type === 'unlock' || type === 'lock')
+
+  test('a Keep mine for the live version beside a draft never writes into it: the window is moved to the draft and chooses again there', async () => {
+    const { site, pat } = await besideDraft()
+    const from = site.writes().length
+    keepMine(site, pat, '<p>Mine</p>')
+    await site.advance(3000)
+    const draft = decodeStateBlob(site.api.draftState?.state)
+
+    expect([site.writes().slice(from), site.api.live.html, keepAnswers(pat)]).toEqual([[], '<p>Start</p>', [{ type: 'fail', opId: 'keep-1', reason: 'moved' }, { type: 'moved', epoch: draft?.epoch, name: DRAFT }]])
+  })
+
+  test('after a crash, the new owner still sends a Keep mine for the live version beside a draft to the draft, writing nothing', async () => {
+    const { site, pat } = await besideDraft()
+    await site.crash('a')
+    await site.advance(30_000)
+    const from = site.writes().length
+    keepMine(site, pat, '<p>Mine</p>')
+    await site.advance(3000)
+    const draft = decodeStateBlob(site.api.draftState?.state)
+
+    expect([site.owners(), site.writes().slice(from).filter(({ url }) => url.endsWith(LIVE)), site.api.live.html, keepAnswers(pat).slice(-2)]).toEqual([['b'], [], '<p>Start</p>', [{ type: 'fail', opId: 'keep-1', reason: 'moved' }, { type: 'moved', epoch: draft?.epoch, name: DRAFT }]])
+  })
+
   test('typing that ran into a failed handoff is handed off again', async () => {
     const { site, alice } = await ready()
     site.fault(({ url, request }) => request.method === 'PATCH' && url.endsWith(LIVE), 500)

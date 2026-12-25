@@ -428,8 +428,18 @@ export function createPipeline(core: PipelineCore) {
     return changed
   }
 
+  function besideDraft(versions: OpVersion[]) {
+    const [version] = versions
+    return version?.live && version.published ? core.versions().find(other => other.iri === version.beside) : undefined
+  }
+
   async function run(started: Started) {
     const versions = started.kind === 'outside' ? await changedOutside() : affected(started)
+    const draft = started.kind === 'keep' ? besideDraft(versions) : undefined
+    if (draft) {
+      started.conn && core.send({ type: 'fail', opId: started.opId, reason: 'moved', movedTo: draft.iri, epoch: draft.epoch })
+      return
+    }
     if (!versions.length || !core.acting()) {
       failStarter(started, versions.length ? 'stood down' : 'gone')
       settleHandoff(started, false)
