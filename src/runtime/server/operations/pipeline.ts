@@ -278,6 +278,9 @@ export function createPipeline(core: PipelineCore) {
     let row = fresh.row
     for (let tries = 0; tries < SEED_TRIES; tries++) {
       acting()
+      if (row && row.term > core.term()) {
+        throw new Aborted('stood down')
+      }
       const answer = row
         ? await core.request({ kind: 'writeRow', iri: version.iri, row: row.iri, ifMatch: `"${row.version}"`, background: true, body }, version.iri)
         : await core.request({ kind: 'createRow', iri: version.iri, background: true, body }, version.iri)
@@ -288,9 +291,6 @@ export function createPipeline(core: PipelineCore) {
       const again = await core.fresh(version)
       if (!again || again.gone) {
         return undefined
-      }
-      if (again.row && again.row.term > core.term()) {
-        throw new Aborted('stood down')
       }
       if (again.row?.state === state) {
         return again.row

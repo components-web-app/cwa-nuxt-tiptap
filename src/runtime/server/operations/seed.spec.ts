@@ -116,6 +116,17 @@ describe('seed', () => {
     expect([states.length, new Set(states).size, site.projected(), site.storedState()?.epoch]).toEqual([2, 1, '<p>Earlier</p>', 1])
   })
 
+  test('a seed is never written over a row a newer owner has fenced', async () => {
+    const { site } = await ready()
+    await runOp(site, 'b', restore(), () => {
+      restoreTo(site, '<p>Earlier</p>')()
+      const blob = site.storedState()!
+      site.api.state = { state: encodeStateBlob({ ...blob, term: 9 }), htmlHash: site.api.state!.htmlHash, version: site.api.state!.version + 1, forVersion: site.api.state!.forVersion }
+    })
+
+    expect([site.storedState()?.term, site.storedState()?.epoch]).toEqual([9, 0])
+  })
+
   test('applying the seed is nobody\'s typing', async () => {
     const { site, heard } = await ready()
     const bob = answersLocks(await site.open('b', 'bob'))
