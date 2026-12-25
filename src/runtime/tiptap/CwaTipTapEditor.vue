@@ -205,6 +205,7 @@ import { useMarkPopover } from './mark-popover'
 import { besideClicked, caretIn, focusTaken } from './focus-keep'
 import type { Caret } from './focus-keep'
 import { absoluteCaret, relativeCaret } from './mapped-caret'
+import type { RelativeCaret } from './mapped-caret'
 import { useTouchPanel } from './touch-panel'
 import { useSharedTarget } from '../co-editing/shared-target'
 import { closeTabSocket } from '../co-editing/socket'
@@ -298,6 +299,7 @@ let releasedKeys: ReturnType<typeof holdKeys> | undefined
 let keysForCreated: ReturnType<typeof holdKeys> | undefined
 let creating = false
 const retired = new WeakSet<Editor>()
+const untouched = new WeakMap<object, { caret: Caret, mapped: RelativeCaret, placed?: { from: number, to: number } }>()
 watch(() => !!lock.value || !!keeping.value || moving(), (holding) => {
   const kept = keptKeys
   const mounted = () => editor.value?.isDestroyed === false ? editor.value : undefined
@@ -373,10 +375,11 @@ function editorExtensions(with_: Shared | undefined, replaced: () => boolean) {
 function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof holdKeys>) {
   const previous = editor.value
   const focus = (wantsFocus || (previous?.isDestroyed === false && previous.view.hasFocus())) && !focusTaken(editorElement()) && !besideClicked(editorElement())
-  const caret = focus ? caretIn(previous) : undefined
+  const kept = previous && carried(previous)
+  const caret = focus ? kept?.caret ?? caretIn(previous) : undefined
   const before = builtOn.value
-  const selected = previous?.isDestroyed === false ? { from: previous.state.selection.from, to: previous.state.selection.to } : undefined
-  const mapped = with_ && before && before !== with_.doc ? relativeCaret(previous, caret ?? selected) : undefined
+  const selected = kept?.caret ?? (previous?.isDestroyed === false ? { from: previous.state.selection.from, to: previous.state.selection.to } : undefined)
+  const mapped = kept ? kept.mapped : with_ && before && before !== with_.doc ? relativeCaret(previous, caret ?? selected) : undefined
   let rendered = !with_
   const isEditable = editable(!!with_)
   bound = !!with_
@@ -398,6 +401,7 @@ function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof h
       rendered = true
       creating = false
       focus && !created.view.hasFocus() && takeFocus(created, absoluteCaret(created, mapped) ?? caret)
+      placed(created)
       const typed = keysForCreated
       keysForCreated = undefined
       typed?.typeInto(created.view)
@@ -413,6 +417,7 @@ function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof h
     },
     editable: isEditable,
   })
+  with_ && untouched.set(made, { caret: caret ?? selected, mapped })
   editorKey.value++
   previous?.isDestroyed === false && before !== with_?.doc && retired.add(previous)
   previous && nextTick(() => nextTick(() => {
@@ -420,8 +425,19 @@ function build(with_?: Shared, wantsFocus = false, pressed?: ReturnType<typeof h
     if (made && editor.value === made && !made.isDestroyed) {
       const at = absoluteCaret(made, mapped)
       focus ? takeFocus(made, at ?? caret) : at && made.commands.setTextSelection(at)
+      placed(made)
     }
   }))
+}
+
+function placed(made: Pick<Editor, 'state'>) {
+  const entry = untouched.get(made)
+  entry && (entry.placed = { from: made.state.selection.from, to: made.state.selection.to })
+}
+
+function carried(previous: Editor) {
+  const entry = untouched.get(previous)
+  return entry?.placed && !previous.isDestroyed && entry.placed.from === previous.state.selection.from && entry.placed.to === previous.state.selection.to ? entry : undefined
 }
 
 function takeFocus(made: Pick<Editor, 'isDestroyed' | 'view' | 'commands' | 'state'>, caret: Caret) {
