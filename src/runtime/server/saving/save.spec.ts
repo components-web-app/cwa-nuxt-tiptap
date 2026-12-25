@@ -271,6 +271,20 @@ describe('the one-write save', () => {
     expect([site.writes().length - from, failed.mock.calls]).toEqual([1, [[LIVE, 422, 'htmlHash: This value is too long. It should have 255 characters or less.']]])
   })
 
+  test('a state the API refuses as invalid while someone types on is tried again only as they type, and reported once', async () => {
+    const failed = vi.fn()
+    const { site, alice } = await ready({ hooks: () => ({ failed }) })
+    const from = site.writes().length
+    site.fault(() => true, () => ({ status: 422, headers: {}, body: { violations: [{ propertyPath: 'htmlHash', message: 'This value is too long. It should have 255 characters or less.' }] } }), 1000)
+    for (let word = 0; word < 10; word++) {
+      alice.type(`w${word}`)
+      await site.advance(400)
+    }
+    await site.advance(10_000)
+
+    expect([site.writes().length - from <= 4, failed.mock.calls.length]).toEqual([true, 1])
+  })
+
   test('a save refused as too large is not retried; one that found the API down is', async () => {
     const { site, alice } = await ready()
     const from = site.writes().length

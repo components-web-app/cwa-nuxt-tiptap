@@ -30,6 +30,7 @@ import type { CutOutcome, Fresh } from '../operations/pipeline'
 export const DEBOUNCE_MS = 500
 export const MAX_DEBOUNCE_MS = 2000
 export const RETRY_MS = 2000
+const MAX_INVALID_WAIT_MS = 60_000
 const RETRIES = 2
 const UNHEARD_RETRY_MS = 30_000
 
@@ -56,6 +57,7 @@ export interface Version {
   dirtySince?: number
   failed?: number
   stranded?: boolean
+  invalid?: { wait: number, until: number }
   held?: boolean
   leaver?: Holder
   drafted?: { iri: string, y: Uint8Array }
@@ -460,7 +462,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     const now = clock.now()
     version.dirtySince ??= now
     version.timer?.()
-    const wait = Math.max(0, Math.min(DEBOUNCE_MS, version.dirtySince + MAX_DEBOUNCE_MS - now))
+    const wait = Math.max(0, Math.min(DEBOUNCE_MS, version.dirtySince + MAX_DEBOUNCE_MS - now), (version.invalid?.until ?? 0) - now)
     version.timer = clock.after(wait, () => {
       version.timer = undefined
       save(version.iri)
@@ -488,6 +490,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     component && (version.component = component)
     version.dirtySince = undefined
     version.failed = undefined
+    version.invalid = undefined
     claims.forEach((claim, conn) => claim.room === version.room && claim.at <= takenAt && claims.delete(conn))
     publish({ type: 'saved', term, room: version.room, version: version.row?.version ?? 0, snapshot: done.snapshot })
     hooks.log?.('saved', { document: version.room, version: version.component.version })
@@ -578,7 +581,13 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       return 'outside'
     }
     const refused = [401, 403].includes(answer.status)
-    failed(version, answer.status, holder.conn, answer.status === 422 ? invalidReason({ data: answer.body }) : undefined)
+    const invalid = answer.status >= 400 && answer.status < 500 && !refused
+    const reported = invalid && !!version.invalid
+    if (invalid) {
+      const wait = Math.min((version.invalid?.wait ?? RETRY_MS / 2) * 2, MAX_INVALID_WAIT_MS)
+      version.invalid = { wait, until: clock.now() + wait }
+    }
+    reported || failed(version, answer.status, holder.conn, answer.status === 422 ? invalidReason({ data: answer.body }) : undefined)
     if (refused) {
       claims.delete(holder.conn)
       gone.add(holder.conn)
