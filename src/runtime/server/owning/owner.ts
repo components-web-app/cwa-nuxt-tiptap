@@ -31,6 +31,7 @@ export const DEBOUNCE_MS = 500
 export const MAX_DEBOUNCE_MS = 2000
 export const RETRY_MS = 2000
 const RETRIES = 2
+const UNHEARD_RETRY_MS = 30_000
 
 type Html = string | null
 type Op = Messages['op']
@@ -100,12 +101,16 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
   const remote = new Map<string, Record<string, string>>()
   const sent = new Map<string, Sent>()
   const gone = new Set<string>()
-  const unanswered = new Map<string, number>()
-  const usable = (conn: string) => !gone.has(conn) && (unanswered.get(conn) ?? 0) < RETRIES
-  const unheard = (conn: string) => {
-    unanswered.set(conn, (unanswered.get(conn) ?? 0) + 1)
+  const unanswered = new Map<string, { count: number, server: string, at: number }>()
+  const usable = (conn: string) => {
+    const missed = unanswered.get(conn)
+    return !gone.has(conn) && (!missed || missed.count < RETRIES || clock.now() - missed.at >= UNHEARD_RETRY_MS)
+  }
+  const unheard = ({ server: at, conn }: Holder) => {
+    unanswered.set(conn, { count: (unanswered.get(conn)?.count ?? 0) + 1, server: at, at: clock.now() })
     claims.delete(conn)
   }
+  const heardFrom = (at: string) => unanswered.forEach((missed, conn) => missed.server === at && unanswered.delete(conn))
   let term = 0
   let state: 'idle' | 'owning' | 'over' = 'idle'
   let stopListening = () => {}
@@ -215,7 +220,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       }
       last = await proxy.send(holder, build, term)
       if (last.status === 0 && holder.server !== server) {
-        unheard(holder.conn)
+        unheard(holder)
         continue
       }
       if (last.status !== MISDIRECTED) {
@@ -526,6 +531,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     const takenAt = clock.now()
     reportSaving(windowsOf(version))
     const answer = await proxy.send(holder, write.request, term)
+    answer.status === 0 || heardFrom(holder.server)
     if (state !== 'owning') {
       return 'stopped'
     }
@@ -543,7 +549,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       return 'saved'
     }
     if (answer.status === 0 && holder.server !== server) {
-      unheard(holder.conn)
+      unheard(holder)
     }
     if (answer.status === 412 || answer.status === 0) {
       return settle(version, takenAt, tries, source, epoch, drafting)
