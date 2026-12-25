@@ -12,7 +12,7 @@ function fetching(answer: (path: string, options: Record<string, any>) => Promis
 }
 
 describe('the API requests of the owner and the relays', () => {
-  test('go out with the fetch for the person\'s own cookie, to the path only, with the site\'s headers beside the request\'s own', async () => {
+  test('go out signed in as the person they are made for, to the path only, with the site\'s headers beside the request\'s own', async () => {
     const { fetchFor, made } = fetching(async () => ({ status: 200, headers: new Headers({ etag: '"3"' }), _data: { '@id': '/component/1' } }))
     const fetch = createApiFetch(fetchFor, async () => ({ 'x-site': 'one' }))
 

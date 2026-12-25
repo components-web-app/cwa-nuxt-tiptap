@@ -42,7 +42,7 @@ async function typed(world: Awaited<ReturnType<typeof start>>, cookie = 'session
 }
 
 describe('the site\'s Hocuspocus, on the owner, relay and pipeline', { timeout: 20_000 }, () => {
-  test('a window\'s typing is saved through the text\'s owner, with the typist\'s own cookie, as one write of its HTML and state', async () => {
+  test('a window\'s typing is saved through the text\'s owner, as the typist, as one write of its HTML and state', async () => {
     const world = await start()
     const before = world.writes().length
 
@@ -107,7 +107,7 @@ describe('the site\'s Hocuspocus, on the owner, relay and pipeline', { timeout: 
     expect(window.told.map(({ type }) => type)).toEqual(['lock', 'go', 'unlock'])
   })
 
-  test('a plain request with the admin\'s cookie starts an action and is answered go, and its done once the text unlocks', async () => {
+  test('a plain request from the admin starts an action and is answered go, and its done once the text unlocks', async () => {
     const world = await start()
     const window = await typed(world)
     window.on('stateless', ({ payload }: { payload: string }) => {
