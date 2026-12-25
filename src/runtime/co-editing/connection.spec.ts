@@ -203,6 +203,24 @@ describe('following a move, and ended', () => {
     expect([before, window.connection.reload.value, relay.open()]).toEqual([[undefined, `${LIVE}#html`, false, ['failed', ENDED_MESSAGE]], true, []])
   })
 
+  test('a window ended with unsaved words shows them in the message with Copy only, never dropping them silently, and one with nothing unsaved shows none', async () => {
+    const typed = await connected()
+    typed.type('mine ')
+    await typed.settle()
+    relay.ended(room(0), LIVE)
+    await typed.settle()
+    const shown = typed.connection.conflict.value
+    const answer = [shown?.text, shown?.copyOnly, typed.calls.some(([call]) => call === 'conflict')]
+    typed.connection.disconnect()
+    relay.reset()
+    relay.seeds[room(0)] = '<p>Hello</p>'
+    const quiet = await connected()
+    relay.ended(room(0), LIVE)
+    await quiet.settle()
+
+    expect([answer, quiet.connection.conflict.value]).toEqual([['mine Hello', true, false], undefined])
+  })
+
   test('a window that got `ended` never rejoins on a timer, only when its page moves', async () => {
     const window = await connected()
     relay.ended(room(0), LIVE)

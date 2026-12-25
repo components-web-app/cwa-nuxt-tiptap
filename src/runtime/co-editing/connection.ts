@@ -285,9 +285,11 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
       switchTo(target, next, lost ? { doc, text: textOf(doc), copyOnly: false } : undefined)
     }
     const onEnded = () => {
+      const typed = !conflict.value && saves.busy() && own.pastBase(Y.encodeSnapshot(Y.emptySnapshot))
       lockHere.end()
       ladder.clear()
-      current.release()
+      typed && showConflict({ doc, text: textOf(doc), copyOnly: true })
+      current.release({ keepDocument: typed })
       shared.value = undefined
       ended.value = text
       saver().failed(ENDED_MESSAGE)
