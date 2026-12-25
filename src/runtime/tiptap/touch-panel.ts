@@ -38,7 +38,7 @@ export function useTouchPanel(editor: ShallowRef<Editor | undefined>, options: {
 
   onMounted(() => document.addEventListener('focusout', closeUnlessFocused))
   onBeforeUnmount(() => document.removeEventListener('focusout', closeUnlessFocused))
-  watch(editor, () => shown.value = false)
+  watch(editor, made => made?.isEditable ? closeUnlessFocused() : shown.value = false)
   watch(touch, isTouch => isTouch || (shown.value = false))
 
   return { touch, open }
