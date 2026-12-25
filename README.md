@@ -6,8 +6,16 @@ It needs [`@cwa/nuxt`](https://github.com/components-web-app/cwa-nuxt-module) 2.
 
 ## Install
 
+It needs `@cwa/nuxt` 2.0.0-beta.2 or later, and an API on the API Components Bundle 2.0.0-beta.2 or later. The build refuses an older `@cwa/nuxt`, but nothing can check the API: on an older bundle every save fails, and the field shows *failed*.
+
 ```sh
 pnpm add @cwa/nuxt-tiptap
+```
+
+Until `@cwa/nuxt` 2.0.0-beta.2 is released, install its edge build under its own name:
+
+```sh
+pnpm add @cwa/nuxt@npm:@cwa/nuxt-edge
 ```
 
 ```ts
@@ -178,7 +186,7 @@ The first save into a published version makes its draft, and every window editin
 
 A component not added yet is edited alone, and saved like any other field.
 
-**When it saves.** Only the server saves a shared text, and only when someone connected typed in it since the last save. It saves about half a second after typing stops, and at least every 2 seconds while someone keeps typing. Someone who leaves with typing not saved yet is saved at once. The field shows saving, saved or failed, like any other field; a save still saving after 15 seconds shows as failed. **Publish** waits for the text to save, for up to 10 seconds, and so does signing out.
+**When it saves.** Only the server saves a shared text, and only when someone connected typed in it since the last save. It saves about half a second after typing stops, and at least every 2 seconds while someone keeps typing. Someone who leaves with typing the server already holds but hasn't saved yet is saved at once; keys still on their way when the page closes can be lost. The field shows saving, saved or failed, like any other field; a save still saving after 15 seconds shows as failed. **Publish** waits for the text to save, for up to 10 seconds, and so does signing out.
 
 Each save goes to the API as one admin: one who typed since the save before. So History names that admin for everything saved then, including what others typed in the same couple of seconds.
 
@@ -207,14 +215,13 @@ The text stays read-only in your window until you choose. Anyone who had nothing
 ### Known limits
 
 - Two people editing the same spot in the same instant can garble a word: one erasing a word while the other types right beside it, or one turning a paragraph into a heading while the other types in it. Nothing is lost or doubled. This is a limit of TipTap's co-editing.
-- Leaving the page before your words show as saved can lose them, most of all during a Publish or Restore. Wait for *saved*.
+- Leaving the page before your words show as saved can lose the ones that hadn't reached the server yet, and during a Publish or Restore any not saved yet. Wait for *saved*.
 - A server that crashes can lose up to the last moments of typing on it. A normal stop or deploy saves first. On a site run on several servers, typing pauses for up to 15 seconds while another server takes over the text.
 - **Keep mine** replaces what others typed since the change, and they are told who kept their version. History keeps both.
 - Closing the page, or moving away, before you answer **Keep mine** or **Use theirs** loses your unsaved words.
 - Typing pauses for up to 1.5 seconds when a Publish, Delete, Restore or Keep mine starts, and when the first save into a published version makes its draft. Keys you press meanwhile are kept and go in once it is done.
 - Keys pressed while a Publish or Restore is starting go in at the nearest place in the new text, which can be inside a word.
 - Undo can't reach back past a Publish, Delete, Restore, Keep mine or a change made outside the editor.
-- A save is made as one admin, even when it carries others' words, so History names that admin for all of it.
 - The published version of a component with a draft has a text of its own, and nothing shows that someone is editing the draft meanwhile. Its edits aren't carried into the draft, so publishing the draft later replaces them; whoever typed there since its last save is shown their words and can keep them ([cwa-nuxt-module#855](https://github.com/components-web-app/cwa-nuxt-module/issues/855)).
 - A server that stops while the API is down can't save what was typed since the last save. It warns, naming each text; on a site run on several servers, another server where someone is still editing saves it.
 - A save that fails while nobody is left editing, as while the API is down, is kept by the server for 10 minutes, so it saves when someone comes back to the text or uses the field's Retry; after that the typing is lost, and the server warns, naming the text.

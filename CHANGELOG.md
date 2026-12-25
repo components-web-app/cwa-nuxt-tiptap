@@ -4,6 +4,10 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
+### Changed
+
+- The README's Install says what the module and API must be, and how to install the module's edge build until beta.2 [#23](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/23)
+
 ## [0.1.0-alpha.13] - 2026-12-25
 
 ### Changed
