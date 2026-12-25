@@ -1,4 +1,4 @@
-// Runs a publish, delete or restore through the owner of each text of its component this tab has co-edited: starts it over the text's room when the tab holds it synced, or as a plain request when it doesn't, goes on only at `go`, says once the action is done whether it worked, and holds the room until the owner unlocks it.
+// Runs a publish, delete or restore through the owner of each text of its component this tab has co-edited: starts it over the text's room when the tab holds it synced, or as a plain request when it doesn't, goes on only at `go`, says once the action is done whether it worked, and holds a room the action locked until the owner unlocks it.
 import { decodeMessage, encodeMessage } from './protocol'
 import type { Messages, Operation } from './protocol'
 import { OP_ROUTE } from './shared-text'
@@ -57,6 +57,7 @@ export function createActionWrapper({ targets, post, newId }: WrapperDeps) {
 
   function overRoom(room: Room, op: Operation) {
     const opId = newId()
+    let locked = false
     return new Promise<Started>((resolve, reject) => {
       const finish = () => {
         clearTimeout(timer)
@@ -66,9 +67,11 @@ export function createActionWrapper({ targets, post, newId }: WrapperDeps) {
         if (!('opId' in message) || message.opId !== opId) {
           return
         }
+        locked ||= message.type === 'lock'
         if (message.type === 'go') {
           finish()
-          resolve({ done: ok => untilUnlocked(room, opId, () => room.send({ type: 'done', opId, ok })) })
+          const send = (ok: boolean) => () => room.send({ type: 'done', opId, ok })
+          resolve({ done: ok => locked ? untilUnlocked(room, opId, send(ok)) : Promise.resolve(send(ok)()) })
         }
         else if (message.type === 'fail') {
           finish()

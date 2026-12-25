@@ -110,6 +110,7 @@ describe('the action wrapper', () => {
     const running = wrapped(publish, async () => 'published')
     await Promise.resolve()
     const opId = startOf(open.sent).opId
+    open.tell({ type: 'lock', opId, until: Date.now() + 20_000 })
     open.tell({ type: 'go', opId })
     const result = await running
     const afterDone = [open.sent.at(-1)?.type, release.mock.calls.length]
@@ -122,6 +123,19 @@ describe('the action wrapper', () => {
     expect([result, afterDone, afterOther, release.mock.calls.length]).toEqual(['published', ['done', 0], 0, 1])
   })
 
+  test('a room the action never locked, as an older room of the text, is let go as soon as the action is done, so nothing keeps it open', async () => {
+    const open = room()
+    const release = vi.fn()
+    const { wrapped } = wrapper([{ iri: DRAFT, field: 'html', epoch: 0, room: open.shared, release }])
+    const running = wrapped(publish, async () => 'published')
+    await Promise.resolve()
+    open.tell({ type: 'go', opId: startOf(open.sent).opId })
+    await running
+    await new Promise(resolve => setTimeout(resolve, 0))
+
+    expect([open.sent.at(-1)?.type, release.mock.calls.length]).toEqual(['done', 1])
+  })
+
   test('a room whose unlock never comes is let go 15 s after the action', async () => {
     vi.useFakeTimers()
     const open = room()
@@ -129,6 +143,7 @@ describe('the action wrapper', () => {
     const { wrapped } = wrapper([{ iri: DRAFT, field: 'html', epoch: 0, room: open.shared, release }])
     const running = wrapped(publish, async () => 'published')
     await Promise.resolve()
+    open.tell({ type: 'lock', opId: startOf(open.sent).opId, until: Date.now() + 20_000 })
     open.tell({ type: 'go', opId: startOf(open.sent).opId })
     await running
     await vi.advanceTimersByTimeAsync(GO_MS - 1)
