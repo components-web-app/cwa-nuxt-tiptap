@@ -357,7 +357,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     besides()
     watch(version)
     claims.forEach((claim, conn) => claim.room === old.room && claims.delete(conn))
-    await old.disconnect()
+    old.disconnect().catch(() => {})
   }
 
   function outside(iri: string) {
