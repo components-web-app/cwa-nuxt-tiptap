@@ -7,6 +7,8 @@ import { BubbleMenu, FloatingMenu } from '@tiptap/vue-3/menus'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 import type { useCwaRealtime, useCwaScreen } from '#imports'
 import { CwaServices } from '#cwa/cwa-services'
+import { CwaEvents } from '#cwa/events/cwa-events'
+import { CWA_EVENTS } from '#cwa/events/event-map'
 import { managerPanelOf } from '#cwa/admin/editing/manager-panel'
 import ManagerPanel from '#cwa/templates/components/main/admin/resource-manager/_parts/ManagerPanel.vue'
 import { getResourceTypeFromIri } from '#cwa/resources/resource-utils'
@@ -29,6 +31,7 @@ async function show(html = '<p>Hello there</p>', options: { touch?: boolean, pro
   const selection = { iri: IRI, domElements: ref([]) }
   state.cwa = {
     services: new CwaServices(),
+    events: new CwaEvents(CWA_EVENTS),
     admin: { resourceStackManager: { currentIri: ref(IRI), currentStackItem: ref(selection) } },
     resources: {
       isNewResource: () => true,

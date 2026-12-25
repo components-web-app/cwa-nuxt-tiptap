@@ -1,4 +1,4 @@
-// A double of @cwa/nuxt's beta.2 events, `$cwa.events` and `useCwaEvents()`, with the dispatcher's priorities, time limits and wrapper rules, until the module ships them.
+// A double of @cwa/nuxt's beta.2 events, `$cwa.events` and `useCwaEvents()`, with the dispatcher's events, priorities, time limits and wrapper rules, for specs that run without the module.
 import { getCurrentScope, onScopeDispose } from 'vue'
 
 export const CWA_PRIORITY = { OUTERMOST: 1000, DEFAULT: 0, INNERMOST: -1000 } as const
@@ -25,15 +25,30 @@ export interface CwaEventMap {
   'cwa:resource:published': { payload: { iri: string, targetIri: string, at?: string } }
   'cwa:resource:deleted': { payload: { iri: string, targetIri: string, recoverable: boolean } }
   'cwa:resource:restored': { payload: { iri: string, targetIri: string, from: CwaRestoreSource } }
-  'cwa:form:submitted': { payload: { iri: string, formName: string, success: boolean, status?: number } }
   'cwa:admin:component:mounted': { payload: { iri: string, manageable: boolean } }
   'cwa:admin:component:updated': { payload: { iri: string } }
   'cwa:mercure:discovered': { payload: { link: string, answeredBy: string } }
   'cwa:mercure:received': { payload: { message: unknown }, answer: true }
-  'cwa:remote:changed': { payload: unknown }
-  'cwa:remote:removed': { payload: unknown, answer: () => Promise<void> }
 }
 export type CwaEventName = keyof CwaEventMap
+
+export const CWA_EVENTS = {
+  'cwa:auth:signed-in': 'told',
+  'cwa:auth:signed-out': 'told',
+  'cwa:auth:session:ended': 'told',
+  'cwa:auth:session:unauthorized': 'told',
+  'cwa:auth:2fa:setup-required': 'told',
+  'cwa:api:request:failed': 'handled',
+  'cwa:api:request:succeeded': 'told',
+  'cwa:resource:added': 'told',
+  'cwa:resource:published': 'told',
+  'cwa:resource:deleted': 'told',
+  'cwa:resource:restored': 'told',
+  'cwa:admin:component:mounted': 'told',
+  'cwa:admin:component:updated': 'told',
+  'cwa:mercure:discovered': 'told',
+  'cwa:mercure:received': 'handled',
+} as const satisfies Record<CwaEventName, 'told' | 'handled'>
 
 type Answer<N extends CwaEventName> = CwaEventMap[N] extends { answer: infer A } ? A : never
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type
@@ -93,17 +108,22 @@ export function createCwaEventsDouble() {
       }
       Promise.resolve()
         .then(() => wrapper(action, guardedNext))
-        .then((result) => {
+        .then(() => {
           clearTimeout(timer)
           if (stopped) {
             return
           }
-          entered ? resolve(result) : reject(new CwaActionStopped(`A '${action.name}' wrapper stopped the action.`))
+          entered ? inner!.then(resolve, reject) : reject(new CwaActionStopped(`A '${action.name}' wrapper stopped the action.`))
         }, (error) => {
           clearTimeout(timer)
-          if (!stopped) {
-            reject(entered || error instanceof CwaActionStopped ? error : new CwaActionStopped(`A '${action.name}' wrapper stopped the action: ${(error as Error)?.message ?? error}`, { cause: error }))
+          if (stopped) {
+            return
           }
+          if (entered) {
+            inner!.then(resolve, reject)
+            return
+          }
+          reject(error instanceof CwaActionStopped ? error : new CwaActionStopped(`A '${action.name}' wrapper stopped the action: ${(error as Error)?.message ?? error}`, { cause: error }))
         })
     })
   }
@@ -146,7 +166,7 @@ export function createCwaEventsDouble() {
     async ask<N extends CwaEventName>(name: N, payload: CwaEventMap[N]['payload']): Promise<Answer<N> | undefined> {
       for (const { fn } of sorted(listeners, name)) {
         const answer = await answerOf(fn, payload)
-        if (answer !== undefined) {
+        if (answer !== undefined && answer !== false) {
           return answer as Answer<N>
         }
       }
