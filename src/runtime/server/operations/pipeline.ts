@@ -72,7 +72,8 @@ export interface PipelineCore {
   retire: (version: OpVersion, to?: string) => void
   outside: (iri: string) => void
   adopt: (version: OpVersion, row: Row, component: { version: number, html: Html }) => void
-  spend: (version: OpVersion) => void
+  spend: (version: OpVersion, fresh: Extract<Fresh, { version: number }> | undefined, moved: boolean) => void
+  unspend: (version: OpVersion) => void
   log?: (event: string, fields?: Record<string, string | number | boolean | undefined>) => void
 }
 
@@ -84,7 +85,9 @@ interface Running {
   cut: boolean
   priors?: Record<string, Uint8Array>
   drafted?: boolean
+  moved?: boolean
   movedTo?: string
+  reads?: Map<OpVersion, Fresh | undefined>
   done?: boolean
   poke: () => void
 }
@@ -177,6 +180,7 @@ export function createPipeline(core: PipelineCore) {
   async function cutAndSave(run: Running) {
     const unreplied = [...run.acks.values()].flatMap(conns => [...conns]).filter(conn => !run.replies.has(conn))
     run.cut = true
+    run.rooms.forEach(version => core.unspend(version))
     unreplied.length && core.send({ type: 'cut', opId: run.started.opId, conns: unreplied })
     run.replies.forEach(({ room, update }) => {
       const version = run.rooms.get(room)
@@ -322,9 +326,7 @@ export function createPipeline(core: PipelineCore) {
       await core.advance(live, { epoch, y, row, component: { version: fresh.version, html: fresh.html }, beside: iri })
       run.movedTo = iri
     }
-    else {
-      core.spend(live)
-    }
+    run.moved = true
     const base = Y.encodeSnapshot(descends(draft.saved.y, before.snapshot) ? draft.saved.snapshot : before.snapshot)
     const notice = started.kind === 'keep' ? noticeOf('keep', await nameFor(iri)) : undefined
     core.send({ type: 'unlock', opId: started.opId, epochs: { [room]: draft.epoch }, bases: { [room]: base }, ...(run.priors && { priors: run.priors }), name: iri, ...(notice && { notice }), ...(started.person && { actor: started.person }), ...(row && { advanced: { [live.iri]: epoch } }) })
@@ -338,6 +340,7 @@ export function createPipeline(core: PipelineCore) {
     for (const version of run.rooms.values()) {
       reads.set(version, await core.fresh(version))
     }
+    run.reads = reads
     const moving = [...run.rooms].find(([, version]) => version.live)
     const movingFresh = moving && reads.get(moving[1])
     if ((started.kind === 'handoff' || started.kind === 'moved' || run.drafted) && moving && movingFresh && !movingFresh.gone && movingFresh.draft && movingFresh.draft !== moving[1].beside && ![...reads].some(([version, fresh]) => version.iri === movingFresh.draft && fresh?.gone)) {
@@ -453,6 +456,8 @@ export function createPipeline(core: PipelineCore) {
     const run: Running = { started, rooms: new Map(versions.map(version => [version.room, version])), acks: new Map(), replies: new Map(), cut: false, done: early.get(started.opId), poke: () => {} }
     early.delete(started.opId)
     running = run
+    const live = versions.find(version => version.live)
+    const cutRoom = live?.room
     versions.forEach(version => core.hold(version, true))
     let renew = () => {}
     const relock = () => {
@@ -490,6 +495,10 @@ export function createPipeline(core: PipelineCore) {
     finally {
       renew()
       running = undefined
+      if ((run.drafted || run.moved) && live && live.room === cutRoom && core.acting()) {
+        const fresh = run.reads?.get(live)
+        core.spend(live, fresh && !fresh.gone ? fresh : undefined, !!run.moved)
+      }
       versions.forEach(version => core.hold(version, false))
       settleHandoff(started, run.movedTo !== undefined)
       if (started.kind === 'handoff' || started.kind === 'moved') {

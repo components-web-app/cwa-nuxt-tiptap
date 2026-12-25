@@ -323,7 +323,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
       renew(held)
       hooks.refused?.(id)
     },
-    holders: (text: Text) => [...texts.get(namesOf(text).id)?.conns ?? []].filter(id => conns.get(id)?.open).map(conn => ({ server, conn })),
+    holders: (text: Text) => [...texts.get(namesOf(text).id)?.conns ?? []].filter(id => conns.get(id)?.open).map(conn => ({ server, conn, shows: conns.get(conn)!.doc && conns.get(conn)!.room })),
     claimed: (id: string) => typists.claimed(id),
     holds: (id: string) => conns.has(id),
   }

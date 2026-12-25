@@ -31,6 +31,7 @@ export const DEBOUNCE_MS = 500
 export const MAX_DEBOUNCE_MS = 2000
 export const RETRY_MS = 2000
 const MAX_INVALID_WAIT_MS = 60_000
+export const SPENT_MS = 20_000
 const RETRIES = 2
 const UNHEARD_RETRY_MS = 30_000
 
@@ -61,6 +62,7 @@ export interface Version {
   held?: boolean
   leaver?: Holder
   drafted?: { iri: string, y: Uint8Array }
+  spent?: { html: Html, stop: () => void }
   unwatch?: () => void
 }
 
@@ -86,7 +88,7 @@ export interface OwnerDeps {
   proxy: Proxy
   texts: OwnerTexts
   origin: unknown
-  here: () => Holder[]
+  here: () => (Holder & { shows?: string })[]
   hooks?: OwnerHooks
   local?: (message: Op) => void
 }
@@ -195,18 +197,22 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       version.disconnect()
     },
     outside: iri => outside(iri),
-    spend(opVersion) {
+    spend(opVersion, fresh, moved) {
       const version = versions.get(opVersion.iri)
       if (!version) {
         return
       }
       version.timer?.()
+      version.spent?.stop()
       Object.assign(version, { timer: undefined, dirtySince: undefined, leaver: undefined })
+      fresh && Object.assign(version, { component: { version: fresh.version, html: fresh.html }, row: fresh.row ?? version.row })
       claims.forEach((claim, conn) => claim.room === version.room && claims.delete(conn))
-      texts.toHtml(version.doc) === version.component.html || version.doc.transact(() => texts.replace(version.doc, version.component.html), origin)
-      const y = Y.encodeStateAsUpdate(version.doc)
-      version.saved = { y, snapshot: snapshotOf(y) }
+      version.spent = { html: fresh ? fresh.html : storedHtml(version.saved.y), stop: moved ? clock.after(SPENT_MS, () => unspend(version)) : () => {} }
+      if (!moved || !windowsIn(version.room)) {
+        unspend(version)
+      }
     },
+    unspend: opVersion => versions.get(opVersion.iri) && unspend(versions.get(opVersion.iri)!),
     adopt(opVersion, row, component) {
       const version = versions.get(opVersion.iri)
       version && Object.assign(version, { row, component })
@@ -445,6 +451,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
   async function stillHere() {
     const keys = await Promise.all([...remote.keys()].map(async at => [at, await redis.get(names.here(at)).catch(() => 'unknown')] as const))
     keys.forEach(([at, value]) => value === null && remote.delete(at))
+    settleSpent()
     return present()
   }
 
@@ -463,12 +470,32 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
     held || (held = holding.holds(self))
   }
 
+  function unspend(version: Version) {
+    const spent = version.spent
+    if (!spent) {
+      return
+    }
+    spent.stop()
+    version.spent = undefined
+    texts.toHtml(version.doc) === spent.html || version.doc.transact(() => texts.replace(version.doc, spent.html), origin)
+    const y = Y.encodeStateAsUpdate(version.doc)
+    version.saved = { y, snapshot: snapshotOf(y) }
+  }
+
+  function settleSpent() {
+    versions.forEach(version => version.spent && !windowsIn(version.room) && unspend(version))
+  }
+
+  function windowsIn(room: string) {
+    return local().some(holder => holder.shows === room) || [...remote.values()].some(conns => Object.values(conns).includes(room))
+  }
+
   function dirty(version: Version) {
     return !Y.equalSnapshots(Y.snapshot(version.doc), version.saved.snapshot)
   }
 
   function changed(version: Version) {
-    if (state !== 'owning' || version.held || !dirty(version)) {
+    if (state !== 'owning' || version.held || version.spent || !dirty(version)) {
       return
     }
     const now = clock.now()
@@ -660,6 +687,9 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
       leaving && (version.leaver = leaving)
       return Promise.resolve('unsaved')
     }
+    if (version.spent && !source) {
+      return Promise.resolve('nothing')
+    }
     version.timer?.()
     version.timer = undefined
     if (!source && makesDraft(version) && texts.toHtml(version.doc) !== version.component.html) {
@@ -757,6 +787,7 @@ export function createOwner({ text, server, bus, redis, clock, openRoom, proxy, 
         return
       case 'here':
         message.server !== server && remote.set(message.server, message.conns)
+        settleSpent()
         Object.keys(message.conns).forEach(conn => gone.delete(conn))
         Object.values(message.conns).forEach(room => stale(message.server, room))
         if (Object.keys(message.conns).length) {

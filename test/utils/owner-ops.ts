@@ -1,8 +1,9 @@
-// Drives operations on an owner site: what the op channel carried, windows that answer a lock as the browser does, and an admin's request that starts an operation and finishes it once told to go.
+// Drives operations on an owner site: what the op channel carried, windows that answer a lock as the browser does, time passing with some Redis messages held, and an admin's request that starts an operation and finishes it once told to go.
 import { decodeMessage } from '../../src/runtime/co-editing/protocol'
 import type { Messages, Operation } from '../../src/runtime/co-editing/protocol'
 import { LIVE, SITE } from './owner-site'
 import type { OwnerSite, Window } from './owner-site'
+import type { HeldMessage } from './fake-redis'
 
 export const OP = `${SITE}:op:${LIVE}#html`
 export const DRAFT = `${LIVE}-draft-1`
@@ -23,6 +24,15 @@ export function heardOn(site: OwnerSite) {
 export function answersLocks(window: Window) {
   window.heard = message => message.type === 'lock' && window.send({ type: 'locked', opId: message.opId })
   return window
+}
+
+export async function passing(site: OwnerSite, ms: number, held: (message: HeldMessage) => boolean) {
+  for (let at = 0; at < ms; at += 100) {
+    site.redis.messages.deliver(message => !held(message))
+    await site.advance(100)
+  }
+  site.redis.messages.deliver(message => !held(message))
+  await site.settle()
 }
 
 export async function startOp(site: OwnerSite, at: string, op: Operation, opId = 'op-1', cookie = 'admin') {
