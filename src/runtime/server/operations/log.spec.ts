@@ -3,7 +3,7 @@ import { createOwnerSite } from '../../../../test/utils/owner-site'
 import { answersLocks, restore, runOp } from '../../../../test/utils/owner-ops'
 
 describe('the log', () => {
-  test('the lease, fence, lock, cut, unlock, abort and stand-down are logged, never text or cookies', async () => {
+  test('the lease, fence, lock, cut, save, seed, unlock, abort and stand-down are logged, never text or cookies', async () => {
     const lines: [string, Record<string, unknown>][] = []
     const site = await createOwnerSite({ hooks: () => ({ log: (event, fields = {}) => lines.push([event, fields]) }) })
     const alice = answersLocks(await site.open('a', 'secret-cookie'))
@@ -22,6 +22,6 @@ describe('the log', () => {
     await site.clock.resume('a')
     const text = JSON.stringify(lines)
 
-    expect([[...new Set(lines.map(([event]) => event))].sort(), /private|Hidden|more|secret|cookie|Start/.test(text)]).toEqual([['abort', 'cut', 'fence', 'lease', 'lock', 'seed', 'stand-down', 'unlock'], false])
+    expect([[...new Set(lines.map(([event]) => event))].sort(), /private|Hidden|more|secret|cookie|Start/.test(text)]).toEqual([['abort', 'cut', 'fence', 'lease', 'lock', 'saved', 'seed', 'stand-down', 'unlock'], false])
   })
 })
