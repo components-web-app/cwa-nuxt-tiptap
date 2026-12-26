@@ -4,6 +4,10 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
+### Fixed
+
+- A window whose join to a text gets no answer joins again after 10 seconds, and after 20 is read-only with "The server for this text can't be reached." and Reload, never silently taking typing that goes nowhere [#28](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/28)
+
 ### Changed
 
 - Until `@cwa/nuxt` 2.0.0-beta.2 is released, new versions go out under the `next` tag, so `latest` keeps one that installs with `@cwa/nuxt` 2.0.0-beta.1; the README's Install says how to install `next` [#27](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/27)

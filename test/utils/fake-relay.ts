@@ -27,6 +27,10 @@ export interface FakeProvider {
   unsyncedChanges: number
   readonly hasUnsyncedChanges: boolean
   forceSyncs: number
+  joins: number
+  isAuthenticated: boolean
+  authenticate: () => void
+  configuration: { websocketProvider: { status: string } }
   offline: boolean
   stateless: string[]
   on: (event: string, listener: Listener) => void
@@ -40,7 +44,7 @@ export interface FakeProvider {
   destroyed: boolean
 }
 
-interface Room { doc: Y.Doc, clients: Set<FakeProvider>, cut: boolean, holding: boolean, joins: (() => void)[] }
+interface Room { doc: Y.Doc, clients: Set<FakeProvider>, cut: boolean, holding: boolean, joins: (() => void)[], dropping: number }
 
 const schema = getSchema(textExtensions(true))
 
@@ -70,6 +74,7 @@ export function createFakeRelay() {
   const tabs = new Map<string, Tab>()
   const seeds: Record<string, string | null> = {}
   const latency = { ms: 0 }
+  const socket = { status: 'connected' }
   const heard: { room: string, provider: FakeProvider, message: FromWindow }[] = []
   const held: string[] = []
   const storedItem = (name: string) => ({ '@id': name.replace(/#.*/, ''), 'html': seeds[name] ?? null, '_metadata': { version: 1 } })
@@ -91,7 +96,7 @@ export function createFakeRelay() {
     let found = rooms.get(name)
     if (!found) {
       const doc = seedDoc(seeds[name])
-      found = { doc, clients: new Set(), cut: false, holding: false, joins: [] }
+      found = { doc, clients: new Set(), cut: false, holding: false, joins: [], dropping: 0 }
       const made = found
       doc.on('update', (update: Uint8Array, origin: unknown) => made.clients.forEach(client => client !== origin && client.synced && Y.applyUpdate(client.document, update, client)))
       rooms.set(name, found)
@@ -128,6 +133,10 @@ export function createFakeRelay() {
         return provider.unsyncedChanges > 0
       },
       forceSyncs: 0,
+      joins: 0,
+      isAuthenticated: false,
+      authenticate: () => provider.isAuthenticated || asked(),
+      configuration: { websocketProvider: socket },
       offline: false,
       stateless: [],
       destroyed: false,
@@ -183,10 +192,19 @@ export function createFakeRelay() {
       }
       Y.applyUpdate(document, Y.encodeStateAsUpdate(shared.doc), provider)
       Y.applyUpdate(shared.doc, Y.encodeStateAsUpdate(document), provider)
+      provider.isAuthenticated = true
       provider.synced = true
       provider.emit('synced', { state: true })
     }
-    later(() => shared.holding ? shared.joins.push(join) : join())
+    const asked = () => {
+      provider.joins++
+      if (shared.dropping > 0) {
+        shared.dropping--
+        return
+      }
+      later(() => shared.holding ? shared.joins.push(join) : join())
+    }
+    asked()
     return provider
   }
 
@@ -223,6 +241,7 @@ export function createFakeRelay() {
     }),
     seeds,
     latency,
+    socket,
     answer,
     held,
     heard: (name?: string) => heard.filter(entry => !name || entry.room === name).map(entry => entry.message),
@@ -264,6 +283,9 @@ export function createFakeRelay() {
     holdJoins(name: string) {
       room(name).holding = true
     },
+    dropJoins(name: string, count: number) {
+      room(name).dropping = count
+    },
     releaseJoins(name: string) {
       const shared = room(name)
       shared.holding = false
@@ -288,6 +310,7 @@ export function createFakeRelay() {
       held.length = 0
       Object.keys(seeds).forEach(key => delete seeds[key])
       latency.ms = 0
+      socket.status = 'connected'
       answer.stateless = (provider, payload) => answerFlush(provider, payload, { saved: storedItem(provider.name) })
       answer.window = goesAhead
       tab = 'me'

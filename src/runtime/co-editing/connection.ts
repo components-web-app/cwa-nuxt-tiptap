@@ -1,5 +1,6 @@
 // Holds a field's room open while it is co-edited: opens each room with a new document, locks while an operation runs, follows the unlock, `moved` or the page to the next room, shows the conflict message the base rule raises, and keeps a save still in flight until it is answered.
 import { computed, ref, shallowRef } from 'vue'
+import { WebSocketStatus } from '@hocuspocus/provider'
 import type { HocuspocusProvider } from '@hocuspocus/provider'
 import * as Y from 'yjs'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
@@ -16,6 +17,8 @@ export type Shared = { doc: Y.Doc, provider: HocuspocusProvider }
 export const ENDED_MESSAGE = 'This version was published or deleted elsewhere.'
 export const REFUSED_MESSAGE = 'You can no longer edit this text. Sign in again to go on.'
 export const RELOAD_AFTER_MS = 10_000
+export const JOIN_MS = 10_000
+export const UNREACHABLE_MESSAGE = 'The server for this text can\'t be reached.'
 
 export interface Conflict { doc: Y.Doc, text: string, notice?: string, copyOnly: boolean }
 
@@ -67,6 +70,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
   const notice = ref<string>()
   const ended = ref<string>()
   const reload = ref(false)
+  const unreachable = ref(false)
   const ladder = requestLadder()
   const lock = computed(() => shared.value?.lock.current.value)
   let keys: Keys | undefined
@@ -246,6 +250,38 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     const own = ownChanges(doc, origin => origin === provider)
     let built = false
     let handedOff = false
+    const joinKey = `join:${siteRoom}`
+    let joinTimers: ReturnType<typeof setTimeout>[] = []
+    let saidUnreachable = false
+    const disarmJoin = () => {
+      joinTimers.forEach(clearTimeout)
+      joinTimers = []
+      ladder.end(joinKey)
+      if (saidUnreachable) {
+        saidUnreachable = false
+        unreachable.value = false
+        saver().resolved()
+      }
+    }
+    const waitingToJoin = () => shared.value === current && !built && !provider.synced
+    const armJoin = () => {
+      if (!waitingToJoin() || joinTimers.length || provider.configuration.websocketProvider.status !== WebSocketStatus.Connected) {
+        return
+      }
+      ladder.begin(joinKey)
+      joinTimers = [
+        setTimeout(() => waitingToJoin() && (provider.isAuthenticated ? provider.forceSync() : provider.authenticate()), JOIN_MS),
+        setTimeout(() => {
+          if (!waitingToJoin() || conflict.value) {
+            return
+          }
+          saidUnreachable = true
+          unreachable.value = true
+          saver().failed(UNREACHABLE_MESSAGE)
+        }, 2 * JOIN_MS),
+      ]
+    }
+    const onStatus = ({ status }: { status: WebSocketStatus }) => status === WebSocketStatus.Connected ? armJoin() : disarmJoin()
     const lockHere = windowLock({
       provider,
       sendLocked: (opId) => {
@@ -333,6 +369,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
       }
     }
     const onFailed = () => {
+      disarmJoin()
       refused.value = true
       saver().failed(REFUSED_MESSAGE)
       const typed = saves.busy() && own.pastBase(Y.encodeSnapshot(Y.emptySnapshot))
@@ -369,6 +406,8 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
           return
         }
         quiet = true
+        disarmJoin()
+        provider.off('status', onStatus)
         lockHere.end()
         own.stop()
         provider.off('authenticationFailed', onFailed)
@@ -385,6 +424,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     }
     function onSynced() {
       if (shared.value === current && provider.synced && !built) {
+        disarmJoin()
         built = true
         build(current, focus, keys)
         keys = undefined
@@ -395,8 +435,9 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     provider.on('authenticationFailed', onFailed)
     provider.on('close', onClose)
     provider.on('synced', onSynced)
+    provider.on('status', onStatus)
     doc.on('update', onUpdate)
-    provider.synced && onSynced()
+    provider.synced ? onSynced() : armJoin()
   }
 
   return {
@@ -409,6 +450,7 @@ export function useConnection<Keys extends { stop: () => void }>({ name, baseURL
     notice,
     ended,
     reload,
+    unreachable,
     ladder: ladder.stage,
     holding: computed(() => shared.value?.text),
     savesTo: computed(() => shared.value && iriOf(shared.value.text)),

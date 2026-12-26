@@ -152,6 +152,20 @@
       </button>
     </p>
     <p
+      v-else-if="unreachable"
+      class="cwa-tiptap-held"
+      role="status"
+    >
+      {{ UNREACHABLE_MESSAGE }}
+      <button
+        type="button"
+        class="cwa-tiptap-conflict-button"
+        @click="reloadPage"
+      >
+        Reload
+      </button>
+    </p>
+    <p
       v-else-if="lockShown"
       class="cwa-tiptap-held"
       role="status"
@@ -210,7 +224,7 @@ import { useTouchPanel } from './touch-panel'
 import { useSharedTarget } from '../co-editing/shared-target'
 import { closeTabSocket } from '../co-editing/socket'
 import { serverSavesFor } from '../co-editing/server-saves'
-import { conflictMessage, ENDED_MESSAGE, useConnection } from '../co-editing/connection'
+import { conflictMessage, ENDED_MESSAGE, UNREACHABLE_MESSAGE, useConnection } from '../co-editing/connection'
 import type { Shared } from '../co-editing/connection'
 import { WAITING_TEXT } from '../co-editing/ladder'
 import { encodeMessage } from '../co-editing/protocol'
@@ -281,7 +295,7 @@ const connection = useConnection({
   textOf,
   handoff,
 })
-const { shared, answering, refused, lock, conflict, keeping, notice, ended, reload, ladder, holding: heldText, connect, follow, disconnect, retry, keepMine, useTheirs, copy: copyConflict } = connection
+const { shared, answering, refused, lock, conflict, keeping, notice, ended, reload, unreachable, ladder, holding: heldText, connect, follow, disconnect, retry, keepMine, useTheirs, copy: copyConflict } = connection
 const disabled = computed(() => props.disabled || readOnly.value || signedOut.value || refused.value)
 function heldSavedTo() {
   const to = saves.savedTo.value
@@ -292,7 +306,7 @@ const saver = useCwaFieldSaver(savesTo, props.field, { flush: () => connection.f
 const conflictText = computed(() => conflictMessage(conflict.value?.notice))
 const lockShown = computed(() => !!lock.value && !lock.value.typist)
 watch(name, () => saves.savedTo.value = undefined)
-watch(() => [lock.value, conflict.value, keeping.value, ended.value, shared.value, refused.value], () => editor.value && showLock(editor.value), { flush: 'sync' })
+watch(() => [lock.value, conflict.value, keeping.value, ended.value, shared.value, refused.value, unreachable.value], () => editor.value && showLock(editor.value), { flush: 'sync' })
 
 let keptKeys: ReturnType<typeof holdKeys> | undefined
 let releasedKeys: ReturnType<typeof holdKeys> | undefined
@@ -352,7 +366,7 @@ function locked() {
 }
 
 function shownLocked() {
-  return lockShown.value || !!conflict.value || !!keeping.value || (bound && !!ended.value)
+  return lockShown.value || !!conflict.value || !!keeping.value || (bound && !!ended.value) || unreachable.value
 }
 
 function editorExtensions(with_: Shared | undefined, replaced: () => boolean) {

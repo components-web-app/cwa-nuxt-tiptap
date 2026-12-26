@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { fakeRelay as relay } from '../../../test/utils/fake-relay'
-import { connected, DRAFT, DRAFT_TEXT, LIVE, room } from '../../../test/utils/connected-window'
-import { ENDED_MESSAGE, RELOAD_AFTER_MS } from './connection'
+import { connected, DRAFT, DRAFT_TEXT, LIVE, room, TEXT } from '../../../test/utils/connected-window'
+import { ENDED_MESSAGE, JOIN_MS, RELOAD_AFTER_MS, UNREACHABLE_MESSAGE } from './connection'
 import { FLUSH_MS } from './server-saves'
 import { LOCK_EXPIRES_MS } from './lock'
 
@@ -153,6 +153,97 @@ describe('rebuilding the room', () => {
     relay.unlock(room(0), { opId: 'op-1', epoch: 0, base: relay.save(room(0)) })
 
     expect([loader, waiting, window.connection.ladder.value]).toEqual(['loader', 'waiting', 'none'])
+  })
+})
+
+describe('joining a room', () => {
+  test('a room whose join gets no answer in 10 s joins again, and syncs then', async () => {
+    relay.dropJoins(room(0), 1)
+    const window = await connected()
+    await window.settle(JOIN_MS - 1)
+    const before = [window.builds.length, window.provider().joins]
+
+    await window.settle(1)
+
+    expect([before, [window.builds.length, window.provider().joins], window.calls.filter(([call]) => call === 'failed')]).toEqual([[0, 1], [1, 2], []])
+  })
+
+  test('a room still not synced after two tries says the server can\'t be reached, with Reload, and builds no editor', async () => {
+    relay.dropJoins(room(0), 2)
+    const window = await connected()
+    await window.settle(2 * JOIN_MS - 1)
+    const before = window.connection.unreachable.value
+
+    await window.settle(1)
+
+    expect([before, window.connection.unreachable.value, window.calls.filter(([call]) => call === 'failed'), window.builds.length]).toEqual([false, true, [['failed', UNREACHABLE_MESSAGE]], 0])
+  })
+
+  test('a room that syncs in time joins only once', async () => {
+    const window = await connected()
+
+    await window.settle(3 * JOIN_MS)
+
+    expect([window.provider().joins, window.builds.length, window.connection.unreachable.value, window.connection.ladder.value]).toEqual([1, 1, false, 'none'])
+  })
+
+  test('a window moved on while its join waits leaves no loader or message once the next room syncs', async () => {
+    relay.dropJoins(room(0), 5)
+    const window = await connected()
+    relay.unlock(room(0), { opId: 'op-1', epoch: 1, base: relay.save(room(0)) })
+    await window.settle()
+
+    await window.settle(3 * JOIN_MS)
+
+    expect([window.connection.holding.value, window.builds.length, window.connection.ladder.value, window.connection.unreachable.value, window.calls.filter(([call]) => call === 'failed')]).toEqual([TEXT, 1, 'none', false, []])
+  })
+
+  test('a slow room never covers a conflict message the move carried into it', async () => {
+    const window = await connected()
+    window.type('mine ')
+    relay.dropJoins(room(1), 5)
+    relay.moved(room(0), 1)
+    await window.settle()
+
+    await window.settle(3 * JOIN_MS)
+
+    expect([window.connection.conflict.value?.text, window.calls.filter(([call]) => call === 'failed' || call === 'resolved')]).toEqual(['mine Hello', []])
+  })
+
+  test('a built window whose socket comes back and resyncs slowly never shows the loader or the message', async () => {
+    const window = await connected()
+    window.provider().synced = false
+    window.provider().emit('status', { status: 'connected' })
+
+    await window.settle(3 * JOIN_MS)
+
+    expect([window.connection.ladder.value, window.connection.unreachable.value, window.calls.filter(([call]) => call === 'failed')]).toEqual(['none', false, []])
+  })
+
+  test('a socket that drops while a join waits stops the deadline until it is back', async () => {
+    relay.holdJoins(room(0))
+    const window = await connected()
+    await window.settle(JOIN_MS - 1)
+    relay.socket.status = 'disconnected'
+    window.provider().emit('status', { status: 'disconnected' })
+    await window.settle(3 * JOIN_MS)
+    const offline = [window.provider().joins, window.connection.unreachable.value, window.connection.ladder.value]
+    relay.socket.status = 'connected'
+    window.provider().emit('status', { status: 'connected' })
+
+    await window.settle(JOIN_MS)
+
+    expect([offline, window.provider().joins]).toEqual([[1, false, 'none'], 2])
+  })
+
+  test('a join while the tab\'s socket is down never counts toward the deadline', async () => {
+    relay.holdJoins(room(0))
+    relay.socket.status = 'disconnected'
+    const window = await connected()
+
+    await window.settle(3 * JOIN_MS)
+
+    expect([window.provider().joins, window.connection.unreachable.value, window.connection.ladder.value]).toEqual([1, false, 'none'])
   })
 })
 
