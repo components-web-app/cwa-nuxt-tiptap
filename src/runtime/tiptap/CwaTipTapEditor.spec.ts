@@ -18,6 +18,7 @@ import type { CwaTipTapConfig } from './config'
 import CwaTipTapEditor from './CwaTipTapEditor.vue'
 import { axe } from '../../../test/utils/axe'
 import { answerFlush, FIELD, fakeRelay as server } from '../../../test/utils/fake-relay'
+import { JOIN_MS, UNREACHABLE_MESSAGE } from '../co-editing/connection'
 import { CwaEvents } from '#cwa/events/cwa-events'
 import { CWA_EVENTS } from '#cwa/events/event-map'
 import * as Y from 'yjs'
@@ -997,6 +998,17 @@ describe('CwaTipTapEditor: a lock, its unlock and the conflict message', () => {
     await vi.advanceTimersByTimeAsync(1)
 
     expect([early, wrapper.find('.cwa-tiptap-held button').text()]).toEqual([[true, true, false], 'Reload'])
+  })
+
+  test('moved to a room whose join is never answered, the field stays read-only and says the server can\'t be reached, with Reload', async () => {
+    const { editor, wrapper, unlock } = await locked()
+    server.dropJoins(NEXT, 2)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+
+    unlock('<p>Oh Hello</p>')
+    await vi.advanceTimersByTimeAsync(2 * JOIN_MS)
+
+    expect([readOnly(editor()), wrapper.find('.cwa-tiptap-held').text().replace(/\s+/g, ' ')]).toEqual([true, `${UNREACHABLE_MESSAGE} Reload`])
   })
 
   test('a lock unanswered for 2 seconds shows a loader, and for 8 seconds says it is waiting for the server, with typed keys still held', async () => {
