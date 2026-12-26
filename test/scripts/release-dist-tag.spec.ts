@@ -15,6 +15,16 @@ describe('distTagFor', () => {
     expect(distTagFor('2.1.0-alpha.1', ['2.0.0-alpha.2', '2.0.0'])).toBe('alpha')
     expect(distTagFor('3.0.0-rc.2', ['2.0.0'])).toBe('rc')
   })
+
+  const PEER = '^2.0.0-beta.2 || >=0.0.0-0 <0.0.1'
+
+  test('a version whose @cwa/nuxt peer no published module release satisfies is staged under next', () => {
+    expect(distTagFor('0.1.0-alpha.15', ['0.1.0-alpha.11'], { range: PEER, released: ['2.0.0-alpha.67', '2.0.0-beta.1'] })).toBe('next')
+  })
+
+  test('once the module release it needs is out, it is staged under latest', () => {
+    expect(distTagFor('0.1.0-alpha.15', ['0.1.0-alpha.11'], { range: PEER, released: ['2.0.0-beta.1', '2.0.0-beta.2'] })).toBe('latest')
+  })
 })
 
 describe('publishedVersions', () => {
