@@ -12,10 +12,10 @@ It needs `@cwa/nuxt` 2.0.0-beta.2 or later, and an API on the API Components Bun
 pnpm add @cwa/nuxt-tiptap
 ```
 
-Until `@cwa/nuxt` 2.0.0-beta.2 is released, install its edge build under its own name:
+Until `@cwa/nuxt` 2.0.0-beta.2 is released, this package's newest version is tagged `next`, and `latest` stays on one that runs with `@cwa/nuxt` 2.0.0-beta.1. Install `next` with the module's edge build under its own name:
 
 ```sh
-pnpm add @cwa/nuxt@npm:@cwa/nuxt-edge
+pnpm add @cwa/nuxt-tiptap@next @cwa/nuxt@npm:@cwa/nuxt-edge
 ```
 
 ```ts

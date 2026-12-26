@@ -4,6 +4,10 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
+### Changed
+
+- Until `@cwa/nuxt` 2.0.0-beta.2 is released, new versions go out under the `next` tag, so `latest` keeps one that installs with `@cwa/nuxt` 2.0.0-beta.1; the README's Install says how to install `next`
+
 ## [0.1.0-alpha.14] - 2026-12-25
 
 ### Fixed
