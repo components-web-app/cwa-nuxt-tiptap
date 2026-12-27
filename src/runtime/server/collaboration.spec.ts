@@ -13,7 +13,7 @@ import * as encoding from 'lib0/encoding'
 import { Awareness, encodeAwarenessUpdate } from 'y-protocols/awareness'
 import * as syncProtocol from 'y-protocols/sync'
 import type { HocuspocusProvider } from '@hocuspocus/provider'
-import { TAKEN_REASON, UNAPPLIED_REASON } from '../co-editing/shared-text'
+import { REDIS_REASON, TAKEN_REASON, UNAPPLIED_REASON } from '../co-editing/shared-text'
 import { seedClientId } from './text/y-document'
 import { namesOf } from './owner/names'
 
@@ -160,6 +160,41 @@ describe('joining a text\'s one room', { timeout: 20_000 }, () => {
     await until(() => !!first.closedWith && !!second.closedWith)
 
     expect([first.told, first.closedWith, second.told, second.closedWith]).toEqual([[{ type: 'lineage', gen: 2 }], 'cwa:lineage', [{ type: 'lineage', gen: 2 }], 'cwa:lineage'])
+  })
+
+  test.each([
+    ['two above', 4],
+    ['2^31 - 1, far above', 2 ** 31 - 1],
+  ])('a window joining a gen %s the newest its text is known at joins, is told that gen and closed, and the text stays on it', async (_, gen) => {
+    const world = await start('', drafted(2))
+    const window = world.open('session=a', { name: roomOf(LIVE, gen) })
+
+    await until(() => !!window.closedWith)
+    const again = world.open('session=a', { name: roomOf(LIVE, 2) })
+    await world.synced(again)
+
+    expect([window.refused, window.told, window.closedWith, await site.lone!.redis.get(namesOf(TEXT).gen), texts.toHtml(again.document)]).toEqual([false, [{ type: 'lineage', gen: 2 }], 'cwa:lineage', '2', '<p>Draft</p>'])
+  })
+
+  test('a window whose text\'s gen Redis cannot read as its room loads is refused as Redis lost, and joins when it tries again', async () => {
+    const world = await start()
+    const redis = site.lone!.redis
+    const get = redis.get.bind(redis)
+    let down = true
+    redis.get = (key) => {
+      if (key !== namesOf(TEXT).gen || !down) {
+        return get(key)
+      }
+      down = false
+      return Promise.reject(new Error('Connection is closed.'))
+    }
+    const first = world.open('session=a')
+    await until(() => first.refused)
+
+    const again = world.open('session=a')
+    await world.synced(again)
+
+    expect([first.refusedWith, texts.toHtml(again.document)]).toEqual([REDIS_REASON, '<p>Start</p>'])
   })
 
   test('37: a window joining a gen older than its text\'s row is told the row\'s gen and closed', async () => {

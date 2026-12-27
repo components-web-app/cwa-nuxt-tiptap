@@ -115,7 +115,7 @@ export async function createCollaboration(secret: string) {
     extensions: [guard.extension, limitMessages(), access.extension, guardUpdates({ authorsOf, seeded: doc => seeded.get(doc) }), guardAwareness({ authorsOf }), ...(extension ? [extension] : []), ...(import.meta.dev ? [new Logger() as Extension] : [])],
     ...storeNothing,
     onAuthenticate: createAuth({ textAccess, joins, letIn: person => access.letIn(person), known: key => sessions.people().some(person => person.key === key), log, claim }),
-    onLoadDocument: createLoad({ server, clock, blobs, owners: (text, gen) => rowAuthors({ redis, text })(gen), remembered: text => rememberedGen(redis, text).catch(() => -1), seeded: (doc, named) => seeded.set(doc, named), siteOf: relayOf }),
+    onLoadDocument: createLoad({ server, clock, blobs, owners: (text, gen) => rowAuthors({ redis, text })(gen), remembered: text => rememberedGen(redis, text), seeded: (doc, named) => seeded.set(doc, named), siteOf: relayOf }),
     connected: createJoin({ refusal: guard.refusal, sessions, siteOf: relayOf, log }),
     onDisconnect: createLeave({ sessions, siteOf: relayOf, forget: key => access.forget(key), log }),
     onStateless: createStateless({ siteOf: relayOf }),

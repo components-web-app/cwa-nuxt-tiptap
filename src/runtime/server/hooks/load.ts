@@ -1,4 +1,4 @@
-// Loads a window's room on this server from its text's row, read as that window's person: the row of the version an admin's read resolves to, else the published one's, waited for while the owner writes the first, with the owners of its editor IDs put back in Redis, and a row on a gen below the one Redis remembers waited past: a room below the newer of the two learns it, and a room above both is moved down to it.
+// Loads a window's room on this server from its text's row, read as that window's person: the row of the version an admin's read resolves to, else the published one's, waited for while the owner writes the first, with the owners of its editor IDs put back in Redis, and a row on a gen below the one Redis remembers waited past: a room below the newer of the two learns it, a room above both is moved down to it, and a gen Redis cannot read closes the window to try again.
 import { randomUUID } from 'node:crypto'
 import type * as Y from 'yjs'
 import type { onLoadDocumentPayload } from '@hocuspocus/server'
@@ -11,6 +11,7 @@ import type { ApiFetch, Clock } from '../owner/ports'
 import type { Relay } from '../relay/relay'
 import type { Text } from '../owner/names'
 import type { RowAuthors } from '../owner/row-authors'
+import { closeError, SESSION_CLOSES } from './closes'
 import { isPerson } from './sessions'
 import type { Person } from './sessions'
 import { STATES, stateOf } from '../saving/states'
@@ -35,7 +36,10 @@ export function createLoad({ server, clock, blobs, owners, remembered, seeded = 
     context.loader = `${server}:load:${randomUUID()}`
     await relay.join({ id: context.loader, text: context.text, iri: context.iri, room: documentName, cookie: context.cookie, canWrite: true })
     for (let tries = 1; ; tries++) {
-      const floor = await remembered(context.text)
+      const floor = await remembered(context.text).catch(() => {
+        relay.leave(context.loader!)
+        throw closeError(SESSION_CLOSES.redis)
+      })
       const row = (context.target !== context.iri ? await rowOf(fetch, blobs, context, context.target) : undefined) ?? await rowOf(fetch, blobs, context, context.iri)
       const known = Math.max(floor, row?.gen ?? -1)
       if (known > gen) {

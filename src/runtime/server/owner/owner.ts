@@ -5,7 +5,6 @@ import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
 import type { Holder, Proxy } from '../saving/proxy'
 import { reportFailed, reportSaved, reportSaving } from '../saving/reported-save'
 import { createStopping } from '../saving/stopping'
-import { AUTHORS_MS } from '../access/authors'
 import type { StateBlobs } from '../text/state-blob'
 import type { Row } from '../text/state-row'
 import { createAutosave } from './autosave'
@@ -23,7 +22,7 @@ import { createOpsCounter } from './ops-counter'
 import { createPeople } from './people'
 import { keyedServers, presentGens, rememberedGen } from './present'
 import type { Clock, DirectRoom, OpenRoom, Redis } from './ports'
-import { createReads, ReadFailed } from './reads'
+import { createReads } from './reads'
 import { clientsOf, newIn, rowAuthors } from './row-authors'
 import { createRequests } from './requests'
 import { createSaveQueue } from './save-queue'
@@ -219,14 +218,9 @@ export function createOwner(deps: OwnerDeps) {
       const message = decodeMessage('op', raw)
       message && state === 'owning' && messages.heard(message)
     })
-    const loaded = await loadText({ text, server, texts, origin, reads, openRoom, newLineage, ops: counter, owners: ownersAt, gens: { remembered: () => rememberedGen(redis, text), present: () => presentGens(redis, names.present), remember: gen => redis.set(names.gen, String(gen), 'PX', AUTHORS_MS) }, fence, compact: compactLoaded, termed: (next) => {
+    const loaded = await loadText({ text, server, texts, origin, reads, openRoom, newLineage, ops: counter, owners: ownersAt, gens: { remembered: () => rememberedGen(redis, text), present: () => presentGens(redis, names.present), remember: gen => redis.set(names.gen, String(gen)) }, fence, compact: compactLoaded, termed: (next) => {
       term = next
-    }, still: () => state === 'owning' }, counted).catch((error) => {
-      if (error instanceof ReadFailed) {
-        return 'failed' as const
-      }
-      throw error
-    })
+    }, still: () => state === 'owning' }, counted).catch(() => 'failed' as const)
     if (typeof loaded === 'string' || state !== 'owning') {
       loaded === 'gone' && state === 'owning' && sendOp({ type: 'gone' })
       loaded === 'higher' ? standDown() : await release()

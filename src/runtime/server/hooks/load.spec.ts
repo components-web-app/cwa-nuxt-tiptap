@@ -9,6 +9,7 @@ import { namesOf } from '../owner/names'
 import { rowAuthors } from '../owner/row-authors'
 import { rememberedGen } from '../owner/present'
 import type { Relay } from '../relay/relay'
+import { SESSION_CLOSES } from './closes'
 import { createLoad, LOAD_RETRY_MS } from './load'
 import type { Person } from './sessions'
 
@@ -119,5 +120,17 @@ describe('loading a room', () => {
     await world.start(`${SITE}${LIVE}#html@1`)
 
     expect([world.loaded(), world.relay.learn.mock.calls]).toEqual([undefined, [[text, 3]]])
+  })
+})
+
+describe('a room whose remembered gen Redis cannot read', () => {
+  test('is refused as Redis lost, so the window tries again, and its loader leaves the relay', async () => {
+    const world = loading()
+    world.rows.push(rowItem(0, 'first'))
+    world.redis.down = true
+
+    const refused = await world.start().then(() => undefined, (error: { reason?: string }) => error.reason)
+
+    expect([refused, world.relay.leave.mock.calls.length, world.loaded()]).toEqual([SESSION_CLOSES.redis.reason, 1, 'pending'])
   })
 })
