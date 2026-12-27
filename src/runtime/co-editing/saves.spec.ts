@@ -46,11 +46,12 @@ describe('the server\'s save reports', () => {
     expect(window.calls).toEqual([['saving'], ['saved', ITEM], ['failed', 'The site\'s server could not save this text (503)', 'retry']])
   })
 
-  test('a save stored and answered is never shown as unconfirmed 15 s later', async () => {
+  test('a save stored and answered is never shown as unconfirmed 15 s later, while typing goes on', async () => {
     const window = await sessionWindow()
     window.type('a')
     server.raw(window.provider(), '{"saving":true}')
     server.raw(window.provider(), JSON.stringify({ saved: ITEM }))
+    window.type('b')
 
     await window.settle(SAVING_MS)
 
@@ -171,6 +172,23 @@ describe('saving at once', () => {
     const askers = server.providers.filter(provider => asked(provider).length)
 
     expect([await answer, window.calls.at(-1), askers.length, askers[0] === server.providers[0], server.open()]).toEqual([ITEM, ['saved', ITEM], 1, !deselect, deselect ? [] : [room()]])
+  })
+
+  test('the text opened only to ask the server to save still answers a lock while it waits', async () => {
+    const window = await sessionWindow()
+    server.raw(window.provider(), '{"failed":500}')
+    window.alone.value = true
+    await window.settle()
+    const answer = heldFlushes()
+    window.retries[0]!()
+    await window.settle()
+    const opened = server.providers.at(-1)!
+
+    server.lock(room())
+    await window.settle()
+    answer({ saved: ITEM })
+
+    expect([opened === server.providers[0], server.heardFrom(opened).filter(message => message.type === 'locked').length]).toEqual([false, 1])
   })
 
   test('a failed Retry keeps the error, and Retry works again', async () => {

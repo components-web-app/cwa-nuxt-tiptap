@@ -37,7 +37,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
   const ladder = requestLadder()
   const locks = new WeakMap<OpenJoin, ReturnType<typeof windowLock>>()
   const send = (join: OpenJoin, message: Messages['fromWindow']) => join.provider.sendStateless(encodeMessage('fromWindow', message))
-  const held = heldOpen({ saves: () => saves, open: on => openJoin(deps.name(), genOf(deps.name()), deps.baseURL, on), current: () => joined.value })
+  const held = heldOpen({ saves: () => saves, open: on => openJoin(deps.name(), genOf(deps.name()), deps.baseURL, on), joining: () => !!joined.value || !!rejoining })
   const saves = serverSaves({ saver: deps.saver, provider: () => (joined.value?.synced ? joined.value.provider : undefined) ?? held.provider(), reach: held.ask })
   const conflicts = useConflict({
     saver: deps.saver,

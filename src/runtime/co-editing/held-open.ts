@@ -10,10 +10,10 @@ type Saves = ReturnType<typeof serverSaves>
 export interface HeldOpenDeps {
   saves: () => Saves
   open: (handlers: JoinHandlers) => OpenJoin
-  current: () => OpenJoin | undefined
+  joining: () => boolean
 }
 
-export function heldOpen({ saves, open, current }: HeldOpenDeps) {
+export function heldOpen({ saves, open, joining }: HeldOpenDeps) {
   let lingering: { join: OpenJoin, letGo: () => void } | undefined
   let asking: OpenJoin | undefined
 
@@ -53,7 +53,7 @@ export function heldOpen({ saves, open, current }: HeldOpenDeps) {
       lingering = { join, letGo }
     },
     ask() {
-      if (asking || lingering || current()) {
+      if (asking || lingering || joining()) {
         return () => {}
       }
       const join = asking = open(quiet)

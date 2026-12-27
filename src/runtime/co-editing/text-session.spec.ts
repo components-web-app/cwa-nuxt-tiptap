@@ -499,7 +499,7 @@ describe('a lock', () => {
     window.type('held ')
     await window.settle(LOCK_EXPIRES_MS)
 
-    expect([first.ended, window.join() !== first, window.session.conflict.value?.text, window.session.locked.value]).toEqual([true, true, 'held mine Hello', false])
+    expect([first.ended, window.join() !== first, window.session.conflict.value?.text, window.session.locked.value, window.text()]).toEqual([true, true, 'held mine Hello', false, 'mine Hello'])
   })
 
   test('18: a lock renewed within 20 s never expires', async () => {
@@ -524,6 +524,18 @@ describe('a lock', () => {
     await window.settle()
 
     expect([window.session.conflict.value, window.session.notice.value, window.ports.clearUndo.mock.calls.length, window.text(), window.session.locked.value]).toEqual([undefined, 'Restored by Ann', 1, 'held saved Restored', false])
+  })
+
+  test('an op\'s notice clears at the next lock', async () => {
+    const window = await sessionWindow()
+    const prior = await savedAndLocked(window)
+    server.unlock(room(), { prior, notice: 'Restored by Ann' })
+    await window.settle()
+    const shown = window.session.notice.value
+
+    server.lock(room(), 'op-2')
+
+    expect([shown, window.session.notice.value]).toEqual(['Restored by Ann', undefined])
   })
 
   test('20 and 24: unsaved words an outside write removed show the message, with the keys held during the lock', async () => {

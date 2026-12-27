@@ -52,7 +52,7 @@ export async function sessionWindow({ text = TEXT, alone = false, connect = true
       input.locked = true
     }),
     heldText: vi.fn((copy: Y.Doc) => {
-      keys.splice(0).forEach(key => typeInto(copy, key))
+      keys.forEach(key => typeInto(copy, key))
       return textOf(copy)
     }),
     unlockInput: vi.fn((replay: boolean) => {
