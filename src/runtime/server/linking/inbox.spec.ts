@@ -4,15 +4,15 @@ import { deferred } from '../../../../test/utils/deferred'
 
 function slow() {
   const started: string[] = []
-  const turns = new Map<string, ReturnType<typeof deferred>>()
+  const turns = new Map<string, () => void>()
   const handle = (message: string) => {
     started.push(message)
     const turn = deferred()
-    turns.set(message, turn)
+    turns.set(message, turn.resolve)
     return turn.promise
   }
   const finish = async (message: string) => {
-    turns.get(message)!.resolve()
+    turns.get(message)!()
     await new Promise(resolve => setTimeout(resolve, 0))
   }
   return { started, handle, finish }
