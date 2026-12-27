@@ -83,7 +83,7 @@ export function rowFor(words: string[], { gen = 0, term = 1, lineage = 'l-1', se
   const doc = new Y.Doc()
   words.forEach(word => typeInto(doc, word))
   const htmlHash = texts.hash(texts.toHtml(doc))
-  return { state: signedWith.encode({ y: Y.encodeStateAsUpdate(doc), gen, lineage, term, server, ops, authors: { users: [], ids: [] } }, htmlHash), htmlHash, version }
+  return { state: signedWith.encode({ y: Y.encodeStateAsUpdate(doc), gen, lineage, term, server, ops }, htmlHash), htmlHash, version }
 }
 
 export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () => ({}), relayHooks = () => ({}), ...options }: FakeApiOptions & { servers?: string[], hooks?: (server: string) => OwnerHooks, relayHooks?: (server: string) => RelayHooks } = {}) {

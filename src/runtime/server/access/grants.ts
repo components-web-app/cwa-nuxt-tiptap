@@ -42,7 +42,7 @@ export function createGrants(secret: string) {
   }
 
   return {
-    issue(scope: GrantScope, issuedAt: number, clientId = newClientId()): Issued {
+    issue(scope: GrantScope, issuedAt: number, clientId: number): Issued {
       return { clientId, grant: `${issuedAt}.${signatureOf(scope, clientId, issuedAt)}` }
     },
     verified: (pairs: Pair[], scope: GrantScope, now: number) => new Set(pairs.filter(pair => verifies(pair, scope, now)).map(({ clientId }) => clientId)),

@@ -3,7 +3,7 @@ import type * as Y from 'yjs'
 import type { Messages } from '../../co-editing/protocol'
 import type { Answer, OwnerRequest } from '../linking/relay-write'
 import type { Holder } from '../saving/proxy'
-import type { Authors, TextBlobs } from '../text/state-blob'
+import type { TextBlobs } from '../text/state-blob'
 import type { Row, Unread } from '../text/state-row'
 import type { Text } from './names'
 import type { Clock } from './ports'
@@ -68,8 +68,6 @@ export interface SaverDeps {
   room: () => TextRoom
   term: () => number
   ops: () => number
-  authors: (y: Uint8Array) => Promise<Authors>
-  reserve: (update: Uint8Array) => Promise<void>
   acting: () => boolean
   request: (build: OwnerRequest, iri: string, holder: Holder) => Promise<Answer>
   fresh: (iri: string, holder: Holder) => Promise<Fresh>
@@ -114,7 +112,6 @@ export interface OwnerCore {
   fresh: (iri: string) => Promise<Fresh>
   request: (build: OwnerRequest, iri: string) => Promise<Answer>
   writeRow: (target: Target, y: Uint8Array, html: Html) => Promise<Row | undefined>
-  reserve: (update: Uint8Array) => Promise<void>
   retarget: (target: Target, saved?: Saved) => void
   reportSaved: (item: unknown) => void
   log: (event: string, fields?: Record<string, string | number | boolean | undefined>) => void

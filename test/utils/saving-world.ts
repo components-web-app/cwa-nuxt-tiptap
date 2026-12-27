@@ -2,7 +2,6 @@
 import * as Y from 'yjs'
 import { createTexts } from '../../src/runtime/server/text/text'
 import { blobs, encodeBlob } from './signed-blobs'
-import { noAuthors } from '../../src/runtime/server/text/state-blob'
 import { readRow } from '../../src/runtime/server/text/state-row'
 import type { Row } from '../../src/runtime/server/text/state-row'
 import { createRelayWrites } from '../../src/runtime/server/linking/relay-write'
@@ -162,7 +161,6 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
     reports: [] as unknown[][],
     retargets: [] as { target: Target, saved?: Saved }[],
     logs: [] as { event: string, fields: Record<string, unknown> }[],
-    reserved: [] as number[][],
   }
 
   const origin = { source: 'server' }
@@ -175,10 +173,6 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
     room: () => room,
     term: () => world.term,
     ops: () => 0,
-    authors: async () => noAuthors(),
-    reserve: async (update) => {
-      heard.reserved.push([...Y.decodeStateVector(Y.encodeStateVectorFromUpdate(update)).keys()].filter(client => Y.getState(room.doc.store, client) === 0))
-    },
     acting: () => world.acting,
     request,
     fresh,

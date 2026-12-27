@@ -1,5 +1,6 @@
-// Names a field's shared text, the address its editors share it at, the one an action is started at, the reasons a server closes or refuses one session with, the most editor IDs one join may name, the same in the browser and on the server.
+// Names a field's shared text, the address its editors share it at, the one a window asks for its editor ID at, the one an action is started at, the reasons a server closes or refuses one session with, the most editor IDs one join may name, the same in the browser and on the server.
 export const COLLABORATION_ROUTE = '/_cwa/collaboration'
+export const ID_ROUTE = `${COLLABORATION_ROUTE}/id`
 export const OP_ROUTE = `${COLLABORATION_ROUTE}/op`
 export const FORBIDDEN = 4403
 export const CUT_REASON = 'cwa:cut'

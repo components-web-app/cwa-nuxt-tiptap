@@ -12,7 +12,7 @@ const ROW = '/_/collaboration_states/1'
 function stored(more: Partial<StateBlob> = {}, version = 3) {
   const doc = new Y.Doc()
   doc.getText('default').insert(0, 'Hello')
-  const state = blobs.encode({ y: Y.encodeStateAsUpdate(doc), gen: 1, lineage: 'l-1', term: 4, server: 'old', ops: 6, authors: { users: ['/u/1'], ids: [[7, 0]] }, ...more }, 'h')
+  const state = blobs.encode({ y: Y.encodeStateAsUpdate(doc), gen: 1, lineage: 'l-1', term: 4, server: 'old', ops: 6, ...more }, 'h')
   return { '@id': ROW, 'state': state, 'htmlHash': 'h', 'forVersion': 2, '_metadata': { version } }
 }
 
