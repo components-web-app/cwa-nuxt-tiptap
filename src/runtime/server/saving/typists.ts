@@ -1,5 +1,6 @@
-// Keeps, for each connection a relay holds, what it changed since a save covered it: every client id it typed with, what it deleted, and its undo stack, from which a refusal builds the update that takes its unsaved changes back out of a copy.
+// Keeps, for each connection a relay holds, what it changed since a save covered it: every client id it typed with, what it deleted, and its undo stack, each only of what the update check accepted from it, from which a refusal builds the update that takes its unsaved changes back out of a copy.
 import * as Y from 'yjs'
+import type { Accepted } from '../text/update-guard'
 
 type DeleteSet = Y.Snapshot['ds']
 
@@ -24,34 +25,59 @@ function covers(snapshot: Y.Snapshot, set: DeleteSet) {
   return [...rangesOf(set)].every(([client, items]) => items.every(item => holds(snapshot.ds, client, item)))
 }
 
+function ofClients(set: DeleteSet, clients: readonly number[]) {
+  const kept = Y.createDeleteSet()
+  clients.forEach(client => rangesOf(set).has(client) && rangesOf(kept).set(client, rangesOf(set).get(client)!))
+  return kept
+}
+
+function overlap(set: DeleteSet, other: DeleteSet) {
+  const both = Y.createDeleteSet()
+  rangesOf(set).forEach((items, client) => {
+    const shared = items.flatMap(({ clock, len }) => (rangesOf(other).get(client) ?? []).flatMap((item) => {
+      const from = Math.max(clock, item.clock)
+      const to = Math.min(clock + len, item.clock + item.len)
+      return to > from ? [{ clock: from, len: to - from }] : []
+    }))
+    shared.length && rangesOf(both).set(client, shared)
+  })
+  return both
+}
+
 function insertsWithin(snapshot: Y.Snapshot, item: { insertions: DeleteSet }) {
   return [...rangesOf(item.insertions)].every(([client, items]) => items.every(({ clock, len }) => (snapshot.sv.get(client) ?? 0) >= clock + len))
 }
 
-export function createTypists({ connectionOf, claim }: { connectionOf: (origin: unknown) => string | undefined, claim: (conn: string, room: string) => void }) {
+export type ConnectionOf = (origin: unknown) => { id: string, accepted?: Accepted } | undefined
+
+const NOTHING: Accepted = { clients: [], deletes: Y.createDeleteSet() }
+
+export function createTypists({ connectionOf, claim }: { connectionOf: ConnectionOf, claim: (conn: string, room: string) => void }) {
   const typists = new Map<string, Typist>()
   const watched = new WeakSet<Y.Doc>()
 
   function changed(transaction: Y.Transaction) {
-    const conn = connectionOf(transaction.origin)
-    const typist = conn === undefined ? undefined : typists.get(conn)
+    const from = connectionOf(transaction.origin)
+    const typist = from && typists.get(from.id)
     if (!typist || typist.doc !== transaction.doc) {
       return
     }
+    const { clients, deletes } = from.accepted ?? NOTHING
     let any = false
     transaction.afterState.forEach((clock, client) => {
-      if (clock > (transaction.beforeState.get(client) ?? 0)) {
+      if (clients.includes(client) && clock > (transaction.beforeState.get(client) ?? 0)) {
         typist.typed.set(client, Math.max(clock, typist.typed.get(client) ?? 0))
         any = true
       }
     })
-    if (rangesOf(transaction.deleteSet).size) {
-      typist.deleted.push(transaction.deleteSet)
+    const deleted = overlap(transaction.deleteSet, deletes)
+    if (rangesOf(deleted).size) {
+      typist.deleted.push(deleted)
       any = true
     }
     if (any && !typist.claimed) {
       typist.claimed = true
-      claim(conn!, typist.room)
+      claim(typist.conn, typist.room)
     }
   }
 
@@ -68,7 +94,12 @@ export function createTypists({ connectionOf, claim }: { connectionOf: (origin: 
         watched.add(doc)
         doc.on('afterTransaction', changed)
       }
-      const undo = new Y.UndoManager(doc, { captureTimeout: 0, trackedOrigins: new Set([Object]), captureTransaction: transaction => connectionOf(transaction.origin) === conn })
+      const undo = new Y.UndoManager(doc, { captureTimeout: 0, trackedOrigins: new Set([Object]), captureTransaction: transaction => connectionOf(transaction.origin)?.id === conn })
+      undo.on('stack-item-added', ({ stackItem, origin }) => {
+        const { clients, deletes } = connectionOf(origin)?.accepted ?? NOTHING
+        stackItem.insertions = ofClients(stackItem.insertions, clients)
+        stackItem.deletions = overlap(stackItem.deletions, deletes)
+      })
       typists.set(conn, { conn, room, doc, typed: new Map(), deleted: [], undo, claimed: false })
     },
     claimed: (conn: string) => !!typists.get(conn)?.claimed,

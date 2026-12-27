@@ -6,6 +6,7 @@ import { personKey } from '../access/access'
 import { createRelayWrites, serveRelayWrites } from '../linking/relay-write'
 import type { Answer, HeldConnection, OwnerRequest } from '../linking/relay-write'
 import { createTypists } from '../saving/typists'
+import type { ConnectionOf } from '../saving/typists'
 import { namesOf } from '../owner/names'
 import type { Text } from '../owner/names'
 import type { Bus } from '../owner/bus'
@@ -41,7 +42,7 @@ export interface WindowPorts {
 const LOCAL: Op['type'][] = ['ack', 'start', 'done', 'refresh', 'ask']
 const NO_WINDOWS: WindowPorts = { tell: () => {}, close: () => {}, flush: async () => {}, allowed: async () => true }
 
-export async function createRelay({ site, server, bus, redis, clock, apiUrl, fetch, connectionOf, own, toOwner = () => {}, windows = NO_WINDOWS, hooks = {} }: { site: string, server: string, bus: Bus, redis: Redis, clock: Clock, apiUrl: string, fetch: ApiFetch, connectionOf: (origin: unknown) => string | undefined, own: (text: Text) => void, toOwner?: (text: Text, message: Op) => void, windows?: WindowPorts, hooks?: RelayHooks }) {
+export async function createRelay({ site, server, bus, redis, clock, apiUrl, fetch, connectionOf, own, toOwner = () => {}, windows = NO_WINDOWS, hooks = {} }: { site: string, server: string, bus: Bus, redis: Redis, clock: Clock, apiUrl: string, fetch: ApiFetch, connectionOf: ConnectionOf, own: (text: Text) => void, toOwner?: (text: Text, message: Op) => void, windows?: WindowPorts, hooks?: RelayHooks }) {
   const texts = new Map<string, Held>()
   const entering = new Map<string, Promise<Held>>()
   const conns = new Map<string, Connection>()
