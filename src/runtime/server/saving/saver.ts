@@ -4,6 +4,7 @@ import { decodeStateBlob, encodeStateBlob, StateTooLarge } from '../text/state-b
 import { readRow } from '../text/state-row'
 import type { Row } from '../text/state-row'
 import type { Html, SaveInput, SaveOptions, SaveOutcome, Saved, Saver, SaverDeps, Target } from '../owner/core'
+import { latest } from '../owner/reads'
 import type { Holder } from './proxy'
 import { meaningOf } from './answer'
 import { judge, stepOf } from './next-step'
@@ -82,12 +83,8 @@ export function createSaver(deps: SaverDeps): Saver {
   }
 
   async function reread(step: Extract<Step, { kind: 'reread' }>, holder: Holder) {
-    let fresh = await deps.fresh(step.iri, holder)
-    const kind = fresh.gone && step.iri !== published ? 'draftGone' : step.judge
-    fresh = kind === step.judge ? fresh : await deps.fresh(published, holder)
-    const draft = !fresh.gone && !fresh.draft ? (fresh.item as { draftResource?: unknown } | undefined)?.draftResource : undefined
-    const drafted = typeof draft === 'string' ? await deps.fresh(draft, holder) : undefined
-    return { fresh: drafted && !drafted.gone ? drafted : fresh, kind }
+    const { fresh, draftGone } = await latest(iri => deps.fresh(iri, holder), step.iri, published)
+    return { fresh, kind: draftGone ? 'draftGone' as const : step.judge }
   }
 
   async function attempt(input: SaveInput, holder: Holder, { alone = false, background = false }: SaveOptions): Promise<SaveOutcome> {

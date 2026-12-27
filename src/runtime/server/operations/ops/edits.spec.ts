@@ -1,12 +1,18 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
 import { applyUnlock, deleteDraft, docOf, DRAFT, LIVE, restore, texts } from '../../../../../test/utils/ops-core'
+import type { OpsWorld } from '../../../../../test/utils/ops-core'
 import { ready } from '../../../../../test/utils/ops-run'
 
 function onDraft() {
   const made = ready({ draft: DRAFT, html: '<p>Draft words</p>', servers: ['a', 'b'] })
   made.world.api.set(LIVE, { draft: false, version: 4, html: '<p>Live</p>' })
   return made
+}
+
+function madeElsewhere(world: OpsWorld, html: string) {
+  world.api.set(LIVE, { ...world.api.get(LIVE)!, draftResource: DRAFT })
+  world.api.set(DRAFT, { draft: true, version: 1, html })
 }
 
 const theirs = (draft: boolean, version: number, html: string) => ({ gone: false as const, iri: draft ? DRAFT : LIVE, draft, version, html, row: undefined, item: {} })
@@ -86,6 +92,7 @@ describe('restore', () => {
 describe('outside', () => {
   test('a draft made elsewhere becomes the room\'s text as an edit, with "changed outside", and later saves go to the draft (7)', async () => {
     const { world, pipeline, unlocked } = ready()
+    madeElsewhere(world, '<p>Theirs</p>')
     pipeline.outside(theirs(true, 1, '<p>Theirs</p>'))
     await world.advance(2000)
 
@@ -126,6 +133,7 @@ describe('outside', () => {
 describe('an outside write leaving the text as the room holds it', () => {
   test('only moves the target and writes its row for the new version: no lock, no cut, no notice', async () => {
     const { world, pipeline } = ready()
+    madeElsewhere(world, '<p>Start</p>')
     pipeline.outside(theirs(true, 1, '<p>Start</p>'))
     await world.advance(2000)
 

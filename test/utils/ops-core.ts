@@ -16,7 +16,7 @@ export const texts = createTexts([])
 
 type Op = Messages['op']
 type Sent<T extends OpBody['type']> = Extract<OpBody, { type: T }>
-export type Version = { draft: boolean, version: number, html: Html, row?: Row }
+export type Version = { draft: boolean, version: number, html: Html, row?: Row, draftResource?: string }
 export type Written = { iri: string, forVersion: number, y: Uint8Array, html: Html, hash: string, created: boolean }
 
 export interface Peer {
@@ -170,7 +170,7 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
     typist: () => state.typist,
     fresh: async (iri): Promise<Fresh> => {
       const known = api.get(iri)
-      return known ? { gone: false, iri, draft: known.draft, version: known.version, html: known.html, row: known.row, item: { '@id': iri } } : { gone: true }
+      return known ? { gone: false, iri, draft: known.draft, version: known.version, html: known.html, row: known.row, item: { '@id': iri, ...(known.draftResource && { draftResource: known.draftResource }) } } : { gone: true }
     },
     request: async (build: OwnerRequest) => build.kind === 'history' && state.history !== undefined
       ? { status: 200, body: { entries: [{ user: { username: state.history } }] } }

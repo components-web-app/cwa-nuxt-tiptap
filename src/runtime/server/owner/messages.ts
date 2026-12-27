@@ -4,6 +4,7 @@ import { encodeMessage } from '../../co-editing/protocol'
 import type { Holder } from '../saving/proxy'
 import type { Op, OpBody, Pipeline, SaveOutcome, TextRoom } from './core'
 import type { People } from './people'
+import { settledRead } from './reads'
 import type { Reads } from './reads'
 
 type Ask = Extract<Op, { type: 'ask' }>
@@ -85,9 +86,9 @@ export function createHeard(deps: HeardDeps) {
         people.closed(message.conn)
         return room && message.room === room.name && pipeline.refuse(message.conn, message.clientIds, message.undo)
       case 'refresh':
-        return room && deps.reads.fresh(room.target.iri).then((fresh) => {
+        return room && settledRead(deps.room, deps.reads.fresh).then((fresh) => {
           const now = deps.room()
-          !fresh.gone && now && fresh.html !== now.saved.html && pipeline.outside(fresh)
+          fresh && !fresh.gone && now && fresh.html !== now.saved.html && pipeline.outside(fresh)
         }, () => {})
       case 'owner':
         message.term > deps.term() && deps.standDown()

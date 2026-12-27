@@ -88,6 +88,27 @@ describe('what a text\'s owner hears', () => {
     expect([same.pipeline.outside.mock.calls.length, other.pipeline.outside.mock.calls.length, other.deps.reads.fresh.mock.calls[0]]).toEqual([0, 1, ['/c/2']])
   })
 
+  test.each([
+    ['runs nothing when the room\'s new target holds its new last saved HTML', '<p>Saved more</p>', 0],
+    ['runs an outside op on that read when it holds other HTML', '<p>Elsewhere</p>', 1],
+  ])('a refresh whose read of the old target returns after a save moved the room on reads the room\'s new target again, and %s', async (_name, html, outsides) => {
+    const { heard, pipeline, deps, room } = world()
+    let release!: (fresh: Fresh) => void
+    deps.reads.fresh.mockImplementationOnce(() => new Promise<Fresh>((resolve) => {
+      release = resolve
+    }))
+    heard.heard(op({ type: 'refresh', iri: '/c/1' }))
+    const moved = room()!
+    moved.target = { ...moved.target, iri: '/c/3', version: 1, html: '<p>Saved more</p>' }
+    moved.saved = { ...moved.saved, html: '<p>Saved more</p>' }
+    const again: Fresh = { gone: false, iri: '/c/3', draft: true, version: 1, html, row: undefined, item: {} }
+    deps.reads.fresh.mockImplementationOnce(async () => again)
+    release({ gone: false, iri: '/c/2', draft: true, version: 1, html: '<p>Saved</p>', row: undefined, item: {} })
+    await new Promise(resolve => setImmediate(resolve))
+
+    expect([deps.reads.fresh.mock.calls, pipeline.outside.mock.calls]).toEqual([[['/c/2'], ['/c/3']], outsides ? [[again]] : []])
+  })
+
   test('a refused connection is let go and its unsaved typing handed to the refuse op', () => {
     const { heard, pipeline, people } = world()
     people.here('b', { c1: NAME })

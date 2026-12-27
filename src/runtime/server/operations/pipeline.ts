@@ -1,7 +1,7 @@
-// Runs a text's operations one at a time on its owner, each through the same steps: lock every window and server, cover their typing, save the cut, run the op's action and its edit, save that, and unlock with the edit itself.
+// Runs a text's operations one at a time on its owner, each through the same steps: lock every window and server, cover their typing, save the cut, run the op's action and its edit, save that, and unlock with the edit itself; an outside write of another version than the room's target is read again from the target first.
 import * as Y from 'yjs'
 import type { Fresh, OwnerCore, Pipeline, Target } from '../owner/core'
-import { ReadFailed } from '../owner/reads'
+import { latest, ReadFailed, settledRead } from '../owner/reads'
 import type { Holder } from '../saving/proxy'
 import type { Kind, OpContext, OpDescription, Started } from './op'
 import { createQueue } from './queue'
@@ -75,6 +75,14 @@ export function createPipeline(core: OwnerCore): Pipeline {
     }
     if ((started.kind === 'publish' || started.kind === 'delete') && !core.room().target.publishable) {
       return fail(started, 'not publishable')
+    }
+    if (started.outside && started.outside.iri !== core.room().target.iri) {
+      const fresh = await settledRead(core.room, iri => latest(core.fresh, iri, core.text.iri).then(read => read.fresh))
+      if (!fresh || fresh.gone) {
+        fresh && addGone()
+        return
+      }
+      started.outside = fresh
     }
     if (started.outside && (held(started.outside) || await movedOnly(core, started.outside))) {
       return
