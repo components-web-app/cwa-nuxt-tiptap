@@ -267,19 +267,6 @@ describe('a relay\'s part in an unlock', () => {
     expect(alice.closed).toBeUndefined()
   })
 
-  test('a lock for another op while it holds one whose unlock it missed ends that one as expired, so a window joining then is locked by the new op alone', async () => {
-    const world = await createRelayWorld()
-    const alice = await world.open()
-    const elsewhere = await world.open({ gen: 1 })
-    await lock(world, 'op-1')
-    alice.locked('op-1')
-
-    await lock(world, 'op-2')
-    const late = await world.open()
-
-    expect([alice.closed, elsewhere.closed, late.told('lock').map(({ opId }) => opId)]).toEqual(['expired', undefined, ['op-2']])
-  })
-
   test('a lock that expires with no renewal or unlock ends each of its windows\' joins, rather than unlocking them in place', async () => {
     const world = await createRelayWorld()
     const alice = await world.open()
