@@ -87,9 +87,9 @@ export function createRelayWrites({ apiUrl, fetch, connection, highestTerm }: { 
     }
   }
 
-  async function vouched(held: HeldConnection, request: OwnerRequest) {
+  async function vouched(held: HeldConnection, request: OwnerRequest, usable: () => boolean) {
     allowed(held, request.iri) || await call(held, { kind: 'read', iri: held.published, background: true })
-    allowed(held, request.iri) && !rowKnown(held, request) && await call(held, { kind: 'rows', iri: request.iri, background: true })
+    usable() && allowed(held, request.iri) && !rowKnown(held, request) && await call(held, { kind: 'rows', iri: request.iri, background: true })
     return allowed(held, request.iri) && rowKnown(held, request)
   }
 
@@ -114,11 +114,19 @@ export function createRelayWrites({ apiUrl, fetch, connection, highestTerm }: { 
 
   return {
     async run(id: string, request: OwnerRequest, term: number): Promise<Answer> {
+      const usable = (now = connection(id)) => !!now && (now.open || (now.leaving && WRITES.includes(request.kind)))
       const held = connection(id)
-      if (!held || (!held.open && (!held.leaving || !WRITES.includes(request.kind)))) {
+      if (!held || !usable(held)) {
         return closed
       }
-      if (!held.canWrite || !highestTerm(held.text, term) || !isPath(request.iri) || !await vouched(held, request)) {
+      if (!held.canWrite || !highestTerm(held.text, term) || !isPath(request.iri)) {
+        return misdirected
+      }
+      const vouchedFor = await vouched(held, request, usable)
+      if (!usable()) {
+        return closed
+      }
+      if (!vouchedFor) {
         return misdirected
       }
       if (!held.open) {
