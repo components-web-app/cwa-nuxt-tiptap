@@ -514,6 +514,21 @@ describe('the API cleaning what it stores (tests 56 and 60)', () => {
     expect([texts.toHtml(world.doc), world.room.saved.html, htmlOf(world.rowOf(D)!.y)]).toEqual(['<p>Start good words typed</p>', '<p>Start good words typed</p>', '<p>Start good words typed</p>'])
   })
 
+  test('a save taken before an earlier save\'s cleaning landed, whose row could not be read, never puts the cleaning into the room twice', async () => {
+    const world = await createSavingWorld({ stores: html => html.replace('evil', 'good') })
+    world.fault(call => call.method === 'GET' && call.path.includes('/_/collaboration_states'), 500)
+    world.write('<p>Start evil words</p>')
+    const release = world.hold(isWrite)
+    const first = world.save()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    world.write('<p>Start evil words typed</p>')
+    const second = world.saveInput(world.input())
+    release()
+    await Promise.all([first, second])
+
+    expect([texts.toHtml(world.doc), world.room.saved.html]).toEqual(['<p>Start good words typed</p>', '<p>Start good words typed</p>'])
+  })
+
   test('a draft made by a save whose stored HTML was cleaned, with the row read after it failing, is never taken for a change from outside on the next save', async () => {
     const world = await createSavingWorld({ stores })
     world.fault(call => call.method === 'GET' && call.path.includes('/_/collaboration_states'), 500)

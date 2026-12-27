@@ -72,6 +72,7 @@ export function createSaver(deps: SaverDeps): Saver {
       }
       else {
         uncleaned = write.state
+        saved = { ...saved, y: Y.mergeUpdates([write.input.y, clean.update]) }
       }
     }
     deps.retarget({ iri: at.iri, draft: at.draft, publishable: target.publishable, version: at.version, html: at.html, row }, saved)
