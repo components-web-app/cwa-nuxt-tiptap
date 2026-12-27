@@ -220,7 +220,10 @@ export function createOwner(deps: OwnerDeps) {
     })
     const loaded = await loadText({ text, server, texts, origin, reads, openRoom, newLineage, ops: counter, owners: ownersAt, gens: { remembered: () => rememberedGen(redis, text), present: () => presentGens(redis, names.present), remember: gen => redis.set(names.gen, String(gen)) }, fence, compact: compactLoaded, termed: (next) => {
       term = next
-    }, still: () => state === 'owning' }, counted).catch(() => 'failed' as const)
+    }, still: () => state === 'owning' }, counted).catch((error: unknown) => {
+      hooks.log?.('load failed', { room: names.id, error: error instanceof Error ? error.message : String(error) })
+      return 'failed' as const
+    })
     if (typeof loaded === 'string' || state !== 'owning') {
       loaded === 'gone' && state === 'owning' && sendOp({ type: 'gone' })
       loaded === 'higher' ? standDown() : await release()

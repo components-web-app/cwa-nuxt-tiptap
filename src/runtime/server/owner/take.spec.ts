@@ -74,14 +74,15 @@ describe('taking a text', () => {
   test.each([
     ['whose gen Redis cannot read', 'unread'],
     ['that can choose no gen below 2^31', 'spent'],
-  ])('a load %s gives the text\'s lease back and leaves every window on the text open', async (_, why) => {
-    const site = await createOwnerSite({ live: { html: '<p>From the HTML</p>', version: 2 }, state: rowFor(['Old'], { gen: 2 ** 31 - 1, signedWith: createStateBlobs('another secret, of at least 32 characters').of(TEST_TEXT) }) })
+  ])('a load %s gives the text\'s lease back, leaves every window on the text open, and logs why', async (_, why) => {
+    const logs: string[] = []
+    const site = await createOwnerSite({ hooks: () => ({ log: (event, fields) => logs.push(`${event} ${String(fields?.error ?? '')}`) }), live: { html: '<p>From the HTML</p>', version: 2 }, state: rowFor(['Old'], { gen: 2 ** 31 - 1, signedWith: createStateBlobs('another secret, of at least 32 characters').of(TEST_TEXT) }) })
     why === 'spent' ? await site.redis.client('test').set(namesOf(site.text).gen, String(2 ** 31 - 1)) : present.failing = true
     const alice = await site.open('a', 'alice')
     await site.advance(1000)
     present.failing = false
 
-    expect([await site.lease(), alice.closed]).toEqual([null, undefined])
+    expect([await site.lease(), alice.closed, logs.filter(line => line.startsWith('load failed ')).length]).toEqual([null, undefined, 1])
   })
 
   test('the fence, GETs, load rule and re-reads go through the proxy with an open connection\'s cookie', async () => {
