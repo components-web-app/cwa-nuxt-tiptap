@@ -86,6 +86,34 @@ describe('writes through another server', () => {
     expect((await relay(held({ open: false })).run({})).status).toBe(MISDIRECTED)
   })
 
+  test.each([
+    ['closes', { kind: 'write', iri: DRAFT }, (conn: HeldConnection) => Object.assign(conn, { open: false })],
+    ['is dropped', { kind: 'write', iri: DRAFT }, () => undefined],
+    ['closes, with its row still to be listed,', { kind: 'writeRow', iri: DRAFT, row: '/_/collaboration_states/7' }, (conn: HeldConnection) => Object.assign(conn, { open: false })],
+  ] as const)('a connection that %s while its write is being vouched for sends nothing', async (_, request, change) => {
+    let conn: HeldConnection | undefined = held()
+    const fetch = vi.fn(async (url: string, _request: { method: string }) => {
+      conn = conn && change(conn)
+      return { status: 200, headers: {}, body: url.endsWith(LIVE) ? { '@id': LIVE, 'draftResource': DRAFT } : { member: [{ '@id': '/_/collaboration_states/7' }] } }
+    })
+    const writes = createRelayWrites({ apiUrl: API_URL, fetch, connection: () => conn, highestTerm: () => true })
+
+    const answer = await writes.run('conn-1', { ...request, background: false, body: { html: '<p>A</p>' } }, 1)
+
+    expect([answer, fetch.mock.calls.map(([url, { method }]) => [method, url.slice(API_URL.length)])]).toEqual([{ status: MISDIRECTED, body: { reason: 'closed' } }, [['GET', LIVE]]])
+  })
+
+  test('a leaving connection\'s one save goes once even when two are vouched for at once', async () => {
+    const leaving = held({ open: false, leaving: true })
+    const fetch = vi.fn(async (url: string, _request: { method: string }) => ({ status: 200, headers: {}, body: url.endsWith(LIVE) ? { '@id': LIVE, 'draftResource': DRAFT } : { '@id': DRAFT } }))
+    const writes = createRelayWrites({ apiUrl: API_URL, fetch, connection: () => leaving, highestTerm: () => true })
+    const run = () => writes.run('conn-1', { kind: 'write', iri: DRAFT, background: false, body: { html: '<p>A</p>' } }, 1)
+
+    const answers = await Promise.all([run(), run()])
+
+    expect([answers.map(({ status }) => status), fetch.mock.calls.filter(([, { method }]) => method === 'PATCH').length]).toEqual([[200, MISDIRECTED], 1])
+  })
+
   test('a relay runs a write only for a text the chosen connection has open with write access', async () => {
     expect([(await relay(held({ canWrite: false })).run({})).status, (await relay(undefined).run({})).status, (await relay(held()).run({})).status]).toEqual([MISDIRECTED, MISDIRECTED, 200])
   })
