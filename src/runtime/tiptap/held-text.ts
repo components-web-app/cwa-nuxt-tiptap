@@ -3,16 +3,16 @@ import { Editor, getSchema } from '@tiptap/core'
 import type { Extensions } from '@tiptap/core'
 import { TextSelection } from '@tiptap/pm/state'
 import type { Node } from '@tiptap/pm/model'
-import { absolutePositionToRelativePosition, initProseMirrorDoc, relativePositionToAbsolutePosition, ySyncPluginKey } from '@tiptap/y-tiptap'
+import { initProseMirrorDoc } from '@tiptap/y-tiptap'
 import type * as Y from 'yjs'
+import { anchorsIn, positionsOf } from './anchors'
+import type { Anchors } from './anchors'
 import { parseOptions } from './extensions'
 import { pressAll } from './held-keys'
 
 const FRAGMENT = 'default'
 
-export type HeldCaret
-  = | { anchor: Y.RelativePosition, head: Y.RelativePosition }
-    | { from: number, to: number }
+export type HeldCaret = Anchors | { from: number, to: number }
 
 export function textOfNode(node: Node) {
   return node.textBetween(0, node.content.size, '\n\n')
@@ -20,10 +20,7 @@ export function textOfNode(node: Node) {
 
 export function caretOf(editor: Pick<Editor, 'state'>): HeldCaret {
   const { anchor, head } = editor.state.selection
-  const binding = ySyncPluginKey.getState(editor.state)?.binding
-  return binding
-    ? { anchor: absolutePositionToRelativePosition(anchor, binding.type, binding.mapping), head: absolutePositionToRelativePosition(head, binding.type, binding.mapping) }
-    : { from: anchor, to: head }
+  return anchorsIn(editor.state, anchor, head) ?? { from: anchor, to: head }
 }
 
 export function heldText(copy: Y.Doc, caret: HeldCaret | undefined, keys: readonly KeyboardEvent[], extensions: Extensions) {
@@ -32,8 +29,7 @@ export function heldText(copy: Y.Doc, caret: HeldCaret | undefined, keys: readon
   if (!keys.length) {
     return textOfNode(doc)
   }
-  const at = (relative: Y.RelativePosition) => relativePositionToAbsolutePosition(copy, fragment, relative, mapping)
-  const [anchor, head] = !caret ? [] : 'anchor' in caret ? [at(caret.anchor), at(caret.head)] : [caret.from, caret.to]
+  const [anchor, head] = !caret ? [] : 'anchor' in caret ? positionsOf(caret, copy, fragment, mapping) : [caret.from, caret.to]
   const scratch = new Editor({ element: document.createElement('div'), extensions, content: doc.toJSON(), parseOptions })
   try {
     const size = scratch.state.doc.content.size

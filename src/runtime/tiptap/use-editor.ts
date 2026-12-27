@@ -1,4 +1,4 @@
-// Builds the field's TipTap editor, on a join's copy of the text or alone on the field's model, keeping the focus and caret when it is built again.
+// Builds the field's TipTap editor, on a join's copy of the text or alone on the field's model, keeping the focus, and the caret after the same characters, when it is built again.
 import { Placeholder } from '@tiptap/extensions'
 import { Collaboration } from '@tiptap/extension-collaboration'
 import { CollaborationCaret } from '@tiptap/extension-collaboration-caret'
@@ -12,7 +12,7 @@ import type { Ref } from 'vue'
 import type { Join } from '../co-editing/contracts'
 import { parseOptions, textExtensions } from './extensions'
 import { inputLock } from './input-lock'
-import { besideClicked, caretIn, focusTaken } from './focus-keep'
+import { besideClicked, caretKept, caretOn, focusTaken } from './focus-keep'
 import type { Caret } from './focus-keep'
 import type { HeldKeys } from './held-keys'
 import { textOfNode } from './held-text'
@@ -62,7 +62,8 @@ export function useEditorBuild({ html, site, classes, editable, locked, shownLoc
 
   function place(made: Editor, caret: Caret) {
     const size = made.state.doc.content.size
-    made.isDestroyed || !caret || made.commands.setTextSelection({ from: Math.min(caret.from, size), to: Math.min(caret.to, size) })
+    const at = made.isDestroyed ? undefined : caretOn(made, caret)
+    at && made.commands.setTextSelection({ from: Math.min(at.from, size), to: Math.min(at.to, size) })
   }
 
   function settle(made: Editor, caret: Caret, focus: boolean) {
@@ -76,7 +77,7 @@ export function useEditorBuild({ html, site, classes, editable, locked, shownLoc
   function build(join?: Join, wantsFocus = false, keys?: HeldKeys) {
     const previous = live()
     const focus = (wantsFocus || !!previous?.view.hasFocus()) && !focusTaken(element()) && !besideClicked(element())
-    const caret = (focus ? caretIn(previous) : undefined) ?? (previous && { from: previous.state.selection.from, to: previous.state.selection.to })
+    const caret = caretKept(previous, focus)
     let rendered = !join
     builtOn.value = join
     const made = new Editor({

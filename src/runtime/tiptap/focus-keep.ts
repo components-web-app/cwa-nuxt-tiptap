@@ -1,7 +1,9 @@
-// Keeps the caret where it was when the editor rebuilds, and never takes focus from another field.
+// Keeps the caret after the same characters when the editor rebuilds, and never takes focus from another field.
 import type { Editor } from '@tiptap/core'
+import { anchorsIn, positionsIn } from './anchors'
+import type { Anchors } from './anchors'
 
-export type Caret = { from: number, to: number } | undefined
+export type Caret = { from: number, to: number, anchors?: Anchors } | undefined
 
 export function caretIn(previous: Editor | undefined): Caret {
   const selection = document.getSelection()
@@ -14,6 +16,16 @@ export function caretIn(previous: Editor | undefined): Caret {
   catch {
     return
   }
+}
+
+export function caretKept(previous: Editor | undefined, focus: boolean): Caret {
+  const at = (focus ? caretIn(previous) : undefined) ?? (previous && { from: previous.state.selection.from, to: previous.state.selection.to })
+  return at && { ...at, anchors: anchorsIn(previous!.state, at.from, at.to) }
+}
+
+export function caretOn(editor: Editor, caret: Caret): Caret {
+  const [from, to] = caret?.anchors ? positionsIn(editor.state, caret.anchors) : [null, null]
+  return from === null || to === null ? caret : { from, to }
 }
 
 export function focusTaken(dom: HTMLElement | undefined) {
