@@ -17,6 +17,7 @@ import * as Y from 'yjs'
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from 'y-protocols/awareness'
 import type { CwaTipTapConfig } from './config'
 import CwaTipTapEditor from './CwaTipTapEditor.vue'
+import { closeTabSocket } from '../co-editing/socket'
 import { axe } from '../../../test/utils/axe'
 import { FRAGMENT, editorSessions as sessions } from '../../../test/utils/editor-session'
 import { LIVE, TEXT, editorOf, endOf, isShared, pageOf, pressKey as press, resourceModel, wait } from '../../../test/utils/editor-field'
@@ -24,6 +25,7 @@ import { LIVE, TEXT, editorOf, endOf, isShared, pageOf, pressKey as press, resou
 const siteConfigs = vi.hoisted(() => [] as CwaTipTapConfig[])
 vi.mock('#build/cwa-tiptap-config', () => ({ default: siteConfigs }))
 vi.mock('../co-editing/text-session', async () => ({ useTextSession: (await import('../../../test/utils/editor-session')).editorSessions.useTextSession }))
+vi.mock('../co-editing/socket', async original => ({ ...await original<typeof import('../co-editing/socket')>(), closeTabSocket: vi.fn() }))
 
 const saver = vi.hoisted(() => ({ calls: [] as unknown[][], iri: undefined as undefined | (() => string | undefined), flush: undefined as undefined | (() => Promise<unknown>) }))
 mockNuxtImport<typeof useCwaFieldSaver>('useCwaFieldSaver', () => {
@@ -580,6 +582,15 @@ describe('CwaTipTapEditor: its saver and signing in and out', () => {
 
     await vi.waitFor(() => expect([sessions.open(), isShared(editor()), editor().isEditable]).toEqual([[], false, false]))
     expect([saver.iri!(), session.joins.at(-1)!.endedBy]).toEqual([undefined, 'alone'])
+  })
+
+  test('sign-out closes the tab\'s one WebSocket, so the next join opens a new one with the cookie of whoever signs in next', async () => {
+    await mountEditor()
+    vi.mocked(closeTabSocket).mockClear()
+
+    events.tell('cwa:auth:signed-out', undefined)
+
+    expect(vi.mocked(closeTabSocket)).toHaveBeenCalledTimes(1)
   })
 
   test('a text the session refused goes read-only, and the saver keeps its place', async () => {

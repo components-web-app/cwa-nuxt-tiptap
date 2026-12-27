@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { LockPorts } from '../co-editing/contracts'
 import { encodeMessage } from '../co-editing/protocol'
 import { sharedTextName } from '../co-editing/shared-text'
+import { closeTabSocket } from '../co-editing/socket'
 import { useTextSession } from '../co-editing/text-session'
 import { focusTaken } from './focus-keep'
 import { holdKeys } from './held-keys'
@@ -131,6 +132,7 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
   const events = useCwaEvents()
   events.on('cwa:auth:signed-out', () => {
     signedOut.value = true
+    closeTabSocket()
   })
   events.on('cwa:auth:signed-in', () => {
     signedOut.value = false
