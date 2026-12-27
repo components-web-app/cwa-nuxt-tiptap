@@ -3,9 +3,9 @@ import { gunzipSync, gzipSync } from 'node:zlib'
 import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
 import type { Messages, RequestKind } from '../../co-editing/protocol'
 import { SERVER_CLIENT_ID } from '../saving/api'
-import type { ApiFetch, ApiRequest } from '../owning/ports'
-import type { Bus } from '../owning/bus'
-import { relayChannel } from '../owning/names'
+import type { ApiFetch, ApiRequest } from '../owner/ports'
+import type { Bus } from '../owner/bus'
+import { relayChannel } from '../owner/names'
 
 export const MISDIRECTED = 421
 const STATES = '/_/collaboration_states'

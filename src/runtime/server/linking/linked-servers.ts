@@ -1,7 +1,7 @@
 // Links the site's servers through Redis when NUXT_CWA_REDIS_URL is set, so typing, leases and operations cross between them; without it, a lone server keeps them in this process, and while Redis is away each server carries on with what it holds.
 import type { Extension } from '@hocuspocus/server'
-import { HOCUSPOCUS_REDIS } from '../owning/hocuspocus'
-import type { Redis, Subscriber } from '../owning/ports'
+import { HOCUSPOCUS_REDIS } from '../owner/hocuspocus'
+import type { Redis, Subscriber } from '../owner/ports'
 import { createLoneRedis } from './lone-redis'
 
 export interface RedisSetting {

@@ -1,8 +1,8 @@
 // Sends the owner's API requests out as a connection's person: run here for a connection on this server, or on that server's own relay channel, gzip-compressed, and answered as lost when no answer comes in time.
 import { randomUUID } from 'node:crypto'
-import type { Bus } from '../owning/bus'
-import type { Clock } from '../owning/ports'
-import { relayChannel } from '../owning/names'
+import type { Bus } from '../owner/bus'
+import type { Clock } from '../owner/ports'
+import { relayChannel } from '../owner/names'
 import { compressRelay, decompressRelay } from '../linking/relay-write'
 import type { Answer, OwnerRequest } from '../linking/relay-write'
 

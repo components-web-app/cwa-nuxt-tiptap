@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import type * as Y from 'yjs'
 import { decodeStateBlob } from '../text/state-blob'
 import { decompressRelay } from '../linking/relay-write'
-import { HOCUSPOCUS_REDIS, storeNothing } from '../owning/hocuspocus'
+import { HOCUSPOCUS_REDIS, storeNothing } from '../owner/hocuspocus'
 import { createOwnerSite, LIVE, SITE } from '../../../../test/utils/owner-site'
 import type { Call, OwnerSite } from '../../../../test/utils/owner-site'
 

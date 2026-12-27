@@ -1,5 +1,5 @@
 // Runs a text's operations one at a time, first in, first out, from the owner's memory, failing any that waits more than 12 s.
-import type { Clock } from '../owning/ports'
+import type { Clock } from '../owner/ports'
 
 export const QUEUE_MS = 12_000
 

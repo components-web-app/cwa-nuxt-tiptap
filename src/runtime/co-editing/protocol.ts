@@ -4,44 +4,42 @@ export type Operation
     | { kind: 'delete', iri: string, targetIri: string }
     | { kind: 'restore', iri: string, targetIri: string }
     | { kind: 'keep', room: string, update: Uint8Array }
-    | { kind: 'handoff', room: string }
-    | { kind: 'moved', room: string }
 
 export type RequestKind = 'read' | 'rows' | 'write' | 'writeRow' | 'createRow' | 'history'
 
 export interface Messages {
   fromWindow:
-    | { type: 'locked', opId: string }
+    | { type: 'locked', opId: string, sv: Uint8Array }
     | { type: 'start', opId: string, op: Operation }
     | { type: 'done', opId: string, ok: boolean }
-    | { type: 'resync', room: string }
+    | { type: 'hello' }
     | { type: 'refresh' }
   toWindow:
     | { type: 'lock', opId: string, until: number }
-    | { type: 'unlock', opId: string, epoch: number, base: Uint8Array, prior?: Uint8Array, name?: string, notice?: string }
-    | { type: 'moved', epoch: number, name?: string }
-    | { type: 'ended', name: string }
+    | { type: 'unlock', opId: string, ops: number, sv: Uint8Array, edit: Uint8Array, base: Uint8Array, prior: Uint8Array, notice?: string }
+    | { type: 'hello', gen: number, term: number, ops: number, base: Uint8Array, notice?: string }
+    | { type: 'lineage', gen: number }
     | { type: 'go', opId: string }
     | { type: 'fail', opId: string, reason: string }
   op:
     | { type: 'owner', term: number, server: string }
     | { type: 'typed', term: number, server: string, conn: string, room: string }
     | { type: 'saved', term: number, room: string, version: number, snapshot: Uint8Array }
-    | { type: 'moved', term: number, server: string, room: string, epoch: number, name?: string }
-    | { type: 'lock', term: number, opId: string, rooms: Record<string, Uint8Array>, until: number, free?: string[] }
-    | { type: 'ack', term: number, opId: string, server: string, conns: string[] }
-    | { type: 'reply', term: number, opId: string, conn: string, room: string, update: Uint8Array }
+    | { type: 'lock', term: number, opId: string, room: string, until: number }
+    | { type: 'ack', term: number, opId: string, server: string, conns: string[], sv: Uint8Array }
     | { type: 'cut', term: number, opId: string, conns: string[] }
-    | { type: 'unlock', term: number, opId: string, epochs: Record<string, number>, bases: Record<string, Uint8Array>, priors?: Record<string, Uint8Array>, name?: string, notice?: string, actor?: string, advanced?: Record<string, number> }
-    | { type: 'ended', term: number, room: string, name: string }
+    | { type: 'unlock', term: number, opId: string, room: string, ops: number, sv: Uint8Array, edit: Uint8Array, base: Uint8Array, prior: Uint8Array, notice?: string, actor?: string }
     | { type: 'start', term: number, server: string, conn: string, person: string, opId: string, op: Operation }
     | { type: 'go', term: number, opId: string }
-    | { type: 'fail', term: number, opId: string, reason: string, movedTo?: string, epoch?: number }
+    | { type: 'fail', term: number, opId: string, reason: string }
     | { type: 'done', term: number, opId: string, ok: boolean, person: string }
     | { type: 'refused', term: number, conn: string, room: string, clientIds: number[], undo: Uint8Array }
     | { type: 'here', term: number, server: string, conns: Record<string, string> }
     | { type: 'left', term: number, server: string, conn: string, room: string, update: Uint8Array }
     | { type: 'refresh', term: number, iri: string }
+    | { type: 'ask', term: number, id: string, server: string, conn: string, room: string }
+    | { type: 'hello', term: number, id: string, gen: number, ops: number, base: Uint8Array, notice?: string }
+    | { type: 'lineage', term: number, room: string, gen: number }
   relay:
     | { type: 'write', term: number, id: string, server: string, conn: string, kind: RequestKind, iri: string, row?: string, published?: boolean, ifMatch?: string, background: boolean, body?: Record<string, unknown> }
     | { type: 'written', id: string, status: number, etag?: string, body?: unknown }
@@ -49,22 +47,22 @@ export interface Messages {
 
 export type Hop = keyof Messages
 
-type Kind = 'text' | 'count' | 'flag' | 'bytes' | 'texts' | 'counts' | 'textsBy' | 'countsBy' | 'bytesBy' | 'object' | 'json' | 'request' | 'op'
+type Kind = 'text' | 'count' | 'flag' | 'bytes' | 'texts' | 'counts' | 'textsBy' | 'object' | 'json' | 'request' | 'op'
 type Shape = Record<string, Kind | `${Kind}?`>
 
 const shapes: { [H in Hop]: Record<string, Shape> } = {
   fromWindow: {
-    locked: { opId: 'text' },
+    locked: { opId: 'text', sv: 'bytes' },
     start: { opId: 'text', op: 'op' },
     done: { opId: 'text', ok: 'flag' },
-    resync: { room: 'text' },
+    hello: {},
     refresh: {},
   },
   toWindow: {
     lock: { opId: 'text', until: 'count' },
-    unlock: { opId: 'text', epoch: 'count', base: 'bytes', prior: 'bytes?', name: 'text?', notice: 'text?' },
-    moved: { epoch: 'count', name: 'text?' },
-    ended: { name: 'text' },
+    unlock: { opId: 'text', ops: 'count', sv: 'bytes', edit: 'bytes', base: 'bytes', prior: 'bytes', notice: 'text?' },
+    hello: { gen: 'count', term: 'count', ops: 'count', base: 'bytes', notice: 'text?' },
+    lineage: { gen: 'count' },
     go: { opId: 'text' },
     fail: { opId: 'text', reason: 'text' },
   },
@@ -72,21 +70,21 @@ const shapes: { [H in Hop]: Record<string, Shape> } = {
     owner: { term: 'count', server: 'text' },
     typed: { term: 'count', server: 'text', conn: 'text', room: 'text' },
     saved: { term: 'count', room: 'text', version: 'count', snapshot: 'bytes' },
-    moved: { term: 'count', server: 'text', room: 'text', epoch: 'count', name: 'text?' },
-    lock: { term: 'count', opId: 'text', rooms: 'bytesBy', until: 'count', free: 'texts?' },
-    ack: { term: 'count', opId: 'text', server: 'text', conns: 'texts' },
-    reply: { term: 'count', opId: 'text', conn: 'text', room: 'text', update: 'bytes' },
+    lock: { term: 'count', opId: 'text', room: 'text', until: 'count' },
+    ack: { term: 'count', opId: 'text', server: 'text', conns: 'texts', sv: 'bytes' },
     cut: { term: 'count', opId: 'text', conns: 'texts' },
-    unlock: { term: 'count', opId: 'text', epochs: 'countsBy', bases: 'bytesBy', priors: 'bytesBy?', name: 'text?', notice: 'text?', actor: 'text?', advanced: 'countsBy?' },
-    ended: { term: 'count', room: 'text', name: 'text' },
+    unlock: { term: 'count', opId: 'text', room: 'text', ops: 'count', sv: 'bytes', edit: 'bytes', base: 'bytes', prior: 'bytes', notice: 'text?', actor: 'text?' },
     start: { term: 'count', server: 'text', conn: 'text', person: 'text', opId: 'text', op: 'op' },
     go: { term: 'count', opId: 'text' },
-    fail: { term: 'count', opId: 'text', reason: 'text', movedTo: 'text?', epoch: 'count?' },
+    fail: { term: 'count', opId: 'text', reason: 'text' },
     done: { term: 'count', opId: 'text', ok: 'flag', person: 'text' },
     refused: { term: 'count', conn: 'text', room: 'text', clientIds: 'counts', undo: 'bytes' },
     here: { term: 'count', server: 'text', conns: 'textsBy' },
     left: { term: 'count', server: 'text', conn: 'text', room: 'text', update: 'bytes' },
     refresh: { term: 'count', iri: 'text' },
+    ask: { term: 'count', id: 'text', server: 'text', conn: 'text', room: 'text' },
+    hello: { term: 'count', id: 'text', gen: 'count', ops: 'count', base: 'bytes', notice: 'text?' },
+    lineage: { term: 'count', room: 'text', gen: 'count' },
   },
   relay: {
     write: { term: 'count', id: 'text', server: 'text', conn: 'text', kind: 'request', iri: 'text', row: 'text?', published: 'flag?', ifMatch: 'text?', background: 'flag', body: 'object?' },
@@ -99,8 +97,6 @@ const operations: Record<Operation['kind'], Shape> = {
   delete: { iri: 'text', targetIri: 'text' },
   restore: { iri: 'text', targetIri: 'text' },
   keep: { room: 'text', update: 'bytes' },
-  handoff: { room: 'text' },
-  moved: { room: 'text' },
 }
 
 const REQUESTS: RequestKind[] = ['read', 'rows', 'write', 'writeRow', 'createRow', 'history']
@@ -147,10 +143,6 @@ function convert(kind: Kind, value: unknown, sending: boolean): unknown {
       return Array.isArray(value) ? value.map(countOf) : refuse()
     case 'textsBy':
       return isRecord(value) ? Object.fromEntries(Object.entries(value).map(([key, text]) => [key, textOf(text)])) : refuse()
-    case 'countsBy':
-      return isRecord(value) ? Object.fromEntries(Object.entries(value).map(([key, count]) => [key, countOf(count)])) : refuse()
-    case 'bytesBy':
-      return isRecord(value) ? Object.fromEntries(Object.entries(value).map(([key, bytes]) => [key, convert('bytes', bytes, sending)])) : refuse()
     case 'object':
       return isRecord(value) ? value : refuse()
     case 'json':

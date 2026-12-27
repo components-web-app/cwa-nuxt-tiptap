@@ -1,6 +1,6 @@
 // The Redis a lone server uses when none is set: its keys with their expiry, the two lease scripts and its channels, all in this process.
-import { DELETE, EXPIRE } from '../owning/lease'
-import type { Redis, Subscriber } from '../owning/ports'
+import { DELETE, EXPIRE } from '../owner/lease'
+import type { Redis, Subscriber } from '../owner/ports'
 
 type Handler = (channel: string, message: string) => void
 

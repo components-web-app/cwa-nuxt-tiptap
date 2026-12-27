@@ -2,7 +2,7 @@
 import * as Y from 'yjs'
 import type { Messages, Operation } from '../../co-editing/protocol'
 import { parseRoom } from '../../co-editing/room-name'
-import type { Clock } from '../owning/ports'
+import type { Clock } from '../owner/ports'
 
 export const RELAY_LOCK_MS = 20_000
 

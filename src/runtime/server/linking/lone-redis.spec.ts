@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { createLease, LEASE_MS } from '../owning/lease'
+import { createLease, LEASE_MS } from '../owner/lease'
 import { createLoneRedis } from './lone-redis'
 
 function lone() {

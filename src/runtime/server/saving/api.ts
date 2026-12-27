@@ -1,6 +1,6 @@
 // Sends the owner's and the relays' API requests as the person whose cookie each carries, through the module's server fetch with the site's own headers, and gives a request up as lost after 10 s.
 import type { $Fetch } from 'ofetch'
-import type { ApiFetch, ApiResponse } from '../owning/ports'
+import type { ApiFetch, ApiResponse } from '../owner/ports'
 
 // Named on every save the server makes, so each window hears of it as somebody else's.
 export const SERVER_CLIENT_ID = '5cc57e6e-7c0a-4c1e-9c1e-0c0a00000001'

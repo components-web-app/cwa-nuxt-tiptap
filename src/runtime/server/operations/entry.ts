@@ -2,9 +2,9 @@
 import { roomName } from '../../co-editing/room-name'
 import { decodeMessage } from '../../co-editing/protocol'
 import type { Messages, Operation } from '../../co-editing/protocol'
-import type { Text } from '../owning/names'
-import type { Clock } from '../owning/ports'
-import type { Relay } from '../owning/relay'
+import type { Text } from '../owner/names'
+import type { Clock } from '../owner/ports'
+import type { Relay } from '../relay/relay'
 
 export const START_MS = 15_000
 export const DONE_MS = 30_000
