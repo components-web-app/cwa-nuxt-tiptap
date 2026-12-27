@@ -1,4 +1,4 @@
-// Publish: writes the live version's row from the room before the module publishes, settles the target on the live version after and puts its HTML in only if the publish changed it, and writes the row back if the publish fails.
+// Publish: writes the live version's row from the room before the module publishes, settles the target on the live version after and puts its HTML in only if the publish changed it, and writes the row back if the publish fails, rebuilt from the room when the row was written for another version or HTML.
 import type { Target } from '../../owner/core'
 import type { Row } from '../../text/state-row'
 import type { OpDescription } from '../op'
@@ -36,7 +36,8 @@ export function publishOp(): OpDescription {
     },
     async failed({ core }) {
       const { target, written, before } = live!
-      await core.writeRow({ ...target, row: written }, before?.y ?? rebuilt(core, core.room().saved.y, target.html), target.html)
+      const kept = before?.forVersion === target.version && before.htmlHash === core.texts.hash(target.html) ? before.y : undefined
+      await core.writeRow({ ...target, row: written }, kept ?? rebuilt(core, core.room().saved.y, target.html), target.html)
     },
     async after({ core }) {
       name = published ? await nameFor(core) : undefined

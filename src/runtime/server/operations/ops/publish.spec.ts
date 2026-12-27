@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
 import type { Row } from '../../text/state-row'
-import { deleteDraft, docOf, DRAFT, LIVE, publish, texts } from '../../../../../test/utils/ops-core'
+import { deleteDraft, docOf, DRAFT, LIVE, publish, texts, wordsIn } from '../../../../../test/utils/ops-core'
 import { ready } from '../../../../../test/utils/ops-run'
 
 function publishing(stored?: string) {
@@ -18,7 +18,7 @@ function publishing(stored?: string) {
   return { ...made, atGo }
 }
 
-const oldRow = (y: Uint8Array): Row => ({ iri: `${LIVE}/row`, version: 9, forVersion: 3, htmlHash: texts.hash('<p>Live</p>'), state: '', y, gen: 0, lineage: 'lineage-1', term: 1, server: 'a', ops: 0 })
+const oldRow = (y: Uint8Array, forVersion = 4, html = '<p>Live</p>'): Row => ({ iri: `${LIVE}/row`, version: 9, forVersion, htmlHash: texts.hash(html), state: '', y, gen: 0, lineage: 'lineage-1', term: 1, server: 'a', ops: 0 })
 
 describe('publish', () => {
   test('writes the live version\'s row from the room before the publish, created at its current version, and again at its new version after (38)', async () => {
@@ -80,6 +80,21 @@ describe('publish', () => {
       DRAFT,
       undefined,
     ])
+  })
+
+  test.each([
+    ['an older version', 3, '<p>Live</p>'],
+    ['another HTML', 4, '<p>Live before</p>'],
+  ])('a failed publish whose live version\'s row was written for %s writes it back holding the live version\'s own text, never the row\'s', async (_name, forVersion, html) => {
+    const { world } = publishing()
+    const live = docOf(world.room.saved.y)
+    live.transact(() => texts.replace(live, html))
+    world.api.set(LIVE, { draft: false, version: 4, html: '<p>Live more</p>', row: oldRow(Y.encodeStateAsUpdate(live), forVersion, html) })
+    world.onGo = (opId, person) => world.done(opId, false, person)
+    world.start(publish())
+    await world.advance(2000)
+
+    expect([world.writes[1]!.forVersion, world.writes[1]!.hash, wordsIn(world.writes[1]!.y)]).toEqual([4, texts.hash('<p>Live more</p>'), '<p>Live more</p>'])
   })
 
   test('a failed publish of a live version that had no row writes it back holding the live version\'s own text, in the room\'s history (40)', async () => {
