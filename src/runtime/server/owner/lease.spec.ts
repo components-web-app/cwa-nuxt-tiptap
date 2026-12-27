@@ -1,7 +1,5 @@
 import { describe, expect, test, vi } from 'vitest'
-import * as Y from 'yjs'
 import { decodeMessage } from '../../co-editing/protocol'
-import { encodeStateBlob } from '../text/state-blob'
 import { createOwnerSite, LIVE, rowFor, SITE } from '../../../../test/utils/owner-site'
 import type { OwnerSite } from '../../../../test/utils/owner-site'
 

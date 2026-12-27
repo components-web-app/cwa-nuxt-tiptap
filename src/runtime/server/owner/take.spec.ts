@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import * as Y from 'yjs'
-import { createOwnerSite, LIVE, rowFor, typeInto } from '../../../../test/utils/owner-site'
+import { createOwnerSite, LIVE, rowFor } from '../../../../test/utils/owner-site'
 import type { Call, OwnerSite } from '../../../../test/utils/owner-site'
 import { answersLocks } from '../../../../test/utils/owner-ops'
 
