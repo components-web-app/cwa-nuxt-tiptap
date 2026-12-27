@@ -1,15 +1,17 @@
 // Hocuspocus's rooms on one server: a doc per room name, loaded as onLoadDocument would and kept in step with the other servers' through the fake Redis as the Redis extension does, and windows connected to a server's doc.
 import * as Y from 'yjs'
+import { acceptedIfWhole } from '../../src/runtime/server/text/update-guard'
+import type { Accepted } from '../../src/runtime/server/text/update-guard'
 import type { FakeRedis } from './fake-redis'
 
 export const REDIS = { source: 'redis' }
 const LOADED = { source: 'load' }
 const FROM_SERVER = Symbol('from server')
 
-export const connectionOrigin = (id: string) => ({ source: 'connection', connection: { id } })
+export const connectionOrigin = (id: string, accepted?: Accepted) => ({ source: 'connection', connection: { id, accepted } })
 export const connectionOf = (origin: unknown) => {
-  const { source, connection } = (origin ?? {}) as { source?: string, connection?: { id?: string } }
-  return source === 'connection' ? connection?.id : undefined
+  const { source, connection } = (origin ?? {}) as { source?: string, connection?: { id?: string, accepted?: Accepted } }
+  return source === 'connection' && connection?.id ? { id: connection.id, accepted: connection.accepted } : undefined
 }
 
 const encode = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64')
@@ -73,12 +75,13 @@ export function createFakeRooms(redis: FakeRedis, server: string, load: (name: s
 
 export function connectWindow(window: Y.Doc, server: Y.Doc, id: string) {
   let online = true
-  const toServer = (update: Uint8Array, origin: unknown) => online && origin !== FROM_SERVER && Y.applyUpdate(server, update, connectionOrigin(id))
-  const toWindow = (update: Uint8Array, origin: unknown) => online && connectionOf(origin) !== id && Y.applyUpdate(window, update, FROM_SERVER)
+  const send = (update: Uint8Array) => Y.applyUpdate(server, update, connectionOrigin(id, acceptedIfWhole(server, update)))
+  const toServer = (update: Uint8Array, origin: unknown) => online && origin !== FROM_SERVER && send(update)
+  const toWindow = (update: Uint8Array, origin: unknown) => online && connectionOf(origin)?.id !== id && Y.applyUpdate(window, update, FROM_SERVER)
   window.on('update', toServer)
   server.on('update', toWindow)
   Y.applyUpdate(window, Y.encodeStateAsUpdate(server), FROM_SERVER)
-  Y.applyUpdate(server, Y.encodeStateAsUpdate(window), connectionOrigin(id))
+  send(Y.encodeStateAsUpdate(window, Y.encodeStateVector(server)))
   return {
     offline() {
       online = false
@@ -86,7 +89,7 @@ export function connectWindow(window: Y.Doc, server: Y.Doc, id: string) {
     online() {
       online = true
       Y.applyUpdate(window, Y.encodeStateAsUpdate(server), FROM_SERVER)
-      Y.applyUpdate(server, Y.encodeStateAsUpdate(window), connectionOrigin(id))
+      send(Y.encodeStateAsUpdate(window, Y.encodeStateVector(server)))
     },
     close() {
       online = false

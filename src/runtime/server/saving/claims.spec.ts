@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
 import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
+import { acceptedIfWhole } from '../text/update-guard'
 import { createTypists } from './typists'
 import { connectionOf, connectionOrigin } from '../../../../test/utils/fake-rooms'
 import { createOwnerSite, LIVE, SITE, typeInto } from '../../../../test/utils/owner-site'
@@ -48,7 +49,8 @@ function typist() {
     window.clientID = clientID
     Y.applyUpdate(window, Y.encodeStateAsUpdate(doc))
     typeInto(window, word)
-    Y.applyUpdate(doc, Y.encodeStateAsUpdate(window, Y.encodeStateVector(doc)), connectionOrigin('c'))
+    const update = Y.encodeStateAsUpdate(window, Y.encodeStateVector(doc))
+    Y.applyUpdate(doc, update, connectionOrigin('c', acceptedIfWhole(doc, update)))
   }
   return { doc, claims, typists, type, snapshot: () => Y.encodeSnapshot(Y.snapshot(doc)) }
 }
@@ -115,7 +117,8 @@ describe('claims and saved', () => {
     const before = snapshot()
     const line = (window.getXmlFragment('default').get(0) as Y.XmlElement).get(0) as Y.XmlText
     line.delete(0, 2)
-    Y.applyUpdate(doc, Y.encodeStateAsUpdate(window, Y.encodeStateVector(doc)), connectionOrigin('c'))
+    const update = Y.encodeStateAsUpdate(window, Y.encodeStateVector(doc))
+    Y.applyUpdate(doc, update, connectionOrigin('c', acceptedIfWhole(doc, update)))
 
     expect([typists.claimed('c'), typists.saved('room', before), typists.claimed('c'), typists.saved('room', snapshot()), typists.claimed('c')]).toEqual([true, ['c'], true, [], false])
   })

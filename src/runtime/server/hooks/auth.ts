@@ -1,17 +1,17 @@
-// Lets a window in by its cookie: a room named for the site it reached and by its text's published IRI, a text the API lets that person edit, the user the API names them, the editor IDs its token names claimed for that user, and an address that failed to join too often refused first.
+// Lets a window in by its cookie: a room named for the site it reached and by its text's published IRI, a text the API lets that person edit, the user the API names them, the editor IDs its token names claimed for that user or the join refused as Redis lost when they cannot be, and an address that failed to join too often refused first.
 import type { onAuthenticatePayload } from '@hocuspocus/server'
 import { parseRoom } from '../../co-editing/room-name'
-import { TAKEN_REASON } from '../../co-editing/shared-text'
+import { MAX_EDITOR_IDS, TAKEN_REASON } from '../../co-editing/shared-text'
 import { personKey } from '../access/access'
 import { siteHost } from '../access/site-host'
 import { Refused } from '../access/text-of'
 import type { TextAccess } from '../access/text-of'
 import type { createJoinThrottle } from '../access/join-throttle'
 import type { CollaborationLog } from '../collaboration-log'
+import { closeError, SESSION_CLOSES } from './closes'
 import type { Person } from './sessions'
 
-export const MAX_IDS = 1000
-const IDS = new RegExp(`^\\d{1,10}(?:,\\d{1,10}){0,${MAX_IDS - 1}}$`)
+const IDS = new RegExp(`^\\d{1,10}(?:,\\d{1,10}){0,${MAX_EDITOR_IDS - 1}}$`)
 
 export function idsIn(token: string) {
   const ids = IDS.test(token) ? token.split(',').map(Number) : []
@@ -43,7 +43,10 @@ export function createAuth({ textAccess, joins, letIn, known, log, claim }: {
         }
         return { id: '', key, user, cookie, site, text, iri: room.iri, room: documentName, target }
       }, known(key))
-      if (!await claim(person, ids ?? [])) {
+      const owns = await claim(person, ids ?? []).catch(() => {
+        throw closeError(SESSION_CLOSES.redis)
+      })
+      if (!owns) {
         throw Object.assign(new Error('Taken'), { reason: TAKEN_REASON })
       }
       letIn(person)

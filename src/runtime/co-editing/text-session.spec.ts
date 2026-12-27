@@ -5,7 +5,7 @@ import type { SessionServer } from '../../../test/utils/session-server'
 import { room, sessionWindow, stubPage, TEXT, typeInto } from '../../../test/utils/session-window'
 import type { SessionWindow } from '../../../test/utils/session-window'
 import { MISSED_AN_OP } from './protocol'
-import { TAKEN_REASON, UNAPPLIED_REASON } from './shared-text'
+import { REDIS_REASON, TAKEN_REASON, UNAPPLIED_REASON } from './shared-text'
 import { closeTabSocket, holdSynced } from './socket'
 import { COVER_MS, HELLO_MS, JOIN_MS, LOCK_EXPIRES_MS, REFUSED_MESSAGE, UNREACHABLE_MESSAGE } from './text-session'
 
@@ -438,6 +438,15 @@ describe('a server closing one session', () => {
     expect([refused, window.session.refused.value, server.open()]).toEqual([[true, { text: 'mine Hello', copyOnly: true }, [['failed', REFUSED_MESSAGE]], []], false, [room()]])
   })
 
+  test('a join refused as Redis lost joins again, more slowly each time, and is never refused for good', async () => {
+    server.answer.deny.push(REDIS_REASON, REDIS_REASON)
+    const window = await sessionWindow()
+    const backingOff = [server.providers.length, server.open()]
+    await window.settle(1000)
+
+    expect([backingOff, server.providers.length, server.open(), window.session.refused.value, window.calls.filter(([call]) => call === 'failed')]).toEqual([[2, []], 3, [room()], false, []])
+  })
+
   test('a refused window that typed nothing shows no message', async () => {
     const window = await sessionWindow()
 
@@ -457,7 +466,7 @@ describe('the editor IDs a join names', () => {
     expect(window.provider().tokens).toEqual([String(window.doc().clientID)])
   })
 
-  test('a rejoin names its fresh doc\'s ID, its old doc\'s, and every ID its words were typed under before', async () => {
+  test('a rejoin names its fresh doc\'s ID and every ID its unsaved words were typed under, and merges those words', async () => {
     const window = await sessionWindow()
     const first = window.doc().clientID
     server.socket().drop()
@@ -469,7 +478,52 @@ describe('the editor IDs a join names', () => {
     server.socket().back()
     await window.settle()
 
-    expect([named(window), window.text()]).toEqual([[first, second, window.doc().clientID].sort(), 'one Hello'])
+    expect([second !== first, named(window), window.text()]).toEqual([true, [first, window.doc().clientID].sort(), 'one Hello'])
+  })
+
+  test('a rejoin names no ID whose words a save already holds', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    server.tell(room(), { type: 'saved', base: server.save(room()) })
+    await window.settle()
+    server.socket().drop()
+    server.socket().back()
+    await window.settle()
+
+    expect([named(window), window.text()]).toEqual([[window.doc().clientID], 'mine Hello'])
+  })
+
+  test('a window that rejoins 70 times, typing and saving between each, never names more than 64 IDs and is never refused', async () => {
+    const window = await sessionWindow()
+    for (let at = 0; at < 70; at++) {
+      window.type(`w${at} `)
+      await window.settle()
+      server.tell(room(), { type: 'saved', base: server.save(room()) })
+      await window.settle()
+      server.socket().drop()
+      server.socket().back()
+      await window.settle()
+    }
+    const longest = Math.max(...server.providers.flatMap(provider => provider.tokens.map(token => token.split(',').length)))
+
+    expect([server.providers.length, longest <= 64, window.session.refused.value]).toEqual([71, true, false])
+  })
+
+  test('a window with unsaved words under more than 63 IDs names the 63 newest and its fresh doc\'s', async () => {
+    server.state.base = server.save(room())
+    const window = await sessionWindow()
+    const ids: number[] = []
+    for (let at = 0; at < 70; at++) {
+      window.type(`w${at} `)
+      ids.push(window.doc().clientID)
+      await window.settle()
+      server.socket().drop()
+      server.socket().back()
+      await window.settle()
+    }
+
+    expect(window.provider().tokens.at(-1)).toBe([window.doc().clientID, ...ids.slice(-63)].join(','))
   })
 
   test('a join refused because an ID it named is taken joins again at once on a fresh doc naming that alone, with its unsaved words in the message, never read-only', async () => {

@@ -1,4 +1,4 @@
-// The e2e app's CWA API: the one fake core over HTTP, with a control port for the specs, rewording, delays, outages, a log and a stream of changes.
+// The e2e app's CWA API: the one fake core over HTTP, or while the specs keep sites apart a fresh one for each site a request names, with a control port for the specs on the one core, rewording, delays, outages, a log and a stream of changes.
 import http from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createFakeCwaApi, UNIQUE_ENTITY } from '../../utils/fake-cwa-api'
@@ -10,9 +10,11 @@ const LIVE = `${TEXTS}1`
 
 interface Reset { live?: { html?: string, v?: number }, drafts?: boolean, texts?: Record<string, string> }
 interface Fail { mode: 500 | 'hang' | 'down', until: number }
-interface Settings { delay: number | [number, number], down: boolean, refuse: number, reword: 'tidy' | 'drop' | 'none', users: Record<string, boolean>, invalidState?: boolean, setCookie?: string }
+interface Settings { apart: boolean, delay: number | [number, number], down: boolean, refuse: number, reword: 'tidy' | 'drop' | 'none', users: Record<string, boolean>, invalidState?: boolean, setCookie?: string }
 
 let core: FakeCwaApi
+let made: Reset
+let sites: Map<string, FakeCwaApi>
 interface Write { at: number, method: string, iri: string, user?: string, html?: string, states: boolean }
 let S: Settings & { log: string[], sites: string[], writes: Write[], published: number, before?: string, fail?: Fail, texts: string[] }
 const listeners = new Set<ServerResponse>()
@@ -22,17 +24,32 @@ const tidy = (html: string) => S.reword === 'tidy'
   : S.reword === 'drop' ? html.replaceAll('Q', '') : html
 
 function reset(o: Reset = {}) {
-  S = { delay: 0, down: false, refuse: 0, reword: 'tidy', users: { admin: true, other: true, third: true, visitor: false }, log: [], sites: [], writes: [], published: 0, texts: ['1', ...Object.keys(o.texts ?? {})] }
-  core = createFakeCwaApi({ iri: LIVE, live: { html: o.live?.html ?? '<p>Start</p>', version: o.live?.v ?? 1 }, publishable: !!o.drafts, stores: html => html === null || html === undefined ? html : tidy(html) })
-  Object.entries(o.texts ?? {}).forEach(([id, html]) => core.api.add(`${TEXTS}${id}`, html, { publishable: !!o.drafts }))
+  S = { apart: false, delay: 0, down: false, refuse: 0, reword: 'tidy', users: { admin: true, other: true, third: true, visitor: false }, log: [], sites: [], writes: [], published: 0, texts: ['1', ...Object.keys(o.texts ?? {})] }
+  made = o
+  core = build(o)
+  sites = new Map()
+}
+
+function build(o: Reset) {
+  const api = createFakeCwaApi({ iri: LIVE, live: { html: o.live?.html ?? '<p>Start</p>', version: o.live?.v ?? 1 }, publishable: !!o.drafts, stores: html => html === null || html === undefined ? html : tidy(html) })
+  Object.entries(o.texts ?? {}).forEach(([id, html]) => api.api.add(`${TEXTS}${id}`, html, { publishable: !!o.drafts }))
+  return api
 }
 reset()
+
+function storeOf(site: string | undefined) {
+  if (!S.apart || !site) {
+    return core
+  }
+  sites.has(site) || sites.set(site, build(made))
+  return sites.get(site)!
+}
 
 const current = (text = '1') => core.handle('admin', `${TEXTS}${text}`) as Record<string, any>
 const failing = () => !!S.fail && Date.now() < S.fail.until
 
-function wrote(iri: string, username: string) {
-  core.api.history[iri] = [{ user: { username }, agent: null }, ...core.api.history[iri] ?? []]
+function wrote(iri: string, username: string, store = core) {
+  store.api.history[iri] = [{ user: { username }, agent: null }, ...store.api.history[iri] ?? []]
 }
 
 function changed(who: string, by?: string, text = '1') {
@@ -102,7 +119,8 @@ async function serve(req: IncomingMessage, res: ServerResponse) {
   const user = /user=(\w+)/.exec(req.headers.cookie ?? '')?.[1]
   const [state, html] = [path.startsWith('/_/collaboration_states'), path.startsWith('/component/')]
   const write = method !== 'GET'
-  ;(state || (write && html)) && S.sites.push(`${method} ${state ? 'state' : 'html'} ${req.headers['x-site'] ?? '-'}`)
+  const site = req.headers['x-site'] as string | undefined
+  ;(state || (write && html)) && S.sites.push(`${method} ${state ? 'state' : 'html'} ${site ?? '-'}`)
   const delay = typeof S.delay === 'number' ? S.delay : S.delay[0] + Math.random() * (S.delay[1] - S.delay[0])
   const since = S
   delay && await new Promise(resolve => setTimeout(resolve, delay))
@@ -122,7 +140,7 @@ async function serve(req: IncomingMessage, res: ServerResponse) {
     return user && S.users[user] ? send(200, { '@id': `${P}/users/${user}`, 'username': user, 'roles': ['ROLE_ADMIN'] }) : no(401)
   }
   if (path.startsWith('/_/change_history_entries')) {
-    return send(200, core.handle(user ?? '', `${url.pathname}${url.search}`))
+    return send(200, storeOf(site).handle(user ?? '', `${url.pathname}${url.search}`))
   }
   if (!state && !html) {
     return send(200, { member: [] })
@@ -141,15 +159,16 @@ async function serve(req: IncomingMessage, res: ServerResponse) {
     S.log.push(`${method} state 422 ${user}`)
     return send(422, { violations: [{ propertyPath: 'htmlHash', message: 'This value is too long. It should have 255 characters or less.' }] })
   }
-  core.api.roles = Object.fromEntries(Object.entries(S.users).map(([name, admin]) => [name, admin ? 'admin' : 'user']))
-  const before = (core.api.draft ?? core.api.live).html
+  const store = storeOf(site)
+  store.api.roles = Object.fromEntries(Object.entries(S.users).map(([name, admin]) => [name, admin ? 'admin' : 'user']))
+  const before = (store.api.draft ?? store.api.live).html
   const headers = Object.fromEntries(Object.entries(req.headers).flatMap(([name, value]): [string, string][] => typeof value === 'string' ? [[name, value]] : []))
   const body = text ? JSON.parse(text) : undefined
   try {
-    const item = core.handle(user ?? '', `${url.pathname}${url.search}`, { method, headers, body })
+    const item = store.handle(user ?? '', `${url.pathname}${url.search}`, { method, headers, body })
     const text = /^\/component\/html_contents\/(\d+)/.exec(path)?.[1] ?? '1'
     html && write && S.writes.push({ at: Date.now(), method: body?.publishedAt ? 'PUBLISH' : method, iri: `${P}${path}`, user, html: body?.html, states: !!body?.collaborationStates })
-    html && write && user && wrote(`${TEXTS}${text}`, user)
+    html && write && user && wrote(`${TEXTS}${text}`, user, store)
     if (html && method === 'DELETE') {
       S.log.push(`DELETE html 204 ${user}`)
       send(204)

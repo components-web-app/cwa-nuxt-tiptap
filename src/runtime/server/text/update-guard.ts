@@ -1,4 +1,4 @@
-// Takes a window's update only if it applies whole in its own transaction: items only under editor IDs its user owns, none waiting for items the room lacks, for a later item of its own ID or in a ring across IDs, and deletes only of items the room holds or the update brings; and at its first message, takes back the IDs its join newly claimed that the room already holds, unless the row the room was loaded from names them as its user's.
+// Takes a window's update only if it applies whole in its own transaction: items only under editor IDs its user owns, none waiting for items the room lacks, for a later item of its own ID or in a ring across IDs, and deletes only of items the room holds or the update brings, with what it took kept on the connection for the typing it credits; and at its first message, takes back the IDs its join newly claimed that the room already holds, unless the row the room was loaded from names them as its user's.
 import * as Y from 'yjs'
 import type { Extension } from '@hocuspocus/server'
 import type { Authors } from '../access/authors'
@@ -36,7 +36,7 @@ function inRing(waits: Map<number, Set<number>>) {
   return [...waits.keys()].some(visit)
 }
 
-export function clientsIfWhole(doc: Y.Doc, update: Uint8Array): number[] | undefined {
+export function acceptedIfWhole(doc: Y.Doc, update: Uint8Array) {
   let decoded: ReturnType<typeof Y.decodeUpdate>
   try {
     decoded = Y.decodeUpdate(update)
@@ -74,8 +74,10 @@ export function clientsIfWhole(doc: Y.Doc, update: Uint8Array): number[] | undef
   }
   const missing = structs.some(struct => struct instanceof Y.Item && !(found(struct, struct.origin) && found(struct, struct.rightOrigin) && (!(struct.parent instanceof Y.ID) || found(struct, struct.parent))))
   const deletesAhead = [...ds.clients].some(([client, ranges]) => ranges.some(({ clock, len }) => clock + len > reachOf(client)))
-  return missing || inRing(waits) || deletesAhead ? undefined : [...new Set(structs.map(struct => struct.id.client))]
+  return missing || inRing(waits) || deletesAhead ? undefined : { clients: [...new Set(structs.map(struct => struct.id.client))], deletes: ds }
 }
+
+export type Accepted = NonNullable<ReturnType<typeof acceptedIfWhole>>
 
 export function guardUpdates({ authorsOf, seeded = () => undefined }: { authorsOf: (person: Person) => Pick<Authors, 'owner' | 'forget'>, seeded?: (doc: Y.Doc) => Map<number, string> | undefined }): Extension {
   async function settle(person: Person, doc: Y.Doc) {
@@ -93,16 +95,17 @@ export function guardUpdates({ authorsOf, seeded = () => undefined }: { authorsO
       if (type !== SYNC_STEP_2 && type !== UPDATE) {
         return
       }
-      const clients = clientsIfWhole(document, payload)
-      if (!clients || !isPerson(context)) {
+      const accepted = acceptedIfWhole(document, payload)
+      if (!accepted || !isPerson(context)) {
         throw closeError(SESSION_CLOSES.unapplied)
       }
-      const owners = await Promise.all(clients.map(client => authorsOf(context).owner(client))).catch(() => {
+      const owners = await Promise.all(accepted.clients.map(client => authorsOf(context).owner(client))).catch(() => {
         throw closeError(SESSION_CLOSES.redis)
       })
       if (owners.some(owner => owner !== context.user)) {
         throw closeError(SESSION_CLOSES.unapplied)
       }
+      context.accepted = accepted
     },
   }
 }

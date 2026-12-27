@@ -1,4 +1,4 @@
-// A field's session on its text: joins its room naming the editor IDs its words were typed under, follows its name and whether it is edited alone, rejoins after any end through the fence, locks and unlocks with each op, and shows the conflict message when a window's own words were lost or the room would not take them.
+// A field's session on its text: joins its room naming the newest editor IDs its unsaved words were typed under, follows its name and whether it is edited alone, rejoins after any end through the fence, locks and unlocks with each op, and shows the conflict message when a window's own words were lost or the room would not take them.
 import { ref, shallowRef, watch } from 'vue'
 import { WebSocketStatus } from '@hocuspocus/provider'
 import * as Y from 'yjs'
@@ -14,6 +14,7 @@ import { windowLock } from './lock'
 import { encodeMessage, MISSED_AN_OP } from './protocol'
 import type { Messages } from './protocol'
 import { serverSaves } from './saves'
+import { MAX_EDITOR_IDS } from './shared-text'
 import { connected, genOf, noteGen, onSocket } from './socket'
 
 export { HELLO_MS } from './fence'
@@ -158,7 +159,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     const text = deps.name()
     const next = openJoin(text, genOf(text), deps.baseURL, handlers, () => {
       const built = fence.built()
-      return built ? [built.doc.clientID, ...built.own.clients] : []
+      return built ? built.own.unsaved(fence.base()).slice(1 - MAX_EDITOR_IDS) : []
     })
     locks.set(next, windowLock({
       doc: next.doc,
