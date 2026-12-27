@@ -123,7 +123,7 @@ export function createOwner(deps: OwnerDeps) {
     ops: counter.ops,
     acting,
     request: (build, _iri, holder) => requests.as(build, holder),
-    fresh: (iri, holder) => readsAs(holder).fresh(iri),
+    fresh: (iri, holder) => (people.answering(holder) ? readsAs(holder) : reads).fresh(iri),
     retarget,
     outside: fresh => pipeline.outside(fresh),
     gone: () => pipeline.gone(),

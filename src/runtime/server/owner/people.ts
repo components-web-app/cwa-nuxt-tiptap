@@ -48,6 +48,7 @@ export function createPeople({ server, clock, here }: { server: string, clock: {
     unheard({ server: at, conn }: Holder) {
       unanswered.set(conn, { count: (unanswered.get(conn)?.count ?? 0) + 1, server: at, at: clock.now() })
     },
+    answering: ({ conn }: Holder) => !unanswered.has(conn),
     heardFrom(at: string) {
       unanswered.forEach((missed, conn) => missed.server === at && unanswered.delete(conn))
     },

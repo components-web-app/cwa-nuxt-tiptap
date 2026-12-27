@@ -80,6 +80,17 @@ describe('the people an owner saves as', () => {
     expect(people.readers()).toEqual([{ server: 'a', conn: 'a1' }, { server: 'b', conn: 'b1' }])
   })
 
+  test('a connection is answering until a request through it is lost, and again once its server is heard from', () => {
+    const { people } = peopleOn()
+    const bob = { server: 'b', conn: 'b1' }
+    const before = people.answering(bob)
+    people.unheard(bob)
+    const lost = people.answering(bob)
+    people.heardFrom('b')
+
+    expect([before, lost, people.answering(bob)]).toEqual([true, false, true])
+  })
+
   test('a closed connection that its server lists again is used again', () => {
     const { people } = peopleOn()
     people.here('c', { c1: 'room' })
