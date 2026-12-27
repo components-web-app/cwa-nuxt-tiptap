@@ -82,6 +82,8 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
           return locks.get(join)!.unlock(message)
         case 'hello':
           return fence.heard(message, join)
+        case 'saved':
+          return fence.saved(message.base)
         case 'lineage':
           noteGen(join.text, message.gen)
           return join.end('lineage')

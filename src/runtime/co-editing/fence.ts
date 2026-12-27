@@ -1,4 +1,4 @@
-// The fence a session rejoins through: the join its editor was last built on, what the window last saw of the owner, and a rejoin's wait for the owner's hello before it builds, merges only its own words, or shows them in the conflict message, and then settles any Keep mine still pending against the fresh doc.
+// The fence a session rejoins through: the join its editor was last built on, what the window last saw of the owner and its last save, and a rejoin's wait for the owner's hello before it builds, merges only its own words, or shows them in the conflict message, and then settles any Keep mine still pending against the fresh doc.
 import * as Y from 'yjs'
 import type { Conflict, Hello, Seen, TextSessionDeps } from './contracts'
 import type { OpenJoin } from './join'
@@ -97,6 +97,9 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps }: Fence
       waiting = undefined
       build(join)
       lockedOn(join) || release(true)
+    },
+    saved(next: Uint8Array) {
+      base = next
     },
     saw(unlock: { ops: number, base: Uint8Array }) {
       seen &&= { ...seen, ops: unlock.ops }

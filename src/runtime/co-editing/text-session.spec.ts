@@ -368,6 +368,35 @@ describe('a server closing one session', () => {
     expect([server.open(), window.join().name, window.session.conflict.value?.text]).toEqual([[room(1)], room(1), 'mine Hello'])
   })
 
+  test('37: a window whose typing was all saved moves to a new gen with no message, its base being the last save', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    server.tell(room(), { type: 'saved', base: server.save(room()) })
+    await window.settle()
+    server.set(room(1), 'mine Hello')
+    server.state.gen = 1
+    server.tell(room(), { type: 'lineage', gen: 1 })
+    await window.settle()
+
+    expect([window.join().name, window.text(), window.session.conflict.value]).toEqual([room(1), 'mine Hello', undefined])
+  })
+
+  test('37: typing after the last save still shows in the message on a move to a new gen', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    server.tell(room(), { type: 'saved', base: server.save(room()) })
+    window.type('more ')
+    await window.settle()
+    server.set(room(1), 'mine Hello')
+    server.state.gen = 1
+    server.tell(room(), { type: 'lineage', gen: 1 })
+    await window.settle()
+
+    expect(window.session.conflict.value?.text).toBe('more mine Hello')
+  })
+
   test('37: a window that later joins the text again joins the newest gen', async () => {
     const window = await sessionWindow()
     server.state.gen = 2

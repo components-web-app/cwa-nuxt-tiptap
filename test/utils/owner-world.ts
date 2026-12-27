@@ -357,6 +357,8 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
         return
       case 'fail':
         return keepFailed(one, message.opId)
+      case 'saved':
+        one.base = message.base
     }
   }
 
