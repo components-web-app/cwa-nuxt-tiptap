@@ -1,7 +1,7 @@
 // Lets a window in by its cookie: a room named for the site it reached and by its text's published IRI, a text the API lets that person edit, the user the API names them, the editor IDs its token names claimed for that user or the join refused as Redis lost when they cannot be, and an address that failed to join too often refused first.
 import type { onAuthenticatePayload } from '@hocuspocus/server'
 import { parseRoom } from '../../co-editing/room-name'
-import { TAKEN_REASON } from '../../co-editing/shared-text'
+import { MAX_EDITOR_IDS, TAKEN_REASON } from '../../co-editing/shared-text'
 import { personKey } from '../access/access'
 import { siteHost } from '../access/site-host'
 import { Refused } from '../access/text-of'
@@ -11,8 +11,7 @@ import type { CollaborationLog } from '../collaboration-log'
 import { closeError, SESSION_CLOSES } from './closes'
 import type { Person } from './sessions'
 
-export const MAX_IDS = 64
-const IDS = new RegExp(`^\\d{1,10}(?:,\\d{1,10}){0,${MAX_IDS - 1}}$`)
+const IDS = new RegExp(`^\\d{1,10}(?:,\\d{1,10}){0,${MAX_EDITOR_IDS - 1}}$`)
 
 export function idsIn(token: string) {
   const ids = IDS.test(token) ? token.split(',').map(Number) : []
