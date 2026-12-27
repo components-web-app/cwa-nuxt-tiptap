@@ -38,7 +38,7 @@ export function createFakeRooms(redis: FakeRedis, server: string, load: (name: s
     if (known) {
       return known
     }
-    const made = new Y.Doc()
+    const made = new Y.Doc({ gc: false })
     docs.set(name, made)
     const stored = load(name)
     stored && Y.applyUpdate(made, stored, LOADED)

@@ -233,6 +233,18 @@ describe('the site\'s Hocuspocus, on the owner, relay and pipeline', { timeout: 
     await until(() => world.stored() === '<p>Start typed</p>')
   })
 
+  test('a room keeps the words erased in it, so a refused typist\'s erase can be put back', async () => {
+    const world = await start()
+    const window = await typed(world)
+    await until(() => world.stored() === '<p>Start typed</p>')
+    type(window, '<p>Start</p>')
+    const room = world.collaboration.hocuspocus.documents.get(roomOf(LIVE))!
+    await until(() => texts.toHtml(room) === '<p>Start</p>')
+    const kept = [...room.store.clients.values()].flat().filter((struct): struct is Y.Item => struct instanceof Y.Item && struct.deleted && struct.content instanceof Y.ContentString)
+
+    expect(kept.map(({ content }) => (content as Y.ContentString).str).join('')).toContain('typed')
+  })
+
   test('the provider\'s flushDelay is never set, on the server or in the browser', async () => {
     const world = await start()
     const src = fileURLToPath(new URL('../../', import.meta.url))

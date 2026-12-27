@@ -29,6 +29,20 @@ describe('presence', () => {
     expect([world.of('here').at(-1)?.conns, world.of('here').length, await world.redis.client('test').get(HERE('a'))]).toEqual([{}, told, null])
   })
 
+  test('a relay whose last window is refused tells the owner, after the refusal, that it holds none', async () => {
+    const fetch = vi.fn<ApiFetch>(async () => ({ status: 403, headers: {}, body: {} }))
+    const world = await createRelayWorld({ fetch })
+    const alice = await world.open()
+    alice.type('refused')
+    await world.advance(0)
+    const told = world.heard.length
+
+    await world.relay().run(alice.id, { kind: 'write', iri: LIVE, background: false, body: {} }, 1)
+    await world.advance(0)
+
+    expect(world.heard.slice(told).map(message => message.type === 'here' ? [message.type, message.conns] : [message.type])).toEqual([['refused'], ['here', {}]])
+  })
+
   test('a relay takes the lease of a text nobody owns', async () => {
     const world = await createRelayWorld()
     await world.open()

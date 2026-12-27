@@ -93,6 +93,7 @@ export async function createCollaboration() {
 
   const hocuspocus: Hocuspocus = new Hocuspocus({
     quiet: true,
+    yDocOptions: { gc: false, gcFilter: () => true },
     extensions: [guard.extension, limitMessages(), access.extension, ...(extension ? [extension] : []), ...(import.meta.dev ? [new Logger() as Extension] : [])],
     ...storeNothing,
     onAuthenticate: createAuth({ textAccess, joins, letIn: person => access.letIn(person), known: key => sessions.people().some(person => person.key === key), log }),

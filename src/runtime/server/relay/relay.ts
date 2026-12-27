@@ -240,8 +240,8 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
       held.ops.leaving(conn)
       conn.open = false
       held.refusals.add({ type: 'refused', conn: id, room: conn.room, clientIds, undo }, held.ops.lockIds())
-      drop(id)
       held.presence.renew()
+      drop(id)
       hooks.refused?.(id)
     },
     learn(text: Text, gen: number) {
