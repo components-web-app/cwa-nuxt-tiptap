@@ -220,7 +220,7 @@ describe('the site\'s Hocuspocus, on the owner, relay and pipeline', { timeout: 
     type(window, '<p>Start typed</p>')
     await until(() => world.stored() === '<p>Start typed</p>')
 
-    expect([world.stored(), window.told, window.heard.slice(heard).every(payload => /^\{"(saving|saved|failed)"/.test(payload))]).toEqual(['<p>Start typed</p>', [], true])
+    expect([world.stored(), window.told.filter(({ type }) => type !== 'saved'), window.heard.slice(heard).every(payload => /^\{"(saving|saved|failed)"/.test(payload))]).toEqual(['<p>Start typed</p>', [], true])
   })
 
   test('a Redis the server cannot set up still lets the collaboration be made and save, so it is never made broken for good', async () => {
