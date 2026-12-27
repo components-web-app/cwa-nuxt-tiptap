@@ -1,0 +1,52 @@
+// Issues the editor IDs a window may write a text under, each with a grant signed for the site, published IRI, field, gen and user and good for a week, and reads a join's token as the pairs it names and the IDs among them whose grant verifies.
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { MAX_EDITOR_IDS } from '../../co-editing/shared-text'
+
+export const GRANT_MS = 7 * 24 * 3_600_000
+
+export interface GrantScope { site: string, iri: string, field: string, gen: number, user: string }
+
+export interface Issued { clientId: number, grant: string }
+
+export interface Pair { clientId: number, issuedAt: number, signature: string }
+
+const PAIR = /^(\d{1,16})\.(\d{1,15})\.([\w-]{43})$/
+
+const isClientId = (id: number) => Number.isSafeInteger(id) && id >= 1
+
+export function newClientId(bytes = () => randomBytes(8)) {
+  for (;;) {
+    const id = Number(bytes().readBigUInt64BE() >> 11n)
+    if (id) {
+      return id
+    }
+  }
+}
+
+export function pairsIn(token: string): Pair[] | undefined {
+  const pairs = (token ? token.split(',') : []).map((pair) => {
+    const [, id, at, signature] = PAIR.exec(pair) ?? []
+    return { clientId: Number(id), issuedAt: Number(at), signature: signature! }
+  })
+  return pairs.length <= MAX_EDITOR_IDS && pairs.every(({ clientId }) => isClientId(clientId)) ? pairs : undefined
+}
+
+export function createGrants(secret: string) {
+  const signatureOf = ({ site, iri, field, gen, user }: GrantScope, clientId: number, issuedAt: number) => createHmac('sha256', secret).update(JSON.stringify(['cwa:grant:v1', site, iri, field, gen, user, clientId, issuedAt])).digest('base64url')
+
+  function verifies({ clientId, issuedAt, signature }: Pair, scope: GrantScope, now: number) {
+    if (now - issuedAt > GRANT_MS) {
+      return false
+    }
+    return timingSafeEqual(Buffer.from(signature), Buffer.from(signatureOf(scope, clientId, issuedAt)))
+  }
+
+  return {
+    issue(scope: GrantScope, issuedAt: number, clientId = newClientId()): Issued {
+      return { clientId, grant: `${issuedAt}.${signatureOf(scope, clientId, issuedAt)}` }
+    },
+    verified: (pairs: Pair[], scope: GrantScope, now: number) => new Set(pairs.filter(pair => verifies(pair, scope, now)).map(({ clientId }) => clientId)),
+  }
+}
+
+export type Grants = ReturnType<typeof createGrants>
