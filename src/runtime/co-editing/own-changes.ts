@@ -37,6 +37,7 @@ export interface OwnChanges {
   deletes: readonly DeleteSet[]
   any: () => boolean
   pastBase: (base: Uint8Array, prior?: Uint8Array, on?: Y.Doc) => boolean
+  lostAt: (sv: Uint8Array, base: Uint8Array, edit: Uint8Array, on?: Y.Doc) => boolean
   isOwnDelete: (id: Y.ID) => boolean
   removedIn: (fresh: Y.Doc, on?: Y.Doc) => boolean
   adopt: (from: OwnChanges) => void
@@ -70,6 +71,19 @@ export function ownChanges(doc: Y.Doc, fromRoom: (origin: unknown) => boolean): 
       return [...clients].some(client => Y.getState(on.store, client) > (snapshot.sv.get(client) ?? 0))
         || deletes.some(set => anyDeleted(set, id => !Y.isDeleted(snapshot.ds, id)))
         || (!!prior && removedUnsaved(on, snapshot, readSnapshot(prior)))
+    },
+    lostAt(sv, base, edit, on = doc) {
+      const room = Y.decodeStateVector(sv)
+      if ([...clients].some(client => Y.getState(on.store, client) > (room.get(client) ?? 0))) {
+        return true
+      }
+      const saved = readSnapshot(base).sv
+      const after = new Y.Doc({ gc: false })
+      Y.applyUpdate(after, Y.encodeStateAsUpdate(on))
+      Y.applyUpdate(after, edit)
+      const removed = Y.snapshot(after).ds
+      after.destroy()
+      return ownItems(on).some(item => item.id.clock + item.length > (saved.get(item.id.client) ?? 0) && gone(item, removed))
     },
     isOwnDelete: id => deletes.some(set => Y.isDeleted(set, id)),
     removedIn(fresh, on = doc) {

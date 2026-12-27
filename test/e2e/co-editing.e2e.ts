@@ -234,7 +234,7 @@ test('a state the API refuses as invalid is reported once and tried again only w
   await a.waitForTimeout(counted)
 
   const refusals = (await control()).log.slice(before).filter((line: string) => line.includes('state 422'))
-  const reported = site.log.slice(lines).filter(line => line.includes(' failed ') && line.includes('status=422'))
+  const reported = site.log.slice(lines).filter(line => line.includes(' invalid ') && line.includes('status=422'))
   expect([refusals.length > 0 && refusals.length <= 12, reported.length]).toEqual([true, 1])
 })
 

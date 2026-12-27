@@ -437,7 +437,7 @@ describe('a lock', () => {
     const prior = await savedAndLocked(window)
     server.hold(window.provider())
     server.set(room(), 'Restored')
-    server.unlock(room(), { prior })
+    server.unlock(room(), { saved: prior })
     await window.settle()
     const waiting = [window.session.locked.value, window.ports.unlockInput.mock.calls.length]
 
@@ -452,7 +452,7 @@ describe('a lock', () => {
     const prior = await savedAndLocked(window)
     server.hold(window.provider())
     server.typeElsewhere(room(), 'theirs ')
-    server.unlock(room(), { prior })
+    server.unlock(room(), { saved: prior })
     await window.settle()
     const waiting = window.session.locked.value
 
@@ -467,7 +467,7 @@ describe('a lock', () => {
     const prior = await savedAndLocked(window)
     server.hold(window.provider())
     server.set(room(), '')
-    server.unlock(room(), { prior })
+    server.unlock(room(), { saved: prior })
     await window.settle()
     const waiting = window.session.locked.value
 
@@ -483,7 +483,7 @@ describe('a lock', () => {
     const prior = await savedAndLocked(window)
     server.hold(window.provider())
     server.set(room(), 'Restored')
-    server.unlock(room(), { prior })
+    server.unlock(room(), { saved: prior })
     await window.settle(COVER_MS)
 
     expect([first.ended, window.join() !== first, window.text(), window.session.locked.value, window.session.conflict.value]).toEqual([true, true, 'Restored', false, undefined])
@@ -520,7 +520,7 @@ describe('a lock', () => {
     const prior = await savedAndLocked(window)
     window.type('held ')
     server.set(room(), 'saved Restored')
-    server.unlock(room(), { prior, notice: 'Restored by Ann' })
+    server.unlock(room(), { saved: prior, notice: 'Restored by Ann' })
     await window.settle()
 
     expect([window.session.conflict.value, window.session.notice.value, window.ports.clearUndo.mock.calls.length, window.text(), window.session.locked.value]).toEqual([undefined, 'Restored by Ann', 1, 'held saved Restored', false])
@@ -529,7 +529,7 @@ describe('a lock', () => {
   test('an op\'s notice clears at the next lock', async () => {
     const window = await sessionWindow()
     const prior = await savedAndLocked(window)
-    server.unlock(room(), { prior, notice: 'Restored by Ann' })
+    server.unlock(room(), { saved: prior, notice: 'Restored by Ann' })
     await window.settle()
     const shown = window.session.notice.value
 
@@ -547,7 +547,7 @@ describe('a lock', () => {
     await window.settle()
     window.type('held ')
     server.set(room(), 'Outside')
-    server.unlock(room(), { prior, notice: 'Changed outside the editor' })
+    server.unlock(room(), { saved: prior, notice: 'Changed outside the editor' })
     await window.settle()
 
     expect([window.session.conflict.value, window.calls.filter(([call]) => call === 'conflict'), window.text(), window.session.notice.value]).toEqual([{ text: 'held mine Hello', notice: 'Changed outside the editor' }, [['conflict', 'held mine Hello']], 'Outside', undefined])
@@ -561,7 +561,7 @@ describe('a lock', () => {
     server.lock(room())
     await window.settle()
     server.set(room(), 'Restored')
-    server.unlock(room(), { prior, notice: 'Restored by Ann' })
+    server.unlock(room(), { saved: prior, notice: 'Restored by Ann' })
     await window.settle()
 
     expect(window.session.conflict.value?.text).toBe('mine Hello')
@@ -574,7 +574,7 @@ describe('a lock', () => {
     server.lock(room())
     await window.settle()
     const cut = server.save(room())
-    server.unlock(room(), { prior: cut, notice: 'Published by Ann' })
+    server.unlock(room(), { saved: cut, notice: 'Published by Ann' })
     await window.settle()
 
     expect([window.session.conflict.value, window.text(), window.session.locked.value]).toEqual([undefined, 'mine Hello', false])
@@ -589,7 +589,7 @@ describe('a lock', () => {
     await window.settle()
     const during = [window.session.locked.value, sent(window, 'locked').length]
 
-    server.unlock(room(), { prior })
+    server.unlock(room(), { saved: prior })
     await window.settle()
 
     expect([during, window.session.locked.value, window.builds.length]).toEqual([[true, 1], false, 1])
@@ -609,7 +609,7 @@ describe('a lock', () => {
     await window.settle()
     const during = [window.builds.length, window.session.locked.value]
 
-    server.unlock(room(), { opId: 'op-9', prior })
+    server.unlock(room(), { opId: 'op-9', saved: prior })
     await window.settle()
 
     expect([during, window.builds.length, window.session.conflict.value?.text, server.text(room())]).toEqual([[1, true], 2, 'mine Hello', 'Hello'])
@@ -635,7 +635,7 @@ describe('a lock', () => {
     await window.settle(6000)
     const waiting = window.session.ladder.value
 
-    server.unlock(room(), { prior })
+    server.unlock(room(), { saved: prior })
     await window.settle()
 
     expect([loading, waiting, window.session.ladder.value]).toEqual(['loading', 'waiting', undefined])
@@ -673,7 +673,7 @@ describe('a lock', () => {
     const window = await sessionWindow()
     const prior = await savedAndLocked(window)
 
-    server.unlock(room(), { opId: 'op-2', prior })
+    server.unlock(room(), { opId: 'op-2', saved: prior })
     await window.settle()
 
     expect(window.session.locked.value).toBe(true)
@@ -689,7 +689,7 @@ describe('the conflict message', () => {
     server.lock(room())
     await window.settle()
     server.set(room(), 'Restored')
-    server.unlock(room(), { prior, notice: 'Restored by Ann' })
+    server.unlock(room(), { saved: prior, notice: 'Restored by Ann' })
     await window.settle()
     return window
   }
@@ -723,7 +723,7 @@ describe('the conflict message', () => {
     server.lock(room(), opId)
     await window.settle()
     const prior = server.save(room())
-    server.unlock(room(), { opId, prior })
+    server.unlock(room(), { opId, saved: prior })
     await window.settle()
     const again = window.session.conflict.value?.text
     await window.session.keepMine()
@@ -732,7 +732,7 @@ describe('the conflict message', () => {
     server.lock(room(), second)
     await window.settle()
     server.set(room(), 'mine Hello')
-    server.unlock(room(), { opId: second, prior: server.save(room()) })
+    server.unlock(room(), { opId: second, saved: server.save(room()) })
     await window.settle()
 
     expect([again, window.session.conflict.value]).toEqual(['mine Hello', undefined])
@@ -808,7 +808,7 @@ describe('the conflict message', () => {
     const prior = server.save(room())
     server.lock(room(), 'op-2')
     await window.settle()
-    server.unlock(room(), { opId: 'op-2', prior })
+    server.unlock(room(), { opId: 'op-2', saved: prior })
     await window.settle()
 
     expect(window.session.conflict.value?.text).toBe('mine Hello')

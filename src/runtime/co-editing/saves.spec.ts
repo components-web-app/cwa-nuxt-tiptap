@@ -109,7 +109,7 @@ describe('the pending marks', () => {
     server.lock(room())
     await window.settle()
     server.set(room(), 'Restored')
-    server.unlock(room(), { prior })
+    server.unlock(room(), { saved: prior })
     await window.settle()
 
     expect([window.text(), pendings(window)]).toEqual(['Restored', 0])
