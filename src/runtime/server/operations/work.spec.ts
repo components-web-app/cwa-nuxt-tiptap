@@ -85,7 +85,9 @@ describe('the action and the queue', () => {
 
   test('a done that fails an op still queued drops it, fails its starter, and locks no window for it', async () => {
     const { world } = ready()
-    world.onGo = (opId, person) => world.clock.after(3000, () => world.done(opId, true, person))
+    world.onGo = (opId, person) => {
+      world.clock.after(3000, () => world.done(opId, true, person))
+    }
     world.start(restore(), { opId: 'long' })
     world.start(restore(), { opId: 'waiting' })
     world.start(restore(), { opId: 'after' })
@@ -98,7 +100,9 @@ describe('the action and the queue', () => {
 
   test('a done for a queued op drops it only when it fails, and only from the person who started it', async () => {
     const { world } = ready()
-    world.onGo = (opId, person) => world.clock.after(3000, () => world.done(opId, true, person))
+    world.onGo = (opId, person) => {
+      world.clock.after(3000, () => world.done(opId, true, person))
+    }
     world.start(restore(), { opId: 'long' })
     world.start(restore(), { opId: 'waiting' })
     world.done('waiting', false, 'someone else')
