@@ -37,11 +37,11 @@ describe('the join guard', () => {
     await world.settle()
 
     const back = world.connect('a')
-    const moved = world.connect('b')
+    const other = world.connect('b')
     await back.send(authFrame('s1'), updateFrame('s1', typed(' queued')))
-    await moved.send(authFrame('s1'), updateFrame('s1', typed(' queued')))
+    await other.send(authFrame('s1'), updateFrame('s1', typed(' queued')))
 
-    expect([world.text('a'), world.text('b'), back.closes('s1'), moved.closes('s1')]).toEqual(['sent', '', [SESSION_CLOSES.seen.reason], [SESSION_CLOSES.seen.reason]])
+    expect([world.text('a'), world.text('b'), back.closes('s1'), other.closes('s1')]).toEqual(['sent', '', [SESSION_CLOSES.seen.reason], [SESSION_CLOSES.seen.reason]])
   })
 
   test('35 and 11: a message from a session the server cut or closed is dropped, even one already waiting behind its first', async () => {

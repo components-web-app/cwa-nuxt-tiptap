@@ -6,7 +6,7 @@ import { createCwaServerFetch } from '@cwa/nuxt/server'
 import { encodeMessage } from '../co-editing/protocol'
 import { createOwningServer } from './owner/server'
 import type { OwningServer } from './owner/server'
-import type { OwnerTexts } from './owner/owner'
+import type { OwnerTexts } from './owner/core'
 import type { Text } from './owner/names'
 import { namesOf } from './owner/names'
 import type { ApiFetch, Clock, Redis, Subscriber } from './owner/ports'
@@ -27,10 +27,11 @@ async function siteHeaders(host: string) {
   return request.headers
 }
 
-export function createSites({ server, redis, subscriber, clock, texts, log, sessions, allowed, hocuspocus }: {
+export function createSites({ server, redis, subscriber, lone, clock, texts, log, sessions, allowed, hocuspocus }: {
   server: string
   redis: Redis
   subscriber: Subscriber
+  lone: boolean
   clock: Clock
   texts: OwnerTexts
   log: CollaborationLog
@@ -59,6 +60,7 @@ export function createSites({ server, redis, subscriber, clock, texts, log, sess
       },
       texts,
       origin: { source: 'local' },
+      lone,
       connectionOf: (origin) => {
         const { source, connection } = (origin ?? {}) as { source?: string, connection?: { context?: unknown } }
         return source === 'connection' && isPerson(connection?.context) ? connection.context.id || undefined : undefined
@@ -68,8 +70,7 @@ export function createSites({ server, redis, subscriber, clock, texts, log, sess
         owned.set(id, { site, text })
         return {
           report: (room, message, conn) => conn ? sessions.connection(conn)?.sendStateless(message) : hocuspocus().documents.get(room)?.broadcastStateless(message),
-          log,
-          failed: (_iri, status) => log('failed', { status }),
+          log: (event, fields) => log(event, fields as Parameters<CollaborationLog>[1]),
           released: () => owned.delete(id),
           stoodDown: () => owned.delete(id),
         }
