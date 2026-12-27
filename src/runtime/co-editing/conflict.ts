@@ -1,4 +1,4 @@
-// The conflict message a session shows through the field saver: Keep mine starts a `keep` op with the window's words and shows them again, one message at a time, if it fails or its unlock or a rejoin leaves theirs, Use theirs drops them, and Copy copies them.
+// The conflict message a session shows through the field saver: Keep mine starts a `keep` op with the window's words and what its join holds of the room, and shows them again, one message at a time, if it fails or its unlock or a rejoin leaves theirs, Use theirs drops them, and Copy copies them.
 import { shallowRef } from 'vue'
 import * as Y from 'yjs'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
@@ -7,7 +7,7 @@ import type { Messages } from './protocol'
 
 export interface ConflictDeps {
   saver: () => Pick<CwaFieldSaver, 'conflict' | 'resolved'>
-  room: () => { name: string, send: (message: Messages['fromWindow']) => void } | undefined
+  room: () => { name: string, seen: () => Uint8Array, send: (message: Messages['fromWindow']) => void } | undefined
   copy: (text: string) => Promise<void> | void
   tookTheirs: () => void
   started: (opId: string) => void
@@ -51,7 +51,7 @@ export function useConflict({ saver, room, copy, tookTheirs, started }: Conflict
     keeping.set(opId, kept)
     drop()
     started(opId)
-    into.send({ type: 'start', opId, op: { kind: 'keep', room: into.name, update: Y.encodeStateAsUpdate(kept.words) } })
+    into.send({ type: 'start', opId, op: { kind: 'keep', room: into.name, update: Y.encodeStateAsUpdate(kept.words), seen: into.seen() } })
     next()
   }
 
@@ -68,11 +68,11 @@ export function useConflict({ saver, room, copy, tookTheirs, started }: Conflict
     kept && show(kept.shown, kept.words)
   }
 
-  function failed(opId: string) {
+  function failed(opId: string, notice?: string) {
     const kept = keeping.get(opId)
     if (kept) {
       keeping.delete(opId)
-      again.push(kept)
+      again.push(notice ? { ...kept, shown: { ...kept.shown, notice } } : kept)
       next()
     }
   }

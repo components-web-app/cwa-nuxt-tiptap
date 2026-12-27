@@ -11,7 +11,7 @@ import { openJoin } from './join'
 import type { JoinHandlers, OpenJoin } from './join'
 import { requestLadder } from './ladder'
 import { windowLock } from './lock'
-import { encodeMessage } from './protocol'
+import { encodeMessage, MISSED_AN_OP } from './protocol'
 import type { Messages } from './protocol'
 import { serverSaves } from './saves'
 import { connected, genOf, noteGen, onSocket } from './socket'
@@ -41,7 +41,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
   const saves = serverSaves({ saver: deps.saver, provider: () => (joined.value?.synced ? joined.value.provider : undefined) ?? held.provider(), reach: held.ask })
   const conflicts = useConflict({
     saver: deps.saver,
-    room: () => joined.value && { name: joined.value.name, send: message => send(joined.value!, message) },
+    room: () => joined.value && { name: joined.value.name, seen: () => Y.encodeSnapshot(Y.snapshot(joined.value!.doc)), send: message => send(joined.value!, message) },
     copy: deps.copy ?? (text => navigator.clipboard?.writeText(text)),
     tookTheirs: saves.tookTheirs,
     started: opId => ladder.begin(`start:${opId}`),
@@ -91,7 +91,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
           return ladder.end(`start:${message.opId}`)
         case 'fail':
           ladder.end(`start:${message.opId}`)
-          return conflicts.failed(message.opId)
+          return conflicts.failed(message.opId, message.reason === MISSED_AN_OP ? notice.value : undefined)
       }
     },
     payload: (join, payload) => join === joined.value ? saves.heard(payload) : held.heard(join, payload),

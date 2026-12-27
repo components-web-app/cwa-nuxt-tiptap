@@ -1,9 +1,11 @@
-// The typed messages between a window, its relay and a text's owner, and their encoding as text with Yjs bytes in base64.
+// The typed messages between a window, its relay and a text's owner, the reason a Keep mine that missed an op fails with, and their encoding as text with Yjs bytes in base64.
 export type Operation
   = | { kind: 'publish', iri: string, targetIri: string, at?: string }
     | { kind: 'delete', iri: string, targetIri: string }
     | { kind: 'restore', iri: string, targetIri: string }
-    | { kind: 'keep', room: string, update: Uint8Array }
+    | { kind: 'keep', room: string, update: Uint8Array, seen: Uint8Array }
+
+export const MISSED_AN_OP = 'missed an op'
 
 export type RequestKind = 'read' | 'rows' | 'write' | 'writeRow' | 'createRow' | 'history'
 
@@ -100,7 +102,7 @@ const operations: Record<Operation['kind'], Shape> = {
   publish: { iri: 'text', targetIri: 'text', at: 'text?' },
   delete: { iri: 'text', targetIri: 'text' },
   restore: { iri: 'text', targetIri: 'text' },
-  keep: { room: 'text', update: 'bytes' },
+  keep: { room: 'text', update: 'bytes', seen: 'bytes' },
 }
 
 const REQUESTS: RequestKind[] = ['read', 'rows', 'write', 'writeRow', 'createRow', 'history']

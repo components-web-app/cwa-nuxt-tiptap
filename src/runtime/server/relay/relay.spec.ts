@@ -208,7 +208,7 @@ describe('a window\'s other messages', () => {
     const writer = await world.open()
 
     reader.send({ type: 'start', opId: 'op-1', op: { kind: 'restore', iri: LIVE, targetIri: LIVE } })
-    writer.send({ type: 'start', opId: 'op-2', op: { kind: 'keep', room: `${SITE}/_api/component/html_contents/2#html@0`, update: new Uint8Array() } })
+    writer.send({ type: 'start', opId: 'op-2', op: { kind: 'keep', room: `${SITE}/_api/component/html_contents/2#html@0`, update: new Uint8Array(), seen: new Uint8Array() } })
     await world.advance(0)
 
     expect([reader.told('fail'), writer.told('fail'), world.of('start')]).toEqual([[{ type: 'fail', opId: 'op-1', reason: 'refused' }], [{ type: 'fail', opId: 'op-2', reason: 'refused' }], []])
