@@ -174,7 +174,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
       if (!joining.delete(id)) {
         return {}
       }
-      const newer = doc ? held.lineage.newerThan(room) : undefined
+      const newer = doc ? held.lineage.newerThan(room) ?? held.lineage.awayFrom(room) : undefined
       if (newer !== undefined) {
         endLineage(id, newer)
         return { lineage: newer }
@@ -243,6 +243,9 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
       held.presence.renew()
       drop(id)
       hooks.refused?.(id)
+    },
+    moved(text: Text, room: string, gen: number) {
+      texts.get(namesOf(text).id)?.lineage.moved(room, gen)
     },
     learn(text: Text, gen: number) {
       const id = namesOf(text).id

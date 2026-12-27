@@ -1,7 +1,7 @@
-// Loads a text for a new term: reads what the API stores, takes a term above every row's, fences each row, seeds a row when none can be used or loads the row another created first, compacts a history over 1 MB, puts the owners of that history's editor IDs back in Redis, and opens the text's one room with it.
+// Loads a text for a new term: reads what the API stores, with a row on a gen below the one Redis remembers read as unusable, takes a term above every row's, fences each row, seeds a row when none can be used or loads the row another created first, compacts a history over 1 MB, puts the owners of that history's editor IDs back in Redis, remembers its gen there, and opens the text's one room with it.
 import * as Y from 'yjs'
 import { roomName } from '../../co-editing/room-name'
-import type { Row } from '../text/state-row'
+import type { Row, Unread } from '../text/state-row'
 import type { Fresh, OwnerTexts, Saved, Target, TextRoom } from './core'
 import type { Fenced } from './fence'
 import { termAbove } from './lease'
@@ -27,6 +27,7 @@ export interface LoadDeps {
   newLineage: () => string
   ops: { seen: (ops: number) => void, ops: () => number }
   owners: (gen: number) => RowAuthors
+  gens: { remembered: () => Promise<number>, present: () => Promise<number[]>, remember: (gen: number) => Promise<unknown> }
   termed: (term: number) => void
   fence: (iri: string, row: Row, gen?: number) => Promise<Fenced>
   compact: (target: Target, history: { y: Uint8Array, gen: number }) => Promise<{ y: Uint8Array, gen: number, lineage: string, row: Row } | 'failed' | undefined>
@@ -50,12 +51,15 @@ export async function loadText(deps: LoadDeps, counted: number): Promise<Loaded 
   const draftIri = (live.item as Record<string, unknown>).draftResource
   const draft = typeof draftIri === 'string' ? await reads.fresh(draftIri) : undefined
   const drafted = draft && !draft.gone ? draft : undefined
-  const found: Found = { live: { iri: text.iri, item: live.item as Record<string, unknown> }, liveRow: live.row, liveUnread: live.unread, ...(drafted && { draft: { iri: drafted.iri, item: drafted.item as Record<string, unknown> }, draftRow: drafted.row, draftUnread: drafted.unread }) }
+  const floor = await deps.gens.remembered()
+  const usable = ({ row, unread }: { row?: Row, unread?: Unread }) => row && row.gen < floor ? { unread: { iri: row.iri, version: row.version, gen: row.gen } } : { row, unread }
+  const [liveRead, draftRead] = [usable(live), drafted && usable(drafted)]
+  const found: Found = { live: { iri: text.iri, item: live.item as Record<string, unknown> }, liveRow: liveRead.row, liveUnread: liveRead.unread, ...(drafted && { draft: { iri: drafted.iri, item: drafted.item as Record<string, unknown> }, draftRow: draftRead!.row, draftUnread: draftRead!.unread }) }
   const rows = [found.liveRow, found.draftRow].filter((row): row is Row => !!row)
   const term = termAbove(counted, rows.map(row => row.term))
   deps.termed(term)
   rows.forEach(row => deps.ops.seen(row.ops))
-  const plan = planLoad({ found, field: text.field, hash: texts.hash, newLineage: deps.newLineage })
+  const plan = planLoad({ found, field: text.field, hash: texts.hash, newLineage: deps.newLineage, remembered: floor, present: await deps.gens.present() })
   const loading = 'load' in plan.history ? plan.history.load : undefined
   for (const [iri, row] of [[text.iri, found.liveRow], [drafted?.iri, found.draftRow]] as const) {
     if (!row || !iri) {
@@ -95,6 +99,7 @@ export async function loadText(deps: LoadDeps, counted: number): Promise<Loaded 
     return 'stopped'
   }
   owners && await deps.owners(gen).restore(owners, y)
+  await deps.gens.remember(gen)
   const name = roomName({ site: text.site, iri: text.iri, field: text.field, gen })
   const direct = await deps.openRoom(name)
   await deps.owners(gen).reserve([direct.document!.clientID])

@@ -5,6 +5,7 @@ import { answersLocks, restore, startOp, untilGo } from '../../../../test/utils/
 import { createStateBlobs } from '../text/state-blob'
 import { siteBlobs, TEST_TEXT } from '../../../../test/utils/signed-blobs'
 import { createTexts } from '../text/text'
+import { namesOf } from './names'
 
 const STATES = '/_/collaboration_states'
 
@@ -235,6 +236,43 @@ describe('taking a text', () => {
       await site.advance(5000)
 
       expect([site.storedState()?.gen, stale.inbox.filter(({ type }) => type === 'lineage'), stale.closed]).toEqual([3, [{ type: 'lineage', gen: 3 }], 'lineage'])
+    })
+
+    test('is rebuilt one generation above every gen a window is on, so those windows are moved to the new one', async () => {
+      const site = await createOwnerSite({ live: { html: '<p>From the HTML</p>', version: 2 }, state: rowFor(['Old'], { gen: 2, signedWith: other }) })
+      const ahead = await site.open('b', 'bob', { gen: 7 })
+      await site.advance(5000)
+
+      expect([site.storedState()?.gen, ahead.inbox.filter(({ type }) => type === 'lineage'), ahead.closed]).toEqual([8, [{ type: 'lineage', gen: 8 }], 'lineage'])
+    })
+
+    test('signed, on a gen below the one Redis remembers for its text, is rebuilt above that gen under a new lineage', async () => {
+      const site = await createOwnerSite({ live: { html: '<p>Old</p>', version: 2 }, state: { ...rowFor(['Old'], { gen: 1 }), forVersion: 2 } })
+      await site.redis.client('test').set(namesOf(site.text).gen, '4')
+      await site.open('a')
+      await site.advance(1000)
+
+      expect([site.storedState()?.gen, site.storedState()?.lineage === 'l-1', await site.redis.client('test').get(namesOf(site.text).gen)]).toEqual([5, false, '5'])
+    })
+
+    test('signed, on the gen Redis remembers for its text, loads as written', async () => {
+      const site = await createOwnerSite({ live: { html: '<p>Old</p>', version: 2 }, state: { ...rowFor(['Old'], { gen: 4 }), forVersion: 2 } })
+      await site.redis.client('test').set(namesOf(site.text).gen, '4')
+      await site.open('a')
+      await site.advance(1000)
+
+      expect([site.owner('a')?.room()?.gen, site.storedState()?.lineage]).toEqual([4, 'l-1'])
+    })
+
+    test('a draft\'s, on a gen below the one Redis remembers for its text, is rebuilt above that gen', async () => {
+      const draft = `${LIVE}-draft-1`
+      const site = await createOwnerSite({ publishable: true, draft: { iri: draft, html: '<p>Start</p>', version: 1 } })
+      site.api.draftState = { ...rowFor(['Start'], { gen: 1 }), forVersion: 1 }
+      await site.redis.client('test').set(namesOf(site.text).gen, '4')
+      await site.open('a', 'alice', { iri: draft })
+      await site.advance(1000)
+
+      expect(site.owner('a')?.room()?.gen).toBe(5)
     })
 
     test('an older one of this text put back with its own hash, beside newer HTML, loads as written for other HTML: its history kept and the stored HTML put in as an outside change', async () => {

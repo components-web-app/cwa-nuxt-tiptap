@@ -133,6 +133,35 @@ describe('joining a text\'s one room', { timeout: 20_000 }, () => {
     expect([owners.refusedWith, seeds.refusedWith]).toEqual([TAKEN_REASON, TAKEN_REASON])
   })
 
+  test('a window joining a gen above its text\'s row is told the row\'s gen and closed', async () => {
+    const world = await start('', drafted(2))
+    const window = world.open('session=a', { name: roomOf(LIVE, 5) })
+
+    await until(() => window.told.some(message => message.type === 'lineage'))
+
+    expect([window.told, window.closedWith]).toEqual([[{ type: 'lineage', gen: 2 }], 'cwa:lineage'])
+  })
+
+  test('a window joining a gen above the one Redis remembers for its text is told that gen and closed', async () => {
+    const world = await start('', drafted(2))
+    await site.lone!.redis.set(namesOf(TEXT).gen, '7')
+    const window = world.open('session=a', { name: roomOf(LIVE, 9) })
+
+    await until(() => window.told.some(message => message.type === 'lineage'))
+
+    expect(window.told[0]).toEqual({ type: 'lineage', gen: 7 })
+  })
+
+  test('windows joining a gen above its text\'s row together are each told the row\'s gen and closed', async () => {
+    const world = await start('', drafted(2))
+    const first = world.open('session=a', { name: roomOf(LIVE, 5) })
+    const second = world.open('session=b', { name: roomOf(LIVE, 5) })
+
+    await until(() => !!first.closedWith && !!second.closedWith)
+
+    expect([first.told, first.closedWith, second.told, second.closedWith]).toEqual([[{ type: 'lineage', gen: 2 }], 'cwa:lineage', [{ type: 'lineage', gen: 2 }], 'cwa:lineage'])
+  })
+
   test('37: a window joining a gen older than its text\'s row is told the row\'s gen and closed', async () => {
     const world = await start('', drafted(2))
     const window = world.open('session=a', { name: roomOf(LIVE, 1) })

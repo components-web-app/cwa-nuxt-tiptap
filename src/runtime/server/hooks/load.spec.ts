@@ -7,6 +7,7 @@ import type { ApiFetch, Redis } from '../owner/ports'
 import { createAuthors } from '../access/authors'
 import { namesOf } from '../owner/names'
 import { rowAuthors } from '../owner/row-authors'
+import { rememberedGen } from '../owner/present'
 import type { Relay } from '../relay/relay'
 import { createLoad, LOAD_RETRY_MS } from './load'
 import type { Person } from './sessions'
@@ -33,12 +34,12 @@ function loading() {
   const clock = createFakeClock(redis)
   const rows: unknown[] = []
   const fetch = vi.fn<ApiFetch>(async () => ({ status: 200, headers: {}, body: { member: rows } }))
-  const relay = { join: vi.fn(async () => ({})), leave: vi.fn(), learn: vi.fn() } as unknown as Relay
-  const load = createLoad({ server: 'a', clock, blobs: siteBlobs, owners: (of, gen) => rowAuthors({ redis: redis.client('a') as unknown as Redis, text: of })(gen), siteOf: async () => ({ relay, fetch }) })
+  const relay = { join: vi.fn(async () => ({})), leave: vi.fn(), learn: vi.fn(), moved: vi.fn() }
+  const load = createLoad({ server: 'a', clock, blobs: siteBlobs, owners: (of, gen) => rowAuthors({ redis: redis.client('a') as unknown as Redis, text: of })(gen), remembered: of => rememberedGen(redis.client('a') as unknown as Redis, of), siteOf: async () => ({ relay: relay as unknown as Relay, fetch }) })
   const person: Person = { id: '', key: 'k', user: '/_api/_/users/a', cookie: 'session=a', site: SITE, text, iri: LIVE, room: ROOM, target: LIVE }
   let loaded: Uint8Array | undefined | 'pending' = 'pending'
-  const start = () => load({ documentName: ROOM, context: person }).then(y => loaded = y)
-  return { redis, clock, rows, fetch, start, loaded: () => loaded }
+  const start = (documentName = ROOM) => load({ documentName, context: { ...person, room: documentName } }).then(y => loaded = y)
+  return { redis, clock, rows, fetch, relay, start, loaded: () => loaded }
 }
 
 const text_ = (y: unknown) => {
@@ -66,5 +67,57 @@ describe('loading a room', () => {
     await world.start()
 
     expect([text_(world.loaded()), await createAuthors({ redis: world.redis.client('t') as unknown as Redis, key: namesOf(text).authors(0) }).owner(77)]).toEqual(['first', '/_api/_/users/ann'])
+  })
+
+  test('a row on a lower gen than the window\'s room tells the relay the room moved down to it, and loads nothing', async () => {
+    const world = loading()
+    world.rows.push(rowItem(1, 'first'))
+    await world.start(`${SITE}${LIVE}#html@4`)
+
+    expect([world.loaded(), world.relay.moved.mock.calls]).toEqual([undefined, [[text, `${SITE}${LIVE}#html@4`, 1]]])
+  })
+
+  test('a window on the gen Redis remembers, above its text\'s row, waits for that gen\'s row', async () => {
+    const world = loading()
+    await world.redis.client('t').set(namesOf(text).gen, '2')
+    world.rows.push(rowItem(1, 'first'))
+    world.start(`${SITE}${LIVE}#html@2`)
+    await world.clock.advance(LOAD_RETRY_MS * 3)
+    const early = world.loaded()
+    world.rows.splice(0, 1, rowItem(2, 'second'))
+    await world.clock.advance(LOAD_RETRY_MS)
+
+    expect([early, text_(world.loaded()), world.relay.moved.mock.calls]).toEqual(['pending', 'second', []])
+  })
+
+  test('a window above the gen Redis remembers and its text\'s row is moved down to the newer of them', async () => {
+    const world = loading()
+    await world.redis.client('t').set(namesOf(text).gen, '3')
+    world.rows.push(rowItem(1, 'first'))
+    await world.start(`${SITE}${LIVE}#html@9`)
+
+    expect(world.relay.moved.mock.calls).toEqual([[text, `${SITE}${LIVE}#html@9`, 3]])
+  })
+
+  test('a row below the gen Redis remembers for its text is waited past, never loaded or moved to', async () => {
+    const world = loading()
+    await world.redis.client('t').set(namesOf(text).gen, '3')
+    world.rows.push(rowItem(1, 'replayed'))
+    world.start(`${SITE}${LIVE}#html@3`)
+    await world.clock.advance(LOAD_RETRY_MS * 3)
+    const early = world.loaded()
+    world.rows.splice(0, 1, rowItem(3, 'current'))
+    await world.clock.advance(LOAD_RETRY_MS)
+
+    expect([early, text_(world.loaded()), world.relay.moved.mock.calls]).toEqual(['pending', 'current', []])
+  })
+
+  test('a window below the gen Redis remembers learns that gen, even beside a row on its own older gen', async () => {
+    const world = loading()
+    await world.redis.client('t').set(namesOf(text).gen, '3')
+    world.rows.push(rowItem(1, 'replayed'))
+    await world.start(`${SITE}${LIVE}#html@1`)
+
+    expect([world.loaded(), world.relay.learn.mock.calls]).toEqual([undefined, [[text, 3]]])
   })
 })
