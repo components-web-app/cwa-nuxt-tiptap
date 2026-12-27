@@ -83,6 +83,31 @@ describe('the action and the queue', () => {
     expect(world.of('fail')).toEqual([{ type: 'fail', opId: 'waiting', reason: 'busy' }])
   })
 
+  test('a done that fails an op still queued drops it, fails its starter, and locks no window for it', async () => {
+    const { world } = ready()
+    world.onGo = (opId, person) => world.clock.after(3000, () => world.done(opId, true, person))
+    world.start(restore(), { opId: 'long' })
+    world.start(restore(), { opId: 'waiting' })
+    world.start(restore(), { opId: 'after' })
+    world.done('waiting', false)
+    world.done('waiting', false)
+    await world.advance(40_000)
+
+    expect([world.of('fail'), [...new Set(world.of('lock').map(({ opId }) => opId))]]).toEqual([[{ type: 'fail', opId: 'waiting', reason: 'done' }], ['long', 'after']])
+  })
+
+  test('a done for a queued op drops it only when it fails, and only from the person who started it', async () => {
+    const { world } = ready()
+    world.onGo = (opId, person) => world.clock.after(3000, () => world.done(opId, true, person))
+    world.start(restore(), { opId: 'long' })
+    world.start(restore(), { opId: 'waiting' })
+    world.done('waiting', false, 'someone else')
+    world.done('waiting', true)
+    await world.advance(10_000)
+
+    expect([world.of('fail'), world.of('unlock').map(({ opId }) => opId)]).toEqual([[], ['long', 'waiting']])
+  })
+
   test('no op runs before the owner opens the pipeline, and a stop fails those waiting', async () => {
     const world = createOpsWorld()
     const pipeline = world.attach(createPipeline(world.core))
