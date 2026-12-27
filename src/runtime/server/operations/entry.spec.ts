@@ -1,77 +1,85 @@
 import { describe, expect, test } from 'vitest'
+import type { Messages } from '../../co-editing/protocol'
 import { createOpEntry, readOpRequest } from './entry'
-import { createOwnerSite, LIVE } from '../../../../test/utils/owner-site'
-import type { OwnerSite } from '../../../../test/utils/owner-site'
-import { answersLocks, heardOn, restore } from '../../../../test/utils/owner-ops'
+import type { EntryBody, EntryRelay } from './entry'
+import { createFakeRedis } from '../../../../test/utils/fake-redis'
+import { createFakeClock } from '../../../../test/utils/fake-clock'
+import { LIVE, restore } from '../../../../test/utils/ops-core'
 
-function entryOn(site: OwnerSite, at: string) {
+const text = { site: 'site.test', iri: LIVE, field: 'html' }
+
+function entryOn() {
+  const clock = createFakeClock(createFakeRedis())
+  const log: unknown[] = []
+  const relay: EntryRelay = {
+    join: async joining => void log.push(['join', joining]),
+    heard: (id, message) => void log.push(['heard', id, message]),
+    leave: id => void log.push(['leave', id]),
+  }
   let made = 0
-  const entry = createOpEntry({ relay: site.server(at).owning.relay, clock: site.clock.for(at), newId: () => `${at}-entry-${++made}` })
-  site.told.push((conn, message) => entry.tell(conn, message))
-  return (body: Parameters<typeof entry.handle>[0]['body'], { cookie = 'admin', closed = new Promise(() => {}) }: { cookie?: string, closed?: Promise<unknown> } = {}) => {
+  const entry = createOpEntry({ relay, clock, newId: () => `entry-${++made}` })
+  const send = (body: EntryBody, closed: Promise<unknown> = new Promise(() => {})) => {
     let answer: unknown
-    entry.handle({ text: site.text, iri: LIVE, cookie, body, closed }).then(result => answer = result)
+    entry.handle({ text, iri: LIVE, cookie: 'admin', body, closed }).then(result => answer = result)
     return () => answer
   }
-}
-
-async function ready() {
-  const site = await createOwnerSite()
-  answersLocks(await site.open('a', 'alice'))
-  await site.advance(1000)
-  return { site, heard: heardOn(site) }
+  const tell = (conn: string, message: Messages['toWindow']) => entry.tell(conn, message)
+  return { clock, log, send, tell }
 }
 
 describe('the entry route', () => {
-  test('a start over the route is answered at `go`, and its done once the op unlocks, whatever room the request names', async () => {
-    const { site } = await ready()
-    const send = entryOn(site, 'b')
-    const started = send({ type: 'start', opId: 'op-1', op: restore() })
-    await site.advance(2000)
-    site.api.live = { html: '<p>Earlier</p>', version: site.api.live.version + 1 }
-    const done = send({ type: 'done', opId: 'op-1', ok: true, epoch: 5 })
-    await site.advance(2000)
+  test('a start is a connection of its own on the relay, named by the room of the gen it gives, and answered at `go`', async () => {
+    const { clock, log, send, tell } = entryOn()
+    const started = send({ type: 'start', opId: 'op-1', op: restore(), gen: 2 })
+    await clock.advance(0)
+    tell('entry-1', { type: 'go', opId: 'op-1' })
+    await clock.advance(0)
 
-    expect([started(), done(), site.stored()]).toEqual([{ go: true }, { done: true }, '<p>Earlier</p>'])
+    expect([started(), log]).toEqual([{ go: true }, [
+      ['join', { id: 'entry-1', text, iri: LIVE, room: `site.test${LIVE}#html@2`, cookie: 'admin', canWrite: true }],
+      ['heard', 'entry-1', { type: 'start', opId: 'op-1', op: restore() }],
+      ['leave', 'entry-1'],
+    ]])
   })
 
-  test('the open start request counts as a connection: with nobody else there, the op runs on its cookie', async () => {
-    const site = await createOwnerSite()
-    const send = entryOn(site, 'b')
-    const started = send({ type: 'start', opId: 'op-1', op: restore() })
-    await site.advance(2000)
+  test('a done is answered once its op unlocks, and a fail with its reason', async () => {
+    const { clock, send, tell } = entryOn()
+    const done = send({ type: 'done', opId: 'op-1', ok: true })
+    const failed = send({ type: 'start', opId: 'op-2', op: restore() })
+    await clock.advance(0)
+    tell('entry-1', { type: 'unlock', opId: 'op-1', ops: 1, sv: new Uint8Array(), edit: new Uint8Array(), base: new Uint8Array(), prior: new Uint8Array() })
+    tell('entry-2', { type: 'fail', opId: 'op-2', reason: 'busy' })
+    await clock.advance(0)
 
-    expect([started(), site.owners(), site.calls.every(({ request }) => request.headers.cookie === 'admin')]).toEqual([{ go: true }, ['b'], true])
+    expect([done(), failed()]).toEqual([{ done: true }, { fail: 'busy' }])
   })
 
-  test('a start whose request closes before `go` is aborted', async () => {
-    const { site, heard } = await ready()
-    const bob = await site.open('b', 'bob')
-    bob.heard = message => message.type === 'lock' && site.clock.after(1000, () => bob.send({ type: 'locked', opId: message.opId }))
+  test('a start whose request closes before `go` fails `closed`, and one never answered fails after 15 s', async () => {
+    const { clock, send } = entryOn()
     let close = () => {}
-    const started = send()
-    function send() {
-      return entryOn(site, 'b')({ type: 'start', opId: 'op-1', op: restore() }, { closed: new Promise<void>(resolve => close = resolve) })
-    }
-    await site.advance(200)
+    const closing = send({ type: 'start', opId: 'op-1', op: restore() }, new Promise<void>(resolve => close = resolve))
+    const silent = send({ type: 'start', opId: 'op-2', op: restore() })
+    await clock.advance(200)
     close()
-    await site.advance(3000)
+    await clock.advance(14_700)
+    const early = silent()
+    await clock.advance(200)
 
-    expect([started(), heard.of('go'), heard.of('unlock').map(({ epochs }) => Object.values(epochs))]).toEqual([{ fail: 'closed' }, [], [[0]]])
+    expect([closing(), early, silent()]).toEqual([{ fail: 'closed' }, undefined, { fail: 'timeout' }])
   })
 })
 
 describe('a plain request to start or finish an action', () => {
-  const start = (op: object) => ({ iri: LIVE, field: 'html', epoch: 2, body: { type: 'start', opId: 'op-1', op } })
+  const start = (op: object) => ({ iri: LIVE, field: 'html', gen: 2, body: { type: 'start', opId: 'op-1', op } })
 
-  test('is read for a publish, a delete or a restore, with the room\'s epoch', () => {
+  test('is read for a publish, a delete or a restore, with the room\'s gen', () => {
     const read = ['publish', 'delete', 'restore'].map(kind => readOpRequest(start({ kind, iri: LIVE, targetIri: LIVE }))?.body)
 
-    expect(read).toEqual(['publish', 'delete', 'restore'].map(kind => ({ type: 'start', opId: 'op-1', op: { kind, iri: LIVE, targetIri: LIVE }, epoch: 2 })))
+    expect(read).toEqual(['publish', 'delete', 'restore'].map(kind => ({ type: 'start', opId: 'op-1', op: { kind, iri: LIVE, targetIri: LIVE }, gen: 2 })))
   })
 
-  test('an unknown action kind is refused', () => {
-    expect([readOpRequest(start({ kind: 'handoff', room: `site.test${LIVE}#html@0` })), readOpRequest(start({ kind: 'moved', room: `site.test${LIVE}#html@0` }))]).toEqual([undefined, undefined])
+  test('a keep or an unknown action kind is refused', () => {
+    expect([readOpRequest(start({ kind: 'keep', room: `site.test${LIVE}#html@0`, update: '' })), readOpRequest(start({ kind: 'handoff', room: `site.test${LIVE}#html@0` }))]).toEqual([undefined, undefined])
   })
 
   test('a finish is read with its outcome, and anything else, or a field or text not named plainly, is refused', () => {
@@ -79,11 +87,11 @@ describe('a plain request to start or finish an action', () => {
 
     expect([
       readOpRequest(done)?.body,
-      readOpRequest({ ...done, body: { type: 'locked', opId: 'op-1' } }),
+      readOpRequest({ ...done, body: { type: 'locked', opId: 'op-1', sv: '' } }),
       readOpRequest({ ...done, field: 'html.x' }),
       readOpRequest({ ...done, iri: 'https://elsewhere.test/component/1' }),
-      readOpRequest({ ...done, epoch: -1 }),
+      readOpRequest({ ...done, gen: -1 }),
       readOpRequest(undefined),
-    ]).toEqual([{ type: 'done', opId: 'op-1', ok: false, epoch: 0 }, undefined, undefined, undefined, undefined, undefined])
+    ]).toEqual([{ type: 'done', opId: 'op-1', ok: false, gen: 0 }, undefined, undefined, undefined, undefined, undefined])
   })
 })

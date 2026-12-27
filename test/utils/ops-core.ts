@@ -1,0 +1,212 @@
+// A fake owner core for the operation pipeline's specs: one room on a real Yjs document, the API's versions and rows in memory, a bus that records what the owner sends, and linked servers whose documents ack a lock with their own state vector.
+import * as Y from 'yjs'
+import type { Messages, Operation } from '../../src/runtime/co-editing/protocol'
+import { createTexts } from '../../src/runtime/server/text/text'
+import type { Fresh, Html, OpBody, OwnerCore, SaveInput, SaveOutcome, Saved, Target, TextRoom, Pipeline } from '../../src/runtime/server/owner/core'
+import type { Holder } from '../../src/runtime/server/saving/proxy'
+import type { Row } from '../../src/runtime/server/text/state-row'
+import type { OwnerRequest } from '../../src/runtime/server/linking/relay-write'
+import { createFakeRedis } from './fake-redis'
+import { createFakeClock } from './fake-clock'
+
+export const LIVE = '/_/components/text'
+export const DRAFT = '/_/components/text-draft'
+export const ROOM = `site.test${LIVE}#html@0`
+export const texts = createTexts([])
+
+type Op = Messages['op']
+type Sent<T extends OpBody['type']> = Extract<OpBody, { type: T }>
+export type Version = { draft: boolean, version: number, html: Html, row?: Row }
+export type Written = { iri: string, forVersion: number, y: Uint8Array, html: Html, hash: string, created: boolean }
+
+export interface Peer {
+  server: string
+  conns: string[]
+  doc: Y.Doc
+  held: Uint8Array[]
+  hold: boolean
+  ackAfter: number
+  silent: boolean
+  type: (html: string) => void
+  deliver: () => void
+}
+
+export const htmlOf = (doc: Y.Doc) => texts.toHtml(doc)
+
+export function docOf(y: Uint8Array) {
+  const doc = new Y.Doc({ gc: false })
+  Y.applyUpdate(doc, y)
+  return doc
+}
+
+export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = true, servers = ['a'] }: { html?: string, draft?: string, publishable?: boolean, servers?: string[] } = {}) {
+  const clock = createFakeClock(createFakeRedis())
+  const doc = new Y.Doc({ gc: false })
+  doc.transact(() => texts.replace(doc, html), 'seed')
+  const api = new Map<string, Version>([[LIVE, { draft: false, version: 1, html }]])
+  draft && api.set(DRAFT, { draft: true, version: 1, html })
+  const sent: OpBody[] = []
+  const writes: Written[] = []
+  const saves: { input: SaveInput, holder?: Holder, html: Html }[] = []
+  const retargets: Target[] = []
+  const holds: boolean[] = []
+  const state = { acting: true, ops: 0, typist: { server: 'a', conn: 'a1' } as Holder | undefined, history: 'Ann' as string | undefined, present: [...servers] }
+  let pipeline: Pipeline | undefined
+  const snapshot = () => Y.snapshot(doc)
+  const room: TextRoom = {
+    text: { site: 'site.test', iri: LIVE, field: 'html' },
+    name: ROOM,
+    gen: 0,
+    lineage: 'lineage-1',
+    doc,
+    target: { iri: draft ? DRAFT : LIVE, draft: !!draft, publishable, version: 1, html, row: undefined },
+    saved: { y: Y.encodeStateAsUpdate(doc), snapshot: snapshot(), html },
+  }
+
+  const peers = new Map<string, Peer>()
+  function peer(server: string, conns = [`${server}1`]): Peer {
+    const peerDoc = new Y.Doc({ gc: false })
+    Y.applyUpdate(peerDoc, Y.encodeStateAsUpdate(doc), 'sync')
+    const made: Peer = {
+      server,
+      conns,
+      doc: peerDoc,
+      held: [],
+      hold: false,
+      ackAfter: 0,
+      silent: false,
+      type: next => peerDoc.transact(() => texts.replace(peerDoc, next), 'typing'),
+      deliver: () => made.held.splice(0).forEach(update => Y.applyUpdate(doc, update, { peer: server })),
+    }
+    peerDoc.on('update', (update: Uint8Array, origin: unknown) => {
+      if (origin !== 'sync') {
+        made.hold ? made.held.push(update) : Y.applyUpdate(doc, update, { peer: server })
+      }
+    })
+    peers.set(server, made)
+    return made
+  }
+  servers.forEach(server => peer(server))
+
+  const persons = new Map<string, string>()
+  const acked = new Set<string>()
+  const ack = (made: Peer, opId: string) => pipeline?.heard({ type: 'ack', term: 1, opId, server: made.server, conns: made.conns, sv: Y.encodeStateVector(made.doc) })
+
+  const world = {
+    clock,
+    doc,
+    room,
+    api,
+    sent,
+    writes,
+    saves,
+    retargets,
+    holds,
+    state,
+    peers,
+    peer,
+    saving: async (input: SaveInput, _holder?: Holder): Promise<SaveOutcome> => {
+      const target = room.target
+      if (input.html === room.saved.html) {
+        return 'nothing'
+      }
+      const known = api.get(target.iri)!
+      api.set(target.iri, { ...known, version: known.version + 1, html: input.html })
+      room.target = { ...target, version: known.version + 1, html: input.html }
+      room.saved = { y: input.y, snapshot: Y.decodeSnapshot(input.snapshot), html: input.html }
+      return 'saved'
+    },
+    onGo: (opId: string, person: string) => world.done(opId, true, person),
+    of: <T extends OpBody['type']>(type: T) => sent.filter((message): message is Sent<T> => message.type === type),
+    attach(made: Pipeline) {
+      pipeline = made
+      return made
+    },
+    done: (opId: string, ok: boolean, person = 'admin') => pipeline?.heard({ type: 'done', term: 1, opId, ok, person }),
+    start(op: Operation, { opId = 'op-1', person = 'admin', server = 'a', conn = 'a-admin' } = {}) {
+      persons.set(opId, person)
+      pipeline!.start({ type: 'start', term: 1, server, conn, person, opId, op })
+    },
+    html: () => texts.toHtml(doc),
+    advance: (ms: number) => clock.advance(ms),
+  }
+
+  const core: OwnerCore = {
+    text: room.text,
+    server: 'a',
+    clock,
+    origin: { source: 'owner' },
+    texts,
+    acting: () => state.acting,
+    term: () => 1,
+    ops: () => state.ops,
+    nextOps: async () => ++state.ops,
+    send(message) {
+      sent.push(message)
+      if (message.type === 'lock') {
+        peers.forEach((made) => {
+          const key = `${made.server} ${message.opId}`
+          if (made.silent || acked.has(key)) {
+            return
+          }
+          acked.add(key)
+          clock.after(made.ackAfter, () => ack(made, message.opId))
+        })
+      }
+      if (message.type === 'go') {
+        const person = persons.get(message.opId) ?? 'admin'
+        clock.after(0, () => world.onGo(message.opId, person))
+      }
+    },
+    room: () => room,
+    present: () => state.present,
+    hold: on => holds.push(on),
+    save: async (input, holder) => {
+      saves.push({ input, holder, html: input.html })
+      return world.saving(input, holder)
+    },
+    typist: () => state.typist,
+    fresh: async (iri): Promise<Fresh> => {
+      const known = api.get(iri)
+      return known ? { gone: false, iri, draft: known.draft, version: known.version, html: known.html, row: known.row, item: { '@id': iri } } : { gone: true }
+    },
+    request: async (build: OwnerRequest) => build.kind === 'history' && state.history !== undefined
+      ? { status: 200, body: { entries: [{ user: { username: state.history } }] } }
+      : { status: 403 },
+    writeRow: async (target, y, written) => {
+      writes.push({ iri: target.iri, forVersion: target.version, y, html: written, hash: texts.hash(written), created: !target.row })
+      const row: Row = { iri: `${target.iri}/row`, version: writes.length, forVersion: target.version, htmlHash: texts.hash(written), state: '', y, gen: 0, lineage: room.lineage, term: 1, server: 'a', ops: state.ops }
+      const known = api.get(target.iri)
+      known && api.set(target.iri, { ...known, row })
+      return row
+    },
+    retarget: (target, saved?: Saved) => {
+      retargets.push(target)
+      room.target = target
+      saved && (room.saved = saved)
+    },
+    reportSaved: () => {},
+  }
+
+  return Object.assign(world, { core })
+}
+
+export type OpsWorld = ReturnType<typeof createOpsWorld>
+
+export const restore = (iri = LIVE) => ({ kind: 'restore' as const, iri: LIVE, targetIri: iri })
+export const publish = () => ({ kind: 'publish' as const, iri: LIVE, targetIri: DRAFT })
+export const deleteDraft = () => ({ kind: 'delete' as const, iri: LIVE, targetIri: DRAFT })
+
+export function wordsIn(y: Uint8Array) {
+  const doc = docOf(y)
+  const html = texts.toHtml(doc)
+  doc.destroy()
+  return html
+}
+
+export function applyUnlock(peerDoc: Y.Doc, unlock: Sent<'unlock'>) {
+  Y.applyUpdate(peerDoc, unlock.edit, 'sync')
+  return texts.toHtml(peerDoc)
+}
+
+export type { Op }
