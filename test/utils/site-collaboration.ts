@@ -15,7 +15,7 @@ const realTimeout = globalThis.setTimeout
 
 export const HOST = 'site.test'
 export const LIVE = '/_api/component/html_contents/1'
-export const roomOf = (iri = LIVE, epoch = 0) => `${HOST}${iri}#html@${epoch}`
+export const roomOf = (iri = LIVE, gen = 0) => `${HOST}${iri}#html@${gen}`
 export const texts = createTexts([])
 
 export function fakeApi(html = '<p>Start</p>') {
@@ -54,16 +54,17 @@ export async function serve(collaboration: Collaboration) {
   const url = `ws://127.0.0.1:${(http.address() as AddressInfo).port}`
   const windows: HocuspocusProvider[] = []
 
-  function open(cookie: string, { name = roomOf(), host = HOST, document }: { name?: string, host?: string, document?: Y.Doc } = {}) {
+  function open(cookie: string, { name = roomOf(), host = HOST, document, socket: shared }: { name?: string, host?: string, document?: Y.Doc, socket?: HocuspocusProvider } = {}) {
     const Signed = class extends WebSocket {
       constructor(address: string) {
         super(address, { headers: { 'cookie': cookie, 'x-forwarded-host': host } })
       }
     }
-    const socket = new HocuspocusProviderWebsocket({ url, WebSocketPolyfill: Signed, maxAttempts: 1 })
-    const provider = new HocuspocusProvider({ websocketProvider: socket, name, ...document && { document } })
+    const socket = shared?.configuration.websocketProvider ?? new HocuspocusProviderWebsocket({ url, WebSocketPolyfill: Signed, maxAttempts: 1 })
+    const provider = new HocuspocusProvider({ websocketProvider: socket, name, sessionAwareness: true, ...document && { document } })
     provider.attach()
-    const window = Object.assign(provider, { heard: [] as string[], told: [] as Messages['toWindow'][], refused: false })
+    const window = Object.assign(provider, { heard: [] as string[], told: [] as Messages['toWindow'][], refused: false, closedWith: undefined as string | undefined })
+    provider.on('close', ({ event }: { event?: { reason?: string } }) => window.closedWith ??= event?.reason)
     provider.on('stateless', ({ payload }: { payload: string }) => {
       const message = decodeMessage('toWindow', payload)
       message ? window.told.push(message) : window.heard.push(payload)

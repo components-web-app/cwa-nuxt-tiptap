@@ -67,8 +67,9 @@ describe('editing carries on while Redis is away', () => {
     const warn = vi.fn()
     const loaded = new Map<string, object>()
     const back = vi.fn()
-    keepEditingWithoutRedis(redis as never, { warn, isLoaded: (name, document) => loaded.get(name) === document, back })
-    return { redis, original, warn, loaded, back }
+    const lost = vi.fn()
+    keepEditingWithoutRedis(redis as never, { warn, isLoaded: (name, document) => loaded.get(name) === document, back, lost })
+    return { redis, original, warn, loaded, back, lost }
   }
 
   test('Redis being back is told at once, in the same turn, before anything it resyncs can land', () => {
@@ -77,6 +78,17 @@ describe('editing carries on while Redis is away', () => {
     redis.pub.emit('ready')
 
     expect(back).toHaveBeenCalledTimes(1)
+  })
+
+  test('13: Redis lost is told each time it is noticed, by a client\'s error or a failing step, so the relays close their sessions', async () => {
+    const { redis, original, lost } = linked()
+
+    redis.pub.emit('error', down)
+    original.onChange.mockRejectedValueOnce(down)
+    await redis.onChange({} as never)
+    redis.pub.emit('ready')
+
+    expect(lost).toHaveBeenCalledTimes(2)
   })
 
   test('a Redis failure in any step is not the editor\'s failure, and is reported once until Redis is back', async () => {

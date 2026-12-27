@@ -1,4 +1,4 @@
-// Links the site's servers through Redis when NUXT_CWA_REDIS_URL is set, so typing, leases and operations cross between them; without it, a lone server keeps them in this process, and while Redis is away each server carries on with what it holds.
+// Links the site's servers through Redis when NUXT_CWA_REDIS_URL is set, so typing, leases and operations cross between them; without it, a lone server keeps them in this process, and Redis lost is told each time it is noticed, so the relays close their sessions.
 import type { Extension } from '@hocuspocus/server'
 import { HOCUSPOCUS_REDIS } from '../owner/hocuspocus'
 import type { Redis, Subscriber } from '../owner/ports'
@@ -63,8 +63,9 @@ export function redisConnection({ redisUrl, redisPassword }: RedisSetting): Conn
   }
 }
 
-export function keepEditingWithoutRedis(redis: RedisLike & Partial<Record<typeof HOOKS[number], Hook>>, { warn, isLoaded, back = () => {} }: {
+export function keepEditingWithoutRedis(redis: RedisLike & Partial<Record<typeof HOOKS[number], Hook>>, { warn, isLoaded, back = () => {}, lost: told = () => {} }: {
   back?: () => void
+  lost?: () => void
   warn: (message: string) => void
   isLoaded: (documentName: string, document: object) => boolean
 }) {
@@ -73,6 +74,7 @@ export function keepEditingWithoutRedis(redis: RedisLike & Partial<Record<typeof
   const lost = () => {
     away || warn('Redis cannot be reached: typing on this server may not reach the other servers, or be saved, until Redis is back.')
     away = true
+    told()
   }
 
   for (const hook of HOOKS) {
@@ -103,14 +105,14 @@ export function keepEditingWithoutRedis(redis: RedisLike & Partial<Record<typeof
   return redis
 }
 
-export async function linkServers(setting: RedisSetting, { warn, isLoaded }: { warn: (message: string) => void, isLoaded: (documentName: string, document: object) => boolean }): Promise<{ redis: Redis, subscriber: Subscriber, extension?: Extension }> {
+export async function linkServers(setting: RedisSetting, { warn, isLoaded, lost }: { warn: (message: string) => void, isLoaded: (documentName: string, document: object) => boolean, lost?: () => void }): Promise<{ redis: Redis, subscriber: Subscriber, extension?: Extension }> {
   const connection = redisConnection(setting)
   if (!connection) {
     return createLoneRedis()
   }
   const { Redis } = await import('@hocuspocus/extension-redis')
   const extension = new Redis({ ...connection, prefix: 'hocuspocus', ...HOCUSPOCUS_REDIS } as never)
-  keepEditingWithoutRedis(extension as never, { warn, isLoaded })
+  keepEditingWithoutRedis(extension as never, { warn, isLoaded, lost })
   const pub = (extension as unknown as { pub: RedisClient }).pub
   const [redis, subscriber] = [pub.duplicate(), pub.duplicate()]
   redis.on('error', () => {})
