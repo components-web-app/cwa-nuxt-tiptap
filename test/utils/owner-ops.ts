@@ -1,4 +1,5 @@
 // Drives operations on an owner site: what the op channel carried, windows that answer a lock as the browser does, time passing with some Redis messages held, and an admin's request that starts an operation and finishes it once told to go.
+import * as Y from 'yjs'
 import { decodeMessage } from '../../src/runtime/co-editing/protocol'
 import type { Messages, Operation } from '../../src/runtime/co-editing/protocol'
 import { LIVE, SITE } from './owner-site'
@@ -22,7 +23,7 @@ export function heardOn(site: OwnerSite) {
 }
 
 export function answersLocks(window: Window) {
-  window.heard = message => message.type === 'lock' && window.send({ type: 'locked', opId: message.opId })
+  window.heard = message => message.type === 'lock' && window.send({ type: 'locked', opId: message.opId, sv: Y.encodeStateVector(window.doc) })
   return window
 }
 

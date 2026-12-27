@@ -1,4 +1,4 @@
-// Loads a text for a new term: reads what the API stores, takes a term above every row's, fences each row, seeds a row when none can be used, and opens the text's one room with that history.
+// Loads a text for a new term: reads what the API stores, takes a term above every row's, fences each row, seeds a row when none can be used or loads the row another created first, and opens the text's one room with that history.
 import * as Y from 'yjs'
 import { roomName } from '../../co-editing/room-name'
 import type { Row } from '../text/state-row'
@@ -63,14 +63,17 @@ export async function loadText(deps: LoadDeps, counted: number): Promise<Loaded 
     }
     plan.target.row === row && (plan.target.row = fenced.row)
   }
-  const { gen, lineage } = 'seed' in plan.history ? plan.history.seed : { gen: plan.history.gen, lineage: plan.history.load.lineage }
-  const y = loading?.y ?? texts.seed(plan.target.html)
+  let { gen, lineage } = 'seed' in plan.history ? plan.history.seed : { gen: plan.history.gen, lineage: plan.history.load.lineage }
+  let y = loading?.y ?? texts.seed(plan.target.html)
   if ('seed' in plan.history) {
     const made = await reads.writeRow(plan.target, { y, gen, lineage, term, server, ops: deps.ops.ops() }, texts.hash(plan.target.html))
-    if (!made) {
-      return 'failed'
+    const winner = made ? undefined : await reads.rowOf(plan.target.iri)
+    const fenced = winner && await deps.fence(plan.target.iri, winner)
+    if (!made && !(fenced && 'row' in fenced)) {
+      return fenced && 'higher' in fenced ? 'higher' : 'failed'
     }
-    plan.target.row = made
+    plan.target.row = made ?? (fenced as { row: Row }).row
+    made || ({ y, gen, lineage } = plan.target.row!)
   }
   if (!deps.still()) {
     return 'stopped'
