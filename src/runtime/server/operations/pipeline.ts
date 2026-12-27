@@ -158,7 +158,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
     }
     unlock(core, { opId: started.opId, ops, edited: edited ?? applyEdit(core, undefined, from), base, notice: edited && said, actor: started.person })
     core.log('unlock', { op: started.opId, kind: started.kind })
-    edited && desc.readOnly && core.send({ type: 'gone', room: core.room().name })
+    edited && desc.readOnly && core.send({ type: 'gone' })
   }
 
   function add(started: Started, key?: string, first = false) {

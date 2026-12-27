@@ -194,7 +194,7 @@ describe('gone', () => {
     await world.advance(2000)
     const sent = world.sent.map(({ type }) => type)
 
-    expect([sent.slice(sent.indexOf('unlock')), world.of('gone')]).toEqual([['unlock', 'gone'], [{ type: 'gone', room: world.core.room().name }]])
+    expect([sent.slice(sent.indexOf('unlock')), world.of('gone')]).toEqual([['unlock', 'gone'], [{ type: 'gone' }]])
   })
 
   test('no other op closes the windows as gone', async () => {

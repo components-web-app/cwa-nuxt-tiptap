@@ -42,6 +42,24 @@ describe('taking a text', () => {
     expect([site.stored(), site.storedState()?.ops]).toEqual(['<p>Start more</p>', 9])
   })
 
+  test('a load that finds the component deleted closes every window on the text as gone', async () => {
+    const site = await createOwnerSite({ state: row(4) })
+    site.api.remove(LIVE)
+    const alice = await site.open('a', 'alice')
+    await site.advance(1000)
+
+    expect(alice.closed).toBe('gone')
+  })
+
+  test('a load whose reads fail leaves every window on the text open', async () => {
+    const site = await createOwnerSite({ state: row(4) })
+    site.fault(({ request }) => request.method === 'GET', () => ({ status: 503, headers: {}, body: {} }), 1000)
+    const alice = await site.open('a', 'alice')
+    await site.advance(1000)
+
+    expect(alice.closed).toBeUndefined()
+  })
+
   test('the fence, GETs, load rule and re-reads go through the proxy with an open connection\'s cookie', async () => {
     const site = await createOwnerSite({ state: row(1) })
     const alice = await site.open('a', 'alice')

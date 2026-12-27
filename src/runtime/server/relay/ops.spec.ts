@@ -21,15 +21,15 @@ const covers = (doc: Y.Doc, sv: Uint8Array) => [...Y.decodeStateVector(sv)].ever
 const holdsAll = (sv: Uint8Array, doc: Y.Doc) => [...Y.decodeStateVector(Y.encodeStateVector(doc))].every(([client, clock]) => (Y.decodeStateVector(sv).get(client) ?? 0) >= clock)
 
 describe('a text gone', () => {
-  test('closes every window this relay holds in its room as gone, and none in another room', async () => {
+  test('closes every window this relay holds on the text as gone, whichever gen it is on', async () => {
     const world = await createRelayWorld()
     const alice = await world.open()
     const bob = await world.open()
     const other = await world.open({ gen: 1 })
 
-    await world.say({ type: 'gone', room: alice.room })
+    await world.say({ type: 'gone' })
 
-    expect([alice.closed, bob.closed, other.closed]).toEqual(['gone', 'gone', undefined])
+    expect([alice.closed, bob.closed, other.closed]).toEqual(['gone', 'gone', 'gone'])
   })
 })
 

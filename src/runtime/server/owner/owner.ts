@@ -206,6 +206,7 @@ export function createOwner(deps: OwnerDeps) {
       throw error
     })
     if (typeof loaded === 'string' || state !== 'owning') {
+      loaded === 'gone' && state === 'owning' && sendOp({ type: 'gone' })
       loaded === 'higher' ? standDown() : await release()
       typeof loaded === 'string' || loaded.direct.disconnect().catch(() => {})
       return false

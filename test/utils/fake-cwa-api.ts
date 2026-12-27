@@ -81,7 +81,7 @@ export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1
       seed(main, mainField, next)
     },
     get draftState(): StoredState | undefined {
-      const at = mainResource().draft
+      const at = mainResource()?.draft
       return at && api.stateOf(at.iri)
     },
     set draftState(next: State | undefined) {

@@ -35,6 +35,7 @@ const samples: { [H in Hop]: Messages[H][] } = {
     { type: 'ack', term: 7, opId: 'op-1', server: 'server-b', conns: ['conn-1', 'conn-2'], sv: bytes(3) },
     { type: 'ack', term: 7, opId: 'op-1', server: 'server-c', conns: [], sv: bytes() },
     { type: 'cut', term: 7, opId: 'op-1', conns: ['conn-2'] },
+    { type: 'gone', term: 7 },
     { type: 'unlock', term: 7, opId: 'op-1', room: ROOM, ops: 3, sv: bytes(4), edit: bytes(5), base: bytes(6), prior: bytes(7) },
     { type: 'unlock', term: 7, opId: 'op-1', room: ROOM, ops: 3, sv: bytes(4), edit: bytes(5), base: bytes(6), prior: bytes(7), notice: 'Restored by Ann', actor: 'p-1' },
     { type: 'start', term: 7, server: 'server-b', conn: 'conn-1', person: 'p-1', opId: 'op-1', op: { kind: 'keep', room: ROOM, update: bytes(1), seen: bytes(2) } },
