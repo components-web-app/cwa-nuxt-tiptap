@@ -13,6 +13,7 @@ import * as encoding from 'lib0/encoding'
 import * as syncProtocol from 'y-protocols/sync'
 import type { HocuspocusProvider } from '@hocuspocus/provider'
 import { TAKEN_REASON, UNAPPLIED_REASON } from '../co-editing/shared-text'
+import { seedClientId } from './text/y-document'
 
 const site = vi.hoisted(() => ({ fake: undefined as unknown as FakeCwaApi, settings: {} as Record<string, unknown>, linking: undefined as undefined | (() => Promise<never>) }))
 
@@ -111,6 +112,19 @@ describe('joining a text\'s one room', { timeout: 20_000 }, () => {
     await world.synced(again)
 
     expect([other.refusedWith, other.synced]).toEqual([TAKEN_REASON, false])
+  })
+
+  test('a window naming an editor ID the servers write the text with, the owner\'s or its seed\'s, is refused as taken', async () => {
+    const world = await start()
+    const first = world.open('session=a')
+    await world.synced(first)
+    const room = world.collaboration.hocuspocus.documents.get(roomOf(LIVE))!
+
+    const owners = world.open('session=b', { ids: [room.clientID] })
+    const seeds = world.open('session=b', { ids: [seedClientId('<p>Start</p>')] })
+    await until(() => owners.refused && seeds.refused)
+
+    expect([owners.refusedWith, seeds.refusedWith]).toEqual([TAKEN_REASON, TAKEN_REASON])
   })
 
   test('37: a window joining a gen older than its text\'s row is told the row\'s gen and closed', async () => {

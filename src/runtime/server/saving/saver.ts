@@ -62,6 +62,7 @@ export function createSaver(deps: SaverDeps): Saver {
     uncleaned = undefined
     if (write.request.kind === 'write' && at.html !== write.input.html) {
       const clean = cleaned(Y.mergeUpdates([deps.room().saved.y, write.input.y]), at.html, deps.texts)
+      await deps.reserve(clean.update)
       Y.applyUpdate(deps.room().doc, clean.update, deps.origin)
       cleanedLogged || deps.log?.('cleaned', { name: deps.room().name })
       cleanedLogged = true

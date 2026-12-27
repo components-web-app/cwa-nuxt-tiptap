@@ -10,6 +10,7 @@ import type { Found } from './load-rule'
 import type { Text } from './names'
 import type { DirectRoom, OpenRoom } from './ports'
 import type { Reads } from './reads'
+import { clientsOf } from './row-authors'
 import type { RowAuthors } from './row-authors'
 
 export interface Loaded { room: TextRoom, direct: DirectRoom, outside?: Extract<Fresh, { gone: false }>, compactedFrom?: string }
@@ -70,6 +71,7 @@ export async function loadText(deps: LoadDeps, counted: number): Promise<Loaded 
   let y = loading?.y ?? texts.seed(plan.target.html)
   let owners = loading?.authors
   if ('seed' in plan.history) {
+    await deps.owners(gen).reserve([...clientsOf(y).keys()])
     const made = await reads.writeRow(plan.target, { y, gen, lineage, term, server, ops: deps.ops.ops(), authors: await deps.owners(gen).of(y) }, texts.hash(plan.target.html))
     const winner = made ? undefined : await reads.rowOf(plan.target.iri)
     const fenced = winner && await deps.fence(plan.target.iri, winner)
@@ -95,6 +97,7 @@ export async function loadText(deps: LoadDeps, counted: number): Promise<Loaded 
   owners && await deps.owners(gen).restore(owners, y)
   const name = roomName({ site: text.site, iri: text.iri, field: text.field, gen })
   const direct = await deps.openRoom(name)
+  await deps.owners(gen).reserve([direct.document!.clientID])
   await direct.transact(doc => Y.applyUpdate(doc, y, deps.origin))
   const room: TextRoom = { text, name, gen, lineage, doc: direct.document!, target: plan.target, saved: savedOf(y, texts) }
   return { room, direct, outside: plan.outside ? { ...(drafted ?? live), row: plan.target.row } : undefined, compactedFrom }

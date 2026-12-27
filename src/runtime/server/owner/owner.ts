@@ -23,7 +23,7 @@ import { createPeople } from './people'
 import { keyedServers } from './present'
 import type { Clock, DirectRoom, OpenRoom, Redis } from './ports'
 import { createReads, ReadFailed } from './reads'
-import { rowAuthors } from './row-authors'
+import { clientsOf, newIn, rowAuthors } from './row-authors'
 import { createRequests } from './requests'
 import { createSaveQueue } from './save-queue'
 import { twoServers } from './two-servers'
@@ -90,6 +90,11 @@ export function createOwner(deps: OwnerDeps) {
     }
   }
 
+  async function reserve(update: Uint8Array) {
+    const { doc, gen } = room!
+    await ownersAt(gen).reserve(newIn(doc, update))
+  }
+
   async function writeRow(target: Target, y: Uint8Array, html: Html): Promise<Row | undefined> {
     if (!room || !acting()) {
       return undefined
@@ -119,6 +124,7 @@ export function createOwner(deps: OwnerDeps) {
     term: () => term,
     ops: counter.ops,
     authors: y => ownersAt(room!.gen).of(y),
+    reserve,
     acting,
     request: (build, _iri, holder) => requests.as(build, holder),
     fresh: (iri, holder) => (people.answering(holder) ? readsAs(holder) : reads).fresh(iri),
@@ -163,6 +169,7 @@ export function createOwner(deps: OwnerDeps) {
     fresh: iri => reads.fresh(iri),
     request: build => requests.any(build),
     writeRow,
+    reserve,
     retarget,
     reportSaved: item => reportSaved(windows(), item),
     log: (event, fields) => hooks.log?.(event, fields),
@@ -185,7 +192,10 @@ export function createOwner(deps: OwnerDeps) {
       seed: () => texts.seed(target.html),
       html: y => savedOf(y, texts).html,
       newLineage,
-      write: async (y, gen, lineage) => reads.writeRow(target, { y, gen, lineage, term, server, ops: counter.ops(), authors: await ownersAt(gen).of(y) }, texts.hash(target.html)),
+      async write(y, gen, lineage) {
+        await ownersAt(gen).reserve([...clientsOf(y).keys()])
+        return reads.writeRow(target, { y, gen, lineage, term, server, ops: counter.ops(), authors: await ownersAt(gen).of(y) }, texts.hash(target.html))
+      },
       reread: () => reads.rowOf(target.iri),
     })
   }

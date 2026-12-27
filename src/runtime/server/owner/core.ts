@@ -69,6 +69,7 @@ export interface SaverDeps {
   term: () => number
   ops: () => number
   authors: (y: Uint8Array) => Promise<Authors>
+  reserve: (update: Uint8Array) => Promise<void>
   acting: () => boolean
   request: (build: OwnerRequest, iri: string, holder: Holder) => Promise<Answer>
   fresh: (iri: string, holder: Holder) => Promise<Fresh>
@@ -113,6 +114,7 @@ export interface OwnerCore {
   fresh: (iri: string) => Promise<Fresh>
   request: (build: OwnerRequest, iri: string) => Promise<Answer>
   writeRow: (target: Target, y: Uint8Array, html: Html) => Promise<Row | undefined>
+  reserve: (update: Uint8Array) => Promise<void>
   retarget: (target: Target, saved?: Saved) => void
   reportSaved: (item: unknown) => void
   log: (event: string, fields?: Record<string, string | number | boolean | undefined>) => void

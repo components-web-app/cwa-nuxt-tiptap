@@ -162,6 +162,7 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
     reports: [] as unknown[][],
     retargets: [] as { target: Target, saved?: Saved }[],
     logs: [] as { event: string, fields: Record<string, unknown> }[],
+    reserved: [] as number[][],
   }
 
   const origin = { source: 'server' }
@@ -175,6 +176,9 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
     term: () => world.term,
     ops: () => 0,
     authors: async () => noAuthors(),
+    reserve: async (update) => {
+      heard.reserved.push([...Y.decodeStateVector(Y.encodeStateVectorFromUpdate(update)).keys()].filter(client => Y.getState(room.doc.store, client) === 0))
+    },
     acting: () => world.acting,
     request,
     fresh,

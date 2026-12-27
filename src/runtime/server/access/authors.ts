@@ -3,6 +3,8 @@ import type { Redis } from '../owner/ports'
 
 export const AUTHORS_MS = 7 * 24 * 3_600_000
 
+export const SERVER_USER = 'cwa:server'
+
 export type AuthorEntry = [clientId: number, user: string]
 
 export function createAuthors({ redis, key }: { redis: Pick<Redis, 'hsetnx' | 'hset' | 'hget' | 'hmget' | 'pexpire'>, key: string }) {

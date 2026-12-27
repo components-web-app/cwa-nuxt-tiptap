@@ -1,13 +1,15 @@
-// Carries who owns each editor ID of a text's history between Redis and its rows, for one generation: a state's owners as its row names them, and a row's owners put back.
+// Carries who owns each editor ID of a text's history between Redis and its rows, for one generation: a state's owners as its row names them, a row's owners put back, and the IDs the servers write with kept for the servers.
 import * as Y from 'yjs'
-import { createAuthors } from '../access/authors'
+import { createAuthors, SERVER_USER } from '../access/authors'
 import { pruneAuthors } from '../text/state-blob'
 import type { Authors } from '../text/state-blob'
 import { namesOf } from './names'
 import type { Text } from './names'
 import type { Redis } from './ports'
 
-const clientsOf = (y: Uint8Array) => Y.decodeStateVector(Y.encodeStateVectorFromUpdate(y))
+export const clientsOf = (y: Uint8Array) => Y.decodeStateVector(Y.encodeStateVectorFromUpdate(y))
+
+export const newIn = (doc: Y.Doc, update: Uint8Array) => [...clientsOf(update).keys()].filter(client => Y.getState(doc.store, client) === 0)
 
 export function rowAuthors({ redis, text }: { redis: Pick<Redis, 'hsetnx' | 'hset' | 'hget' | 'hmget' | 'pexpire'>, text: Text }) {
   return (gen: number) => {
@@ -22,6 +24,7 @@ export function rowAuthors({ redis, text }: { redis: Pick<Redis, 'hsetnx' | 'hse
         const { users, ids } = pruneAuthors(owners, clientsOf(y))
         return authors.seed(ids.map(([id, at]) => [id, users[at]!]))
       },
+      reserve: (ids: number[]) => authors.seed(ids.map(id => [id, SERVER_USER])),
     }
   }
 }
