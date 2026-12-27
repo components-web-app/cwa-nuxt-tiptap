@@ -1,4 +1,4 @@
-// Owns one shared text for this server while it holds the lease: loads its one room, saves as someone who typed, runs its operations, answers windows' hellos, puts the owners of its editor IDs back in Redis when asked, and stands down at once when it can no longer be sure it owns the text.
+// Owns one shared text for this server while it holds the lease: loads its one room, saves as someone who typed, runs its operations with each one's lock kept in Redis until it unlocks, answers windows' hellos, puts the owners of its editor IDs back in Redis when asked, and stands down at once when it can no longer be sure it owns the text.
 import { randomUUID } from 'node:crypto'
 import * as Y from 'yjs'
 import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
@@ -109,6 +109,8 @@ export function createOwner(deps: OwnerDeps) {
   function sendOp(body: OpBody) {
     const message = { ...body, term } as Op
     if (acting()) {
+      message.type === 'lock' && redis.set(names.lock, encodeMessage('op', message), 'PX', message.until - clock.now()).catch(() => null)
+      message.type === 'unlock' && redis.set(names.lock, '', 'PX', 1).catch(() => null)
       bus.publish(names.op, encodeMessage('op', message))
       toRelay(message)
     }

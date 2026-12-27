@@ -1,4 +1,4 @@
-// Hocuspocus's rooms on one server: a doc per room name, loaded as onLoadDocument would and kept in step with the other servers' through the fake Redis as the Redis extension does, and windows connected to a server's doc.
+// Hocuspocus's rooms on one server: a doc per room name, loaded as onLoadDocument would, kept in step with the other servers' through the fake Redis as the Redis extension does, and unloaded once the last connection to it closes, and windows connected to a server's doc.
 import * as Y from 'yjs'
 import { acceptedIfWhole } from '../../src/runtime/server/text/update-guard'
 import type { Accepted } from '../../src/runtime/server/text/update-guard'
@@ -20,6 +20,7 @@ const decode = (text: string) => new Uint8Array(Buffer.from(text, 'base64'))
 export function createFakeRooms(redis: FakeRedis, server: string, load: (name: string) => Uint8Array | undefined) {
   const client = redis.client(`rooms:${server}`)
   const docs = new Map<string, Y.Doc>()
+  const seats = new Map<string, number>()
   const channel = (name: string) => `hocuspocus:${name}`
 
   const share = (name: string, doc: Y.Doc) => client.publish(channel(name), JSON.stringify({ from: server, update: encode(Y.encodeStateAsUpdate(doc)) })).catch(() => {})
@@ -44,9 +45,35 @@ export function createFakeRooms(redis: FakeRedis, server: string, load: (name: s
     docs.set(name, made)
     const stored = load(name)
     stored && Y.applyUpdate(made, stored, LOADED)
-    made.on('update', (_update: Uint8Array, origin: unknown) => origin !== REDIS && share(name, made))
+    made.on('update', (_update: Uint8Array, origin: unknown) => docs.get(name) === made && origin !== REDIS && share(name, made))
     client.subscribe(channel(name)).then(() => client.publish(channel(name), JSON.stringify({ from: server, ask: true }))).catch(() => {})
     return made
+  }
+
+  function unload(name: string, document: Y.Doc) {
+    if (docs.get(name) !== document) {
+      return
+    }
+    docs.delete(name)
+    seats.delete(name)
+    client.unsubscribe(channel(name)).catch(() => {})
+  }
+
+  function seat(name: string) {
+    const document = doc(name)
+    seats.set(name, (seats.get(name) ?? 0) + 1)
+    let left = false
+    return {
+      document,
+      leave() {
+        if (left || docs.get(name) !== document) {
+          return
+        }
+        left = true
+        const still = (seats.get(name) ?? 1) - 1
+        still > 0 ? seats.set(name, still) : unload(name, document)
+      },
+    }
   }
 
   const direct = { opened: [] as string[], disconnected: [] as string[] }
@@ -56,8 +83,9 @@ export function createFakeRooms(redis: FakeRedis, server: string, load: (name: s
     doc,
     docs,
     direct,
+    seat,
     open: async (name: string) => {
-      const document = doc(name)
+      const { document, leave } = seat(name)
       direct.opened.push(name)
       return {
         document,
@@ -65,6 +93,7 @@ export function createFakeRooms(redis: FakeRedis, server: string, load: (name: s
         disconnect: async () => {
           direct.disconnected.push(name)
           await unloading
+          leave()
         },
       }
     },
