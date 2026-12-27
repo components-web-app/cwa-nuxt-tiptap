@@ -6,7 +6,6 @@ const KNOWN = new Set([
   3, // known: a new owner's first op runs before it has heard the other servers' presence, so their windows are never locked
   20, // known: a publish that fails writes the live version's older row back, labelled with its current version and HTML hash
   22, // known: a publish that fails writes the live version's older row back, labelled with its current version and HTML hash
-  29, // known: Keep mine's text is the owner's edit, so when its save does not land a later op removes it with no conflict message
   30, // known: a publish that fails writes the live version's older row back, labelled with its current version and HTML hash
 ])
 const RANGE = Array.from({ length: Number(process.env.OWNER_WORLD_SEEDS ?? 40) }, (_, at) => Number(process.env.OWNER_WORLD_FROM ?? 1) + at)
