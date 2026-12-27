@@ -1,4 +1,4 @@
-// The site's own Hocuspocus over real sockets, with windows that sign in by cookie, over the one fake API through the module's server fetch.
+// The site's own Hocuspocus over real sockets, with windows that sign in by cookie and name their editor IDs as the browser does, over the one fake API through the module's server fetch.
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { WebSocket, WebSocketServer } from 'ws'
@@ -54,22 +54,25 @@ export async function serve(collaboration: Collaboration) {
   const url = `ws://127.0.0.1:${(http.address() as AddressInfo).port}`
   const windows: HocuspocusProvider[] = []
 
-  function open(cookie: string, { name = roomOf(), host = HOST, document, socket: shared }: { name?: string, host?: string, document?: Y.Doc, socket?: HocuspocusProvider } = {}) {
+  function open(cookie: string, { name = roomOf(), host = HOST, document, socket: shared, ids = [] }: { name?: string, host?: string, document?: Y.Doc, socket?: HocuspocusProvider, ids?: number[] } = {}) {
     const Signed = class extends WebSocket {
       constructor(address: string) {
         super(address, { headers: { 'cookie': cookie, 'x-forwarded-host': host } })
       }
     }
     const socket = shared?.configuration.websocketProvider ?? new HocuspocusProviderWebsocket({ url, WebSocketPolyfill: Signed, maxAttempts: 1 })
-    const provider = new HocuspocusProvider({ websocketProvider: socket, name, sessionAwareness: true, ...document && { document } })
+    const provider: HocuspocusProvider = new HocuspocusProvider({ websocketProvider: socket, name, sessionAwareness: true, token: () => [provider.document.clientID, ...ids].join(','), ...document && { document } })
     provider.attach()
-    const window = Object.assign(provider, { heard: [] as string[], told: [] as Messages['toWindow'][], refused: false, closedWith: undefined as string | undefined })
+    const window = Object.assign(provider, { heard: [] as string[], told: [] as Messages['toWindow'][], refused: false, refusedWith: undefined as string | undefined, closedWith: undefined as string | undefined })
     provider.on('close', ({ event }: { event?: { reason?: string } }) => window.closedWith ??= event?.reason)
     provider.on('stateless', ({ payload }: { payload: string }) => {
       const message = decodeMessage('toWindow', payload)
       message ? window.told.push(message) : window.heard.push(payload)
     })
-    provider.on('authenticationFailed', () => window.refused = true)
+    provider.on('authenticationFailed', ({ reason }: { reason: string }) => {
+      window.refused = true
+      window.refusedWith ??= reason
+    })
     windows.push(provider)
     return window
   }

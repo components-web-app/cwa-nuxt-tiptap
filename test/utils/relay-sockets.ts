@@ -1,4 +1,4 @@
-// Servers of the site's Hocuspocus on fake sockets for the join guard's specs: frames written as a session-aware provider writes them, the closes each session was sent, and each server's room read back.
+// Servers of the site's Hocuspocus on fake sockets for the join and update guards' specs, each window signed in by its token: frames written as a session-aware provider writes them, the closes each session was sent, and each server's room read back.
 import * as encoding from 'lib0/encoding'
 import * as decoding from 'lib0/decoding'
 import * as syncProtocol from 'y-protocols/sync'
@@ -25,12 +25,17 @@ function frame(session: string | undefined, type: number, write: (encoder: encod
   return encoding.toUint8Array(encoder)
 }
 
-export const authFrame = (session?: string) => frame(session, AUTH, (encoder) => {
+export const authFrame = (session?: string, token = '') => frame(session, AUTH, (encoder) => {
   encoding.writeVarUint(encoder, 0)
-  encoding.writeVarString(encoder, '')
+  encoding.writeVarString(encoder, token)
 })
 
 export const updateFrame = (session: string | undefined, update: Uint8Array) => frame(session, SYNC, encoder => syncProtocol.writeUpdate(encoder, update))
+
+export const stepTwoFrame = (session: string | undefined, update: Uint8Array) => frame(session, SYNC, (encoder) => {
+  encoding.writeVarUint(encoder, syncProtocol.messageYjsSyncStep2)
+  encoding.writeVarUint8Array(encoder, update)
+})
 
 export function typed(words: string) {
   const doc = new Y.Doc()
@@ -44,14 +49,15 @@ function readClose(data: Uint8Array) {
   return decoding.readVarUint(decoder) === CLOSE ? { address, reason: decoding.readVarString(decoder) } : undefined
 }
 
-export async function createGuardedServers(guard: (redis: ReturnType<ReturnType<typeof createFakeRedis>['client']>) => Extension, names = ['a', 'b']) {
+export async function createGuardedServers(guard: (redis: ReturnType<ReturnType<typeof createFakeRedis>['client']>) => Extension, names = ['a', 'b'], contextOf: (token: string) => object = () => ({ site: SITE })) {
   const redis = createFakeRedis()
-  const servers = new Map(names.map(name => [name, new Hocuspocus({ quiet: true, extensions: [guard(redis.client(name))], onAuthenticate: async () => ({ site: SITE }) })]))
+  const servers = new Map(names.map(name => [name, new Hocuspocus({ quiet: true, extensions: [guard(redis.client(name))], onAuthenticate: async ({ token }) => contextOf(token) })]))
 
   return {
     redis,
     server: (name: string) => servers.get(name)!,
     text: (name: string) => servers.get(name)!.documents.get(ROOM)?.getText('t').toString() ?? '',
+    doc: (name: string) => servers.get(name)!.documents.get(ROOM),
     sessions: (name: string) => servers.get(name)!.documents.get(ROOM)?.getConnections() ?? [],
     connect(name: string) {
       const sent: Uint8Array[] = []

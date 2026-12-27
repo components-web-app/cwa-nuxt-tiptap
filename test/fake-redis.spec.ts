@@ -48,6 +48,19 @@ describe('the fake Redis: keys', () => {
     expect([counted, await a.pttl('expiring'), await a.incr('text').catch((error: Error) => error.message)]).toEqual([[1, 2], 1000, 'ERR value is not an integer or out of range'])
   })
 
+  test('HSETNX sets a hash\'s field only while it is free, HSET sets several, HGET and HMGET read them, PEXPIRE forgets the whole hash, and HSET or HMGET with no fields is an error', async () => {
+    const redis = createFakeRedis()
+    const a = redis.client('a')
+
+    const set = [await a.hsetnx('h', '1', 'ann'), await a.hsetnx('h', '1', 'ben'), await a.hset('h', '2', 'ben', '1', 'cat'), await a.pexpire('h', 1000)]
+    const read = [await a.hget('h', '1'), await a.hget('h', '3'), await a.hmget('h', '2', '3', '1')]
+    redis.time.advance(1000)
+
+    const refused = await Promise.all([a.hset('h'), a.hset('h', '1'), a.hmget('h')].map(asked => asked.then(() => 'answered', (error: Error) => error.message)))
+
+    expect([set, read, await a.hget('h', '1'), await a.hmget('h', '1'), refused]).toEqual([[1, 0, 1, 1], ['cat', null, ['ben', null, 'cat']], null, [null], Array(3).fill('ERR wrong number of arguments')])
+  })
+
   test('DEL removes the keys it names and counts those that were there', async () => {
     const a = createFakeRedis().client('a')
     await a.set('one', '1')

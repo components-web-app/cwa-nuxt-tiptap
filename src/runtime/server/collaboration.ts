@@ -1,4 +1,4 @@
-// Sets up the site's own Hocuspocus for co-editing: linked to the other servers through Redis, each window's session let in once by the join guard and by its cookie, loaded, joined, heard and let go by the hooks, its access checked again while it stays, and an admin's plain request to start or finish an action.
+// Sets up the site's own Hocuspocus for co-editing: linked to the other servers through Redis, each window's session let in once by the join guard and by its cookie with its editor IDs claimed for its user, each update taken only if it applies whole under IDs its user owns, loaded, joined, heard and let go by the hooks, its access checked again while it stays, and an admin's plain request to start or finish an action.
 import { randomUUID } from 'node:crypto'
 import { hostname } from 'node:os'
 import { Hocuspocus } from '@hocuspocus/server'
@@ -9,12 +9,16 @@ import configs from '#tiptap-server-config'
 import { createTexts } from './text/text'
 import { createStateBlobs } from './text/state-blob'
 import { limitMessages } from './text/message-limit'
+import { guardUpdates } from './text/update-guard'
 import { storeNothing } from './owner/hocuspocus'
 import type { Clock } from './owner/ports'
 import type { EntryAnswer, OpRequest } from './operations/entry'
 import { createAccess, RECHECK_MS } from './access/access'
 import { createJoinThrottle } from './access/join-throttle'
 import { createTextAccess } from './access/text-of'
+import { createAuthors } from './access/authors'
+import { namesOf } from './owner/names'
+import { genOf } from './relay/lineage'
 import { linkServers } from './linking/linked-servers'
 import { createLoneRedis } from './linking/lone-redis'
 import { collaborationLogOn, createCollaborationLog } from './collaboration-log'
@@ -92,13 +96,14 @@ export async function createCollaboration(secret: string) {
   // out needs room: 300 failed joins a minute is about ten of them reloading a thirty-field page each minute.
   const joins = createJoinThrottle({ limit: 300, windowMs: 60_000 })
   const guard = createJoinGuard({ redis })
+  const authorsOf = (person: Person) => createAuthors({ redis, key: namesOf(person.text).authors(genOf(person.room)) })
 
   const hocuspocus: Hocuspocus = new Hocuspocus({
     quiet: true,
     yDocOptions: { gc: false, gcFilter: () => true },
-    extensions: [guard.extension, limitMessages(), access.extension, ...(extension ? [extension] : []), ...(import.meta.dev ? [new Logger() as Extension] : [])],
+    extensions: [guard.extension, limitMessages(), access.extension, guardUpdates({ authorsOf }), ...(extension ? [extension] : []), ...(import.meta.dev ? [new Logger() as Extension] : [])],
     ...storeNothing,
-    onAuthenticate: createAuth({ textAccess, joins, letIn: person => access.letIn(person), known: key => sessions.people().some(person => person.key === key), log }),
+    onAuthenticate: createAuth({ textAccess, joins, letIn: person => access.letIn(person), known: key => sessions.people().some(person => person.key === key), log, claim: (person, ids) => authorsOf(person).claim(ids, person.user) }),
     onLoadDocument: createLoad({ server, clock, blobs, siteOf: relayOf }),
     connected: createJoin({ refusal: guard.refusal, sessions, siteOf: relayOf, log }),
     onDisconnect: createLeave({ sessions, siteOf: relayOf, forget: key => access.forget(key), log }),

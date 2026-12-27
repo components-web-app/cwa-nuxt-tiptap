@@ -1,4 +1,4 @@
-// The tab's one WebSocket to the site's server, a session-aware provider with a fresh document for each join, the joins an action may hold open, and the newest gen the tab knows for each text.
+// The tab's one WebSocket to the site's server, a session-aware provider with a fresh document for each join that names its editor IDs, the joins an action may hold open, and the newest gen the tab knows for each text.
 import { HocuspocusProvider, HocuspocusProviderWebsocket, WebSocketStatus } from '@hocuspocus/provider'
 import * as Y from 'yjs'
 import { COLLABORATION_ROUTE } from './shared-text'
@@ -52,8 +52,9 @@ function createTab() {
     }
   }
 
-  function open(text: string, room: string, baseURL: string): Opened {
-    const provider = new HocuspocusProvider({ websocketProvider: tabSocket(baseURL), name: room, document: new Y.Doc(), sessionAwareness: true })
+  function open(text: string, room: string, baseURL: string, ids: () => Iterable<number> = () => []): Opened {
+    const document = new Y.Doc()
+    const provider = new HocuspocusProvider({ websocketProvider: tabSocket(baseURL), name: room, document, sessionAwareness: true, token: () => [...new Set([document.clientID, ...ids()])].join(',') })
     const held: Held = { text, provider, holders: 0 }
     opened.add(held)
     provider.attach()

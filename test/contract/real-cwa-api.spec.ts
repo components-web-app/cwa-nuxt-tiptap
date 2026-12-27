@@ -16,6 +16,7 @@ if (API) {
     user: process.env.CWA_CONTRACT_USER_COOKIE,
     components: process.env.CWA_CONTRACT_COMPONENTS ?? `${base}/component/html_contents`,
     plainComponents: process.env.CWA_CONTRACT_PLAIN_COMPONENTS,
+    me: `${base}/me`,
     missing: async () => `${process.env.CWA_CONTRACT_COMPONENTS ?? `${base}/component/html_contents`}/00000000-0000-4000-8000-000000000000`,
   }))
 }

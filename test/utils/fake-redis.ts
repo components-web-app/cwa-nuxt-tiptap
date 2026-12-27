@@ -1,11 +1,11 @@
-// An in-memory Redis for the owner's lease, its term and its channels: keys with expiry on a fake clock and a scan of them by pattern, pub/sub whose messages can be held, dropped or reordered, and the two lease scripts.
+// An in-memory Redis for the owner's lease, its term, the owners of editor IDs and its channels: keys and hashes with expiry on a fake clock and a scan of them by pattern, pub/sub whose messages can be held, dropped or reordered, and the two lease scripts.
 import { matchOf } from '../../src/runtime/server/linking/lone-redis'
 
 type Handler = (channel: string, message: string) => void
 
 export interface HeldMessage { channel: string, message: string, to: string }
 
-interface Key { value: string, expires?: number }
+interface Key { value: string, expires?: number, fields?: Map<string, string> }
 
 const SCRIPT = /^if redis\.call\(\s*['"]get['"]\s*,\s*keys\[1\]\s*\)\s*==\s*argv\[1\]\s*then\s*return redis\.call\(\s*['"](pexpire|del)['"]\s*,\s*keys\[1\]\s*(,\s*argv\[2\]\s*)?\)\s*else\s*return 0\s*end$/
 
@@ -39,6 +39,23 @@ export function createFakeRedis() {
     const key = live(name)
     key && (key.expires = clock + Number(ms))
     return key ? 1 : 0
+  }
+
+  function wholeArguments(args: string[], per: number) {
+    if (!args.length || args.length % per) {
+      throw new Error('ERR wrong number of arguments')
+    }
+    return args
+  }
+
+  function fieldsOf(name: string) {
+    const key = live(name)
+    if (key?.fields) {
+      return key.fields
+    }
+    const fields = new Map<string, string>()
+    keys.set(name, { value: '', fields })
+    return fields
   }
 
   function del(...names: string[]) {
@@ -102,6 +119,22 @@ export function createFakeRedis() {
           return next
         }),
         pexpire: (key: string, ms: number) => command(() => pexpire(key, ms)),
+        hsetnx: (key: string, field: string, value: string) => command(() => {
+          const fields = fieldsOf(key)
+          return fields.has(field) ? 0 : (fields.set(field, String(value)), 1)
+        }),
+        hset: (key: string, ...pairs: string[]) => command(() => {
+          wholeArguments(pairs, 2)
+          const fields = fieldsOf(key)
+          let added = 0
+          for (let at = 0; at < pairs.length; at += 2) {
+            added += fields.has(pairs[at]!) ? 0 : 1
+            fields.set(pairs[at]!, String(pairs[at + 1]))
+          }
+          return added
+        }),
+        hget: (key: string, field: string) => command(() => live(key)?.fields?.get(field) ?? null),
+        hmget: (key: string, ...fields: string[]) => command(() => wholeArguments(fields, 1).map(field => live(key)?.fields?.get(field) ?? null)),
         pttl: (key: string) => command(() => {
           const found = live(key)
           return !found ? -2 : found.expires === undefined ? -1 : found.expires - clock

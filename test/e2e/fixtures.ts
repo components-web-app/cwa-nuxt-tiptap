@@ -5,7 +5,7 @@ import { gunzipSync } from 'node:zlib'
 import type { ChildProcess } from 'node:child_process'
 import { test as base, chromium, expect } from '@playwright/test'
 import type { Browser, Page, TestInfo } from '@playwright/test'
-import type * as Y from 'yjs'
+import * as Y from 'yjs'
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider'
 
 export { expect }
@@ -262,7 +262,8 @@ function clientOf(port: number, site: string, named: string, iri = '/_api/compon
   }
   const websocketProvider = new HocuspocusProviderWebsocket({ url: `ws://127.0.0.1:${port}/_cwa/collaboration`, WebSocketPolyfill: Socket })
   let refused = false
-  const provider = new HocuspocusProvider({ websocketProvider, name: `${named}${iri}#html@0`, sessionAwareness: true, onAuthenticationFailed: () => refused = true })
+  const document = new Y.Doc()
+  const provider = new HocuspocusProvider({ websocketProvider, name: `${named}${iri}#html@0`, document, sessionAwareness: true, token: () => String(document.clientID), onAuthenticationFailed: () => refused = true })
   provider.attach()
   const fragment = provider.document.getXmlFragment('default')
   return {

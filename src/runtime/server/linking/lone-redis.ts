@@ -1,10 +1,17 @@
-// The Redis a lone server uses when none is set: its keys with their expiry, swept of the expired at most once a minute, a scan of them by pattern, the two lease scripts and its channels, all in this process.
+// The Redis a lone server uses when none is set: its keys and hashes with their expiry, swept of the expired at most once a minute, a scan of them by pattern, the two lease scripts and its channels, all in this process.
 import { DELETE, EXPIRE } from '../owner/lease'
 import type { Redis, Subscriber } from '../owner/ports'
 
 type Handler = (channel: string, message: string) => void
 
 const SWEEP_MS = 60_000
+
+function wholeArguments(args: string[], per: number) {
+  if (!args.length || args.length % per) {
+    throw new Error('ERR wrong number of arguments')
+  }
+  return args
+}
 
 export function matchOf(args: (string | number)[]) {
   const at = args.findIndex(arg => String(arg).toUpperCase() === 'MATCH')
@@ -16,7 +23,7 @@ export function matchOf(args: (string | number)[]) {
 }
 
 export function createLoneRedis(now = Date.now) {
-  const keys = new Map<string, { value: string, expires?: number }>()
+  const keys = new Map<string, { value: string, expires?: number, fields?: Map<string, string> }>()
   const channels = new Set<string>()
   const handlers = new Set<Handler>()
   let swept = now()
@@ -36,6 +43,17 @@ export function createLoneRedis(now = Date.now) {
     }
     swept = now()
     keys.forEach((found, key) => found.expires !== undefined && found.expires <= swept && keys.delete(key))
+  }
+
+  const fieldsOf = (key: string) => {
+    const found = live(key)
+    if (found?.fields) {
+      return found.fields
+    }
+    sweep()
+    const fields = new Map<string, string>()
+    keys.set(key, { value: '', fields })
+    return fields
   }
 
   const redis: Redis = {
@@ -75,6 +93,27 @@ export function createLoneRedis(now = Date.now) {
       }
       queueMicrotask(() => handlers.forEach(handler => handler(channel, message)))
       return 1
+    },
+    async hsetnx(key, field, value) {
+      const fields = fieldsOf(key)
+      return fields.has(field) ? 0 : (fields.set(field, value), 1)
+    },
+    async hset(key, ...pairs) {
+      wholeArguments(pairs, 2)
+      const fields = fieldsOf(key)
+      let added = 0
+      for (let at = 0; at < pairs.length; at += 2) {
+        added += fields.has(pairs[at]!) ? 0 : 1
+        fields.set(pairs[at]!, pairs[at + 1]!)
+      }
+      return added
+    },
+    hget: async (key, field) => live(key)?.fields?.get(field) ?? null,
+    hmget: async (key, ...fields) => wholeArguments(fields, 1).map(field => live(key)?.fields?.get(field) ?? null),
+    async pexpire(key, ms) {
+      const found = live(key)
+      found && (found.expires = now() + Number(ms))
+      return found ? 1 : 0
     },
     async scan(_cursor, ...args) {
       const matches = matchOf(args)

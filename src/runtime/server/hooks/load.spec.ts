@@ -30,7 +30,7 @@ function loading() {
   const fetch = vi.fn<ApiFetch>(async () => ({ status: 200, headers: {}, body: { member: rows } }))
   const relay = { join: vi.fn(async () => ({})), leave: vi.fn(), learn: vi.fn() } as unknown as Relay
   const load = createLoad({ server: 'a', clock, blobs: siteBlobs, siteOf: async () => ({ relay, fetch }) })
-  const person: Person = { id: '', key: 'k', cookie: 'session=a', site: SITE, text, iri: LIVE, room: ROOM, target: LIVE }
+  const person: Person = { id: '', key: 'k', user: '/_api/_/users/a', cookie: 'session=a', site: SITE, text, iri: LIVE, room: ROOM, target: LIVE }
   let loaded: Uint8Array | undefined | 'pending' = 'pending'
   const start = () => load({ documentName: ROOM, context: person }).then(y => loaded = y)
   return { redis, clock, rows, fetch, start, loaded: () => loaded }

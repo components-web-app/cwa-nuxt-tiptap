@@ -46,6 +46,17 @@ describe('the providers a tab opens', () => {
     expect([one.provider === two.provider, one.provider.document === two.provider.document, fake(one.provider).sessionAwareness, fake(one.provider).attached, fake(one.provider).socket === fake(two.provider).socket, server.sockets.length, server.socket().url]).toEqual([false, false, true, true, true, 1, 'wss://site.test/_cwa/collaboration'])
   })
 
+  test('each provider\'s token names its doc\'s editor ID and the IDs it is given, each once, as they are when it signs in', async () => {
+    const ids = [7]
+    const opened = open('/_api/a#html', ROOM, '/', () => ids)
+    await vi.advanceTimersByTimeAsync(0)
+    ids.push(opened.provider.document.clientID, 8)
+    server.socket().drop()
+    server.socket().back()
+
+    expect(fake(opened.provider).tokens).toEqual([`${opened.provider.document.clientID},7`, `${opened.provider.document.clientID},7,8`])
+  })
+
   test('a provider let go is destroyed, and one an action holds stays until both let it go', async () => {
     const plain = open('/_api/a#html', ROOM, '/')
     const kept = open('/_api/b#html', 'site.test/_api/b#html@0', '/')
