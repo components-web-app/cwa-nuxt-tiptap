@@ -233,7 +233,7 @@ describe('the site\'s Hocuspocus, on the owner, relay and pipeline', { timeout: 
     await until(() => world.stored() === '<p>Start typed</p>')
   })
 
-  test('a server with no Redis whose save meets a row another server wrote at a term as high warns, naming NUXT_CWA_REDIS_URL', async () => {
+  test('52: a server with no Redis whose save meets a row another server wrote at a term as high warns once, naming NUXT_CWA_REDIS_URL, and still saves the typing', { timeout: 40_000 }, async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     site.linking = () => Promise.reject(new Error('ECONNREFUSED'))
     const world = await start()
@@ -245,6 +245,9 @@ describe('the site\'s Hocuspocus, on the owner, relay and pipeline', { timeout: 
     type(window, '<p>Start typed</p>')
 
     await until(() => warn.mock.calls.some(([message]) => String(message).startsWith('[@cwa/nuxt-tiptap]') && String(message).includes('NUXT_CWA_REDIS_URL')))
+    await until(() => world.stored() === '<p>Start typed</p>', 20_000)
+
+    expect(warn.mock.calls.filter(([message]) => String(message).includes('NUXT_CWA_REDIS_URL'))).toHaveLength(1)
   })
 
   test('a room keeps the words erased in it, so a refused typist\'s erase can be put back', async () => {
