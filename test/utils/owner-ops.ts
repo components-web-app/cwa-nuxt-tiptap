@@ -23,7 +23,7 @@ export function heardOn(site: OwnerSite) {
 }
 
 export function answersLocks(window: Window) {
-  window.heard = message => message.type === 'lock' && window.send({ type: 'locked', opId: message.opId, sv: Y.encodeStateVector(window.doc) })
+  window.heard = message => message.type === 'lock' && queueMicrotask(() => window.send({ type: 'locked', opId: message.opId, sv: Y.encodeStateVector(window.doc) }))
   return window
 }
 

@@ -50,16 +50,19 @@ describe('the load rule', () => {
     expect([stale, heard.of('lock').length, seeds.length, staleWrites.length, site.texts.toHtml(site.server('b').rooms.doc(room(0))), bob.inbox.find(({ type }) => type === 'unlock')?.type, later.room, later.inbox]).toEqual(['<p>Start saved</p>', 1, 1, 0, '<p>Outside</p>', 'unlock', room(0), []])
   })
 
-  test('a publish that landed after the takeover read is applied by the load rule', async () => {
+  test('a write that landed after the take\'s read is taken in as a change from outside at the next save, never saved over', async () => {
     const { site, heard } = await savedThenLeft()
     site.fault(isFence, () => {
       site.api.live = { html: '<p>Published</p>', version: site.api.live.version + 1 }
       return undefined
     })
-    await site.open('b', 'bob', { prepare: answersLocks })
+    const bob = await site.open('b', 'bob', { prepare: answersLocks })
     await site.advance(5000)
+    bob.type('more')
+    await site.advance(5000)
+    const unlock = bob.inbox.find(({ type }) => type === 'unlock') as { notice?: string } | undefined
 
-    expect([heard.of('lock').length, site.stored(), site.projected(), site.storedState()?.gen]).toEqual([1, '<p>Published</p>', '<p>Published</p>', 0])
+    expect([heard.of('lock').length, unlock?.notice, site.stored(), site.projected(), bob.html()]).toEqual([1, 'Changed outside the editor', '<p>Published</p>', '<p>Published</p>', '<p>Published</p>'])
   })
 
   test('an op queued before the load rule\'s outside op never saves over the write it found, and unsaved typing is shown to its window', async () => {

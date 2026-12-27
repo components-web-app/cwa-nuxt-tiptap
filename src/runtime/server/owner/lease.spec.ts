@@ -181,13 +181,13 @@ describe('the lease', () => {
     expect(heard.filter(({ type }) => type === 'owner')).toEqual([{ type: 'owner', term: 1, server: 'a' }])
   })
 
-  test('a window joining an older generation of the text is told the current one and never joins', async () => {
+  test('a window on another server still on an older generation is told the current one by the owner and closed', async () => {
     const site = await createOwnerSite({ state: rowOf('Start', 2, 1) })
     const current = await site.open('a')
     await site.advance(1000)
     const stale = await site.open('b', 'bob', { gen: 1 })
     await site.advance(5000)
 
-    expect([current.room, await stale.joined]).toEqual([`${SITE}${LIVE}#html@2`, { lineage: 2 }])
+    expect([current.room, stale.inbox.filter(({ type }) => type === 'lineage'), stale.closed, current.closed]).toEqual([`${SITE}${LIVE}#html@2`, [{ type: 'lineage', gen: 2 }], 'lineage', undefined])
   })
 })

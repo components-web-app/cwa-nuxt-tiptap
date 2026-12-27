@@ -1,4 +1,4 @@
-// Runs a text's operations one at a time, first in, first out, from the owner's memory, failing any a window waits on that waits more than 12 s.
+// Runs a text's operations one at a time, first in, first out but for one put first, from the owner's memory, failing any a window waits on that waits more than 12 s.
 import type { Clock } from '../owner/ports'
 
 export const QUEUE_MS = 12_000
@@ -27,7 +27,7 @@ export function createQueue(clock: Clock) {
   }
 
   return {
-    add(job: Job) {
+    add(job: Job, first = false) {
       const entry = {
         job,
         cancel: job.patient
@@ -40,7 +40,7 @@ export function createQueue(clock: Clock) {
               }
             }),
       }
-      waiting.push(entry)
+      first ? waiting.unshift(entry) : waiting.push(entry)
       next()
     },
     waiting: (which: (job: Job) => boolean) => waiting.some(({ job }) => which(job)),

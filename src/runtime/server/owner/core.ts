@@ -119,7 +119,7 @@ export interface Pipeline {
   outside: (fresh: Extract<Fresh, { gone: false }>) => void
   gone: () => void
   refuse: (conn: string, clientIds: number[], undo: Uint8Array) => void
-  open: () => void
+  open: (outside?: Extract<Fresh, { gone: false }>) => void
   stop: (reason: string) => void
   readonly running: boolean
   readonly notice: string | undefined

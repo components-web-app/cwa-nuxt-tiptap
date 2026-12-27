@@ -244,8 +244,7 @@ export function createOwner(deps: OwnerDeps) {
     hooks.log?.('loaded', { room: room.name, term, outside: !!loaded.outside })
     sendOp({ type: 'owner', server })
     tick()
-    pipeline.open()
-    loaded.outside && pipeline.outside(loaded.outside)
+    pipeline.open(loaded.outside)
     messages.loaded(room)
     return true
   }

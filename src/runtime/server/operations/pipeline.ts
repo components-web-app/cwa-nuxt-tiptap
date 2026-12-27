@@ -144,7 +144,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
     core.log('unlock', { op: started.opId, kind: started.kind })
   }
 
-  function add(started: Started, key?: string) {
+  function add(started: Started, key?: string, first = false) {
     if (seen.has(started.opId)) {
       return
     }
@@ -162,14 +162,14 @@ export function createPipeline(core: OwnerCore): Pipeline {
         leave()
         fail(started, reason)
       },
-    })
+    }, first)
   }
 
   const nextId = (kind: Kind) => `${kind} ${core.clock.now()} ${++made}`
 
-  function addOutside(fresh: Outside) {
+  function addOutside(fresh: Outside, first = false) {
     const queued = waiting.get('outside')
-    queued ? queued.outside = fresh : add({ opId: nextId('outside'), kind: 'outside', outside: fresh }, 'outside')
+    queued ? queued.outside = fresh : add({ opId: nextId('outside'), kind: 'outside', outside: fresh }, 'outside', first)
   }
 
   function addGone() {
@@ -222,7 +222,10 @@ export function createPipeline(core: OwnerCore): Pipeline {
       queued.clientIds = [...new Set([...queued.clientIds, ...clientIds])]
       queued.undo = [queued.undo, undo].filter(update => update.length).reduce((all, update) => all.length ? Y.mergeUpdates([all, update]) : update, new Uint8Array())
     },
-    open: () => queue.open(),
+    open(outside) {
+      outside && addOutside(outside, true)
+      queue.open()
+    },
     stop: reason => queue.stop(reason),
     get running() {
       return !!running

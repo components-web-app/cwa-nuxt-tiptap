@@ -39,7 +39,7 @@ describe('taking a text', () => {
     expect([site.owners(), after.map(({ request }) => request.method), after.every(({ request, server }) => request.headers.cookie === 'bob' && server === 'b')]).toEqual([['a'], ['PATCH', 'GET', 'GET', 'PATCH'], true])
   })
 
-  test('the owner\'s own reads prefer a cookie on its own server', async () => {
+  test('the owner\'s load reads with a cookie on its own server, and a save\'s re-read goes as the one whose save it is', async () => {
     const site = await createOwnerSite({ state: row(1) })
     await site.redis.client('test').set(`example.com:owner:${LIVE}#html`, 'gone:1', 'PX', 3000)
     const bob = await site.open('b', 'bob')
@@ -51,9 +51,9 @@ describe('taking a text', () => {
     site.api.conflicts = 1
     bob.type('more')
     await site.advance(3000)
-    const reads = [...site.calls.slice(0, load), ...site.calls.slice(load).filter(({ request }) => request.method === 'GET')]
+    const who = (calls: Call[]) => [...new Set(calls.map(({ request, server }) => `${server} ${request.headers.cookie}`))]
 
-    expect([site.owners(), reads.length > 4, reads.every(({ request, server }) => server === 'a' && request.headers.cookie === 'alice')]).toEqual([['a'], true, true])
+    expect([site.owners(), who(site.calls.slice(0, load)), who(site.calls.slice(load).filter(({ request }) => request.method === 'GET'))]).toEqual([['a'], ['a alice'], ['b bob']])
   })
 
   test('a socketless admin\'s open start request counts as an open connection', async () => {
