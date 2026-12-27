@@ -71,6 +71,7 @@ export interface SaverDeps {
   outside: (fresh: Extract<Fresh, { gone: false }>) => void
   gone: () => void
   refuse: (holder: Holder) => void
+  higher: (row: Row) => void
   reportSaving: () => void
   reportSaved: (item: unknown) => void
   reportFailed: (status: number, holder: Holder) => void
