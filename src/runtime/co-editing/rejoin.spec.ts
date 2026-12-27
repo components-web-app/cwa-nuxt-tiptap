@@ -75,6 +75,41 @@ describe('a window rejoining its text with a fresh doc', () => {
     expect([answer.kind, fresh.text()]).toEqual(['merge', 'alpha'])
   })
 
+  test('a window on a gen its text was rebuilt into from the stored HTML, under a new lineage, shows its words in the conflict message, never merging its old history into the new one', () => {
+    const { room, window, own } = world()
+    const other = peer(21, Y.encodeStateAsUpdate(room.doc))
+    other.set(D(P('alpha beta theirs')))
+    sync(other, room)
+    sync(room, window)
+    window.set(D(P('mine alpha beta theirs')))
+    const rebuilt = peer(77)
+    rebuilt.set(D(P('alpha beta theirs')), 'seed')
+
+    const { answer, fresh } = decide(rebuilt, window, own, { base: saveOf(rebuilt.doc) })
+
+    expect([answer, fresh.text()]).toEqual([{ kind: 'conflict', text: 'mine alpha beta theirs' }, 'alpha beta theirs'])
+  })
+
+  test('a window whose only words past the seed are its own, on a gen rebuilt into from other HTML, shows them in the conflict message', () => {
+    const { window, own } = world()
+    window.set(D(P('mine alpha beta')))
+    const rebuilt = peer(77)
+    rebuilt.set(D(P('alpha beta')), 'seed')
+
+    expect(decide(rebuilt, window, own, { base: saveOf(rebuilt.doc) }).answer).toEqual({ kind: 'conflict', text: 'mine alpha beta' })
+  })
+
+  test('a window on a gen rebuilt into as the very same seed merges its unsaved words once', () => {
+    const { window, own } = world()
+    window.set(D(P('mine alpha beta')))
+    const rebuilt = peer(1)
+    rebuilt.set(D(P('alpha beta')), 'owner')
+
+    const { answer, fresh } = decide(rebuilt, window, own, { base: saveOf(rebuilt.doc) })
+
+    expect([answer.kind, fresh.text()]).toEqual(['merge', 'mine alpha beta'])
+  })
+
   test('29: a window whose text ran an op while it was away shows its words, with the notice', () => {
     const { room, window, own, saved } = world()
     window.set(D(P('alpha beta mine')))
