@@ -60,6 +60,6 @@ describe('the one write a save sends', () => {
     const given = input('<p>B</p>')
     const { state } = buildWrite({ input: given, target: target({}), field: 'html', blob, blobs, hash, background: false })
 
-    expect(blobs.decode(state)).toEqual({ y: given.y, ...blob })
+    expect(blobs.decode(state, '#<p>B</p>')).toEqual({ y: given.y, ...blob })
   })
 })

@@ -84,7 +84,7 @@ describe('where a save goes (test 51)', () => {
     world.write('<p>Start more</p>')
     await world.save()
 
-    const { gen, lineage, term, server, ops } = decodeBlob(stateOf(world.writes()[0]!).state)!
+    const { gen, lineage, term, server, ops } = decodeBlob(stateOf(world.writes()[0]!).state, stateOf(world.writes()[0]!).htmlHash)!
     expect({ gen, lineage, term, server, ops }).toEqual({ gen: 0, lineage: LINEAGE, term: 3, server: 'a', ops: 0 })
   })
 
@@ -140,7 +140,7 @@ describe('each answer of the API leads to its one next step (final.md §4)', () 
   test('412 from the published IRI with a draft holding our last saved HTML and our row: the draft becomes the target, and the save is sent to it', async () => {
     const world = await createSavingWorld()
     world.api.draft = { iri: D, html: '<p>Start</p>', version: 4 }
-    world.api.draftState = { state: blobOf(world.room.saved.y), htmlHash: texts.hash('<p>Start</p>'), version: 2, forVersion: 4 }
+    world.api.draftState = { state: blobOf(world.room.saved.y, texts.hash('<p>Start</p>')), htmlHash: texts.hash('<p>Start</p>'), version: 2, forVersion: 4 }
     world.write('<p>Start more</p>')
 
     const outcome = await world.save()
@@ -418,7 +418,7 @@ describe('a stale owner (test 44)', () => {
 
   test('a row of a higher term stops the save and is named to the owner, with nothing written again', async () => {
     const world = await createSavingWorld()
-    world.api.state = { state: blobOf(world.room.saved.y, 2), htmlHash: texts.hash('<p>Start</p>'), version: 2 }
+    world.api.state = { state: blobOf(world.room.saved.y, texts.hash('<p>Start</p>'), 2), htmlHash: texts.hash('<p>Start</p>'), version: 2 }
     world.api.conflicts = 1
     world.write('<p>Start more</p>')
 

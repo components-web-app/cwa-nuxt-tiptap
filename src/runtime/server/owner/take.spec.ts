@@ -3,6 +3,8 @@ import { createOwnerSite, LIVE, rowFor, SITE } from '../../../../test/utils/owne
 import type { Call, OwnerSite } from '../../../../test/utils/owner-site'
 import { answersLocks, restore, startOp, untilGo } from '../../../../test/utils/owner-ops'
 import { createStateBlobs } from '../text/state-blob'
+import { siteBlobs, TEST_TEXT } from '../../../../test/utils/signed-blobs'
+import { createTexts } from '../text/text'
 
 const STATES = '/_/collaboration_states'
 
@@ -200,7 +202,7 @@ describe('taking a text', () => {
   })
 
   describe('a version whose stored row can\'t be used', () => {
-    const other = createStateBlobs('another secret, of at least 32 characters')
+    const other = createStateBlobs('another secret, of at least 32 characters').of(TEST_TEXT)
     const tampered = (field: 'y' | 'authors') => {
       const stored = rowFor(['Old'])
       const changed = { y: JSON.parse(rowFor(['Other']).state).y, authors: { users: ['/u/1'], ids: [[7, 0]] } }
@@ -212,6 +214,8 @@ describe('taking a text', () => {
       ['with its state changed after it was signed', tampered('y')],
       ['with its authors changed after it was signed', tampered('authors')],
       ['of the earlier form', { ...rowFor(['Old']), state: JSON.stringify({ doc: 'AAA=', ledger: { at: {} } }) }],
+      ['copied from another text', rowFor(['Old'], { signedWith: siteBlobs.of({ ...TEST_TEXT, iri: '/_api/component/html_contents/2' }) })],
+      ['put back beside the hash of newer HTML', { ...rowFor(['Old']), htmlHash: createTexts([]).hash('<p>From the HTML</p>') }],
     ])('%s, is rebuilt from its HTML under a new lineage, written over that row', async (_name, state) => {
       const site = await createOwnerSite({ live: { html: '<p>From the HTML</p>', version: 2 }, state })
       const version = site.api.state!.version
@@ -231,6 +235,14 @@ describe('taking a text', () => {
       await site.advance(5000)
 
       expect([site.storedState()?.gen, stale.inbox.filter(({ type }) => type === 'lineage'), stale.closed]).toEqual([3, [{ type: 'lineage', gen: 3 }], 'lineage'])
+    })
+
+    test('an older one of this text put back with its own hash, beside newer HTML, loads as written for other HTML: its history kept and the stored HTML put in as an outside change', async () => {
+      const site = await createOwnerSite({ live: { html: '<p>Newer</p>', version: 2 }, state: { ...rowFor(['Old']), forVersion: 2 } })
+      const window = await site.open('a', 'alice', { prepare: answersLocks })
+      await site.advance(5000)
+
+      expect([site.storedState()?.lineage, window.html(), site.projected(), site.stored()]).toEqual(['l-1', '<p>Newer</p>', '<p>Newer</p>', '<p>Newer</p>'])
     })
 
     test('signed under the site\'s secret, it loads as it is', async () => {

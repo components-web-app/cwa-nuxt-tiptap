@@ -81,7 +81,7 @@ describe('claims and saved', () => {
 
     expect([Y.equalSnapshots(Y.decodeSnapshot(saved.snapshot), Y.snapshot(stored)), saved.version, saved.room]).toEqual([false, version + 1, alice.room])
     const written = new Y.Doc()
-    Y.applyUpdate(written, decodeBlob((site.writes().at(-2)!.request.body as { collaborationStates: { html: { state: string } } }).collaborationStates.html.state)!.y)
+    Y.applyUpdate(written, decodeBlob(...(({ state, htmlHash }) => [state, htmlHash] as const)((site.writes().at(-2)!.request.body as { collaborationStates: { html: { state: string, htmlHash: string } } }).collaborationStates.html))!.y)
     expect(Y.equalSnapshots(Y.decodeSnapshot(saved.snapshot), Y.snapshot(written))).toBe(true)
   })
 

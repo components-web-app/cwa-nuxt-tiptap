@@ -50,7 +50,7 @@ export function createSaver(deps: SaverDeps): Saver {
     const item = (body ?? {}) as Record<string, any>
     const iri = typeof item['@id'] === 'string' ? item['@id'] : target.iri
     const version = Number(item._metadata?.version)
-    const row = target.row && target.iri === iri ? { ...deps.blobs.decode(write.state)!, iri: target.row.iri, version: target.row.version + 1, forVersion: version, htmlHash: write.htmlHash, state: write.state } : 'read'
+    const row = target.row && target.iri === iri ? { ...deps.blobs.decode(write.state, write.htmlHash)!, iri: target.row.iri, version: target.row.version + 1, forVersion: version, htmlHash: write.htmlHash, state: write.state } : 'read'
     return { iri, draft: iri !== published, version, html: (field in item ? item[field] : write.input.html) ?? null, row }
   }
 
@@ -65,7 +65,7 @@ export function createSaver(deps: SaverDeps): Saver {
       Y.applyUpdate(deps.room().doc, clean.update, deps.origin)
       cleanedLogged || deps.log?.('cleaned', { name: deps.room().name })
       cleanedLogged = true
-      const rewrite = row && await sendWrite(deps, { kind: 'writeRow', iri: at.iri, row: row.iri, ifMatch: `"${row.version}"`, background, body: { state: deps.blobs.encode({ ...blob(), y: clean.y }), htmlHash: deps.texts.hash(at.html) } }, holder)
+      const rewrite = row && await sendWrite(deps, { kind: 'writeRow', iri: at.iri, row: row.iri, ifMatch: `"${row.version}"`, background, body: { state: deps.blobs.encode({ ...blob(), y: clean.y }, deps.texts.hash(at.html)), htmlHash: deps.texts.hash(at.html) } }, holder)
       const rewritten = rewrite && ok(rewrite.status) ? readRow(rewrite.body, deps.blobs) : undefined
       if (rewritten) {
         row = rewritten

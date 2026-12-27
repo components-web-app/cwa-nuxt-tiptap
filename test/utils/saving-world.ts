@@ -32,8 +32,8 @@ interface Fault { when: (call: Call) => boolean, then: Then, times: number }
 export const isWrite = (call: Call) => call.method === 'PATCH' && !call.path.includes('/_/collaboration_states')
 export const isRowWrite = (call: Call) => call.method !== 'GET' && call.path.includes('/_/collaboration_states')
 
-export function blobOf(y: Uint8Array, term = 1, lineage = LINEAGE) {
-  return encodeBlob({ y, gen: 0, lineage, term, server: 'a', ops: 0 })
+export function blobOf(y: Uint8Array, htmlHash: string, term = 1, lineage = LINEAGE) {
+  return encodeBlob({ y, gen: 0, lineage, term, server: 'a', ops: 0 }, htmlHash)
 }
 
 export function htmlOf(y: Uint8Array) {
@@ -50,10 +50,10 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
   Y.applyUpdate(doc, y)
   if (draft) {
     api.draft = { iri: D, html, version: 1 }
-    api.draftState = { state: blobOf(y), htmlHash: texts.hash(html), version: 1 }
+    api.draftState = { state: blobOf(y, texts.hash(html)), htmlHash: texts.hash(html), version: 1 }
   }
   else {
-    api.state = { state: blobOf(y), htmlHash: texts.hash(html), version: 1 }
+    api.state = { state: blobOf(y, texts.hash(html)), htmlHash: texts.hash(html), version: 1 }
   }
   const calls: Call[] = []
   const faults: Fault[] = []

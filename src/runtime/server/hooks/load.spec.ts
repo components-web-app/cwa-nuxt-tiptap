@@ -2,7 +2,7 @@ import { describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { createFakeRedis } from '../../../../test/utils/fake-redis'
 import { createFakeClock } from '../../../../test/utils/fake-clock'
-import { blobs, encodeBlob } from '../../../../test/utils/signed-blobs'
+import { encodeBlob, siteBlobs } from '../../../../test/utils/signed-blobs'
 import type { ApiFetch } from '../owner/ports'
 import type { Relay } from '../relay/relay'
 import { createLoad, LOAD_RETRY_MS } from './load'
@@ -20,7 +20,7 @@ function yOf(words: string) {
 }
 
 function rowItem(gen: number, words: string) {
-  return { '@id': '/_/collaboration_states/1', 'state': encodeBlob({ y: yOf(words), gen, lineage: 'l', term: 1, server: 's', ops: 0 }), 'htmlHash': 'h', 'forVersion': 1, '_metadata': { version: 1 } }
+  return { '@id': '/_/collaboration_states/1', 'state': encodeBlob({ y: yOf(words), gen, lineage: 'l', term: 1, server: 's', ops: 0 }, 'h', text), 'htmlHash': 'h', 'forVersion': 1, '_metadata': { version: 1 } }
 }
 
 function loading() {
@@ -29,7 +29,7 @@ function loading() {
   const rows: unknown[] = []
   const fetch = vi.fn<ApiFetch>(async () => ({ status: 200, headers: {}, body: { member: rows } }))
   const relay = { join: vi.fn(async () => ({})), leave: vi.fn(), learn: vi.fn() } as unknown as Relay
-  const load = createLoad({ server: 'a', clock, blobs, siteOf: async () => ({ relay, fetch }) })
+  const load = createLoad({ server: 'a', clock, blobs: siteBlobs, siteOf: async () => ({ relay, fetch }) })
   const person: Person = { id: '', key: 'k', cookie: 'session=a', site: SITE, text, iri: LIVE, room: ROOM, target: LIVE }
   let loaded: Uint8Array | undefined | 'pending' = 'pending'
   const start = () => load({ documentName: ROOM, context: person }).then(y => loaded = y)

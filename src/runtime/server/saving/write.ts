@@ -1,14 +1,14 @@
 // Builds a save's one request from the state, snapshot and HTML it was given, taken together, and the version it goes to, over that version's stored row even when it can't be used, and sends it only while the owner still holds the text.
-import type { StateBlob, StateBlobs } from '../text/state-blob'
+import type { StateBlob, TextBlobs } from '../text/state-blob'
 import type { Answer, OwnerRequest } from '../linking/relay-write'
 import type { Html, SaveInput, SaverDeps, Target } from '../owner/core'
 import type { Holder } from './proxy'
 
 export interface Write { request: OwnerRequest, state: string, htmlHash: string, input: SaveInput }
 
-export function buildWrite({ input, target, field, blob, blobs, hash, background }: { input: SaveInput, target: Target, field: string, blob: Omit<StateBlob, 'y'>, blobs: StateBlobs, hash: (html: Html) => string, background: boolean }): Write {
-  const state = blobs.encode({ ...blob, y: input.y })
+export function buildWrite({ input, target, field, blob, blobs, hash, background }: { input: SaveInput, target: Target, field: string, blob: Omit<StateBlob, 'y'>, blobs: TextBlobs, hash: (html: Html) => string, background: boolean }): Write {
   const htmlHash = hash(input.html)
+  const state = blobs.encode({ ...blob, y: input.y }, htmlHash)
   const written = { input, state, htmlHash }
   const row = target.row ?? target.unread
   if (input.html !== target.html) {

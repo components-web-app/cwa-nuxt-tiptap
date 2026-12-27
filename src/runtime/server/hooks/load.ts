@@ -17,7 +17,7 @@ export const LOAD_RETRY_MS = 200
 
 async function rowOf(fetch: ApiFetch, blobs: StateBlobs, person: Person, iri: string): Promise<Row | undefined> {
   const answer = await fetch(`${API_ORIGIN}${STATES}`, { method: 'GET', headers: { 'cookie': person.cookie, 'x-cwa-background': '1' }, query: stateOf(iri, person.text.field) }).catch(() => undefined)
-  return answer?.status === 200 ? readRow(((answer.body ?? {}) as { member?: unknown[] }).member?.[0], blobs) : undefined
+  return answer?.status === 200 ? readRow(((answer.body ?? {}) as { member?: unknown[] }).member?.[0], blobs.of(person.text)) : undefined
 }
 
 export function createLoad({ server, clock, blobs, siteOf }: { server: string, clock: Clock, blobs: StateBlobs, siteOf: (site: string) => Promise<{ relay: Relay, fetch: ApiFetch }> }) {

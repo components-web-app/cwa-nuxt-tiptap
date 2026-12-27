@@ -4,6 +4,8 @@ import { decompressRelay } from '../linking/relay-write'
 import { HOCUSPOCUS_REDIS, storeNothing } from '../owner/hocuspocus'
 import { createOwnerSite, LIVE, rowFor, SITE } from '../../../../test/utils/owner-site'
 import { createStateBlobs } from '../text/state-blob'
+import { DRAFT, publish, runOp } from '../../../../test/utils/owner-ops'
+import { TEST_TEXT } from '../../../../test/utils/signed-blobs'
 import type { Call, OwnerSite } from '../../../../test/utils/owner-site'
 
 const isState = ({ url }: Call) => url.includes('/_/collaboration_states')
@@ -291,13 +293,13 @@ describe('the one-write save', () => {
 
 describe('a row that can\'t be used, met while saving', () => {
   test('is written over by the save, when the version still holds our last saved HTML', async () => {
-    const other = createStateBlobs('another secret, of at least 32 characters')
+    const other = createStateBlobs('another secret, of at least 32 characters').of(TEST_TEXT)
     const site = await createOwnerSite({ live: { html: '<p>Start</p>', version: 1 }, state: { ...rowFor(['Start']), forVersion: 1 } })
     const window = await site.open('a')
     await site.advance(1000)
     window.type('one')
     await site.advance(3000)
-    site.api.state = { ...site.api.state!, state: other.encode({ ...site.storedState()!, lineage: 'l-2' }), version: site.api.state!.version + 1 }
+    site.api.state = { ...site.api.state!, state: other.encode({ ...site.storedState()!, lineage: 'l-2' }, site.api.state!.htmlHash), version: site.api.state!.version + 1 }
     const before = site.writes().length
     window.type('two')
     await site.advance(10_000)
@@ -305,13 +307,28 @@ describe('a row that can\'t be used, met while saving', () => {
     expect([site.stored(), site.projected(), site.storedState()?.lineage, site.writes().length - before]).toEqual(['<p>Start one two</p>', '<p>Start one two</p>', 'l-1', 2])
   })
 
+  test('on a published version with no draft, never holds up the save, which makes the draft, and is written over by the next Publish', async () => {
+    const other = createStateBlobs('another secret, of at least 32 characters').of(TEST_TEXT)
+    const site = await createOwnerSite({ publishable: true, live: { html: '<p>Start</p>', version: 1 }, state: { ...rowFor(['Start']), forVersion: 1 } })
+    const window = await site.open('a')
+    await site.advance(1000)
+    site.api.state = { ...site.api.state!, state: other.encode({ ...site.storedState()!, lineage: 'l-2' }, site.api.state!.htmlHash), version: site.api.state!.version + 1 }
+    const before = site.writes().length
+    window.type('two')
+    await site.advance(10_000)
+    const saved = [site.writes().length - before, site.api.draft?.html, site.storedState(DRAFT)?.lineage]
+    await runOp(site, 'a', publish(), () => site.api.publish())
+
+    expect([saved, site.api.draft, site.stored(), site.projected(), site.storedState()?.lineage]).toEqual([[1, '<p>Start two</p>', 'l-1'], undefined, '<p>Start two</p>', '<p>Start two</p>', 'l-1'])
+  })
+
   test('is written over by the change from outside it meets, when the version holds other HTML', async () => {
-    const other = createStateBlobs('another secret, of at least 32 characters')
+    const other = createStateBlobs('another secret, of at least 32 characters').of(TEST_TEXT)
     const site = await createOwnerSite({ live: { html: '<p>Start</p>', version: 1 }, state: { ...rowFor(['Start']), forVersion: 1 } })
     const window = await site.open('a')
     await site.advance(1000)
     site.api.live = { html: '<p>Changed</p>', version: 2 }
-    site.api.state = { ...site.api.state!, state: other.encode({ ...site.storedState()!, lineage: 'l-2' }), version: site.api.state!.version + 1, forVersion: 2 }
+    site.api.state = { ...site.api.state!, state: other.encode({ ...site.storedState()!, lineage: 'l-2' }, site.api.state!.htmlHash), version: site.api.state!.version + 1, forVersion: 2 }
     window.type('typed')
     await site.advance(10_000)
 

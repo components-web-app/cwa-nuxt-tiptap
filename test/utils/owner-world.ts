@@ -874,14 +874,14 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     })
     for (const version of goneAt === undefined ? [site.api.live, site.api.draft] : []) {
       const state = version === site.api.live ? site.api.state : site.api.draftState
-      const projected = version && state?.forVersion === version.version && state.htmlHash === site.texts.hash(version.html) && decodeBlob(state.state)
+      const projected = version && state?.forVersion === version.version && state.htmlHash === site.texts.hash(version.html) && decodeBlob(state.state, state.htmlHash)
       if (projected) {
         const doc = new Y.Doc()
         Y.applyUpdate(doc, projected.y)
         site.texts.toHtml(doc) !== version.html && fail('I3', `${version === site.api.live ? 'live' : 'draft'} v${version.version} stored ${version.html} but its state projects ${site.texts.toHtml(doc)}`)
       }
     }
-    const blob = decodeBlob(site.api.state?.state)
+    const blob = decodeBlob(site.api.state?.state, site.api.state?.htmlHash)
     if (blob) {
       blob.term < lastTerm && fail('I8', `the row's term fell from ${lastTerm} to ${blob.term}`)
       lastTerm = Math.max(lastTerm, blob.term)
@@ -928,8 +928,8 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
 
   function traceWrites(from: number) {
     trace && site.calls.slice(from).filter(call => call.request.method === 'PATCH').forEach((call) => {
-      const body = call.request.body as { html?: string, state?: string, collaborationStates?: { html: { state: string, version?: number } } }
-      const blob = decodeBlob(body.state ?? body.collaborationStates?.html.state)
+      const body = call.request.body as { html?: string, state?: string, htmlHash?: string, collaborationStates?: { html: { state: string, htmlHash?: string, version?: number } } }
+      const blob = decodeBlob(body.state ?? body.collaborationStates?.html.state, body.htmlHash ?? body.collaborationStates?.html.htmlHash)
       trace(`WRITE ${call.server} ${call.url.replace(/.*\/_api/, '')} ${call.request.headers.cookie} if=${call.request.headers['if-match'] ?? ''} sv=${body.collaborationStates?.html.version ?? ''} gen=${blob?.gen} term=${blob?.term} status=${call.response?.status} html=${body.html ?? '-'}`)
     })
   }

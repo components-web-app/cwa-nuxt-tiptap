@@ -1,5 +1,6 @@
-// Writes a text's Yjs state with its history's generation and lineage, the owner's term and server, the op count and the users its editor IDs belong to as the text a row's state holds, signed under the site's secret and refused past the API's 8 MB, and reads back only a blob signed under that secret.
+// Writes a text's Yjs state with its history's generation and lineage, the owner's term and server, the op count and the users its editor IDs belong to as the text a row's state holds, signed under the site's secret for its text and the hash of the HTML its row names, refused past the API's 8 MB, and reads back only a blob signed so for that text and hash.
 import { createHmac, timingSafeEqual } from 'node:crypto'
+import type { Text } from '../owner/names'
 import { decodeUpdate, encodeUpdate } from './encoded-update'
 
 export interface Authors { users: string[], ids: [number, number][] }
@@ -43,42 +44,49 @@ export function pruneAuthors({ users, ids }: Authors, stateVector: Map<number, n
 
 export function createStateBlobs(secret: string) {
   const signatureOf = (signed: string) => createHmac('sha256', secret).update(signed).digest('base64url')
-  const signedText = ({ y, gen, lineage, term, server, ops, authors }: Record<string, unknown>) => JSON.stringify({ y, gen, lineage, term, server, ops, authors })
-
-  function signedBy(fields: Record<string, unknown>) {
-    const given = Buffer.from(typeof fields.signature === 'string' ? fields.signature : '')
-    const expected = Buffer.from(signatureOf(signedText(fields)))
-    return given.length === expected.length && timingSafeEqual(given, expected)
-  }
 
   return {
-    encode({ y, gen, lineage, term, server, ops, authors }: StateBlob) {
-      const fields = { y: encodeUpdate(y), gen, lineage, term, server, ops, authors }
-      const state = JSON.stringify({ ...fields, signature: signatureOf(signedText(fields)) })
-      if (state.length > STATE_LIMIT) {
-        throw new StateTooLarge(state.length)
+    of({ site, iri, field }: Text) {
+      const signedText = ({ y, gen, lineage, term, server, ops, authors }: Record<string, unknown>, htmlHash: string) => JSON.stringify({ site, iri, field, htmlHash, y, gen, lineage, term, server, ops, authors })
+
+      function signedBy(fields: Record<string, unknown>, htmlHash: string) {
+        const given = Buffer.from(typeof fields.signature === 'string' ? fields.signature : '')
+        const expected = Buffer.from(signatureOf(signedText(fields, htmlHash)))
+        return given.length === expected.length && timingSafeEqual(given, expected)
       }
-      return state
-    },
-    decode(state: string | null | undefined): StateBlob | undefined {
-      try {
-        const fields = JSON.parse(state ?? '') as Record<string, unknown>
-        if (!signedBy(fields)) {
-          return undefined
-        }
-        const { y, gen, lineage, term, server, ops } = fields
-        const authors = readAuthors(fields.authors)
-        if (typeof y !== 'string' || !isCount(gen) || !isName(lineage) || !isCount(term) || !isName(server) || !isCount(ops) || !authors) {
-          return undefined
-        }
-        const bytes = decodeUpdate(y)
-        return encodeUpdate(bytes) === y ? { y: bytes, gen, lineage, term, server, ops, authors } : undefined
-      }
-      catch {
-        return undefined
+
+      return {
+        encode({ y, gen, lineage, term, server, ops, authors }: StateBlob, htmlHash: string) {
+          const fields = { y: encodeUpdate(y), gen, lineage, term, server, ops, authors }
+          const state = JSON.stringify({ ...fields, signature: signatureOf(signedText(fields, htmlHash)) })
+          if (state.length > STATE_LIMIT) {
+            throw new StateTooLarge(state.length)
+          }
+          return state
+        },
+        decode(state: string | null | undefined, htmlHash: string): StateBlob | undefined {
+          try {
+            const fields = JSON.parse(state ?? '') as Record<string, unknown>
+            if (!signedBy(fields, htmlHash)) {
+              return undefined
+            }
+            const { y, gen, lineage, term, server, ops } = fields
+            const authors = readAuthors(fields.authors)
+            if (typeof y !== 'string' || !isCount(gen) || !isName(lineage) || !isCount(term) || !isName(server) || !isCount(ops) || !authors) {
+              return undefined
+            }
+            const bytes = decodeUpdate(y)
+            return encodeUpdate(bytes) === y ? { y: bytes, gen, lineage, term, server, ops, authors } : undefined
+          }
+          catch {
+            return undefined
+          }
+        },
       }
     },
   }
 }
 
 export type StateBlobs = ReturnType<typeof createStateBlobs>
+
+export type TextBlobs = ReturnType<StateBlobs['of']>

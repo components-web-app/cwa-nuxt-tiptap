@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { readRow, readUnread } from './state-row'
-import { blobs, encodeBlob } from '../../../../test/utils/signed-blobs'
+import { blobs, encodeBlob, TEST_TEXT } from '../../../../test/utils/signed-blobs'
 import { createOwnerSite, typeInto } from '../../../../test/utils/owner-site'
 import { createStateBlobs } from './state-blob'
 
@@ -16,13 +16,13 @@ const item = (state: unknown, more: Record<string, unknown> = {}) => ({ '@id': '
 describe('a version\'s state row', () => {
   test('the blob {y, gen, lineage, term, server, ops, authors} round-trips beside htmlHash, version and forVersion', () => {
     const y = yOf('Hello')
-    const state = encodeBlob({ y, gen: 3, lineage: 'l-1', term: 9, server: 'a', ops: 4, authors: { users: ['/u/1'], ids: [[7, 0]] } })
+    const state = encodeBlob({ y, gen: 3, lineage: 'l-1', term: 9, server: 'a', ops: 4, authors: { users: ['/u/1'], ids: [[7, 0]] } }, 'abc')
 
     expect(readRow(item(state), blobs)).toEqual({ iri: '/_api/_/collaboration_states/4', version: 5, forVersion: 2, htmlHash: 'abc', state, y, gen: 3, lineage: 'l-1', term: 9, server: 'a', ops: 4, authors: { users: ['/u/1'], ids: [[7, 0]] } })
   })
 
   test('the row holds no op, so nothing in it can lock a text', () => {
-    const state = JSON.stringify({ ...JSON.parse(encodeBlob({ y: yOf('A'), gen: 0, lineage: 'l-1', term: 1, server: 'a', ops: 0 })), op: { kind: 'publish', until: 9e15 } })
+    const state = JSON.stringify({ ...JSON.parse(encodeBlob({ y: yOf('A'), gen: 0, lineage: 'l-1', term: 1, server: 'a', ops: 0 }, 'abc')), op: { kind: 'publish', until: 9e15 } })
 
     expect(Object.keys(readRow(item(state), blobs)!).sort()).toEqual(['authors', 'forVersion', 'gen', 'htmlHash', 'iri', 'lineage', 'ops', 'server', 'state', 'term', 'version', 'y'])
   })
@@ -63,7 +63,7 @@ describe('a version\'s state row', () => {
   })
 
   test.each([
-    ['signed under another secret', createStateBlobs('another secret, of at least 32 characters').encode({ y: yOf('A'), gen: 3, lineage: 'l-1', term: 1, server: 'a', ops: 0, authors: { users: [], ids: [] } }), 3],
+    ['signed under another secret', createStateBlobs('another secret, of at least 32 characters').of(TEST_TEXT).encode({ y: yOf('A'), gen: 3, lineage: 'l-1', term: 1, server: 'a', ops: 0, authors: { users: [], ids: [] } }, 'abc'), 3],
     ['of the earlier form', JSON.stringify({ doc: 'AAA=', ledger: { at: {} } }), 0],
     ['that is not JSON', '{"y":', 0],
     ['naming a generation that is text', JSON.stringify({ gen: '3' }), 0],

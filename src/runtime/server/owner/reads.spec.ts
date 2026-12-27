@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { blobs } from '../../../../test/utils/signed-blobs'
+import { blobs, TEST_TEXT } from '../../../../test/utils/signed-blobs'
 import type { Answer, OwnerRequest } from '../linking/relay-write'
 import { createReads, ReadFailed } from './reads'
 import { createStateBlobs } from '../text/state-blob'
@@ -10,7 +10,7 @@ const DRAFT = '/_api/component/html_contents/2'
 const ROW = '/_/collaboration_states/9'
 const y = Y.encodeStateAsUpdate(new Y.Doc())
 const blob = { y, gen: 1, lineage: 'l-1', term: 3, server: 's', ops: 2, authors: { users: [], ids: [] } }
-const stored = (version = 4) => ({ '@id': ROW, 'state': blobs.encode(blob), 'htmlHash': 'h', 'forVersion': 1, '_metadata': { version } })
+const stored = (version = 4) => ({ '@id': ROW, 'state': blobs.encode(blob, 'h'), 'htmlHash': 'h', 'forVersion': 1, '_metadata': { version } })
 
 function api(answer: (request: OwnerRequest) => Answer) {
   const sent: OwnerRequest[] = []
@@ -52,7 +52,7 @@ describe('the owner\'s reads', () => {
 
   test('fresh gives where a stored row is and the generation it names, when its state can\'t be used, and no row', async () => {
     const other = createStateBlobs('another secret, of at least 32 characters')
-    const { reads } = api(request => request.kind === 'rows' ? { status: 200, body: { member: [{ ...stored(), state: other.encode({ ...blob, gen: 2 }) }] } } : answers(request))
+    const { reads } = api(request => request.kind === 'rows' ? { status: 200, body: { member: [{ ...stored(), state: other.of(TEST_TEXT).encode({ ...blob, gen: 2 }, 'h') }] } } : answers(request))
     const fresh = await reads.fresh(DRAFT)
     const usable = await api(answers).reads.fresh(DRAFT)
 
@@ -87,14 +87,14 @@ describe('the owner\'s reads', () => {
   })
 
   test('a row is written over the one held with If-Match on its version, for the target\'s version and the hash of its HTML', async () => {
-    const { reads, sent } = api(request => ({ status: 200, body: { ...stored(5), state: request.body!.state } }))
+    const { reads, sent } = api(request => ({ status: 200, body: { ...stored(5), state: request.body!.state, htmlHash: request.body!.htmlHash } }))
     const row = await reads.writeRow({ iri: DRAFT, version: 1, row: { iri: ROW, version: 4 } }, blob, 'hash')
 
-    expect([sent[0]!.kind, sent[0]!.row, sent[0]!.ifMatch, sent[0]!.body!.htmlHash, sent[0]!.body!.forVersion, blobs.decode(sent[0]!.body!.state as string)?.gen, row?.version]).toEqual(['writeRow', ROW, '"4"', 'hash', 1, 1, 5])
+    expect([sent[0]!.kind, sent[0]!.row, sent[0]!.ifMatch, sent[0]!.body!.htmlHash, sent[0]!.body!.forVersion, blobs.decode(sent[0]!.body!.state as string, 'hash')?.gen, row?.version]).toEqual(['writeRow', ROW, '"4"', 'hash', 1, 1, 5])
   })
 
   test('a target with no row has one created, and a refused write gives no row, even when the API answers with the row it holds', async () => {
-    const created = api(request => ({ status: 201, body: { ...stored(1), state: request.body!.state } }))
+    const created = api(request => ({ status: 201, body: { ...stored(1), state: request.body!.state, htmlHash: request.body!.htmlHash } }))
     const made = await created.reads.writeRow({ iri: DRAFT, version: 1, row: undefined }, blob, 'hash')
     const refused = api(() => ({ status: 412, body: stored(6) }))
 

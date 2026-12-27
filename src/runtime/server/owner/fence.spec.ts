@@ -12,7 +12,7 @@ const ROW = '/_/collaboration_states/1'
 function stored(more: Partial<StateBlob> = {}, version = 3) {
   const doc = new Y.Doc()
   doc.getText('default').insert(0, 'Hello')
-  const state = blobs.encode({ y: Y.encodeStateAsUpdate(doc), gen: 1, lineage: 'l-1', term: 4, server: 'old', ops: 6, authors: { users: ['/u/1'], ids: [[7, 0]] }, ...more })
+  const state = blobs.encode({ y: Y.encodeStateAsUpdate(doc), gen: 1, lineage: 'l-1', term: 4, server: 'old', ops: 6, authors: { users: ['/u/1'], ids: [[7, 0]] }, ...more }, 'h')
   return { '@id': ROW, 'state': state, 'htmlHash': 'h', 'forVersion': 2, '_metadata': { version } }
 }
 
@@ -29,7 +29,7 @@ function api(answers: ((request: OwnerRequest) => Answer)[], rereads: unknown[] 
 }
 
 const written = (request: OwnerRequest, version = 4) => ({ status: 200, body: { ...stored(), state: request.body!.state, _metadata: { version } } })
-const blobOf = (request: OwnerRequest) => blobs.decode(request.body!.state as string)
+const blobOf = (request: OwnerRequest) => blobs.decode(request.body!.state as string, 'h')
 const fence = (row: Row, world: ReturnType<typeof api>, gen?: number) => fenceRow({ iri: '/c/1', row, term: 5, server: 'new', gen, blobs, send: world.send, reread: world.reread })
 
 describe('the fence', () => {

@@ -59,6 +59,7 @@ export interface OwnerDeps {
 export function createOwner(deps: OwnerDeps) {
   const { text, server, bus, redis, clock, openRoom, proxy, texts, blobs, origin, lone, here, local: toRelay = () => {}, hooks = {}, newLineage = randomUUID } = deps
   const names = namesOf(text)
+  const textBlobs = blobs.of(text)
   let term = 0
   let state: 'idle' | 'owning' | 'over' = 'idle'
   let room: TextRoom | undefined
@@ -78,8 +79,8 @@ export function createOwner(deps: OwnerDeps) {
   const windows = (conn?: string) => ({ all: (message: string) => room && hooks.report?.(room.name, message), own: (message: string) => room && hooks.report?.(room.name, message, conn) })
 
   const requests = createRequests({ server, proxy, people, term: () => term, acting })
-  const reads = createReads({ field: text.field, live: text.iri, blobs, request: requests.any })
-  const readsAs = (holder: Holder) => createReads({ field: text.field, live: text.iri, blobs, request: build => requests.as(build, holder) })
+  const reads = createReads({ field: text.field, live: text.iri, blobs: textBlobs, request: requests.any })
+  const readsAs = (holder: Holder) => createReads({ field: text.field, live: text.iri, blobs: textBlobs, request: build => requests.as(build, holder) })
 
   function retarget(target: Target, saved?: Saved) {
     if (room) {
@@ -109,7 +110,7 @@ export function createOwner(deps: OwnerDeps) {
     text,
     server,
     texts,
-    blobs,
+    blobs: textBlobs,
     origin,
     room: () => room!,
     term: () => term,
@@ -166,7 +167,7 @@ export function createOwner(deps: OwnerDeps) {
   const messages = createHeard({ now: clock.now, room: () => room, term: () => term, ops: counter.ops, origin, people, pipeline, reads, changed: () => autosave.changed(), save: holder => save(undefined, holder), send: sendOp, standDown: () => standDown() })
 
   async function fence(iri: string, row: Row, gen?: number) {
-    const fenced = await fenceRow({ iri, row, term, server, gen, blobs, send: build => requests.any(build), reread: () => reads.rowOf(iri) })
+    const fenced = await fenceRow({ iri, row, term, server, gen, blobs: textBlobs, send: build => requests.any(build), reread: () => reads.rowOf(iri) })
     'higher' in fenced && others.seen(fenced.higher)
     return fenced
   }

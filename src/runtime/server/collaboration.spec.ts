@@ -24,9 +24,10 @@ afterEach(async () => {
 })
 
 const DRAFT = `${LIVE}-draft-1`
+const TEXT = { site: HOST, iri: LIVE, field: 'html' }
 
 function rowOf(html: string, gen = 0) {
-  return { state: encodeBlob({ y: texts.seed(html), gen, lineage: 'lineage-1', term: 1, server: 'earlier', ops: 0 }), htmlHash: texts.hash(html), version: 1 }
+  return { state: encodeBlob({ y: texts.seed(html), gen, lineage: 'lineage-1', term: 1, server: 'earlier', ops: 0 }, texts.hash(html), TEXT), htmlHash: texts.hash(html), version: 1 }
 }
 
 function drafted(gen = 0) {
@@ -240,7 +241,7 @@ describe('the site\'s Hocuspocus, on the owner, relay and pipeline', { timeout: 
     const window = world.open('session=a')
     await world.synced(window)
     const row = site.fake.api.stateOf(LIVE)!
-    site.fake.api.state = { ...row, state: encodeBlob({ y: texts.seed('<p>Start</p>'), gen: 0, lineage: 'lineage-1', term: 9, server: 'other', ops: 0 }), version: row.version + 1 }
+    site.fake.api.state = { ...row, state: encodeBlob({ y: texts.seed('<p>Start</p>'), gen: 0, lineage: 'lineage-1', term: 9, server: 'other', ops: 0 }, row.htmlHash, TEXT), version: row.version + 1 }
 
     type(window, '<p>Start typed</p>')
 

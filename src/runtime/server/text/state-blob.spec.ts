@@ -3,13 +3,19 @@ import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
 import { createStateBlobs, pruneAuthors, STATE_LIMIT, StateTooLarge } from './state-blob'
 import type { Authors, StateBlob } from './state-blob'
-import { blobs, TEST_SECRET } from '../../../../test/utils/signed-blobs'
+import { TEST_SECRET } from '../../../../test/utils/signed-blobs'
 
 function update(text: string) {
   const doc = new Y.Doc()
   doc.getText('default').insert(0, text)
   return Y.encodeStateAsUpdate(doc)
 }
+
+const TEXT = { site: 'example.com', iri: '/_api/component/html_contents/1', field: 'html' }
+const HASH = 'hash-of-the-html'
+const blobs = createStateBlobs(TEST_SECRET).of(TEXT)
+const encode = (blob: StateBlob) => blobs.encode(blob, HASH)
+const decode = (state: string | null | undefined) => blobs.decode(state, HASH)
 
 const AUTHORS: Authors = { users: ['/_api/users/alice', '/_api/users/bob'], ids: [[7, 0], [4_294_967_295, 1], [0, 0]] }
 
@@ -18,22 +24,22 @@ const blobOf = (y: Uint8Array, more: Partial<StateBlob> = {}): StateBlob => ({ y
 const FIELDS = { y: 'AAA=', gen: 0, lineage: 'l', term: 1, server: 's', ops: 0, authors: { users: [], ids: [] } }
 
 function signed(fields: Record<string, unknown>, secret = TEST_SECRET) {
-  return JSON.stringify({ ...fields, signature: createHmac('sha256', secret).update(JSON.stringify(fields)).digest('base64url') })
+  return JSON.stringify({ ...fields, signature: createHmac('sha256', secret).update(JSON.stringify({ ...TEXT, htmlHash: HASH, ...fields })).digest('base64url') })
 }
 
 describe('the blob a version\'s row holds in its state', () => {
   test('holds the Yjs state, its generation and lineage, the term and the server that wrote it, the op count and the editor IDs\' authors, and reads back as them', () => {
     const blob = blobOf(update('Hello'), { gen: 2, authors: AUTHORS })
 
-    expect(blobs.decode(blobs.encode(blob))).toEqual(blob)
+    expect(decode(encode(blob))).toEqual(blob)
   })
 
   test('holds nothing else beside its signature, so nothing in it can lock a text', () => {
-    expect(Object.keys(JSON.parse(blobs.encode(blobOf(update('A'))))).sort()).toEqual(['authors', 'gen', 'lineage', 'ops', 'server', 'signature', 'term', 'y'])
+    expect(Object.keys(JSON.parse(encode(blobOf(update('A'))))).sort()).toEqual(['authors', 'gen', 'lineage', 'ops', 'server', 'signature', 'term', 'y'])
   })
 
-  test('is signed with an HMAC-SHA256 of everything else in it, under the site\'s secret', () => {
-    const state = blobs.encode(blobOf(update('A'), { authors: AUTHORS }))
+  test('is signed with an HMAC-SHA256 of everything else in it, its text\'s site, published IRI and field, and the hash of the HTML its row names, under the site\'s secret', () => {
+    const state = encode(blobOf(update('A'), { authors: AUTHORS }))
     const { signature, ...rest } = JSON.parse(state)
 
     expect(state).toBe(signed(rest))
@@ -42,13 +48,25 @@ describe('the blob a version\'s row holds in its state', () => {
   test('signed under the same secret by another server, reads back', () => {
     const blob = blobOf(update('Hello'), { authors: AUTHORS })
 
-    expect(createStateBlobs(TEST_SECRET).decode(blobs.encode(blob))).toEqual(blob)
+    expect(createStateBlobs(TEST_SECRET).of({ ...TEXT }).decode(encode(blob), HASH)).toEqual(blob)
   })
 
   test('signed under another secret, reads as no blob', () => {
     const blob = blobOf(update('Hello'))
 
-    expect(createStateBlobs('another secret, of at least 32 characters').decode(blobs.encode(blob))).toBeUndefined()
+    expect(createStateBlobs('another secret, of at least 32 characters').of(TEXT).decode(encode(blob), HASH)).toBeUndefined()
+  })
+
+  test.each([
+    ['site', { ...TEXT, site: 'other.example.com' }],
+    ['published IRI', { ...TEXT, iri: '/_api/component/html_contents/2' }],
+    ['field', { ...TEXT, field: 'summary' }],
+  ])('signed for a text of another %s, reads as no blob', (_name, text) => {
+    expect(createStateBlobs(TEST_SECRET).of(text).decode(encode(blobOf(update('Hello'))), HASH)).toBeUndefined()
+  })
+
+  test('signed beside the hash of other HTML, reads as no blob', () => {
+    expect(blobs.decode(encode(blobOf(update('Hello'))), 'hash-of-other-html')).toBeUndefined()
   })
 
   test.each([
@@ -60,10 +78,10 @@ describe('the blob a version\'s row holds in its state', () => {
     ['ops', 5],
     ['authors', { users: ['/_api/users/bob', '/_api/users/alice'], ids: AUTHORS.ids }],
   ])('with its %s changed after it was signed, reads as no blob', (field, value) => {
-    const state = JSON.parse(blobs.encode(blobOf(update('Hello'), { authors: AUTHORS })))
-    const changed = JSON.parse(blobs.encode(blobOf(update('Hello'), { authors: AUTHORS, [field]: value })))
+    const state = JSON.parse(encode(blobOf(update('Hello'), { authors: AUTHORS })))
+    const changed = JSON.parse(encode(blobOf(update('Hello'), { authors: AUTHORS, [field]: value })))
 
-    expect(blobs.decode(JSON.stringify({ ...state, [field]: changed[field] }))).toBeUndefined()
+    expect(decode(JSON.stringify({ ...state, [field]: changed[field] }))).toBeUndefined()
   })
 
   test.each([
@@ -72,11 +90,11 @@ describe('the blob a version\'s row holds in its state', () => {
     ['a signature cut short', signed(FIELDS).replace(/.{2}"\}$/, '"}')],
     ['a signature with more after it', signed(FIELDS).replace(/"\}$/, 'AA"}')],
   ])('a blob with %s reads as no blob', (_reason, state) => {
-    expect(blobs.decode(state)).toBeUndefined()
+    expect(decode(state)).toBeUndefined()
   })
 
   test('a signed blob of the form these tests build reads back, so each refusal below is for its one fault', () => {
-    expect(blobs.decode(signed(FIELDS))).toEqual({ ...FIELDS, y: new Uint8Array([0, 0]) })
+    expect(decode(signed(FIELDS))).toEqual({ ...FIELDS, y: new Uint8Array([0, 0]) })
   })
 
   test.each([
@@ -107,17 +125,17 @@ describe('the blob a version\'s row holds in its state', () => {
     ['a negative user index', signed({ ...FIELDS, authors: { users: ['/u/1'], ids: [[7, -1]] } })],
     ['a user index that is not whole', signed({ ...FIELDS, authors: { users: ['/u/1', '/u/2'], ids: [[7, 0.5]] } })],
   ])('%s reads as no blob', (_reason, state) => {
-    expect(blobs.decode(state)).toBeUndefined()
+    expect(decode(state)).toBeUndefined()
   })
 
   test('a blob of exactly 8 MB is written, and one a character longer is refused before the API sees it, naming its size', () => {
     const y = new Uint8Array(6_291_000)
-    const short = blobs.encode(blobOf(y, { lineage: 'x', ops: 10 })).length
+    const short = encode(blobOf(y, { lineage: 'x', ops: 10 })).length
     const lineage = 'x'.repeat(1 + STATE_LIMIT - short)
-    const whole = blobs.encode(blobOf(y, { lineage, ops: 10 }))
+    const whole = encode(blobOf(y, { lineage, ops: 10 }))
     const refused = (() => {
       try {
-        return blobs.encode(blobOf(y, { lineage, ops: 100 }))
+        return encode(blobOf(y, { lineage, ops: 100 }))
       }
       catch (error) {
         return error
