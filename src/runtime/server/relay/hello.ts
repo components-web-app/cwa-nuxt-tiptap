@@ -5,7 +5,7 @@ import { genOf } from './lineage'
 type Op = Messages['op']
 type OpBody = Op extends infer M ? M extends Op ? Omit<M, 'term'> : never : never
 
-interface Asking { id: string, room: string, open: boolean }
+export interface Asking { id: string, room: string, open: boolean }
 
 export function createHellos({ server, send, tell, conn, learn, end }: {
   server: string
