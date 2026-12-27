@@ -965,18 +965,6 @@ describe('a lock', () => {
     expect([first.ended, window.join() !== first, window.session.conflict.value?.text]).toEqual([true, true, 'mine Hello'])
   })
 
-  test('a lock for another op while one is held with no unlock heard ends the join', async () => {
-    const window = await sessionWindow()
-    const first = window.join()
-    server.lock(room(), 'op-1')
-    await window.settle()
-
-    server.lock(room(), 'op-2')
-    await window.settle()
-
-    expect([first.ended, window.join() !== first]).toEqual([true, true])
-  })
-
   test('an unlock or the op\'s own messages for another op change nothing', async () => {
     const window = await sessionWindow()
     const prior = await savedAndLocked(window)

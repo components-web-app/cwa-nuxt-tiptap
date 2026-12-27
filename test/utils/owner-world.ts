@@ -368,9 +368,9 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       lock.at = site.clock.now()
       return
     }
-    if (lock?.window === window) {
-      lock.waiting && saw(one, lock.waiting.unlock)
-      endJoin(one, window, lock.waiting ? 'uncovered' : 'expired')
+    if (lock?.window === window && lock.waiting) {
+      saw(one, lock.waiting.unlock)
+      endJoin(one, window, 'uncovered')
       return
     }
     one.lock = { opId, at: site.clock.now(), copy: copyOf(window.doc), window }

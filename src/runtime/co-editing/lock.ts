@@ -1,4 +1,4 @@
-// A join's part in an operation: at `lock` it locks input at once, keeps a lock-time copy and answers `locked` with its state vector after its typing; at `unlock` it waits until its doc holds the edit, for up to 2 s; a lock 20 s without a renewal expires; a lock for another op while one is held ends the join, as that op's missed edit or expiry would.
+// A join's part in an operation: at `lock` it locks input at once, keeps a lock-time copy and answers `locked` with its state vector after its typing; at `unlock` it waits until its doc holds the edit, for up to 2 s; a lock 20 s without a renewal expires; a lock for another op while an unlock waits for its edit ends the join, as that edit never arriving would.
 import { shallowRef } from 'vue'
 import * as Y from 'yjs'
 import type { LockPorts } from './contracts'
@@ -64,16 +64,16 @@ export function windowLock({ doc, ports, send, expired, uncovered, unlocked }: W
   return {
     current,
     heard(opId: string) {
-      const held = current.value
-      if (held && held.opId !== opId) {
+      if (waiting && waiting.opId !== opId) {
         const missed = waiting
         end()
-        return missed ? uncovered(missed) : expired()
+        return uncovered(missed)
       }
       renew()
-      if (held) {
+      if (current.value?.opId === opId) {
         return
       }
+      stopWaiting()
       ports.lockInput()
       const copy = new Y.Doc()
       Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc))
