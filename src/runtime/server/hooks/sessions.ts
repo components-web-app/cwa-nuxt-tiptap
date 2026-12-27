@@ -1,4 +1,4 @@
-// The windows' sessions this server holds, each by the person it is, the user the API names them, the editor IDs its join's grants name as its own and the update the check last took from it, the fresh editor IDs joins hold until they leave, each claimed once, closed as the relay or the guard asks with its close code and reason, or sent away as refused.
+// The windows' sessions this server holds, each by the person it is, the user the API names them, the editor IDs its join's grants name as its own and the update the check last took from it, the fresh editor IDs joins hold until they leave, each claimed once and freed a minute on if its join was never held, closed as the relay or the guard asks with its close code and reason, or sent away as refused.
 import type { Connection } from '@hocuspocus/server'
 import type { Text } from '../owner/names'
 import type { CloseWhy } from '../relay/relay'
@@ -12,10 +12,12 @@ export const isPerson = (context: unknown): context is Person => typeof (context
 
 export const sessionIdOf = (connection: Pick<Connection, 'socketId' | 'sessionId' | 'document'>) => `${connection.socketId}:${connection.document.name}:${connection.sessionId}`
 
-export function createSessions() {
+const CLAIM_MS = 60_000
+
+export function createSessions({ now = Date.now }: { now?: () => number } = {}) {
   const connections = new Map<string, Connection>()
   const people = new Map<string, Person>()
-  const claimed = new Set<number>()
+  const claimed = new Map<number, number>()
 
   return {
     add(person: Person, connection: Connection) {
@@ -30,10 +32,12 @@ export function createSessions() {
     person: (id: string) => people.get(id),
     people: () => [...people.values()],
     claim(id: number) {
+      const at = now()
+      claimed.forEach((until, held) => until <= at && claimed.delete(held))
       if (claimed.has(id) || [...people.values()].some(person => person.ids.has(id))) {
         return false
       }
-      claimed.add(id)
+      claimed.set(id, at + CLAIM_MS)
       return true
     },
     release: (id: number) => claimed.delete(id),
