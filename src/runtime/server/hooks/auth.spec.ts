@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { fakeApi, HOST, LIVE, roomOf, serverFetchOver } from '../../../../test/utils/site-collaboration'
+import { fakeApi, HOST, roomOf, serverFetchOver } from '../../../../test/utils/site-collaboration'
 import { createApiFetch } from '../saving/api'
 import { createJoinThrottle } from '../access/join-throttle'
 import { createTextAccess } from '../access/text-of'
@@ -19,7 +19,6 @@ function world() {
   const textAccess = createTextAccess(async () => createApiFetch(cookie => serverFetchOver(() => fake)({ cookie }) as never))
   const letIn: Person[] = []
   const claims: [Person, number[]][] = []
-  const gens = { newest: async (_: Person) => -1 }
   const auth = createAuth({
     textAccess,
     joins: createJoinThrottle({ limit: 300, windowMs: 60_000 }),
@@ -30,10 +29,9 @@ function world() {
       claims.push([person, ids])
       return authors.claim(ids, person.user)
     },
-    newestGen: person => gens.newest(person),
   })
-  const join = (cookie = 'session=a', token = '7', gen = 0) => auth({ requestHeaders: new Headers({ 'cookie': cookie, 'x-forwarded-host': HOST }), documentName: roomOf(LIVE, gen), context: { address: '127.0.0.1' }, token })
-  return { fake, join, authors, letIn, claims, gens, redis: redisServer }
+  const join = (cookie = 'session=a', token = '7') => auth({ requestHeaders: new Headers({ 'cookie': cookie, 'x-forwarded-host': HOST }), documentName: roomOf(), context: { address: '127.0.0.1' }, token })
+  return { fake, join, authors, letIn, claims, redis: redisServer }
 }
 
 describe('letting a window in', () => {
@@ -116,57 +114,5 @@ describe('a window\'s editor IDs, named in its join\'s token', () => {
     const { join } = world()
 
     await expect(join('session=a', Array.from({ length: 64 }, (_, at) => at).join(','))).resolves.toBeDefined()
-  })
-})
-
-describe('the gen a window joins', () => {
-  test.each([
-    ['the newest one its text is known at', 3, 3],
-    ['the next one, as after a Publish', 3, 4],
-    ['an older one, to be told the newest', 3, 1],
-    ['0, with no gen known', -1, 0],
-    ['1, with no gen known', -1, 1],
-  ])('%s is let in', async (_, newest, gen) => {
-    const { join, gens, letIn } = world()
-    gens.newest = async () => newest
-
-    const person = await join('session=a', '7', gen)
-
-    expect(letIn).toEqual([person])
-  })
-
-  test.each([
-    ['two above the newest one its text is known at', 3, 5],
-    ['2, with no gen known', -1, 2],
-    ['2^31 - 1', 3, 2 ** 31 - 1],
-  ])('%s is refused, claiming nothing and letting nobody in', async (_, newest, gen) => {
-    const { join, gens, letIn, claims } = world()
-    gens.newest = async () => newest
-
-    await expect(join('session=a', '7', gen)).rejects.toThrow()
-    expect([letIn, claims]).toEqual([[], []])
-  })
-
-  test('is asked about as the window\'s person, once it is known to be that user', async () => {
-    const { join, gens } = world()
-    const asked: Person[] = []
-    gens.newest = async (person) => {
-      asked.push(person)
-      return 0
-    }
-
-    const person = await join()
-
-    expect([asked.length, asked[0] === person, person.user]).toEqual([1, true, '/_api/_/users/session=a'])
-  })
-
-  test('a newest gen Redis cannot read refuses the join as Redis lost, claiming nothing and letting nobody in', async () => {
-    const { join, gens, letIn, claims } = world()
-    gens.newest = async () => {
-      throw new Error('Redis is down')
-    }
-
-    await expect(join()).rejects.toMatchObject({ reason: SESSION_CLOSES.redis.reason })
-    expect([letIn, claims]).toEqual([[], []])
   })
 })

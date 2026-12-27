@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { createOwnerSite, LIVE, rowFor, SITE } from '../../../../test/utils/owner-site'
 import type { Call, OwnerSite } from '../../../../test/utils/owner-site'
 import { answersLocks, restore, startOp, untilGo } from '../../../../test/utils/owner-ops'
@@ -6,6 +6,13 @@ import { createStateBlobs } from '../text/state-blob'
 import { siteBlobs, TEST_TEXT } from '../../../../test/utils/signed-blobs'
 import { createTexts } from '../text/text'
 import { namesOf } from './names'
+
+const present = vi.hoisted(() => ({ failing: false }))
+
+vi.mock('./present', async (original) => {
+  const real = await original<typeof import('./present')>()
+  return { ...real, rememberedGen: (...given: Parameters<typeof real.rememberedGen>) => present.failing ? Promise.reject(new Error('Connection is closed.')) : real.rememberedGen(...given) }
+})
 
 const STATES = '/_/collaboration_states'
 
@@ -62,6 +69,19 @@ describe('taking a text', () => {
     await site.advance(1000)
 
     expect(alice.closed).toBeUndefined()
+  })
+
+  test.each([
+    ['whose gen Redis cannot read', 'unread'],
+    ['that can choose no gen below 2^31', 'spent'],
+  ])('a load %s gives the text\'s lease back and leaves every window on the text open', async (_, why) => {
+    const site = await createOwnerSite({ live: { html: '<p>From the HTML</p>', version: 2 }, state: rowFor(['Old'], { gen: 2 ** 31 - 1, signedWith: createStateBlobs('another secret, of at least 32 characters').of(TEST_TEXT) }) })
+    why === 'spent' ? await site.redis.client('test').set(namesOf(site.text).gen, String(2 ** 31 - 1)) : present.failing = true
+    const alice = await site.open('a', 'alice')
+    await site.advance(1000)
+    present.failing = false
+
+    expect([await site.lease(), alice.closed]).toEqual([null, undefined])
   })
 
   test('the fence, GETs, load rule and re-reads go through the proxy with an open connection\'s cookie', async () => {
@@ -228,8 +248,9 @@ describe('taking a text', () => {
       expect([stateCalls(site).map(({ method, ifMatch }) => [method, ifMatch]), site.api.state?.version, site.storedState()?.lineage === 'l-1', window.html(), site.projected()]).toEqual([[['GET', undefined], ['PATCH', `"${version}"`]], version + 1, false, '<p>From the HTML</p>', '<p>From the HTML</p>'])
     })
 
-    test('is rebuilt one generation above the one it names, so a window on that generation\'s room is moved to the new one', async () => {
+    test('is rebuilt one generation above the one it names, at or below the one Redis remembers, so a window on that generation\'s room is moved to the new one', async () => {
       const site = await createOwnerSite({ live: { html: '<p>From the HTML</p>', version: 2 }, state: rowFor(['Old'], { gen: 2, signedWith: other }) })
+      await site.redis.client('test').set(namesOf(site.text).gen, '2')
       await site.open('a')
       await site.advance(1000)
       const stale = await site.open('b', 'bob', { gen: 2 })
@@ -240,6 +261,7 @@ describe('taking a text', () => {
 
     test('is rebuilt one generation above every gen a window is on, so those windows are moved to the new one', async () => {
       const site = await createOwnerSite({ live: { html: '<p>From the HTML</p>', version: 2 }, state: rowFor(['Old'], { gen: 2, signedWith: other }) })
+      await site.redis.client('test').set(namesOf(site.text).gen, '2')
       const ahead = await site.open('b', 'bob', { gen: 3 })
       await site.advance(5000)
 
@@ -248,6 +270,7 @@ describe('taking a text', () => {
 
     test('is rebuilt one generation above it, past a window on a gen more than one above, which is moved down to the new one', async () => {
       const site = await createOwnerSite({ live: { html: '<p>From the HTML</p>', version: 2 }, state: rowFor(['Old'], { gen: 2, signedWith: other }) })
+      await site.redis.client('test').set(namesOf(site.text).gen, '2')
       const ahead = await site.open('b', 'bob', { gen: 7 })
       await site.advance(5000)
 

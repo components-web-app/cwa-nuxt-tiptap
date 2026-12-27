@@ -56,7 +56,7 @@ describe('the load rule', () => {
   test('a version whose stored row can\'t be used keeps where that row is, and is seeded from its HTML, one generation above any either version\'s row names, and runs no outside op', () => {
     const live = { iri: LIVE, item: item('<p>Live</p>', 4) }
     const unread = { iri: '/_/collaboration_states/2', version: 5, gen: 2 }
-    const alone = plan({ live, liveUnread: unread })
+    const alone = planLoad({ found: { live, liveUnread: unread }, field: 'html', hash, newLineage: () => 'l-new', remembered: 2 })
     const drafted = plan({ live, draft: { iri: DRAFT, item: item('<p>Draft</p>', 1) }, liveRow: rowOf({ gen: 1 }), draftUnread: unread })
     const beside = plan({ live, draft: { iri: DRAFT, item: item('<p>Draft</p>', 1) }, draftRow: rowOf({ gen: 1 }), liveUnread: { ...unread, gen: 6 } })
 
@@ -67,16 +67,28 @@ describe('the load rule', () => {
     ])
   })
 
-  test('a gen a window is on counts only up to one above the newest gen Redis remembers or a row names', () => {
-    const live = { iri: LIVE, item: item('<p>Live</p>', 4) }
-    const unread = { iri: '/_/collaboration_states/2', version: 5, gen: 2 }
-    const seeded = (remembered: number, present: number[]) => planLoad({ found: { live, liveUnread: unread }, field: 'html', hash, newLineage: () => 'l-new', remembered, present }).history
+  test('a gen a window is on counts only up to one above the newest gen Redis remembers or a usable row names', () => {
+    const found = { live: { iri: LIVE, item: item('<p>Live</p>', 4) }, draft: { iri: DRAFT, item: item('<p>Draft</p>', 1) }, liveRow: rowOf({ gen: 2 }), draftUnread: { iri: '/_/collaboration_states/2', version: 5, gen: 2 } }
+    const seeded = (remembered: number, present: number[]) => planLoad({ found, field: 'html', hash, newLineage: () => 'l-new', remembered, present }).history
 
     expect([seeded(-1, [3]), seeded(-1, [4, 9]), seeded(5, [6]), seeded(5, [7, 2 ** 31 - 1])]).toEqual([
       { seed: { gen: 4, lineage: 'l-new' } },
       { seed: { gen: 3, lineage: 'l-new' } },
       { seed: { gen: 7, lineage: 'l-new' } },
       { seed: { gen: 6, lineage: 'l-new' } },
+    ])
+  })
+
+  test('the gen a row that can\'t be used names counts only up to one above the newest gen Redis remembers or a usable row names', () => {
+    const live = { iri: LIVE, item: item('<p>Live</p>', 4) }
+    const seeded = (gen: number, remembered: number, liveRow?: Row) => planLoad({ found: { live, draft: { iri: DRAFT, item: item('<p>Draft</p>', 1) }, liveRow, draftUnread: { iri: '/_/collaboration_states/2', version: 5, gen } }, field: 'html', hash, newLineage: () => 'l-new', remembered }).history
+
+    expect([seeded(3, 4), seeded(5, 4), seeded(2 ** 31 - 1, 4), seeded(2 ** 31 - 1, -1, rowOf({ gen: 6 })), seeded(2 ** 31 - 1, -1)]).toEqual([
+      { seed: { gen: 5, lineage: 'l-new' } },
+      { seed: { gen: 6, lineage: 'l-new' } },
+      { seed: { gen: 6, lineage: 'l-new' } },
+      { seed: { gen: 8, lineage: 'l-new' } },
+      { seed: { gen: 1, lineage: 'l-new' } },
     ])
   })
 

@@ -22,7 +22,7 @@ import { createOpsCounter } from './ops-counter'
 import { createPeople } from './people'
 import { keyedServers, presentGens, rememberedGen } from './present'
 import type { Clock, DirectRoom, OpenRoom, Redis } from './ports'
-import { createReads, ReadFailed } from './reads'
+import { createReads } from './reads'
 import { clientsOf, newIn, rowAuthors } from './row-authors'
 import { createRequests } from './requests'
 import { createSaveQueue } from './save-queue'
@@ -218,12 +218,7 @@ export function createOwner(deps: OwnerDeps) {
     })
     const loaded = await loadText({ text, server, texts, origin, reads, openRoom, newLineage, ops: counter, owners: ownersAt, gens: { remembered: () => rememberedGen(redis, text), present: () => presentGens(redis, names.present), remember: gen => redis.set(names.gen, String(gen)) }, fence, compact: compactLoaded, termed: (next) => {
       term = next
-    }, still: () => state === 'owning' }, counted).catch((error) => {
-      if (error instanceof ReadFailed) {
-        return 'failed' as const
-      }
-      throw error
-    })
+    }, still: () => state === 'owning' }, counted).catch(() => 'failed' as const)
     if (typeof loaded === 'string' || state !== 'owning') {
       loaded === 'gone' && state === 'owning' && sendOp({ type: 'gone' })
       loaded === 'higher' ? standDown() : await release()
