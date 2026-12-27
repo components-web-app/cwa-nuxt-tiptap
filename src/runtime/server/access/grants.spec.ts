@@ -1,12 +1,11 @@
 import { describe, expect, test } from 'vitest'
 import { createGrants, GRANT_MS, newClientId, pairsIn } from './grants'
 import type { GrantScope } from './grants'
+import { pairOf } from '../../co-editing/shared-text'
 
 const SECRET = 'a-secret-of-at-least-thirty-two-characters'
 const SCOPE: GrantScope = { site: 'site.test', iri: '/_api/component/html_contents/1', field: 'html', gen: 3, user: '/_api/_/users/ann' }
 const NOW = 1_800_000_000_000
-
-const pairOf = ({ clientId, grant }: { clientId: number, grant: string }) => `${clientId}.${grant}`
 
 describe('an editor ID the server issues', () => {
   test('is a whole number from 1 to 2^53 - 1, different each time', () => {

@@ -1,16 +1,13 @@
 // Issues the editor IDs a window may write a text under, each with a grant signed for the site, published IRI, field, gen and user and good for a week, and reads a join's token as the pairs it names and the IDs among them whose grant verifies.
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
-import { MAX_EDITOR_IDS } from '../../co-editing/shared-text'
+import { MAX_EDITOR_IDS, PAIR } from '../../co-editing/shared-text'
+import type { Issued } from '../../co-editing/shared-text'
 
 export const GRANT_MS = 7 * 24 * 3_600_000
 
 export interface GrantScope { site: string, iri: string, field: string, gen: number, user: string }
 
-export interface Issued { clientId: number, grant: string }
-
 export interface Pair { clientId: number, issuedAt: number, signature: string }
-
-const PAIR = /^(\d{1,16})\.(\d{1,15})\.([\w-]{43})$/
 
 const isClientId = (id: number) => Number.isSafeInteger(id) && id >= 1
 

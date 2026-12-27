@@ -8,8 +8,8 @@ import { decodeMessage, encodeMessage } from './protocol'
 import type { Messages } from './protocol'
 import { roomName } from './room-name'
 import { CUT_REASON, GONE_REASON, REDIS_REASON, UNAPPLIED_REASON } from './shared-text'
+import type { Issued } from './shared-text'
 import { onSocket, open } from './socket'
-import type { Issued } from './socket'
 
 export const JOIN_MS = 10_000
 

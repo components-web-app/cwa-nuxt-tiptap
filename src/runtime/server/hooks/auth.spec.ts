@@ -6,6 +6,7 @@ import { createJoinThrottle } from '../access/join-throttle'
 import { createTextAccess } from '../access/text-of'
 import type { ApiResponse } from '../owner/ports'
 import { createGrants, GRANT_MS } from '../access/grants'
+import { pairOf as pairFor } from '../../co-editing/shared-text'
 import { createAuth } from './auth'
 import type { Person } from './sessions'
 
@@ -13,10 +14,7 @@ const NOW = 1_800_000_000_000
 const USER = '/_api/_/users/session=a'
 const SCOPE = { site: HOST, iri: LIVE, field: 'html', gen: 0, user: USER }
 const grants = createGrants(TEST_SECRET)
-const pairOf = (scope = SCOPE, clientId = 7, at = NOW) => {
-  const { grant } = grants.issue(scope, at, clientId)
-  return `${clientId}.${grant}`
-}
+const pairOf = (scope = SCOPE, clientId = 7, at = NOW) => pairFor(grants.issue(scope, at, clientId))
 
 function world() {
   const fake = fakeApi()

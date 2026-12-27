@@ -14,9 +14,9 @@ import { windowLock } from './lock'
 import { encodeMessage, MISSED_AN_OP } from './protocol'
 import type { Messages } from './protocol'
 import { serverSaves } from './saves'
-import { MAX_EDITOR_IDS } from './shared-text'
-import { askEditorId, connected, genOf, noteGen, onSocket, pairOf } from './socket'
-import type { Issued } from './socket'
+import { MAX_EDITOR_IDS, pairOf } from './shared-text'
+import type { Issued } from './shared-text'
+import { askEditorId, connected, genOf, noteGen, onSocket } from './socket'
 
 export { HELLO_MS } from './fence'
 export { JOIN_MS }
