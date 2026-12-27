@@ -252,4 +252,17 @@ describe('own changes read on a copy, and carried into a fresh doc', () => {
 
     expect([before, freshOwn.pastBase(base), freshOwn.any()]).toEqual([[false, false], true, true])
   })
+
+  test('a fresh doc that adopts the old one\'s records takes only the deletes it holds, so a delete the room never got is never past its base', () => {
+    const room = owner()
+    const { window, own } = windowOn(room, 11)
+    window.set(D(P('alpha')))
+    const base = saveOf(room.doc)
+    const fresh = peer(60, Y.encodeStateAsUpdate(room.doc))
+    const freshOwn = ownChanges(fresh.doc, fromRoom)
+
+    freshOwn.adopt(own)
+
+    expect([own.pastBase(base), freshOwn.pastBase(base), freshOwn.clients.has(11)]).toEqual([true, false, true])
+  })
 })

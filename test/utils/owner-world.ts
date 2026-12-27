@@ -274,7 +274,10 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   }
 
   function build(one: Seen, window: Window) {
-    one.built && one.built.window !== window && one.built.own.stop()
+    if (one.built && one.built.window !== window) {
+      owns.get(window)!.adopt(one.built.own)
+      one.built.own.stop()
+    }
     one.built = { window, own: owns.get(window)! }
     one.joining = undefined
   }
@@ -301,7 +304,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
 
   function lostSilently(one: Seen, before: Y.Doc, after: Y.Doc, at: string) {
     const kept = new Set([...wordsOf(htmlOf(after)), ...one.conflict?.words ?? [], ...keptOf(one)])
-    const lost = unsavedOf(one, htmlOf(before)).filter(word => !kept.has(word) && !discarded.has(word) && ![...moved.get(word) ?? []].some(label => label !== one.label))
+    const lost = wordsOf(htmlOf(before)).filter(word => (moved.has(word) ? [...moved.get(word)!].at(-1) === one.label : typed.get(word) === one.cookie) && !everStored.has(word) && !erased.has(word) && !kept.has(word))
     lost.length && fail('conflict', `${one.label} ${at} without the conflict message, losing ${lost.join(', ')} never saved: ${htmlOf(before)} became ${htmlOf(after)}`)
   }
 
@@ -321,10 +324,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     const own = one.built.own
     const old = held ? copyOf(one.built.window.doc) : one.built.window.doc
     const decided = rejoin({ old, own, seen: one.owner, base: one.base, fresh: window.doc, hello, changed: pending.changed, textOf: doc => site.texts.toHtml(doc) ?? '' })
-    if (decided.kind === 'merge') {
-      Y.applyUpdate(window.doc, decided.update, MERGED)
-      owns.get(window)!.adopt(own)
-    }
+    decided.kind === 'merge' && Y.applyUpdate(window.doc, decided.update, MERGED)
     lastAct += ` DECIDED ${one.label} ${decided.kind}`
     build(one, window)
     decided.kind === 'conflict' ? showConflict(one, old, held ? one.held.splice(0) : []) : lostSilently(one, old, window.doc, `rejoined by ${decided.kind}`)
@@ -478,7 +478,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       return
     }
     const word = wordsOf(html.slice(at))[0]!
-    moved.set(word, new Set([...moved.get(word) ?? [], one.label]))
+    moved.set(word, new Set([...[...moved.get(word) ?? []].filter(label => label !== one.label), one.label]))
     lastAct += ` SPLIT ${word}@${one.label}`
     site.texts.replace(window.doc, `${html.slice(0, at)}</p><p>${html.slice(at + 1)}`)
   }
@@ -766,7 +766,8 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       return
     }
     one.conflict = one.again.shift()
-    shown.words.forEach(word => everStored.has(word) || discarded.add(word))
+    const still = new Set(wordsOf(htmlOf(docOf(one))))
+    shown.words.forEach(word => everStored.has(word) || still.has(word) || discarded.add(word))
     lastAct += ` THEIRS ${one.label}`
   }
 
