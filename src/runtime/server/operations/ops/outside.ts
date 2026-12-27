@@ -1,4 +1,4 @@
-// Outside: a write that landed elsewhere, already in the API, becomes the room's text and its target, with "Changed outside the editor"; one that left the text as the room holds it only moves the target and its row.
+// Outside: a write that landed elsewhere, already in the API, becomes the room's text and its target, with "Changed outside the editor"; one that left the text as the room holds it only moves the target and its row, and one whose row, written for that version, holds only what the room holds, such as the room's own save whose answer hasn't come back, is no change at all.
 import * as Y from 'yjs'
 import type { Fresh, OwnerCore } from '../../owner/core'
 import { lastSaved } from '../../saving/adopt'
@@ -20,6 +20,8 @@ export async function movedOnly(core: OwnerCore, fresh: Extract<Fresh, { gone: f
   row && core.retarget({ ...target, row }, now)
   return true
 }
+
+export const pastOfRoom = (core: OwnerCore, { row, version }: Extract<Fresh, { gone: false }>) => !!row && row.forVersion === version && Y.snapshotContainsUpdate(Y.snapshot(core.room().doc), row.y)
 
 export function outsideOp(): OpDescription {
   let name: string | undefined

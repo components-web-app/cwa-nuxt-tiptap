@@ -1,4 +1,4 @@
-// Runs a text's saves one at a time, each with only the cookie it was given: sends its write while the owner holds the text, follows the API's answer to its one next step, and puts what the API stored into the room, with the op's edit a save carries, in one change once it lands.
+// Runs a text's saves one at a time, each with only the cookie it was given: sends its write while the owner holds the text, follows the API's answer to its one next step, and puts what the API stored into the room, with the op's edit a save carries, in one change once it lands; a save carrying an edit is sent again when a re-read shows it never landed, and once given up on is never taken for the room's own.
 import * as Y from 'yjs'
 import { StateTooLarge } from '../text/state-blob'
 import { readRow } from '../text/state-row'
@@ -159,7 +159,10 @@ export function createSaver(deps: SaverDeps): Saver {
           return landed(sent.get(judged.state)!, holder, background, { iri: fresh.iri, draft: fresh.draft, version: fresh.version, html: fresh.html, row: fresh.row }, fresh.item)
         }
         case 'notLanded':
-          return later(0, holder, alone)
+          if (!input.edit) {
+            return later(0, holder, alone)
+          }
+          break
         case 'outside':
           alone || deps.outside(judged.fresh)
           return 'outside'
@@ -172,7 +175,11 @@ export function createSaver(deps: SaverDeps): Saver {
 
   return {
     save(input, holder, options = {}) {
-      const run = queue.then(() => attempt(input, holder, options))
+      const run = queue.then(async () => {
+        const outcome = await attempt(input, holder, options)
+        outcome === 'saved' || !input.edit || sent.forEach((write, state) => write.input === input && sent.delete(state))
+        return outcome
+      })
       queue = run.catch(() => {})
       return run
     },
