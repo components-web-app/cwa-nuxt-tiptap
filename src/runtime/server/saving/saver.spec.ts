@@ -318,7 +318,7 @@ describe('each answer of the API leads to its one next step (final.md §4)', () 
     world.fault(call => call.method === 'GET', 503)
     world.write('<p>Start more</p>')
 
-    expect([await world.save(bob), world.heard.later, world.writes().length]).toEqual(['failed', [bob], 1])
+    expect([await world.save(bob), world.heard.later, world.writes().length, world.heard.reports.slice(-1)[0]]).toEqual(['failed', [bob], 1, ['failed', 503, 'bob']])
   })
 
   test('a 412 that keeps coming is sent at most three times, then tried again later', async () => {
