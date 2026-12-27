@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { ROOM, restore } from '../../../../test/utils/ops-core'
+import { ReadFailed } from '../owner/reads'
+import { DRAFT, LIVE, publish, ROOM, restore } from '../../../../test/utils/ops-core'
 import { ready } from '../../../../test/utils/ops-run'
 
 describe('the lock', () => {
@@ -130,5 +131,98 @@ describe('the lock', () => {
     await world.advance(1000)
 
     expect(world.holds).toEqual([true, false])
+  })
+})
+
+describe('an outside op that takes nothing in', () => {
+  const theirs = { gone: false as const, iri: LIVE, draft: false, version: 2, html: '<p>Theirs</p>', row: undefined, item: {} }
+  const kinds = (world: ReturnType<typeof ready>['world']) => [...new Set(world.of('lock').map(({ opId }) => opId))].map(opId => opId.split(' ')[0])
+
+  test('a server never answered is tried again, the text read afresh, until it takes the change in, with saves held until then', async () => {
+    const { world, pipeline } = ready({ servers: ['a', 'b'] })
+    world.peers.get('b')!.silent = true
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>Theirs</p>' })
+    pipeline.outside(theirs)
+    await world.advance(3000)
+    const waiting = [world.html(), world.holds.at(-1)]
+    world.peers.get('b')!.silent = false
+    world.api.set(LIVE, { draft: false, version: 3, html: '<p>Newer</p>' })
+    await world.advance(5000)
+
+    expect([waiting, world.html(), world.room.target.version, world.holds.at(-1), kinds(world)]).toEqual([['<p>Start</p>', true], '<p>Newer</p>', 3, false, ['outside', 'outside']])
+  })
+
+  test('a server never answered goes again before an op started while it ran', async () => {
+    const { world, pipeline } = ready({ servers: ['a', 'b'] })
+    world.peers.get('b')!.silent = true
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>Theirs</p>' })
+    pipeline.outside(theirs)
+    await world.advance(1000)
+    world.peers.get('b')!.silent = false
+    world.start(publish())
+    await world.advance(10_000)
+
+    expect(kinds(world)).toEqual(['outside', 'outside', 'op-1'])
+  })
+
+  test('a server never answered is tried at most 5 more times, 2 s after the first and each wait twice the last, and then its owner stands down with saves still held', async () => {
+    const { world, pipeline } = ready({ servers: ['a', 'b'] })
+    world.peers.get('b')!.silent = true
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>Theirs</p>' })
+    pipeline.outside(theirs)
+    await world.advance(76_900)
+    const before = [kinds(world).length, world.state.stoodDown]
+    await world.advance(200)
+    const after = [kinds(world).length, world.state.stoodDown, world.holds.at(-1), world.html()]
+    await world.advance(120_000)
+
+    expect([before, after, kinds(world).length]).toEqual([[6, false], [6, true, true, '<p>Start</p>'], 6])
+  })
+
+  test('its read the API failed is tried again', async () => {
+    const { world, pipeline } = ready()
+    const read = world.core.fresh
+    world.core.fresh = async iri => Promise.reject(new ReadFailed(iri, 503))
+    world.api.set(LIVE, { draft: false, version: 1, html: '<p>Start</p>', draftResource: DRAFT })
+    world.api.set(DRAFT, { draft: true, version: 1, html: '<p>Theirs</p>' })
+    pipeline.outside({ ...theirs, iri: DRAFT, draft: true, version: 1 })
+    await world.advance(1000)
+    const failed = [world.html(), world.holds.at(-1)]
+    world.core.fresh = read
+    await world.advance(5000)
+
+    expect([failed, world.html(), world.room.target.iri, world.holds.at(-1)]).toEqual([['<p>Start</p>', true], '<p>Theirs</p>', DRAFT, false])
+  })
+
+  test('its edit\'s save failed is tried again, the text read once', async () => {
+    const { world, pipeline } = ready()
+    const write = world.core.writeRow
+    const read = world.core.fresh
+    let reads = 0
+    world.core.writeRow = async () => undefined
+    world.core.fresh = (iri) => {
+      reads++
+      return read(iri)
+    }
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>Theirs</p>' })
+    pipeline.outside(theirs)
+    await world.advance(1000)
+    world.core.writeRow = write
+    reads = 0
+    await world.advance(5000)
+
+    expect([world.html(), world.room.target.version, reads]).toEqual(['<p>Theirs</p>', 2, 1])
+  })
+
+  test('a server never answered, tried again once the API holds the room\'s text once more, only moves the target and lets saves go', async () => {
+    const { world, pipeline } = ready({ servers: ['a', 'b'] })
+    world.peers.get('b')!.silent = true
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>Theirs</p>' })
+    pipeline.outside(theirs)
+    await world.advance(3000)
+    world.api.set(LIVE, { draft: false, version: 3, html: '<p>Start</p>' })
+    await world.advance(5000)
+
+    expect([world.html(), world.room.target.version, world.holds.at(-1), kinds(world)]).toEqual(['<p>Start</p>', 3, false, ['outside']])
   })
 })

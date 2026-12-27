@@ -162,6 +162,7 @@ export function createOwner(deps: OwnerDeps) {
     writeRow,
     retarget,
     reportSaved: item => reportSaved(windows(), item),
+    standDown: () => standDown(),
     log: (event, fields) => hooks.log?.(event, fields),
   }
   const pipeline = deps.pipeline(core)
