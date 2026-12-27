@@ -94,16 +94,19 @@ export function createRelayOps({ server, clock, conns, docOf, send, tell, close,
   }
 
   return {
-    heard(message: Op) {
+    heard(message: Op): Promise<void> | undefined {
       switch (message.type) {
         case 'lock':
-          return lock(message)
+          lock(message)
+          return
         case 'unlock':
           return unlock(message)
         case 'cut':
-          return conns().filter(conn => conn.open && message.conns.includes(conn.id)).forEach(conn => close(conn.id, 'cut'))
+          conns().filter(conn => conn.open && message.conns.includes(conn.id)).forEach(conn => close(conn.id, 'cut'))
+          return
         case 'gone':
-          return conns().filter(conn => conn.open).forEach(conn => close(conn.id, 'gone'))
+          conns().filter(conn => conn.open).forEach(conn => close(conn.id, 'gone'))
+          return
         case 'go': {
           const started = starts.get(message.opId)
           if (started && !started.went) {

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
+import { deferred } from '../../../../test/utils/deferred'
 import { createRelayWorld, LIVE, roomAt, SITE, textIn, typeInto } from '../../../../test/utils/relay-world'
 import type { RelayWorld } from '../../../../test/utils/relay-world'
 import { encodeMessage } from '../../co-editing/protocol'
@@ -204,6 +205,22 @@ describe('a relay\'s part in an unlock', () => {
     const [mine] = actor.told('unlock')
     const [theirs] = other.told('unlock')
     expect([mine?.notice, theirs?.notice, theirs?.ops, theirs && [...theirs.edit], theirs && [...theirs.sv]]).toEqual([undefined, 'Restored by Ann', 1, [...op.edit], [...op.sv]])
+  })
+
+  test('tells its windows an unlock and the next op\'s lock in the order it heard them, while the unlock still waits for its flush', async () => {
+    const flushed = deferred()
+    const world = await createRelayWorld({ flush: () => flushed.promise })
+    const alice = await world.open()
+    await lock(world, 'op-1')
+    alice.locked('op-1')
+    await world.say(unlockOf('op-1', editOf(world.roomDoc(), 'One')))
+    await lock(world, 'op-2')
+    await world.say({ type: 'saved', room: ROOM, version: 2, snapshot: Y.encodeSnapshot(Y.emptySnapshot) })
+
+    flushed.resolve()
+    await world.advance(0)
+
+    expect(alice.inbox.map(message => `${message.type} ${'opId' in message ? message.opId : ''}`)).toEqual(['lock op-1', 'unlock op-1', 'lock op-2', 'saved '])
   })
 
   test('a lock heard again after its unlock locks nobody', async () => {

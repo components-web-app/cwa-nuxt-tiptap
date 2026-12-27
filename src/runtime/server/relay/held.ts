@@ -1,4 +1,4 @@
-// One text as one relay holds it: its windows, the highest owner term it has heard, its op channel and the lock of an operation already running, read when it began to listen and again as each window joins, and its part in the text's locks, hellos, saves, lineage, presence and refusals.
+// One text as one relay holds it: its windows, the highest owner term it has heard, its op channel heard one message at a time in the order it came, so no message passes an unlock still flushing, and the lock of an operation already running, read when it began to listen and again as each window joins, and its part in the text's locks, hellos, saves, lineage, presence and refusals.
 import type * as Y from 'yjs'
 import { decodeMessage } from '../../co-editing/protocol'
 import type { Messages } from '../../co-editing/protocol'
@@ -59,29 +59,42 @@ export async function holdText(text: Text, deps: HeldDeps) {
     lost: deps.lost,
   })
 
+  let behind: Promise<void> | undefined
   function heard(message: Op) {
-    if (message.term < held.highest) {
-      return
+    const turn = behind ? behind.then(() => hear(message)) : hear(message)
+    if (turn) {
+      behind = turn
+      turn.then(() => behind === turn && (behind = undefined))
     }
-    ops.heard(message)
+  }
+
+  function hear(message: Op) {
+    if (message.term < held.highest) {
+      return undefined
+    }
+    const passed = ops.heard(message)
     switch (message.type) {
       case 'owner':
         held.highest = message.term
         deps.claims(conns)
         refusals.resend()
         ops.restart()
-        return
+        break
       case 'saved':
         held.highest = message.term
         windows().filter(conn => conn.room === message.room).forEach(conn => deps.tell(conn.id, { type: 'saved', base: message.snapshot }))
-        return deps.saved(conns, message.room, message.snapshot)
+        deps.saved(conns, message.room, message.snapshot)
+        break
       case 'unlock':
-        return refusals.unlocked(message.opId)
+        refusals.unlocked(message.opId)
+        break
       case 'hello':
-        return hellos.heard(message)
+        hellos.heard(message)
+        break
       case 'lineage':
-        return genOf(message.room) > message.gen ? lineage.moved(message.room, message.gen) : lineage.learn(message.gen)
+        genOf(message.room) > message.gen ? lineage.moved(message.room, message.gen) : lineage.learn(message.gen)
     }
+    return passed
   }
 
   async function recheckLock() {
