@@ -2,7 +2,7 @@
 import { shallowRef } from 'vue'
 import * as Y from 'yjs'
 import type { LockPorts } from './contracts'
-import { anyDeleted } from './own-changes'
+import { anyDeleted } from './delete-sets'
 import type { Messages } from './protocol'
 
 export const LOCK_EXPIRES_MS = 20_000

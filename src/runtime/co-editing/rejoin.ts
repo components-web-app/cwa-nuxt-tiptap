@@ -1,7 +1,7 @@
 // Decides what a window does with its old doc once a fresh join has synced: build on the fresh doc, merge only its own changes into it, or show its words in the conflict message, judging a new gen only against the window's own last base.
 import * as Y from 'yjs'
 import type { Hello, Rejoined, Seen } from './contracts'
-import { anyDeleted } from './own-changes'
+import { anyDeleted } from './delete-sets'
 import type { OwnChanges } from './own-changes'
 
 export interface RejoinInput {
