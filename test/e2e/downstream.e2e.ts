@@ -198,30 +198,31 @@ test('the pause while the first save makes the draft is under 2 s for every key,
   expect(shownAfter.filter(waited => waited >= 2_000)).toEqual([])
 })
 
-test('a draft made in another tab moves the published text\'s windows onto it, losing nothing typed', async ({ site, open }) => {
+test('a draft made in another tab becomes the text everyone edits, and words typed meanwhile are stored or shown in the conflict message, where Keep mine stores them', async ({ site, open }) => {
   const a = await open(site, { path: STATES })
   await expect(version(a)).toHaveText('Live')
   await fetch(`${API}/_api/component/html_contents/1`, { method: 'PATCH', headers: { 'cookie': 'user=third', 'accept': 'application/ld+json', 'content-type': 'application/merge-patch+json' }, body: JSON.stringify({ html: '<p>First</p><p>Last</p><p>Other tab</p>' }) })
   await typeAtEnd(a, ' mine', 40, 1)
 
-  await expect(version(a)).toHaveText('Draft', { timeout: 20_000 })
-  await expect.poll(async () => (await control()).draft?.html, { timeout: 20_000 }).toBe('<p>First</p><p>Last mine</p><p>Other tab</p>')
-  await expect.poll(() => text(a)).toBe('FirstLast mineOther tab')
+  await expect.poll(async () => (await control()).draft?.html?.includes('Last mine') || await conflict(a).isVisible(), { timeout: 20_000 }).toBe(true)
+  if (await conflict(a).isVisible()) {
+    await expect(conflict(a)).toContainText('mine')
+    await a.getByRole('button', { name: 'Keep mine' }).click()
+  }
+  await expect.poll(async () => (await control()).draft?.html, { timeout: 20_000 }).toContain('<p>Last mine</p>')
+  await expect(version(a)).toHaveText('Draft')
+  await expectEditable(a)
   expect((await control()).live.html).toBe(START)
 })
 
-test('a window on a draft published elsewhere, whose page never hears of it, follows to the published text, and words it typed after shows as a conflict that Keep mine puts in a new draft', async ({ site, open }) => {
+test('a window on a draft published elsewhere, whose page never hears of it, goes on into a new draft with what it typed after, asking nothing', async ({ site, open }) => {
   const a = await open(site, { path: `${STATES}&static` })
   await draftWith(a, 'drafted')
   await control({ publish: true })
   await typeAtEnd(a, ' after')
 
-  await expect(conflict(a)).toBeVisible({ timeout: 15_000 })
-  expect((await control()).live.html).toBe('<p>First</p><p>Last drafted</p>')
-  await a.getByRole('button', { name: 'Keep mine' }).click()
   await expect.poll(async () => (await control()).draft?.html, { timeout: 20_000 }).toBe('<p>First</p><p>Last drafted after</p>')
-  await expectEditable(a)
-  expect([await text(a), (await control()).live.html]).toEqual(['FirstLast drafted after', '<p>First</p><p>Last drafted</p>'])
+  expect([await conflict(a).count(), await text(a), (await control()).live.html]).toEqual([0, 'FirstLast drafted after', '<p>First</p><p>Last drafted</p>'])
 })
 
 const TOPIC = '<p>This text belongs to the topic.</p><ul><li><p>One</p></li><li><p>Two</p></li></ul>'

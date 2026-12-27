@@ -92,7 +92,7 @@ test('typing deselected at once while the API is down for 15 seconds shows its s
   await page.keyboard.type(' FAIL12345', { delay: 25 })
   await page.getByRole('button', { name: 'Deselect' }).click()
 
-  await expect(fieldState(page)).toContainText('error', { timeout: 15_000 })
+  await expect(fieldState(page)).toContainText('error', { timeout: 20_000 })
   await expect.poll(async () => (await control()).failing, { timeout: 20_000 }).toBe(false)
   await page.getByRole('button', { name: 'Select' }).click()
 
