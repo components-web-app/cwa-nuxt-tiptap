@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { covers, heldIn, overlap, rangesOf } from './delete-sets'
+import { anyDeleted, covers, deletedIn, heldIn, insertsWithin, overlap, rangesOf } from './delete-sets'
 
 function setOf(ranges: Record<number, [clock: number, len: number][]>) {
   const set = Y.createDeleteSet()
@@ -37,5 +37,21 @@ describe('delete sets', () => {
     expect(covers(snapshot, setOf({ 1: [[0, 2], [3, 2]] }))).toBe(false)
     expect(covers(snapshot, setOf({ 2: [[1, 2]] }))).toBe(false)
     expect(covers(snapshot, setOf({ 1: [[1, 3]], 3: [[0, 1]] }))).toBe(false)
+  })
+
+  test('anyDeleted and deletedIn see a delete of the first clock of a range or an item', () => {
+    const doc = new Y.Doc()
+    doc.clientID = 1
+    doc.getText('t').insert(0, 'abc')
+    const item = (doc.getText('t') as unknown as { _start: Y.Item })._start
+
+    expect([anyDeleted(setOf({ 1: [[4, 3]] }), id => id.clock === 4), deletedIn(item, setOf({ 1: [[0, 1]] })), deletedIn(item, setOf({ 1: [[3, 1]] }))]).toEqual([true, true, false])
+  })
+
+  test('insertsWithin holds an insertion only when the snapshot reaches its last clock', () => {
+    const at = (clock: number) => Y.createSnapshot(Y.createDeleteSet(), new Map([[1, clock]]))
+    const typed = { insertions: setOf({ 1: [[2, 3]] }) }
+
+    expect([insertsWithin(at(4), typed), insertsWithin(at(5), typed)]).toEqual([false, true])
   })
 })
