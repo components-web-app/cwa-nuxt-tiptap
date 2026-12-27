@@ -9,6 +9,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 - A window whose join to a text gets no answer joins again after 10 seconds, and after 20 is read-only with "The server for this text can't be reached." and Reload, never silently taking typing that goes nowhere [#28](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/28)
 - After a deploy or a server restart, what someone typed while it was away goes in with no message when nothing else changed meanwhile [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A **Keep mine** chosen before another change reached that window shows its words again, naming that change, rather than undoing it [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- A window opening a text on a server where nobody else had it open, while a Publish, Restore or other change is running, waits for that change like everyone else, so the change can never take out what it typed unseen [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 
 ### Changed
 
