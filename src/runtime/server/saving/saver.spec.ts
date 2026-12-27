@@ -268,7 +268,7 @@ describe('each answer of the API leads to its one next step (final.md §4)', () 
     expect([outcome, world.heard.reports.slice(-1)[0], world.writes().length, world.heard.later.length, world.heard.outside.length, world.heard.logs.filter(({ event }) => event === 'invalid').map(({ fields }) => fields.status)]).toEqual(['failed', ['failed', status, 'alice'], 1, 0, 0, [status]])
   })
 
-  test('content refused twice in a row is reported once', async () => {
+  test('content refused twice in a row is reported and logged once', async () => {
     const world = await createSavingWorld()
     world.fault(isWrite, 422, 2)
     world.write('<p>Start more</p>')
@@ -276,7 +276,7 @@ describe('each answer of the API leads to its one next step (final.md §4)', () 
     world.write('<p>Start more again</p>')
     await world.save()
 
-    expect(world.heard.reports.filter(([kind]) => kind === 'failed')).toEqual([['failed', 422, 'alice']])
+    expect([world.heard.reports.filter(([kind]) => kind === 'failed'), world.heard.logs.filter(({ event }) => event === 'invalid').length]).toEqual([[['failed', 422, 'alice']], 1])
   })
 
   test('5xx: failed in the bar, and tried again later with the same cookie', async () => {

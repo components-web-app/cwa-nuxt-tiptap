@@ -126,9 +126,11 @@ export function createSaver(deps: SaverDeps): Saver {
           alone || deps.refuse(holder)
           return 'refused'
         case 'fail':
-          invalidReported || deps.reportFailed(step.status, holder)
+          if (!invalidReported) {
+            deps.reportFailed(step.status, holder)
+            deps.log?.('invalid', { status: step.status, reason: step.reason })
+          }
           invalidReported = true
-          deps.log?.('invalid', { status: step.status, reason: step.reason })
           return 'failed'
         case 'later':
           return later(step.status, holder, alone)
