@@ -19,7 +19,7 @@ type SocketEvent = 'status' | 'disconnect'
 
 interface Held { text: string, provider: HocuspocusProvider, holders: number }
 
-export function createTab() {
+function createTab() {
   let socket: HocuspocusProviderWebsocket | undefined
   const opened = new Set<Held>()
   const gens = new Map<string, number>()

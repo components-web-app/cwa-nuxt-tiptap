@@ -16,7 +16,7 @@ export interface ConflictDeps {
 interface Kept { shown: Conflict, words: Y.Doc }
 
 let opCount = 0
-export const newOpId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}-${++opCount}`
+const newOpId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}-${++opCount}`
 
 export function useConflict({ saver, room, copy, tookTheirs, started }: ConflictDeps) {
   const conflict = shallowRef<Conflict>()

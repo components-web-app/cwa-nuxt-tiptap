@@ -3,9 +3,9 @@ import type { Clock } from '../owner/ports'
 import type { OwnerCore } from '../owner/core'
 import type { Run } from './pipeline'
 
-export const ACK_MS = 2500
-export const LOCK_RENEW_MS = 5000
-export const LOCK_UNTIL_MS = 20_000
+const ACK_MS = 2500
+const LOCK_RENEW_MS = 5000
+const LOCK_UNTIL_MS = 20_000
 
 export function waitUntil(clock: Clock, run: Run, ms: number, ready: () => boolean) {
   return new Promise<boolean>((resolve) => {

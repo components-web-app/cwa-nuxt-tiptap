@@ -1,8 +1,8 @@
 // Tells how long this window's own requests to the site's server have gone unanswered: a loader after 2 s, then a waiting notice after 8 s.
 import { ref } from 'vue'
 
-export const LOADER_MS = 2000
-export const WAITING_MS = 8000
+const LOADER_MS = 2000
+const WAITING_MS = 8000
 export const WAITING_TEXT = 'Waiting for the server…'
 
 export type LadderStage = 'loading' | 'waiting' | undefined

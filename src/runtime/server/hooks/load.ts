@@ -11,7 +11,7 @@ import { isPerson } from './sessions'
 import type { Person } from './sessions'
 import { STATES, stateOf } from '../saving/states'
 
-export const LOAD_TRIES = 50
+const LOAD_TRIES = 50
 export const LOAD_RETRY_MS = 200
 
 async function rowOf(fetch: ApiFetch, person: Person, iri: string): Promise<Row | undefined> {

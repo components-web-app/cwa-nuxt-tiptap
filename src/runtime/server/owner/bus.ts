@@ -3,7 +3,7 @@ import type { Clock, Redis, Subscriber } from './ports'
 
 export type Listener = (message: string) => void
 
-export const RESUBSCRIBE_MS = 1000
+const RESUBSCRIBE_MS = 1000
 
 export function createBus(redis: Redis, subscriber: Subscriber, clock: Pick<Clock, 'after'>) {
   const listeners = new Map<string, Set<Listener>>()

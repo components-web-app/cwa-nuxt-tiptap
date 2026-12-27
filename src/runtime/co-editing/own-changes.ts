@@ -3,7 +3,7 @@ import * as Y from 'yjs'
 
 type DeleteSet = Y.Transaction['deleteSet']
 
-export function readSnapshot(base: Uint8Array) {
+function readSnapshot(base: Uint8Array) {
   try {
     return Y.decodeSnapshot(base)
   }

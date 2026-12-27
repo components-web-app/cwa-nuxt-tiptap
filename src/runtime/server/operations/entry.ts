@@ -5,8 +5,8 @@ import type { Messages, Operation } from '../../co-editing/protocol'
 import type { Text } from '../owner/names'
 import type { Clock } from '../owner/ports'
 
-export const START_MS = 15_000
-export const DONE_MS = 30_000
+const START_MS = 15_000
+const DONE_MS = 30_000
 
 type ToWindow = Messages['toWindow']
 

@@ -6,7 +6,7 @@ import { createAnswers } from './answers'
 
 export { ANSWER_MS } from './answers'
 export const RELAY_LOCK_MS = 20_000
-export const UNLOCK_ORIGIN = { source: 'unlock' }
+const UNLOCK_ORIGIN = { source: 'unlock' }
 
 type Op = Messages['op']
 type OpOf<T extends Op['type']> = Extract<Op, { type: T }>

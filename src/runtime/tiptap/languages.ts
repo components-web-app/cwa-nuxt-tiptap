@@ -2,7 +2,7 @@
 const OFFERED = ['en', 'fr', 'de', 'es', 'it', 'pt', 'nl', 'sv', 'da', 'nb', 'fi', 'pl', 'cs', 'el', 'tr', 'ru', 'uk', 'ar', 'he', 'fa', 'ur', 'hi', 'bn', 'zh-Hans', 'zh-Hant', 'ja', 'ko', 'cy', 'ga']
 const RIGHT_TO_LEFT = ['ar', 'he', 'fa', 'ur']
 
-export function languageName(lang: string) {
+function languageName(lang: string) {
   try {
     return new Intl.DisplayNames([navigator.language], { type: 'language' }).of(lang) ?? lang
   }

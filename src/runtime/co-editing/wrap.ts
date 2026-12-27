@@ -33,11 +33,11 @@ export class ActionRefused extends Error {}
 
 interface Started { done: (ok: boolean) => Promise<unknown> }
 
-export function passesThrough(action: Action) {
+function passesThrough(action: Action) {
   return action.name === 'add' || (action.name === 'delete' && action.recoverable) || (action.name === 'restore' && action.from === 'trash')
 }
 
-export function operationOf(action: Exclude<Action, { name: 'add' }>): Operation {
+function operationOf(action: Exclude<Action, { name: 'add' }>): Operation {
   return { kind: action.name, iri: action.iri, targetIri: action.targetIri, ...(action.name === 'publish' && action.at && { at: action.at }) }
 }
 
@@ -127,7 +127,7 @@ export function createActionWrapper({ targets, post, newId }: WrapperDeps) {
 const iriOf = (text: string) => text.slice(0, text.lastIndexOf('#'))
 const fieldOf = (text: string) => text.slice(text.lastIndexOf('#') + 1)
 
-export function roomOver(provider: { sendStateless: (payload: string) => void, on: (event: 'stateless', listener: (event: { payload: string }) => void) => unknown, off: (event: 'stateless', listener: (event: { payload: string }) => void) => unknown }): Room {
+function roomOver(provider: { sendStateless: (payload: string) => void, on: (event: 'stateless', listener: (event: { payload: string }) => void) => unknown, off: (event: 'stateless', listener: (event: { payload: string }) => void) => unknown }): Room {
   return {
     send: message => provider.sendStateless(encodeMessage('fromWindow', message)),
     heard(listener) {

@@ -24,7 +24,7 @@ export function noticeOf(kind: NoticeKind, name?: string) {
 
 interface Entry { user?: { username?: string | null } | null, agent?: { name?: string | null } | null }
 
-export function nameIn(body: unknown) {
+function nameIn(body: unknown) {
   const newest = ((body ?? {}) as { entries?: Entry[] }).entries?.[0]
   return newest?.user?.username || newest?.agent?.name || undefined
 }

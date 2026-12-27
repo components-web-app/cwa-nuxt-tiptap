@@ -4,7 +4,7 @@ import type { OpContext, OpDescription } from './op'
 import type { Run } from './pipeline'
 import { inputOf, stateOf, targetOf } from './edit'
 
-export const CUT_SAVE_MS = 10_000
+const CUT_SAVE_MS = 10_000
 
 export class Aborted extends Error {}
 

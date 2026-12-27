@@ -1,7 +1,7 @@
 // Runs a text's operations one at a time, first in, first out but for one put first, from the owner's memory, failing any a window waits on that waits more than 12 s.
 import type { Clock } from '../owner/ports'
 
-export const QUEUE_MS = 12_000
+const QUEUE_MS = 12_000
 
 export interface Job { id: string, run: () => Promise<void>, fail: (reason: string) => void, patient?: boolean }
 

@@ -9,7 +9,7 @@ import type { Reads } from './reads'
 
 type Ask = Extract<Op, { type: 'ask' }>
 
-export const REPEAT_MS = 5000
+const REPEAT_MS = 5000
 const ONCE = new Set<Op['type']>(['ack', 'start', 'done', 'refresh', 'ask'])
 
 export interface HeardDeps {

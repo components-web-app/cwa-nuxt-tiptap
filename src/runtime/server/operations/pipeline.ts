@@ -20,7 +20,7 @@ import { keepOp } from './ops/keep'
 import { refuseOp } from './ops/refuse'
 import { goneOp } from './ops/gone'
 
-export const WORK_MS = 30_000
+const WORK_MS = 30_000
 
 type Outside = Extract<Fresh, { gone: false }>
 

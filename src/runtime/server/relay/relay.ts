@@ -17,7 +17,7 @@ import { hearWindow } from './windows'
 
 export type { CloseWhy } from './ops'
 export const LEAVING_MS = 10_000
-export const FLUSH_WAIT_MS = 8_000
+const FLUSH_WAIT_MS = 8_000
 const FLUSH_POLL_MS = 100
 
 export interface Joining { id: string, text: Text, iri: string, room: string, doc?: Y.Doc, cookie: string, canWrite: boolean }
