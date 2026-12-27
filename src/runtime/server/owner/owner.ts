@@ -12,6 +12,7 @@ import type { Bus } from './bus'
 import type { Fresh, Html, Op, OpBody, OwnerCore, OwnerTexts, Pipeline, SaveInput, SaveOutcome, Saved, Saver, SaverDeps, Target, TextRoom } from './core'
 import { fenceRow } from './fence'
 import { createLease, RENEW_MS } from './lease'
+import { createHeard } from './messages'
 import { loadText } from './load'
 import { namesOf } from './names'
 import type { Text } from './names'
@@ -61,7 +62,6 @@ export function createOwner(deps: OwnerDeps) {
   let queue: Promise<unknown> = Promise.resolve()
   let held = false
   let leaver: Holder | undefined
-  let asks: Extract<Op, { type: 'ask' }>[] = []
   let stopListening = () => {}
   let stopTick = () => {}
   let unwatch = () => {}
@@ -198,6 +198,7 @@ export function createOwner(deps: OwnerDeps) {
     reportSaved: item => reportSaved(windows(), item),
   }
   const pipeline = deps.pipeline(core)
+  const messages = createHeard({ room: () => room, term: () => term, ops: counter.ops, origin, people, pipeline, reads, changed: () => autosave.changed(), save: holder => save(undefined, holder), send: sendOp, standDown: () => standDown() })
 
   async function fence(iri: string, row: Row, gen?: number) {
     const fenced = await fenceRow({ iri, row, term, server, gen, send: build => requests.any(build), reread: () => reads.rowOf(iri) })
@@ -218,7 +219,7 @@ export function createOwner(deps: OwnerDeps) {
     await compacted()
     stopListening = await bus.listen(names.op, (raw) => {
       const message = decodeMessage('op', raw)
-      message && heard(message)
+      message && state === 'owning' && messages.heard(message)
     })
     const loaded = await loadText({ text, server, texts, origin, reads, openRoom, newLineage, ops: counter, fence, termed: (next) => {
       term = next
@@ -244,8 +245,7 @@ export function createOwner(deps: OwnerDeps) {
     tick()
     pipeline.open()
     loaded.outside && pipeline.outside(loaded.outside)
-    asks.forEach(answer)
-    asks = []
+    messages.loaded(room)
     return true
   }
 
@@ -273,57 +273,6 @@ export function createOwner(deps: OwnerDeps) {
       room && await compact({ redis, key: names.compacting, server, room, texts, newLineage, write: async (y, gen, lineage) => !!room && !!await reads.writeRow(room.target, { y, gen, lineage, term, server, ops: counter.ops() }, texts.hash(room.saved.html)) })
       await release()
     })
-  }
-
-  function answer(ask: Extract<Op, { type: 'ask' }>) {
-    if (!room) {
-      return
-    }
-    ask.room === room.name
-      ? sendOp({ type: 'hello', id: ask.id, gen: room.gen, ops: counter.ops(), base: Y.encodeSnapshot(room.saved.snapshot), ...(pipeline.notice && { notice: pipeline.notice }) })
-      : sendOp({ type: 'lineage', room: ask.room, gen: room.gen })
-  }
-
-  function heard(message: Op) {
-    if (state !== 'owning') {
-      return
-    }
-    switch (message.type) {
-      case 'start':
-        return pipeline.start(message)
-      case 'ack':
-      case 'done':
-        return pipeline.heard(message)
-      case 'ask':
-        return room ? answer(message) : asks.push(message)
-      case 'typed':
-        if (room && message.room !== room.name) {
-          return sendOp({ type: 'lineage', room: message.room, gen: room.gen })
-        }
-        people.typed(message)
-        return autosave.changed()
-      case 'here':
-        people.here(message.server, message.conns)
-        room && new Set(Object.values(message.conns)).forEach(shown => shown !== room!.name && sendOp({ type: 'lineage', room: shown, gen: room!.gen }))
-        return Object.keys(message.conns).length && autosave.changed()
-      case 'left':
-        if (!room || message.room !== room.name) {
-          return
-        }
-        Y.applyUpdate(room.doc, message.update, origin)
-        people.left(message.conn)
-        save(undefined, { server: message.server, conn: message.conn }).finally(() => people.closed(message.conn))
-        return
-      case 'refused':
-        people.closed(message.conn)
-        return pipeline.refuse(message.conn, message.clientIds, message.undo)
-      case 'refresh':
-        return room && reads.fresh(room.target.iri).then((fresh) => {
-          !fresh.gone && room && fresh.html !== room.saved.html && pipeline.outside(fresh)
-        }, () => {})
-      case 'owner':
-        message.term > term && standDown()
-    }
   }
 
   function unload(reason: string) {
@@ -364,7 +313,7 @@ export function createOwner(deps: OwnerDeps) {
 
   return {
     take,
-    heardLocal: heard,
+    heardLocal: (message: Op) => state === 'owning' && messages.heard(message),
     flush,
     release,
     standDown,

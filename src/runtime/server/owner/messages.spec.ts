@@ -1,0 +1,114 @@
+import { describe, expect, test, vi } from 'vitest'
+import * as Y from 'yjs'
+import type { Fresh, Op, OpBody, Pipeline, TextRoom } from './core'
+import { createHeard } from './messages'
+import { createPeople } from './people'
+
+const NAME = 'example.com/c/1#html@2'
+
+function roomOf(): TextRoom {
+  const doc = new Y.Doc({ gc: false })
+  doc.getText('t').insert(0, 'Saved')
+  return { text: { site: 'example.com', iri: '/c/1', field: 'html' }, name: NAME, gen: 2, lineage: 'l', doc, target: { iri: '/c/2', draft: true, publishable: true, version: 1, html: '<p>Saved</p>', row: undefined }, saved: { y: Y.encodeStateAsUpdate(doc), snapshot: Y.snapshot(doc), html: '<p>Saved</p>' } }
+}
+
+function world({ loaded = true, fresh = { gone: false, iri: '/c/2', draft: true, version: 2, html: '<p>Saved</p>', row: undefined, item: {} } as Fresh } = {}) {
+  let room: TextRoom | undefined = loaded ? roomOf() : undefined
+  const sent: OpBody[] = []
+  const pipeline = { start: vi.fn(), heard: vi.fn(), outside: vi.fn(), gone: vi.fn(), refuse: vi.fn(), open: vi.fn(), stop: vi.fn(), running: false, notice: 'Published' } satisfies Pipeline
+  const people = createPeople({ server: 'a', clock: { now: () => 0 }, here: () => [] })
+  const saves: string[] = []
+  const deps = { room: () => room, term: () => 5, ops: () => 7, origin: 'server', people, pipeline, reads: { fresh: vi.fn(async () => fresh) }, changed: vi.fn(), save: vi.fn(async ({ conn }: { conn: string }) => {
+    saves.push(`${conn} usable:${people.readers().some(({ conn: held }) => held === conn)}`)
+    return 'saved' as const
+  }), send: (message: OpBody) => sent.push(message), standDown: vi.fn() }
+  const heard = createHeard(deps)
+  return { heard, sent, pipeline, people, deps, saves, room: () => room, load: () => {
+    room = roomOf()
+    heard.loaded(room)
+  } }
+}
+
+const op = (message: Record<string, unknown>) => ({ term: 5, ...message }) as Op
+
+describe('what a text\'s owner hears', () => {
+  test('an ask for the current room is answered with its generation, count of operations, last saved snapshot and the last op\'s notice', () => {
+    const { heard, sent, room } = world()
+    heard.heard(op({ type: 'ask', id: 'w1', server: 'b', conn: 'c1', room: NAME }))
+
+    expect(sent).toEqual([{ type: 'hello', id: 'w1', gen: 2, ops: 7, base: Y.encodeSnapshot(room()!.saved.snapshot), notice: 'Published' }])
+  })
+
+  test('an ask, a claim or a presence for an older room is told the current generation, and the claim isn\'t counted', () => {
+    const { heard, sent, people } = world()
+    const old = 'example.com/c/1#html@1'
+    heard.heard(op({ type: 'ask', id: 'w1', server: 'b', conn: 'c1', room: old }))
+    heard.heard(op({ type: 'typed', server: 'b', conn: 'c1', room: old }))
+    heard.heard(op({ type: 'here', server: 'b', conns: { c1: old, c2: NAME } }))
+
+    expect([sent, people.claimed('c1')]).toEqual([[1, 2, 3].map(() => ({ type: 'lineage', room: old, gen: 2 })), false])
+  })
+
+  test('asks heard before the room loads are answered once it has', () => {
+    const { heard, sent, load } = world({ loaded: false })
+    heard.heard(op({ type: 'ask', id: 'w1', server: 'b', conn: 'c1', room: NAME }))
+    const before = sent.length
+    load()
+
+    expect([before, sent.map(message => message.type)]).toEqual([0, ['hello']])
+  })
+
+  test('a claim of typing in the current room is counted, and may start a save', () => {
+    const { heard, people, deps } = world()
+    heard.heard(op({ type: 'typed', server: 'b', conn: 'c1', room: NAME }))
+
+    expect([people.claimed('c1'), deps.changed.mock.calls.length]).toEqual([true, 1])
+  })
+
+  test('a leaver\'s last typing goes into the room and is saved at once with their cookie, and only then are they let go', async () => {
+    const { heard, people, saves, room } = world()
+    people.here('b', { c1: NAME })
+    const other = new Y.Doc()
+    Y.applyUpdate(other, room()!.saved.y)
+    other.getText('t').insert(5, ' and more')
+    heard.heard(op({ type: 'left', server: 'b', conn: 'c1', room: NAME, update: Y.encodeStateAsUpdate(other, Y.encodeStateVector(room()!.doc)) }))
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect([room()!.doc.getText('t').toString(), saves, people.readers()]).toEqual(['Saved and more', ['c1 usable:true'], []])
+  })
+
+  test('a refresh runs an outside op only when the stored HTML isn\'t the room\'s last saved HTML', async () => {
+    const same = world()
+    const other = world({ fresh: { gone: false, iri: '/c/2', draft: true, version: 3, html: '<p>Elsewhere</p>', row: undefined, item: {} } })
+    ;[same, other].forEach(({ heard }) => heard.heard(op({ type: 'refresh', iri: '/c/1' })))
+    await new Promise(resolve => setImmediate(resolve))
+
+    expect([same.pipeline.outside.mock.calls.length, other.pipeline.outside.mock.calls.length, other.deps.reads.fresh.mock.calls[0]]).toEqual([0, 1, ['/c/2']])
+  })
+
+  test('a refused connection is let go and its unsaved typing handed to the refuse op', () => {
+    const { heard, pipeline, people } = world()
+    people.here('b', { c1: NAME })
+    const undo = new Uint8Array([1])
+    heard.heard(op({ type: 'refused', conn: 'c1', room: NAME, clientIds: [4], undo }))
+
+    expect([pipeline.refuse.mock.calls, people.readers()]).toEqual([[['c1', [4], undo]], []])
+  })
+
+  test('a newer owner makes this one stand down, and an older one doesn\'t', () => {
+    const { heard, deps } = world()
+    heard.heard(op({ type: 'owner', server: 'b', term: 5 }))
+    heard.heard(op({ type: 'owner', server: 'b', term: 6 }))
+
+    expect(deps.standDown.mock.calls.length).toBe(1)
+  })
+
+  test('operations go to the pipeline', () => {
+    const { heard, pipeline } = world()
+    heard.heard(op({ type: 'start', opId: 'o', server: 'b', conn: 'c1', room: NAME, op: { kind: 'publish' } }))
+    heard.heard(op({ type: 'done', opId: 'o' }))
+
+    expect([pipeline.start.mock.calls.length, pipeline.heard.mock.calls.length]).toEqual([1, 1])
+  })
+})
