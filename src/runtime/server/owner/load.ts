@@ -1,0 +1,84 @@
+// Loads a text for a new term: reads what the API stores, takes a term above every row's, fences each row, seeds a row when none can be used, and opens the text's one room with that history.
+import * as Y from 'yjs'
+import { roomName } from '../../co-editing/room-name'
+import type { Row } from '../text/state-row'
+import type { Fresh, OwnerTexts, Saved, TextRoom } from './core'
+import type { Fenced } from './fence'
+import { termAbove } from './lease'
+import { planLoad } from './load-rule'
+import type { Found } from './load-rule'
+import type { Text } from './names'
+import type { DirectRoom, OpenRoom } from './ports'
+import type { Reads } from './reads'
+
+export interface Loaded { room: TextRoom, direct: DirectRoom, outside?: Extract<Fresh, { gone: false }> }
+
+export type NotLoaded = 'gone' | 'higher' | 'failed' | 'stopped'
+
+export interface LoadDeps {
+  text: Text
+  server: string
+  texts: OwnerTexts
+  origin: unknown
+  reads: Reads
+  openRoom: OpenRoom
+  present: () => boolean
+  newLineage: () => string
+  ops: { seen: (ops: number) => void, ops: () => number }
+  termed: (term: number) => void
+  fence: (iri: string, row: Row, gen?: number) => Promise<Fenced>
+  still: () => boolean
+}
+
+export function savedOf(y: Uint8Array, texts: OwnerTexts): Saved {
+  const doc = new Y.Doc({ gc: false })
+  Y.applyUpdate(doc, y)
+  const saved = { y, snapshot: Y.snapshot(doc), html: texts.toHtml(doc) }
+  doc.destroy()
+  return saved
+}
+
+export async function loadText(deps: LoadDeps, counted: number): Promise<Loaded | NotLoaded> {
+  const { text, server, texts, reads } = deps
+  const live = await reads.fresh(text.iri)
+  if (live.gone) {
+    return 'gone'
+  }
+  const draftIri = (live.item as Record<string, unknown>).draftResource
+  const draft = typeof draftIri === 'string' ? await reads.fresh(draftIri) : undefined
+  const drafted = draft && !draft.gone ? draft : undefined
+  const found: Found = { live: { iri: text.iri, item: live.item as Record<string, unknown> }, liveRow: live.row, ...(drafted && { draft: { iri: drafted.iri, item: drafted.item as Record<string, unknown> }, draftRow: drafted.row }) }
+  const rows = [found.liveRow, found.draftRow].filter((row): row is Row => !!row)
+  const term = termAbove(counted, rows.map(row => row.term))
+  deps.termed(term)
+  rows.forEach(row => deps.ops.seen(row.ops))
+  const plan = planLoad({ found, field: text.field, present: deps.present(), hash: texts.hash, newLineage: deps.newLineage })
+  const loading = 'load' in plan.history ? plan.history.load : undefined
+  for (const [iri, row] of [[text.iri, found.liveRow], [drafted?.iri, found.draftRow]] as const) {
+    if (!row || !iri) {
+      continue
+    }
+    const fenced = await deps.fence(iri, row, row === loading && 'gen' in plan.history ? plan.history.gen : undefined)
+    if (!('row' in fenced)) {
+      return 'higher' in fenced ? 'higher' : 'failed'
+    }
+    plan.target.row === row && (plan.target.row = fenced.row)
+  }
+  const { gen, lineage } = 'seed' in plan.history ? plan.history.seed : { gen: plan.history.gen, lineage: plan.history.load.lineage }
+  const y = loading?.y ?? texts.seed(plan.target.html)
+  if ('seed' in plan.history) {
+    const made = await reads.writeRow(plan.target, { y, gen, lineage, term, server, ops: deps.ops.ops() }, texts.hash(plan.target.html))
+    if (!made) {
+      return 'failed'
+    }
+    plan.target.row = made
+  }
+  if (!deps.still()) {
+    return 'stopped'
+  }
+  const name = roomName({ site: text.site, iri: text.iri, field: text.field, gen })
+  const direct = await deps.openRoom(name)
+  await direct.transact(doc => Y.applyUpdate(doc, y, deps.origin))
+  const room: TextRoom = { text, name, gen, lineage, doc: direct.document!, target: plan.target, saved: savedOf(y, texts) }
+  return { room, direct, outside: plan.outside ? { ...(drafted ?? live), row: plan.target.row } : undefined }
+}
