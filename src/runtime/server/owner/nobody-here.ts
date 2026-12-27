@@ -47,6 +47,9 @@ export function createNobodyHere({ clock, present, stillHere, busy, dirty, save,
         kept = kept || holding.holds(self)
         return
       }
+      if (present() || busy() || !running) {
+        return
+      }
       await mark()
       await release()
     })
