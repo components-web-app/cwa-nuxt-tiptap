@@ -41,6 +41,16 @@ describe('where a save goes (test 51)', () => {
     expect([outcome, write!.path, write!.ifMatch, stateOf(write!).version, world.api.draft?.html]).toEqual(['saved', D, '"1"', 1, '<p>Start more again</p>'])
   })
 
+  test('each save to the draft lands with one write', async () => {
+    const world = await drafted()
+    for (const word of ['one', 'two', 'three']) {
+      world.write(`<p>Start more ${word}</p>`)
+      await world.save()
+    }
+
+    expect(world.writes().map(({ path, status }) => [path, status])).toEqual([[D, 200], [D, 200], [D, 200]])
+  })
+
   test('a save to a version that can\'t be published is written to it, with its state version', async () => {
     const world = await createSavingWorld({ publishable: false })
     world.write('<p>Start more</p>')
@@ -176,6 +186,19 @@ describe('each answer of the API leads to its one next step (final.md §4)', () 
     const outcome = await world.save()
 
     expect([outcome, world.writes().length, world.heard.outside.map(({ html }) => html), world.api.draft?.html]).toEqual(['outside', 1, ['<p>From the connector</p>'], '<p>From the connector</p>'])
+  })
+
+  test('412 from the draft, then the draft published before the re-read: the live version decides, and the text is not gone', async () => {
+    const world = await drafted()
+    world.fake.handle('connector', D, { method: 'PATCH', body: { html: '<p>From the connector</p>' } })
+    const release = world.hold(call => call.method === 'GET' && call.path === D)
+    world.write('<p>Start more again</p>')
+    const saving = world.save()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    world.api.publish()
+    release()
+
+    expect([await saving, world.heard.gone, world.heard.outside.map(({ iri, html }) => [iri, html])]).toEqual(['outside', 0, [[P, '<p>From the connector</p>']]])
   })
 
   test('404 from the draft, then a newer draft: an outside op', async () => {
@@ -353,6 +376,44 @@ describe('a stale owner (test 44)', () => {
     release()
 
     expect([await saving, world.writes().length]).toEqual(['stopped', 1])
+  })
+
+  test('a lease lost while a write is out takes nothing from its answer', async () => {
+    const world = await createSavingWorld()
+    const release = world.hold(isWrite)
+    world.write('<p>Start more</p>')
+    const saving = world.save()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    world.world.acting = false
+    release()
+
+    expect([await saving, world.heard.retargets.length, world.heard.reports.map(([kind]) => kind)]).toEqual(['stopped', 0, ['saving']])
+  })
+
+  test('a lease lost while a re-read is out starts no operation', async () => {
+    const world = await createSavingWorld()
+    world.api.draft = { iri: D, html: '<p>Someone else</p>', version: 1 }
+    const release = world.hold(call => call.method === 'GET' && !call.path.includes('collaboration_states'))
+    world.write('<p>Start more</p>')
+    const saving = world.save()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    world.world.acting = false
+    release()
+
+    expect([await saving, world.heard.outside.length]).toEqual(['stopped', 0])
+  })
+
+  test('a lease lost while a new draft\'s row is read writes no row', async () => {
+    const world = await createSavingWorld({ stores: html => html.replace(' evil', '') })
+    const release = world.hold(call => call.method === 'GET' && call.path.includes('collaboration_states'))
+    world.write('<p>Start evil words</p>')
+    const saving = world.save()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    world.world.acting = false
+    release()
+    await saving
+
+    expect(world.calls.filter(isRowWrite).length).toBe(0)
   })
 
   test('a row of a higher term stops the save and is named to the owner, with nothing written again', async () => {

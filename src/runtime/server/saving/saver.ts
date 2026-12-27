@@ -76,8 +76,12 @@ export function createSaver(deps: SaverDeps): Saver {
   }
 
   async function reread(step: Extract<Step, { kind: 'reread' }>, holder: Holder) {
-    const fresh = await deps.fresh(step.iri, holder)
-    return fresh.gone && step.iri !== published ? { fresh: await deps.fresh(published, holder), kind: 'draftGone' as const } : { fresh, kind: step.judge }
+    let fresh = await deps.fresh(step.iri, holder)
+    const kind = fresh.gone && step.iri !== published ? 'draftGone' : step.judge
+    fresh = kind === step.judge ? fresh : await deps.fresh(published, holder)
+    const draft = !fresh.gone && !fresh.draft ? (fresh.item as { draftResource?: unknown } | undefined)?.draftResource : undefined
+    const drafted = typeof draft === 'string' ? await deps.fresh(draft, holder) : undefined
+    return { fresh: drafted && !drafted.gone ? drafted : fresh, kind }
   }
 
   async function attempt(input: SaveInput, holder: Holder, { alone = false, background = false }: SaveOptions): Promise<SaveOutcome> {
@@ -128,12 +132,12 @@ export function createSaver(deps: SaverDeps): Saver {
         case 'unsaved':
           return 'unsaved'
       }
-      const read = await reread(step, holder).catch(() => undefined)
+      const read = await reread(step, holder).catch((error: { status?: number }) => ({ failed: error?.status ?? 0 }))
       if (!deps.acting()) {
         return 'stopped'
       }
-      if (!read) {
-        return later(0, holder, alone)
+      if ('failed' in read) {
+        return later(read.failed, holder, alone)
       }
       const room = deps.room()
       const judged = judge(read.kind, read.fresh, { target: room.target, savedHtml: room.saved.html, lineage: room.lineage, term: deps.term(), hash: deps.texts.hash, sent: state => sent.get(state) })

@@ -123,19 +123,19 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
   const request = (build: Parameters<SaverDeps['request']>[0], _iri: string, holder: Holder): Promise<Answer> => relay.run(holder.conn, build, world.term)
 
   async function fresh(iri: string, holder: Holder): Promise<Fresh> {
-    const read = await request({ kind: 'read', iri, background: true }, iri, holder)
+    const read = await request({ kind: 'read', iri, ...(iri === P && { published: true }), background: true }, iri, holder)
     if (read.status === 404) {
       return { gone: true }
     }
     if (read.status !== 200) {
-      throw new Error(`The read of ${iri} answered ${read.status}`)
+      throw Object.assign(new Error(`The read of ${iri} answered ${read.status}`), { iri, status: read.status })
     }
     const item = read.body as Record<string, any>
     const rows = await request({ kind: 'rows', iri: item['@id'], background: true }, item['@id'], holder)
     if (rows.status !== 200) {
-      throw new Error(`The rows of ${iri} answered ${rows.status}`)
+      throw Object.assign(new Error(`The rows of ${iri} answered ${rows.status}`), { iri, status: rows.status })
     }
-    return { gone: false, iri: item['@id'], draft: typeof item.publishedResource === 'string', version: item._metadata.version, html: (item[FIELD] ?? null) as Html, row: readRow(((rows.body as { member: unknown[] }).member ?? [])[0]), item }
+    return { gone: false, iri: item['@id'], draft: item['@id'] !== P, version: item._metadata.version, html: (item[FIELD] ?? null) as Html, row: readRow(((rows.body as { member: unknown[] }).member ?? [])[0]), item }
   }
 
   const stored = (iri: string) => fake.handle('admin', iri, {}) as Record<string, any>
