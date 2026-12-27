@@ -43,7 +43,13 @@ function press(view: EditorView, event: KeyboardEvent) {
   event.key === 'Backspace' ? deleteBefore(view) : event.key === 'Delete' ? deleteAfter(view) : typeText(view, event.key)
 }
 
-export function holdKeys(wanted: () => boolean, { limitMs = LIMIT_MS as number | undefined, throughShortcuts = false } = {}) {
+export function pressAll(view: EditorView, events: readonly KeyboardEvent[]) {
+  events.forEach(event => press(view, event))
+}
+
+export type HeldKeys = ReturnType<typeof holdKeys>
+
+export function holdKeys(wanted: () => boolean, { limitMs = LIMIT_MS as number | null, throughShortcuts = false } = {}) {
   const held: KeyboardEvent[] = []
 
   function hold(event: KeyboardEvent) {
@@ -63,14 +69,15 @@ export function holdKeys(wanted: () => boolean, { limitMs = LIMIT_MS as number |
     window.removeEventListener('keydown', hold, true)
   }
 
-  const limit = limitMs === undefined ? undefined : setTimeout(stop, limitMs)
+  const limit = limitMs === null ? undefined : setTimeout(stop, limitMs)
   window.addEventListener('keydown', hold, true)
 
   return {
     stop,
+    held: () => [...held] as readonly KeyboardEvent[],
     typeInto(view: EditorView) {
       stop()
-      held.splice(0).forEach(event => press(view, event))
+      pressAll(view, held.splice(0))
     },
   }
 }

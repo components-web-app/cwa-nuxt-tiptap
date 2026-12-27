@@ -1,0 +1,153 @@
+// Joins the field's shared text through co-editing's session, lends it the editor's lock, and says when the field edits alone, through its model, instead.
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import type { LockPorts } from '../co-editing/contracts'
+import { encodeMessage } from '../co-editing/protocol'
+import { sharedTextName } from '../co-editing/shared-text'
+import { useTextSession } from '../co-editing/text-session'
+import { focusTaken } from './focus-keep'
+import { holdKeys } from './held-keys'
+import type { HeldKeys } from './held-keys'
+import { caretOf, heldText } from './held-text'
+import type { HeldCaret } from './held-text'
+import { showLock } from './input-lock'
+import type { useEditor } from './use-editor'
+import { useCwa, useCwaEvents, useCwaFieldSaver, useRuntimeConfig } from '#imports'
+
+export interface CoEditingDeps {
+  iri: () => string
+  field: string
+  label: string
+  disabled: () => boolean
+  readOnly: () => boolean
+  editor: ReturnType<typeof useEditor>
+}
+
+export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: CoEditingDeps) {
+  const $cwa = useCwa()
+  const signedOut = ref(false)
+  const liveBeside = computed(() => {
+    const draft = $cwa.resources.findDraftComponentIri?.(iri())?.value
+    return $cwa.admin?.resourceStackManager?.forcePublishedVersion?.value === true && !!draft && draft !== iri()
+  })
+  const aloneByDesign = computed(() => $cwa.resources.isNewResource(iri()) || liveBeside.value)
+  const offline = computed(() => disabled() || readOnly() || signedOut.value)
+  const published = new Map<string, string>()
+  const name = computed(() => {
+    const shown = iri()
+    const found = $cwa.resources.findPublishedComponentIri?.(shown)?.value ?? published.get(shown) ?? shown
+    published.set(shown, found)
+    return sharedTextName(found, field)
+  })
+  let inputLocked = false
+  let replaying = false
+  let lockKeys: HeldKeys | undefined
+  let lockCaret: HeldCaret | undefined
+  let early: HeldKeys | undefined
+  let focusNext = false
+
+  const ports: LockPorts = {
+    lockInput() {
+      inputLocked = true
+      const current = editor.live()
+      lockCaret = current && caretOf(current)
+      lockKeys?.stop()
+      lockKeys = holdKeys(ports.focused, { limitMs: null, throughShortcuts: true })
+      current && showLock(current)
+    },
+    heldText: copy => heldText(copy, lockCaret, lockKeys?.held() ?? [], editor.aloneExtensions),
+    unlockInput(replay) {
+      inputLocked = false
+      const keys = lockKeys
+      lockKeys = lockCaret = undefined
+      editor.clearUndo()
+      const current = editor.live()
+      current && showLock(current)
+      if (!replay || !current || session.conflict.value) {
+        keys?.stop()
+        return
+      }
+      replaying = true
+      try {
+        keys?.typeInto(current.view)
+      }
+      finally {
+        replaying = false
+      }
+    },
+    clearUndo: editor.clearUndo,
+    focused: () => !!editor.live()?.view.hasFocus(),
+  }
+
+  const saver = useCwaFieldSaver(() => aloneByDesign.value || signedOut.value ? undefined : iri(), field, { flush: () => session.flush(), label })
+  const session = useTextSession({
+    name: () => name.value,
+    alone: () => aloneByDesign.value || offline.value,
+    baseURL: useRuntimeConfig().app.baseURL,
+    saver: () => saver,
+    ports,
+    build(join, focus) {
+      if (editor.builtOn.value === join) {
+        return
+      }
+      const keys = early
+      const wanted = focus || focusNext
+      early = undefined
+      focusNext = false
+      editor.build(join, wanted, keys)
+    },
+    textOf: editor.textOf,
+  })
+
+  const shownLocked = () => session.locked.value || !!session.conflict.value || session.unreachable.value
+  const locked = () => !replaying && (inputLocked || shownLocked())
+  const editable = computed(() => !offline.value && !session.refused.value && !session.gone.value && (aloneByDesign.value ? !editor.builtOn.value : !!editor.builtOn.value))
+
+  watch(() => [offline.value, aloneByDesign.value, readOnly()] as const, ([isOff, isAlone], [wasOff, , wasViewing]) => {
+    const focus = wasOff && !isOff && !wasViewing
+    if (isOff || isAlone) {
+      early?.stop()
+      early = undefined
+      focusNext = false
+      editor.build(undefined, focus)
+      return
+    }
+    if (focus) {
+      focusNext = true
+      early?.stop()
+      early = holdKeys(() => !focusTaken(editor.element()))
+    }
+    editor.setEditable()
+  }, { flush: 'sync' })
+
+  watch(() => [editable.value, shownLocked()], () => {
+    editor.setEditable()
+    const current = editor.live()
+    current && showLock(current)
+  }, { flush: 'sync' })
+
+  const stored = () => $cwa.resources.getResource(iri()).value?.data?.[field] as string | null | undefined
+  watch(() => [iri(), stored()] as const, () => session.joined.value?.provider.sendStateless(encodeMessage('fromWindow', { type: 'refresh' })))
+
+  const events = useCwaEvents()
+  events.on('cwa:auth:signed-out', () => {
+    signedOut.value = true
+  })
+  events.on('cwa:auth:signed-in', () => {
+    signedOut.value = false
+    session.connect()
+  })
+
+  onBeforeUnmount(() => {
+    lockKeys?.stop()
+    early?.stop()
+    session.disconnect()
+  })
+
+  return {
+    session,
+    editable,
+    locked,
+    shownLocked,
+    disabled: computed(() => offline.value || session.refused.value),
+  }
+}
