@@ -30,6 +30,7 @@ export interface Judging {
   term: number
   hash: (html: Html) => string
   sent: (state: string) => { htmlHash: string } | undefined
+  uncleaned?: string
 }
 
 export function stepOf(meaning: Meaning, { iri, published }: { iri: string, published: string }): Step {
@@ -57,7 +58,7 @@ export function stepOf(meaning: Meaning, { iri, published }: { iri: string, publ
   }
 }
 
-export function judge(kind: Judge, fresh: Fresh, { target, savedHtml, lineage, term, hash, sent }: Judging): Judged {
+export function judge(kind: Judge, fresh: Fresh, { target, savedHtml, lineage, term, hash, sent, uncleaned }: Judging): Judged {
   if (fresh.gone) {
     return { is: 'gone' }
   }
@@ -73,7 +74,8 @@ export function judge(kind: Judge, fresh: Fresh, { target, savedHtml, lineage, t
     return { is: 'notLanded' }
   }
   const room = { savedHtml, lineage }
-  if (kind === 'draftGone' && !fresh.draft ? tookOurWords(fresh, room) : adopts(fresh, room, hash)) {
+  const ourUncleaned = !!row && row.state === uncleaned && row.lineage === lineage && fresh.html === savedHtml
+  if (kind === 'draftGone' && !fresh.draft ? tookOurWords(fresh, room) : adopts(fresh, room, hash) || ourUncleaned) {
     return { is: 'adopt', target: { iri: fresh.iri, draft: fresh.draft, publishable: target.publishable, version: fresh.version, html: fresh.html, row } }
   }
   return { is: 'outside', fresh }

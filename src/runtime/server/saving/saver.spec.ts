@@ -499,6 +499,43 @@ describe('the API cleaning what it stores (tests 56 and 60)', () => {
     expect([texts.toHtml(world.doc), htmlOf(world.rowOf(D)!.y), world.room.saved.html]).toEqual(['<p>Start words typed later</p>', '<p>Start words</p>', '<p>Start words</p>'])
   })
 
+  test('a save whose input was taken before an earlier save\'s cleaning landed never puts the cleaning into the room twice', async () => {
+    const world = await createSavingWorld({ stores: html => html.replace('evil', 'good') })
+    world.write('<p>Start evil words</p>')
+    const early = world.input()
+    const release = world.hold(isWrite)
+    const first = world.save()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    world.write('<p>Start evil words typed</p>')
+    const second = world.saveInput({ ...world.input(), y: Y.mergeUpdates([early.y, world.input().y]) })
+    release()
+    await Promise.all([first, second])
+
+    expect([texts.toHtml(world.doc), world.room.saved.html, htmlOf(world.rowOf(D)!.y)]).toEqual(['<p>Start good words typed</p>', '<p>Start good words typed</p>', '<p>Start good words typed</p>'])
+  })
+
+  test('a draft made by a save whose stored HTML was cleaned, with the row read after it failing, is never taken for a change from outside on the next save', async () => {
+    const world = await createSavingWorld({ stores })
+    world.fault(call => call.method === 'GET' && call.path.includes('/_/collaboration_states'), 500)
+    world.write('<p>Start evil words</p>')
+    const first = await world.save()
+    world.write('<p>Start words more</p>')
+    const second = await world.save()
+
+    expect([first, second, world.heard.outside.length, world.api.draft!.html, htmlOf(world.rowOf(D)!.y), staleRow(world.rowOf(D)!, world.api.draft!, texts.hash)]).toEqual(['saved', 'saved', 0, '<p>Start words more</p>', '<p>Start words more</p>', false])
+  })
+
+  test('a draft made by a cleaned save whose row read failed, then written from outside, is still taken for a change from outside', async () => {
+    const world = await createSavingWorld({ stores })
+    world.fault(call => call.method === 'GET' && call.path.includes('/_/collaboration_states'), 500)
+    world.write('<p>Start evil words</p>')
+    await world.save()
+    await world.fake.handle('connector', D, { method: 'PATCH', body: { html: '<p>From the connector</p>' } })
+    world.write('<p>Start words more</p>')
+
+    expect([await world.save(), world.heard.outside.length]).toEqual(['outside', 1])
+  })
+
   test('the cleaning goes into the room under the owner\'s origin', async () => {
     const world = await createSavingWorld({ stores })
     const origins: unknown[] = []

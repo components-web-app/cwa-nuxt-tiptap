@@ -23,6 +23,7 @@ export function createSaver(deps: SaverDeps): Saver {
   const sent = new Map<string, Write>()
   let queue: Promise<unknown> = Promise.resolve()
   let cleanedLogged = false
+  let uncleaned: string | undefined
   let invalidReported = false
 
   const blob = () => {
@@ -57,8 +58,9 @@ export function createSaver(deps: SaverDeps): Saver {
     let row = at.row === 'read' ? await readRowOf(at.iri, holder) : at.row
     let saved: Saved = { y: write.input.y, snapshot: Y.decodeSnapshot(write.input.snapshot), html: at.html }
     sent.clear()
+    uncleaned = undefined
     if (write.request.kind === 'write' && at.html !== write.input.html) {
-      const clean = cleaned(write.input.y, at.html, deps.texts)
+      const clean = cleaned(Y.mergeUpdates([deps.room().saved.y, write.input.y]), at.html, deps.texts)
       Y.applyUpdate(deps.room().doc, clean.update, deps.origin)
       cleanedLogged || deps.log?.('cleaned', { name: deps.room().name })
       cleanedLogged = true
@@ -67,6 +69,9 @@ export function createSaver(deps: SaverDeps): Saver {
       if (rewritten) {
         row = rewritten
         saved = { y: clean.y, snapshot: clean.snapshot, html: at.html }
+      }
+      else {
+        uncleaned = write.state
       }
     }
     deps.retarget({ iri: at.iri, draft: at.draft, publishable: target.publishable, version: at.version, html: at.html, row }, saved)
@@ -140,7 +145,7 @@ export function createSaver(deps: SaverDeps): Saver {
         return later(read.failed, holder, alone)
       }
       const room = deps.room()
-      const judged = judge(read.kind, read.fresh, { target: room.target, savedHtml: room.saved.html, lineage: room.lineage, term: deps.term(), hash: deps.texts.hash, sent: state => sent.get(state) })
+      const judged = judge(read.kind, read.fresh, { target: room.target, savedHtml: room.saved.html, lineage: room.lineage, term: deps.term(), hash: deps.texts.hash, sent: state => sent.get(state), uncleaned })
       switch (judged.is) {
         case 'gone':
           alone || deps.gone()
