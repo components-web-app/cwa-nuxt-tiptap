@@ -946,6 +946,42 @@ describe('a lock', () => {
     expect([window.join() === join, join.ended, window.session.locked.value, window.session.conflict.value]).toEqual([true, false, true, undefined])
   })
 
+  test('a lock for another op while an unlock still waits for its edit ends the join, and the rejoin shows the message for the words that edit removed', async () => {
+    const window = await sessionWindow()
+    const first = window.join()
+    const prior = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    server.lock(room(), 'op-1')
+    await window.settle()
+    server.hold(window.provider())
+    server.set(room(), 'Restored')
+    server.unlock(room(), { saved: prior })
+    await window.settle()
+
+    server.lock(room(), 'op-2')
+    await window.settle(HELLO_MS)
+
+    expect([first.ended, window.join() !== first, window.session.conflict.value?.text]).toEqual([true, true, 'mine Hello'])
+  })
+
+  test('a lock for the next op once a waited-for edit has arrived locks the same join', async () => {
+    const window = await sessionWindow()
+    const first = window.join()
+    const prior = await savedAndLocked(window)
+    server.hold(window.provider())
+    server.set(room(), 'Restored')
+    server.unlock(room(), { saved: prior })
+    await window.settle()
+    server.release(window.provider())
+    await window.settle()
+
+    server.lock(room(), 'op-2')
+    await window.settle()
+
+    expect([first.ended, window.join() === first, window.session.locked.value]).toEqual([false, true, true])
+  })
+
   test('an unlock or the op\'s own messages for another op change nothing', async () => {
     const window = await sessionWindow()
     const prior = await savedAndLocked(window)

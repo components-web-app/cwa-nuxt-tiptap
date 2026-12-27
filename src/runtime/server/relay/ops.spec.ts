@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
+import { deferred } from '../../../../test/utils/deferred'
 import { createRelayWorld, LIVE, roomAt, SITE, textIn, typeInto } from '../../../../test/utils/relay-world'
 import type { RelayWorld } from '../../../../test/utils/relay-world'
 import { encodeMessage } from '../../co-editing/protocol'
@@ -125,7 +126,7 @@ describe('a relay\'s part in a lock', () => {
     await lock(world, 'op-1', 65_000)
     await lock(world, 'op-1', 65_000)
 
-    expect([world.of('ack').length, alice.told('lock').map(({ until }) => until)]).toEqual([1, [60_000, 65_000]])
+    expect([world.of('ack').length, alice.told('lock').map(({ until }) => until), alice.closed]).toEqual([1, [60_000, 65_000], undefined])
   })
 
   test('14: a window that joins during a lock is sent the lock, and the ack waits until its typing is covered', async () => {
@@ -206,6 +207,22 @@ describe('a relay\'s part in an unlock', () => {
     expect([mine?.notice, theirs?.notice, theirs?.ops, theirs && [...theirs.edit], theirs && [...theirs.sv]]).toEqual([undefined, 'Restored by Ann', 1, [...op.edit], [...op.sv]])
   })
 
+  test('tells its windows an unlock and the next op\'s lock in the order it heard them, while the unlock still waits for its flush', async () => {
+    const flushed = deferred()
+    const world = await createRelayWorld({ flush: () => flushed.promise })
+    const alice = await world.open()
+    await lock(world, 'op-1')
+    alice.locked('op-1')
+    await world.say(unlockOf('op-1', editOf(world.roomDoc(), 'One')))
+    await lock(world, 'op-2')
+    await world.say({ type: 'saved', room: ROOM, version: 2, snapshot: Y.encodeSnapshot(Y.emptySnapshot) })
+
+    flushed.resolve()
+    await world.advance(0)
+
+    expect(alice.inbox.map(message => `${message.type} ${'opId' in message ? message.opId : ''}`)).toEqual(['lock op-1', 'unlock op-1', 'lock op-2', 'saved '])
+  })
+
   test('a lock heard again after its unlock locks nobody', async () => {
     const world = await createRelayWorld()
     const alice = await world.open()
@@ -248,6 +265,19 @@ describe('a relay\'s part in an unlock', () => {
     await world.advance(RELAY_LOCK_MS + ANSWER_MS)
 
     expect(alice.closed).toBeUndefined()
+  })
+
+  test('a lock for another op while it holds one whose unlock it missed ends that one as expired, so a window joining then is locked by the new op alone', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    const elsewhere = await world.open({ gen: 1 })
+    await lock(world, 'op-1')
+    alice.locked('op-1')
+
+    await lock(world, 'op-2')
+    const late = await world.open()
+
+    expect([alice.closed, elsewhere.closed, late.told('lock').map(({ opId }) => opId)]).toEqual(['expired', undefined, ['op-2']])
   })
 
   test('a lock that expires with no renewal or unlock ends each of its windows\' joins, rather than unlocking them in place', async () => {

@@ -300,8 +300,8 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   }
 
   function lostSilently(one: Seen, before: Y.Doc, after: Y.Doc, at: string) {
-    const kept = new Set(wordsOf(htmlOf(after)))
-    const lost = unsavedOf(one, htmlOf(before)).filter(word => !kept.has(word))
+    const kept = new Set([...wordsOf(htmlOf(after)), ...one.conflict?.words ?? [], ...keptOf(one)])
+    const lost = unsavedOf(one, htmlOf(before)).filter(word => !kept.has(word) && !discarded.has(word) && ![...moved.get(word) ?? []].some(label => label !== one.label))
     lost.length && fail('conflict', `${one.label} ${at} without the conflict message, losing ${lost.join(', ')} never saved: ${htmlOf(before)} became ${htmlOf(after)}`)
   }
 
@@ -366,6 +366,11 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     const lock = one.lock
     if (lock?.window === window && lock.opId === opId) {
       lock.at = site.clock.now()
+      return
+    }
+    if (lock?.window === window && lock.waiting) {
+      saw(one, lock.waiting.unlock)
+      endJoin(one, window, 'uncovered')
       return
     }
     one.lock = { opId, at: site.clock.now(), copy: copyOf(window.doc), window }

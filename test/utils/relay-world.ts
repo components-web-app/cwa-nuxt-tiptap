@@ -59,7 +59,7 @@ export function typeInto(doc: Y.Doc, words: string) {
 
 export const textIn = (doc: Y.Doc) => ((doc.getXmlFragment('default').get(0) as Y.XmlElement | undefined)?.get(0) as Y.XmlText | undefined)?.toString() ?? ''
 
-export async function createRelayWorld({ servers: names = ['a'], fetch = vi.fn<ApiFetch>(async () => ({ status: 200, headers: {}, body: {} })) }: { servers?: string[], fetch?: ApiFetch } = {}) {
+export async function createRelayWorld({ servers: names = ['a'], fetch = vi.fn<ApiFetch>(async () => ({ status: 200, headers: {}, body: {} })), flush = async () => {} }: { servers?: string[], fetch?: ApiFetch, flush?: (room: string) => Promise<void> } = {}) {
   const redis = createFakeRedis()
   const clock = createFakeClock(redis)
   const text: Text = { site: SITE, iri: LIVE, field: 'html' }
@@ -104,7 +104,7 @@ export async function createRelayWorld({ servers: names = ['a'], fetch = vi.fn<A
           window.unlink()
           queueMicrotask(() => relay.leave(conn))
         },
-        flush: async () => {},
+        flush,
         allowed: async () => true,
         doc: room => rooms.docs.get(room),
       },
