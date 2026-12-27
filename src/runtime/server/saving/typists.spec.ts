@@ -4,6 +4,9 @@ import { decodeMessage } from '../../co-editing/protocol'
 import { createOwnerSite, LIVE, SITE } from '../../../../test/utils/owner-site'
 import { answersLocks } from '../../../../test/utils/owner-ops'
 import type { OwnerSite } from '../../../../test/utils/owner-site'
+import { connectionOf, connectionOrigin, REDIS } from '../../../../test/utils/fake-rooms'
+import { acceptedIfWhole } from '../text/update-guard'
+import { createTypists } from './typists'
 
 function heardOn(site: OwnerSite) {
   const heard: Record<string, any>[] = []
@@ -113,5 +116,98 @@ describe('a refused typist', () => {
     Y.applyUpdate(doc, site.storedState()!.y)
 
     expect([site.owners(), site.projected(), site.stored(), site.texts.toHtml(doc)]).toEqual([['b'], '<p>alpha beta gamma</p>', '<p>alpha beta gamma</p>', '<p>alpha beta gamma</p>'])
+  })
+})
+
+function lagging() {
+  const room = new Y.Doc({ gc: false })
+  const typists = createTypists({ connectionOf, claim: () => {} })
+  typists.watch('bob', 'room', room)
+  const person = (client: number, from?: Y.Doc) => {
+    const doc = new Y.Doc({ gc: false })
+    doc.clientID = client
+    from && Y.applyUpdate(doc, Y.encodeStateAsUpdate(from))
+    return doc
+  }
+  const bob = person(21)
+  const since = (doc: Y.Doc, from: Y.Doc) => Y.encodeStateAsUpdate(doc, Y.encodeStateVector(from))
+  const early = (doc: Y.Doc, from: Y.Doc) => Y.applyUpdate(room, since(doc, from), REDIS)
+  const bobSends = (update = Y.encodeStateAsUpdate(bob, Y.encodeStateVector(room))) => Y.applyUpdate(room, update, connectionOrigin('bob', acceptedIfWhole(room, update)))
+  const takenOut = () => {
+    const { clientIds, undo } = typists.refuse('bob')
+    const copy = person(99, room)
+    Y.applyUpdate(copy, undo)
+    return [clientIds, copy.getText('t').toString()]
+  }
+  return { room, typists, person, bob, early, bobSends, takenOut }
+}
+
+describe('a typist whose update lets in words that reached the room early', () => {
+  test('a refused typist\'s take-out keeps another person\'s words that came in with their typing, and names only their own editor IDs', () => {
+    const { room, person, bob, early, bobSends, takenOut } = lagging()
+    bob.getText('t').insert(0, 'bob')
+    const alice = person(11, bob)
+    alice.getText('t').insert(3, ' alice')
+    early(alice, bob)
+    bobSends()
+
+    expect([room.getText('t').toString(), takenOut()]).toEqual(['bob alice', [[21], ' alice']])
+  })
+
+  test('a refused typist\'s take-out never brings back words another person erased, that came in with their typing', () => {
+    const { room, person, bob, early, bobSends, takenOut } = lagging()
+    bob.getText('t').insert(0, 'bob')
+    const carol = person(31, bob)
+    carol.getText('t').insert(3, ' carol')
+    const alice = person(11, carol)
+    alice.getText('t').delete(3, 6)
+    early(carol, bob)
+    early(alice, carol)
+    bobSends()
+
+    expect([room.getText('t').toString(), takenOut()]).toEqual(['bob', [[21], '']])
+  })
+
+  test('a refused typist\'s take-out brings back only what they erased, though another person\'s erasing of the next words came in with their typing', () => {
+    const { room, person, bob, early, bobSends, takenOut } = lagging()
+    const carol = person(31)
+    carol.getText('t').insert(0, 'ca')
+    early(carol, person(0))
+    Y.applyUpdate(bob, Y.encodeStateAsUpdate(carol))
+    bob.getText('t').insert(2, 'X')
+    Y.applyUpdate(carol, Y.encodeStateAsUpdate(bob))
+    const before = Y.encodeStateVector(carol)
+    carol.getText('t').insert(3, 'rol')
+    const alice = person(11, carol)
+    alice.getText('t').delete(3, 3)
+    bob.getText('t').delete(0, 2)
+    Y.applyUpdate(room, Y.encodeStateAsUpdate(carol, before), REDIS)
+    early(alice, carol)
+    bobSends()
+
+    expect([room.getText('t').toString(), takenOut()]).toEqual(['X', [[21], 'ca']])
+  })
+
+  test('a typist is clear once a save holds their own words, though others\' words and erasing came in with their typing', () => {
+    const { room, typists, person, bob, early, bobSends } = lagging()
+    bob.getText('t').insert(0, 'bob')
+    const carol = person(31, bob)
+    carol.getText('t').insert(3, ' carol')
+    const alice = person(11, carol)
+    alice.getText('t').delete(3, 6)
+    early(carol, bob)
+    early(alice, carol)
+    bobSends()
+
+    expect([room.getText('t').toString(), typists.saved('room', Y.encodeSnapshot(Y.snapshot(bob))), typists.claimed('bob')]).toEqual(['bob', [], false])
+  })
+
+  test('a refused typist who sent again words the room holds has their words taken out', () => {
+    const { bob, bobSends, takenOut } = lagging()
+    bob.getText('t').insert(0, 'bob')
+    bobSends()
+    bobSends(Y.encodeStateAsUpdate(bob))
+
+    expect(takenOut()).toEqual([[21], ''])
   })
 })

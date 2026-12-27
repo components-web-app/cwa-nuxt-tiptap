@@ -66,7 +66,7 @@ export function createSites({ server, redis, subscriber, lone, clock, texts, blo
       lone,
       connectionOf: (origin) => {
         const { source, connection } = (origin ?? {}) as { source?: string, connection?: { context?: unknown } }
-        return source === 'connection' && isPerson(connection?.context) ? connection.context.id || undefined : undefined
+        return source === 'connection' && isPerson(connection?.context) && connection.context.id ? { id: connection.context.id, accepted: connection.context.accepted } : undefined
       },
       ownerHooks(text) {
         const id = namesOf(text).id

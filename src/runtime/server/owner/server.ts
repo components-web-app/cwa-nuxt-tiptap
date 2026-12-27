@@ -9,6 +9,7 @@ import type { OwnerTexts } from './core'
 import type { StateBlobs } from '../text/state-blob'
 import { createRelay } from '../relay/relay'
 import type { RelayHooks, WindowPorts } from '../relay/relay'
+import type { ConnectionOf } from '../saving/typists'
 import { namesOf } from './names'
 import type { Text } from './names'
 import type { ApiFetch, Clock, OpenRoom, Redis, Subscriber } from './ports'
@@ -26,7 +27,7 @@ export interface OwningServerDeps {
   blobs: StateBlobs
   origin: unknown
   lone: boolean
-  connectionOf: (origin: unknown) => string | undefined
+  connectionOf: ConnectionOf
   ownerHooks?: (text: Text) => OwnerHooks
   relayHooks?: RelayHooks
   windows?: WindowPorts

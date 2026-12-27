@@ -1,4 +1,4 @@
-// Records what a window's own transactions did to a text's document, every clientID it typed under and every delete it made, and tells whether a save's snapshot lacks any of it, or deletes words it had not saved before the op, in that document or a copy of it.
+// Records what a window's own transactions did to a text's document, every clientID it typed under and every delete it made, and tells which of those IDs hold words a save lacks, whether a save's snapshot lacks any of it, or deletes words it had not saved before the op, in that document or a copy of it.
 import * as Y from 'yjs'
 
 type DeleteSet = Y.Transaction['deleteSet']
@@ -36,6 +36,7 @@ export interface OwnChanges {
   clients: ReadonlySet<number>
   deletes: readonly DeleteSet[]
   any: () => boolean
+  unsaved: (base?: Uint8Array) => number[]
   pastBase: (base: Uint8Array, prior?: Uint8Array, on?: Y.Doc) => boolean
   lostAt: (sv: Uint8Array, base: Uint8Array, edit: Uint8Array, on?: Y.Doc) => boolean
   isOwnDelete: (id: Y.ID) => boolean
@@ -66,6 +67,10 @@ export function ownChanges(doc: Y.Doc, fromRoom: (origin: unknown) => boolean): 
     clients,
     deletes,
     any: () => clients.size > 0 || deletes.length > 0,
+    unsaved(base) {
+      const saved = base && readSnapshot(base).sv
+      return [...clients].filter(client => !saved || Y.getState(doc.store, client) > (saved.get(client) ?? 0))
+    },
     pastBase(base, prior, on = doc) {
       const snapshot = readSnapshot(base)
       return [...clients].some(client => Y.getState(on.store, client) > (snapshot.sv.get(client) ?? 0))
