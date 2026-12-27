@@ -15,7 +15,7 @@ describe('the secret co-editing needs', () => {
     expect(collaborationSecret(setting)).toBeUndefined()
   })
 
-  test('missing is told naming the setting and the length it needs', () => {
-    expect(NO_SECRET).toMatch(/NUXT_CWA_COLLABORATION_SECRET.*at least 32 characters/)
+  test('missing is told naming the setting, the length it needs, and that it is text', () => {
+    expect(NO_SECRET).toMatch(/NUXT_CWA_COLLABORATION_SECRET.*at least 32 characters.*not only digits/)
   })
 })

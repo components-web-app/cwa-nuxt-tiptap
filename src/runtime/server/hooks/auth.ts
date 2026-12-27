@@ -13,7 +13,7 @@ import type { Person } from './sessions'
 
 const IDS = new RegExp(`^\\d{1,10}(?:,\\d{1,10}){0,${MAX_EDITOR_IDS - 1}}$`)
 
-export function idsIn(token: string) {
+function idsIn(token: string) {
   const ids = IDS.test(token) ? token.split(',').map(Number) : []
   return ids.length && ids.every(id => id <= 0xFFFFFFFF) ? ids : undefined
 }

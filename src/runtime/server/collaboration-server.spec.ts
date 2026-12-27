@@ -93,6 +93,21 @@ describe('the site\'s Hocuspocus', () => {
     expect([made.loaded, made.created.length, answers, error.mock.calls]).toEqual([0, 0, [503, 503], [[expect.stringMatching(/^\[@cwa\/nuxt-tiptap\] .*NUXT_CWA_COLLABORATION_SECRET.*at least 32 characters/)]]])
   })
 
+  test('with no secret, the error naming the setting is logged as the server starts, before anyone connects', async () => {
+    made.secret = undefined
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await load()
+
+    expect(error.mock.calls).toEqual([[expect.stringMatching(/NUXT_CWA_COLLABORATION_SECRET/)]])
+  })
+
+  test('with its secret, nothing is logged as the server starts', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await load()
+
+    expect(error.mock.calls).toEqual([])
+  })
+
   test('is stopped with the server once it was made', async () => {
     const { route, close } = await load()
     await route.upgrade(upgrade())

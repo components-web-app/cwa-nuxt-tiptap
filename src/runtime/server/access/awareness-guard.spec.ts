@@ -72,8 +72,8 @@ describe('a window\'s awareness, before it reaches the room', () => {
     expect(made.states()).toEqual({ [BEN]: caret('ben') })
   })
 
-  test('a connection that is nobody\'s sets nothing, whatever user it names', async () => {
-    const made = await world(() => ({ site: SITE, user: 'ann' }))
+  test.each([['naming a user', { site: SITE, user: 'ann' }], ['naming none', { site: SITE }]])('a connection that is nobody\'s, %s, sets nothing', async (_name, context) => {
+    const made = await world(() => context)
     await made.window('ann')
 
     await made.send('ann', stateOf(ANN, caret('ann')))

@@ -10,17 +10,18 @@ export function guardAwareness({ authorsOf }: { authorsOf: (person: Person) => P
       if (!connection) {
         return
       }
+      const user = isPerson(context) ? context.user : undefined
       const ids = [...new Set([...states.keys(), ...removedClients])]
       const owners = isPerson(context) ? await Promise.all(ids.map(id => authorsOf(context).owner(id))).catch(() => []) : []
       ids.forEach((id, at) => {
-        if (owners[at] !== (context as Person).user) {
+        if (!user || owners[at] !== user) {
           states.delete(id)
           removedClients.delete(id)
         }
       })
       states.forEach((state, id) => {
-        const user = state.user
-        user && typeof user === 'object' && states.set(id, { ...state, user: { ...user, userId: (context as Person).user } })
+        const caret = state.user
+        caret && typeof caret === 'object' && states.set(id, { ...state, user: { ...caret, userId: user } })
       })
     },
   }
