@@ -1,0 +1,347 @@
+import { afterEach, describe, expect, test, vi } from 'vitest'
+import { mount } from '@vue/test-utils'
+import type { VueWrapper } from '@vue/test-utils'
+import { computed, nextTick } from 'vue'
+import { mockNuxtImport } from '@nuxt/test-utils/runtime'
+import type { useCwaRealtime } from '#imports'
+import { CwaEvents } from '#cwa/events/cwa-events'
+import { CWA_EVENTS } from '#cwa/events/event-map'
+import * as Y from 'yjs'
+import CwaTipTapEditor from './CwaTipTapEditor.vue'
+import { editorSessions as sessions } from '../../../test/utils/editor-session'
+import { LIVE, TEXT, editorOf, isShared, pageOf, pressKey, readOnly, resourceModel, wait } from '../../../test/utils/editor-field'
+
+vi.mock('#build/cwa-tiptap-config', () => ({ default: [] }))
+vi.mock('../co-editing/text-session', async () => ({ useTextSession: (await import('../../../test/utils/editor-session')).editorSessions.useTextSession }))
+
+const current = vi.hoisted(() => ({ cwa: undefined as unknown }))
+const events = new CwaEvents(CWA_EVENTS)
+mockNuxtImport('useCwa', () => () => current.cwa)
+mockNuxtImport<typeof useCwaRealtime>('useCwaRealtime', () => () => ({ peers: computed(() => []), send: () => true, on: () => () => {} }))
+
+const HELD = 'Locked while a change elsewhere runs… What you type goes in once it is done.'
+const mounted: VueWrapper[] = []
+
+async function locked(html = '<p>Hello</p>', at = 4) {
+  const model = resourceModel(html)
+  sessions.seeds[TEXT] = html
+  current.cwa = pageOf(events, () => model.stored.value).cwa
+  const wrapper = mount(CwaTipTapEditor, { props: { model: model.field as any, iri: LIVE, field: 'html' }, attachTo: document.body })
+  mounted.push(wrapper)
+  const editor = () => editorOf(wrapper)!
+  await vi.waitFor(() => expect([isShared(editor()), editor().isEditable]).toEqual([true, true]))
+  const fake = sessions.last()
+  editor().commands.setTextSelection(at)
+  editor().view.focus()
+  const press = (key: string, options: KeyboardEventInit = {}) => pressKey(key, options, editor().view.dom)
+  const lock = async () => {
+    fake.lock()
+    await nextTick()
+  }
+  const buttons = () => wrapper.findAll('.cwa-tiptap-conflict-button').map(button => button.text())
+  return { wrapper, editor, fake, session: fake.session, press, lock, buttons }
+}
+
+afterEach(() => {
+  vi.useRealTimers()
+  mounted.splice(0).forEach(wrapper => wrapper.unmount())
+  sessions.reset()
+  document.body.innerHTML = ''
+})
+
+describe('CwaTipTapEditor while an operation locks its text', () => {
+  test('a lock keeps this window\'s focus and caret, and what is typed here changes nothing', async () => {
+    const { editor, lock } = await locked()
+    await lock()
+
+    editor().commands.insertContent('typed')
+    await nextTick()
+
+    expect([editor().getHTML(), editor().view.hasFocus(), editor().state.selection.from, readOnly(editor())]).toEqual(['<p>Hello</p>', true, 4, true])
+  })
+
+  test('keys pressed during a lock are held for the whole lock, past 5 seconds, then go in at the caret after the edit, never inside text the edit removed', async () => {
+    const { editor, fake, lock, press } = await locked('<p>Hello there</p>', 4)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await lock()
+    press('a')
+    await vi.advanceTimersByTimeAsync(6000)
+    press('b')
+    vi.useRealTimers()
+
+    fake.unlock({ edit: room => room.transact(() => ((room.getXmlFragment('default').get(0) as Y.XmlElement).get(0) as Y.XmlText).delete(0, 5)) })
+
+    await vi.waitFor(() => expect(editor().getText()).toBe('ab there'))
+    expect([readOnly(editor()), editor().state.selection.from]).toEqual([false, 3])
+  })
+
+  test('keys held through a lock go in where the caret was once the unlock leaves the text as it was', async () => {
+    const { editor, fake, lock, press } = await locked()
+    await lock()
+
+    ;['a', 'b', 'Backspace', 'c'].forEach(key => press(key))
+    await nextTick()
+    const whileHeld = editor().getHTML()
+    fake.unlock()
+
+    await vi.waitFor(() => expect(editor().getHTML()).toBe('<p>Helaclo</p>'))
+    expect(whileHeld).toBe('<p>Hello</p>')
+  })
+
+  test('an unlock that says not to replay drops the keys held', async () => {
+    const { editor, fake, lock, press } = await locked()
+    await lock()
+    press('a')
+
+    fake.unlock({ replay: false })
+    await wait(10)
+
+    expect([editor().getHTML(), press('b').defaultPrevented]).toEqual(['<p>Hello</p>', false])
+  })
+
+  test('a forward Delete typed while held is kept and goes in in order once unlocked', async () => {
+    const { editor, fake, lock, press } = await locked()
+    await lock()
+
+    ;['a', 'Delete', 'b'].forEach(key => press(key))
+    fake.unlock()
+
+    await vi.waitFor(() => expect(editor().getHTML()).toBe('<p>Helabo</p>'))
+  })
+
+  test('a shortcut pressed while held, such as undo, is refused but the keys typed after it are still kept', async () => {
+    const { editor, fake, lock, press } = await locked()
+    await lock()
+
+    press('a')
+    press('z', { ctrlKey: true })
+    press('b')
+    fake.unlock()
+
+    await vi.waitFor(() => expect(editor().getHTML()).toBe('<p>Helablo</p>'))
+  })
+
+  test.each([['z', { ctrlKey: true }], ['y', { ctrlKey: true }], ['Z', { ctrlKey: true, shiftKey: true }]])('a lock refuses an undo or redo key (%s), which would write the shared text straight past it %o', async (key, modifiers) => {
+    const { editor, lock, press } = await locked()
+    editor().commands.insertContent('!')
+    key === 'z' || press('z', { ctrlKey: true })
+    await nextTick()
+    const before = editor().getHTML()
+    await lock()
+
+    press(key, modifiers)
+    await nextTick()
+
+    expect([editor().getHTML(), readOnly(editor())]).toEqual([before, true])
+  })
+
+  test('caret keys are refused while locked, so what is kept goes in where it was typed, and work again once unlocked', async () => {
+    const { fake, lock, press } = await locked()
+    await lock()
+    const moves = ['Home', 'End', 'ArrowLeft', 'ArrowUp', 'PageDown'].map(key => press(key).defaultPrevented)
+
+    fake.unlock()
+    await nextTick()
+
+    expect([moves, press('Home').defaultPrevented]).toEqual([[true, true, true, true, true], false])
+  })
+
+  test('keys held are never typed once the editor is gone, and the page\'s keys are its own again', async () => {
+    const { editor, wrapper, fake, lock, press } = await locked()
+    const view = editor().view
+    await lock()
+    press('a')
+
+    wrapper.unmount()
+    mounted.splice(mounted.indexOf(wrapper), 1)
+    fake.deps.ports.unlockInput(true)
+
+    expect([view.state.doc.textContent, pressKey('c', {}, document.body).defaultPrevented]).toEqual(['Hello', false])
+  })
+
+  test('while locked, the notice says what typed is kept for, and goes at the unlock', async () => {
+    const { wrapper, fake, lock } = await locked()
+    await lock()
+    const whileHeld = wrapper.find('.cwa-tiptap-held').text()
+
+    fake.unlock()
+    await nextTick()
+
+    expect([whileHeld, wrapper.find('.cwa-tiptap-held').exists()]).toEqual([HELD, false])
+  })
+
+  test('a held text still reads as read-only once the page takes off the read-only mark it gave the editor', async () => {
+    const { editor, lock } = await locked()
+    await lock()
+
+    editor().view.dom.removeAttribute('aria-readonly')
+    await wait(0)
+
+    expect(readOnly(editor())).toBe(true)
+  })
+
+  test('a change from another window still arrives while the text is held', async () => {
+    const { editor, lock } = await locked()
+    await lock()
+
+    sessions.typeElsewhere(TEXT, 'Elsewhere ')
+
+    await vi.waitFor(() => expect(editor().getHTML()).toBe('<p>Elsewhere Hello</p>'))
+  })
+
+  test('once unlocked, typing goes in where the caret was, with no click', async () => {
+    const { editor, fake, lock } = await locked()
+    await lock()
+    fake.unlock()
+    await nextTick()
+
+    editor().commands.insertContent('!')
+
+    expect([editor().getHTML(), readOnly(editor())]).toEqual(['<p>Hel!lo</p>', false])
+  })
+
+  test('an unlock\'s notice is shown under the text', async () => {
+    const { wrapper, fake, lock } = await locked()
+    await lock()
+
+    fake.unlock({ edit: sessions.replace('<p>Oh Hello</p>'), notice: 'Restored by Ann' })
+    await nextTick()
+
+    expect([wrapper.find('.cwa-tiptap-notice').text(), wrapper.find('.cwa-tiptap-conflict').exists()]).toEqual(['Restored by Ann', false])
+  })
+})
+
+describe('CwaTipTapEditor: undo across an operation', () => {
+  test('undo never reaches back past an unlock', async () => {
+    const { editor, fake, lock } = await locked()
+    editor().commands.insertContentAt(6, ' mine')
+    await lock()
+    sessions.typeElsewhere(TEXT, ', theirs', 10)
+
+    fake.unlock()
+    await vi.waitFor(() => expect(editor().getText()).toBe('Hello mine, theirs'))
+    editor().commands.undo()
+
+    expect(editor().getText()).toBe('Hello mine, theirs')
+  })
+
+  test('undo never reaches back past a rejoin', async () => {
+    const { editor, fake } = await locked()
+    editor().commands.insertContentAt(6, ' mine')
+    const before = editor()
+
+    fake.drop()
+    await vi.waitFor(() => expect(editor()).not.toBe(before))
+    editor().commands.undo()
+
+    expect([editor().getText(), sessions.text(TEXT)]).toEqual(['Hello mine', 'Hello mine'])
+  })
+})
+
+describe('CwaTipTapEditor: the conflict message', () => {
+  const conflictOf = (copyOnly = false) => (_: unknown, copy: Y.Doc) => ({ text: sessions.last().deps.ports.heldText(copy), notice: 'Restored by Ann', copyOnly })
+
+  test('keys held during the lock are in the conflict message\'s text, at the caret', async () => {
+    const { editor, fake, lock, press } = await locked('<p>Hello</p>', 6)
+    editor().commands.insertContentAt(6, ' mine')
+    await lock()
+    sessions.typeElsewhere(TEXT, 'Oh ', 0)
+    press('x')
+    press('y')
+
+    let text: string | undefined
+    fake.unlock({ edit: sessions.replace('<p>Theirs</p>'), conflict: (join, copy) => ({ text: text = fake.deps.ports.heldText(copy) }) })
+
+    expect(text).toBe('Oh Hello minexy')
+    expect(editor().getText()).toBe('Theirs')
+  })
+
+  test('with no keys held, the conflict message\'s text is the copy\'s own', async () => {
+    const { fake, lock } = await locked('<p>Hello</p>', 6)
+    await lock()
+    const copy = new Y.Doc()
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(fake.current()!.doc))
+
+    expect(fake.deps.ports.heldText(copy)).toBe('Hello')
+  })
+
+  test('shows with the module\'s buttons, read-only, and holds no keys typed after', async () => {
+    const { editor, wrapper, fake, lock, buttons, press } = await locked()
+    await lock()
+
+    fake.unlock({ edit: sessions.replace('<p>Theirs</p>'), conflict: conflictOf() })
+    await nextTick()
+    press('q')
+    await nextTick()
+
+    expect([wrapper.find('.cwa-tiptap-conflict-text').text(), buttons(), readOnly(editor()), editor().getText()]).toEqual(['This text was changed (Restored by Ann) before your last edits were saved.', ['Keep mine', 'Use theirs', 'Copy'], true, 'Theirs'])
+  })
+
+  test.each([[0, 'keepMine'], [1, 'useTheirs'], [2, 'copy']] as const)('button %i calls the session\'s %s', async (index, call) => {
+    const { wrapper, fake, session, lock } = await locked()
+    await lock()
+    fake.unlock({ conflict: conflictOf() })
+    await nextTick()
+
+    await wrapper.findAll('.cwa-tiptap-conflict-button')[index]!.trigger('click')
+
+    expect(session[call]).toHaveBeenCalledOnce()
+  })
+
+  test('once the session closes it, the text is editable again', async () => {
+    const { editor, wrapper, fake, session, lock } = await locked()
+    await lock()
+    fake.unlock({ conflict: conflictOf() })
+    await nextTick()
+
+    session.conflict.value = undefined
+    await nextTick()
+
+    expect([wrapper.find('.cwa-tiptap-conflict').exists(), readOnly(editor()), editor().isEditable]).toEqual([false, false, true])
+  })
+
+  test('Copy only, when the message offers nothing else', async () => {
+    const { fake, lock, buttons } = await locked()
+    await lock()
+
+    fake.unlock({ conflict: conflictOf(true) })
+    await nextTick()
+
+    expect(buttons()).toEqual(['Copy'])
+  })
+})
+
+describe('CwaTipTapEditor: a text gone or out of reach', () => {
+  test('a text whose component was deleted is read-only, with its notice', async () => {
+    const { editor, wrapper, session } = await locked()
+
+    session.notice.value = 'Deleted by Ann'
+    session.gone.value = true
+    await nextTick()
+
+    expect([editor().isEditable, wrapper.find('.cwa-tiptap-held').text()]).toEqual([false, 'Deleted by Ann'])
+  })
+
+  test('a text whose server can\'t be reached is read-only and says so, with Reload', async () => {
+    const { editor, wrapper, session } = await locked()
+
+    session.unreachable.value = true
+    await nextTick()
+
+    expect([readOnly(editor()), wrapper.find('.cwa-tiptap-held').text().replace(/\s+/g, ' ')]).toEqual([true, 'The server for this text can\'t be reached. Reload'])
+  })
+
+  test('the session\'s ladder shows a loader, then says it is waiting for the server', async () => {
+    const { wrapper, session } = await locked()
+    const shown = () => [wrapper.find('.cwa-tiptap-loader').exists(), wrapper.find('.cwa-tiptap-waiting').exists() ? wrapper.find('.cwa-tiptap-waiting').text() : undefined]
+    const before = shown()
+
+    session.ladder.value = 'loading'
+    await nextTick()
+    const loading = shown()
+    session.ladder.value = 'waiting'
+    await nextTick()
+
+    expect([before, loading, shown()]).toEqual([[false, undefined], [true, ''], [true, 'Waiting for the server…']])
+  })
+})

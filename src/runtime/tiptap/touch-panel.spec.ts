@@ -15,6 +15,9 @@ import { getResourceTypeFromIri } from '#cwa/resources/resource-utils'
 import { axe } from '../../../test/utils/axe'
 import CwaTipTapEditor from './CwaTipTapEditor.vue'
 import TextPanel from './TextPanel.vue'
+import { editorSessions as sessions } from '../../../test/utils/editor-session'
+
+vi.mock('../co-editing/text-session', async () => ({ useTextSession: (await import('../../../test/utils/editor-session')).editorSessions.useTextSession }))
 
 const IRI = '/component/html_contents/1'
 const state = vi.hoisted(() => ({ cwa: undefined as any, touch: undefined as any }))
@@ -25,8 +28,9 @@ mockNuxtImport<typeof useCwaRealtime>('useCwaRealtime', () => () => ({ peers: co
 
 const mounted: VueWrapper[] = []
 
-async function show(html = '<p>Hello there</p>', options: { touch?: boolean, props?: Record<string, unknown> } = {}) {
+async function show(html = '<p>Hello there</p>', options: { touch?: boolean, shared?: boolean, props?: Record<string, unknown> } = {}) {
   const stored = ref<string | null>(html)
+  sessions.seeds[`${IRI}#html`] = html
   state.touch = ref(options.touch ?? true)
   const selection = { iri: IRI, domElements: ref([]) }
   state.cwa = {
@@ -34,7 +38,7 @@ async function show(html = '<p>Hello there</p>', options: { touch?: boolean, pro
     events: new CwaEvents(CWA_EVENTS),
     admin: { resourceStackManager: { currentIri: ref(IRI), currentStackItem: ref(selection) } },
     resources: {
-      isNewResource: () => true,
+      isNewResource: () => !options.shared,
       getResourceTypeFromIri,
       getResource: (iri: string) => computed(() => ({ data: { '@id': iri, 'html': stored.value } })),
       findPublishedComponentIri: () => ref(),
@@ -81,7 +85,10 @@ async function leave() {
 beforeEach(() => {
   document.body.innerHTML = ''
 })
-afterEach(() => mounted.splice(0).reverse().forEach(wrapper => wrapper.unmount()))
+afterEach(() => {
+  mounted.splice(0).reverse().forEach(wrapper => wrapper.unmount())
+  sessions.reset()
+})
 
 const menus = (wrapper: VueWrapper) => [BubbleMenu, FloatingMenu].map(menu => wrapper.findComponent(menu as any).exists())
 
@@ -102,19 +109,23 @@ describe('the text panel: when it shows', () => {
     expect([title(), menus(wrapper)]).toEqual([undefined, [true, true]])
   })
 
-  test('it stays open, never taken away for a moment, while the text it is on is rebuilt with the focus kept, as when a publish moves it', async () => {
-    const { wrapper, editor, title, tap } = await show()
-    await tap()
+  test('it stays open, never taken away for a moment, through a reconnect that builds the text again with the focus kept, and its buttons format the new editor', async () => {
+    const { editor, title, tap, press } = await show(undefined, { shared: true })
+    await tap({ from: 1, to: 6 })
     const before = editor()
     let gone = false
     const watching = new MutationObserver(() => document.querySelector('[data-cwa-tiptap-panel]') || (gone = true))
     watching.observe(document.body, { subtree: true, childList: true })
-    await wrapper.setProps({ iri: '/component/html_contents/2' })
+
+    sessions.last().drop()
     await vi.waitFor(() => expect(editor() !== before && editor().isFocused).toBe(true))
     await settled()
     watching.disconnect()
+    const shown = title()
+    editor().commands.setTextSelection({ from: 1, to: 6 })
+    await press('Bold')
 
-    expect([gone, title()]).toEqual([false, 'Text'])
+    expect([gone, shown, editor().getHTML(), sessions.text(`${IRI}#html`)]).toEqual([false, 'Text', '<p><strong>Hello</strong> there</p>', 'Hello there'])
   })
 
   test('leaving the text closes it', async () => {
