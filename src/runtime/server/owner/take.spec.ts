@@ -31,6 +31,17 @@ describe('taking a text', () => {
     expect(logged.filter(({ event }) => ['lease', 'loaded'].includes(event)).map(({ server, event, fields }) => [server, event, fields?.term])).toEqual([['a', 'lease', 1], ['a', 'loaded', 5]])
   })
 
+  test('a new owner\'s next save records the op count Redis holds when it is above every row\'s', async () => {
+    const site = await createOwnerSite({ state: rowFor(['Start'], { term: 4, ops: 2 }) })
+    await site.redis.client('test').set(`${SITE}:ops:${LIVE}#html`, '9')
+    const alice = await site.open('a', 'alice')
+    await site.advance(1000)
+    alice.type('more')
+    await site.advance(10_000)
+
+    expect([site.stored(), site.storedState()?.ops]).toEqual(['<p>Start more</p>', 9])
+  })
+
   test('the fence, GETs, load rule and re-reads go through the proxy with an open connection\'s cookie', async () => {
     const site = await createOwnerSite({ state: row(1) })
     const alice = await site.open('a', 'alice')

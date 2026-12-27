@@ -5,6 +5,7 @@ function redisCounting(start = 0) {
   let count = start
   let down = false
   return {
+    get: async () => (down ? Promise.reject(new Error('down')) : String(count)),
     incr: async () => {
       if (down) {
         throw new Error('down')
@@ -30,6 +31,32 @@ describe('the count of a text\'s operations', () => {
     counter.seen(3)
 
     expect([counter.ops(), await counter.next(), await counter.next()]).toEqual([7, 8, 9])
+  })
+
+  test('starts at the count Redis holds, though no row records the last op, as when it aborted', async () => {
+    const counter = createOpsCounter({ redis: redisCounting(9), key: 'k' })
+    counter.seen(4)
+    await counter.counted()
+
+    expect(counter.ops()).toBe(9)
+  })
+
+  test('ignores a count in Redis that is not a number', async () => {
+    const counter = createOpsCounter({ redis: { ...redisCounting(), get: async () => 'x' }, key: 'k' })
+    counter.seen(4)
+    await counter.counted()
+
+    expect([counter.ops(), await counter.next()]).toEqual([4, 5])
+  })
+
+  test('starts from its rows alone while Redis is away', async () => {
+    const redis = redisCounting(9)
+    redis.fail()
+    const counter = createOpsCounter({ redis, key: 'k' })
+    counter.seen(4)
+    await counter.counted()
+
+    expect(counter.ops()).toBe(4)
   })
 
   test('never gives a number twice or goes down while Redis is away', async () => {
