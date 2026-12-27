@@ -209,7 +209,7 @@ describe('the one-write save', () => {
     alice.type('unsaved')
     alice.close()
     await site.advance(9 * 60_000)
-    const held = [site.owners(), site.owner('a')!.version(LIVE)!.doc && site.texts.toHtml(site.owner('a')!.version(LIVE)!.doc)]
+    const held = [site.owners(), site.owner('a')!.room()!.doc && site.texts.toHtml(site.owner('a')!.room()!.doc)]
     await site.advance(61_000 + 5000)
 
     expect([held, site.owners(), await site.lease(), site.stored()]).toEqual([[['a'], '<p>Start unsaved</p>'], [], null, '<p>Start</p>'])

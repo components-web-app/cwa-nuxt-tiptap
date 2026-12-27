@@ -16,11 +16,11 @@ function spy(site: OwnerSite) {
   return heard as { type: string, [key: string]: unknown }[]
 }
 
-function rowOf(text: string, epoch: number, term: number) {
+function rowOf(text: string, gen: number, term: number) {
   const doc = new Y.Doc()
   doc.getXmlFragment('default').insert(0, [new Y.XmlElement('paragraph')])
   ;(doc.getXmlFragment('default').get(0) as Y.XmlElement).insert(0, [new Y.XmlText(text)])
-  return { state: encodeStateBlob({ y: Y.encodeStateAsUpdate(doc), epoch, term }), htmlHash: 'h', version: 3 }
+  return { state: encodeStateBlob({ y: Y.encodeStateAsUpdate(doc), gen, lineage: 'l-1', term, server: 'old', ops: 0 }), htmlHash: 'h', version: 3 }
 }
 
 describe('the lease', () => {
@@ -186,16 +186,13 @@ describe('the lease', () => {
     expect(heard.filter(({ type }) => type === 'owner')).toEqual([{ type: 'owner', term: 1, server: 'a' }])
   })
 
-  test('presence renewals carry each room\'s epoch, and a stale one is answered moved', async () => {
-    const moved = vi.fn()
-    const site = await createOwnerSite({ state: rowOf('Start', 2, 1), relayHooks: () => ({ moved }) })
-    await site.open('a')
+  test('a window joining an older generation of the text is told the current one and never joins', async () => {
+    const site = await createOwnerSite({ state: rowOf('Start', 2, 1) })
+    const current = await site.open('a')
     await site.advance(1000)
-    const heard = spy(site)
-    const stale = await site.open('b', 'bob', { epoch: 1 })
+    const stale = await site.open('b', 'bob', { gen: 1 })
     await site.advance(5000)
 
-    expect(heard.find(({ type, server }) => type === 'here' && server === 'b')?.conns).toEqual({ [stale.id]: stale.room })
-    expect(moved).toHaveBeenCalledWith([stale.id], 2)
+    expect([current.room, await stale.joined]).toEqual([`${SITE}${LIVE}#html@2`, { lineage: 2 }])
   })
 })

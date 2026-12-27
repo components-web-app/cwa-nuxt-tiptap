@@ -319,7 +319,7 @@ describe('claims and saved', () => {
     site.fault(({ request }) => request.method === 'PATCH', 'lost')
     alice.type('lost')
     await site.advance(1000)
-    const { saved } = site.owner('a')!.version(LIVE)!
+    const { saved } = site.owner('a')!.room()!
     const doc = new Y.Doc()
     Y.applyUpdate(doc, landed)
 

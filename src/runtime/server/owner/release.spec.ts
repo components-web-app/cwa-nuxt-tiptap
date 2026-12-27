@@ -112,10 +112,10 @@ describe('leaving and release', () => {
     alice.close()
     await site.advance(60_000)
 
-    expect([site.owners(), (await site.lease())?.startsWith('a:'), site.texts.toHtml(site.owner('a')!.version(LIVE)!.doc)]).toEqual([['a'], true, '<p>Start unsaved</p>'])
+    expect([site.owners(), (await site.lease())?.startsWith('a:'), site.texts.toHtml(site.owner('a')!.room()!.doc)]).toEqual([['a'], true, '<p>Start unsaved</p>'])
   })
 
-  test('a text unloaded reopens at the row\'s epoch and merges a returning window', async () => {
+  test('a text unloaded reopens at the row\'s generation and merges a returning window', async () => {
     const site = await createOwnerSite()
     const alice = await site.open('a', 'alice')
     alice.type('one')

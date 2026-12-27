@@ -12,14 +12,14 @@ function yOf(...words: string[]) {
   return Y.encodeStateAsUpdate(doc)
 }
 
-const row = (term: number, words = ['Start'], epoch = 0) => ({ state: encodeStateBlob({ y: yOf(...words), epoch, term }), htmlHash: 'h', version: 3 })
+const row = (term: number, words = ['Start'], gen = 0) => ({ state: encodeStateBlob({ y: yOf(...words), gen, lineage: 'l-1', term, server: 'old', ops: 0 }), htmlHash: 'h', version: 3 })
 const isState = ({ url }: Call) => url.includes(STATES)
 
 function stateCalls(site: OwnerSite) {
   return site.calls.filter(isState).map(call => ({ method: call.request.method, ifMatch: call.request.headers['if-match'], body: call.request.body as Record<string, unknown> | undefined, status: call.response?.status }))
 }
 
-describe('the fence', () => {
+describe('taking a text', () => {
   test('taking ownership reads each row, then writes the term with If-Match on it', async () => {
     const site = await createOwnerSite({ state: row(4) })
     await site.open('a')
@@ -27,14 +27,6 @@ describe('the fence', () => {
 
     expect(stateCalls(site).map(({ method, ifMatch }) => [method, ifMatch])).toEqual([['GET', undefined], ['PATCH', '"3"']])
     expect([site.storedState()?.term, site.api.state?.version]).toEqual([5, 4])
-  })
-
-  test('the fence keeps the draft a live version\'s room is edited beside', async () => {
-    const site = await createOwnerSite({ state: { ...row(4), state: encodeStateBlob({ y: yOf('Start'), epoch: 2, term: 4, beside: '/_api/elsewhere' }) } })
-    await site.open('a')
-    await site.advance(1000)
-
-    expect([site.storedState()?.term, site.storedState()?.beside]).toEqual([5, '/_api/elsewhere'])
   })
 
   test('the fence, GETs, load rule and re-reads go through the proxy with an open connection\'s cookie', async () => {
@@ -159,7 +151,7 @@ describe('the fence', () => {
     const window = await site.open('a')
     await site.advance(1000)
 
-    expect([stateCalls(site).map(({ method }) => method), site.api.state?.forVersion, site.storedState()?.epoch, window.html(), site.projected()]).toEqual([['GET', 'POST'], 2, 0, '<p>From the HTML</p>', '<p>From the HTML</p>'])
+    expect([stateCalls(site).map(({ method }) => method), site.api.state?.forVersion, site.storedState()?.gen, window.html(), site.projected()]).toEqual([['GET', 'POST'], 2, 0, '<p>From the HTML</p>', '<p>From the HTML</p>'])
   })
 
   test.each([500, 409, 412])('a lost row create (%i) re-reads and serves the winner\'s y', async (status) => {

@@ -6,14 +6,12 @@ import { createOwnerSite, LIVE, SITE } from '../../../../test/utils/owner-site'
 import type { Call, OwnerSite } from '../../../../test/utils/owner-site'
 import { answersLocks, heardOn, restore, startOp, untilGo } from '../../../../test/utils/owner-ops'
 
-const room = (iri: string, epoch: number) => roomName({ site: SITE, iri, field: 'html', epoch })
+const room = (gen: number) => roomName({ site: SITE, iri: LIVE, field: 'html', gen })
 const isState = ({ url }: Call) => url.includes('/_/collaboration_states')
-const stateOf = (call: Call) => decodeStateBlob((call.request.body as { state?: string } | undefined)?.state)
 const isFence = (call: Call) => isState(call) && call.request.method === 'PATCH' && !('forVersion' in (call.request.body as object))
 
 async function savedThenLeft(words: string[] = ['saved']) {
-  const outside: string[] = []
-  const site = await createOwnerSite({ hooks: server => ({ outside: iri => outside.push(`${server} ${iri}`) }) })
+  const site = await createOwnerSite()
   const alice = await site.open('a', 'alice')
   await site.advance(1000)
   for (const word of words) {
@@ -22,20 +20,20 @@ async function savedThenLeft(words: string[] = ['saved']) {
   }
   alice.close()
   await site.advance(30_000)
-  return { site, outside, heard: heardOn(site) }
+  return { site, heard: heardOn(site) }
 }
 
 const nobodyOwns = async (site: OwnerSite) => [await site.lease(), site.owners()]
 
 describe('the load rule', () => {
   test('a load whose component version isn\'t the row\'s forVersion runs an outside op', async () => {
-    const { site, outside, heard } = await savedThenLeft()
+    const { site, heard } = await savedThenLeft()
     const released = await nobodyOwns(site)
     site.api.live = { html: '<p>Outside</p>', version: site.api.live.version + 1 }
-    await site.open('b', 'bob', { prepare: answersLocks })
+    const bob = await site.open('b', 'bob', { prepare: answersLocks })
     await site.advance(5000)
 
-    expect([released, outside, heard.of('lock').length, site.projected(), site.storedState()?.epoch]).toEqual([[null, []], ['b /_api/component/html_contents/1'], 1, '<p>Outside</p>', 1])
+    expect([released, heard.of('lock').length, bob.html(), site.projected(), site.storedState()?.gen]).toEqual([[null, []], 1, '<p>Outside</p>', '<p>Outside</p>', 0])
   })
 
   test('a change made while nobody had the text open is taken in once, before serving', async () => {
@@ -47,10 +45,10 @@ describe('the load rule', () => {
     await site.advance(5000)
     const later = await site.open('a', 'later', { prepare: answersLocks })
     await site.advance(5000)
-    const seeds = site.calls.slice(from).filter(call => (stateOf(call)?.epoch ?? 0) > 0)
+    const seeds = site.calls.slice(from).filter(call => isState(call) && call.request.method !== 'GET' && (call.request.body as { forVersion?: number }).forVersion === site.api.live.version)
     const staleWrites = site.calls.slice(from).filter(call => call.request.method !== 'GET' && JSON.stringify(call.request.body).includes('saved'))
 
-    expect([stale, heard.of('lock').length, seeds.length, staleWrites.length, site.texts.toHtml(site.server('b').rooms.doc(room(LIVE, 1))), bob.inbox.find(({ type }) => type === 'unlock')?.type, later.room, later.inbox]).toEqual(['<p>Start saved</p>', 1, 1, 0, '<p>Outside</p>', 'unlock', room(LIVE, 1), []])
+    expect([stale, heard.of('lock').length, seeds.length, staleWrites.length, site.texts.toHtml(site.server('b').rooms.doc(room(0))), bob.inbox.find(({ type }) => type === 'unlock')?.type, later.room, later.inbox]).toEqual(['<p>Start saved</p>', 1, 1, 0, '<p>Outside</p>', 'unlock', room(0), []])
   })
 
   test('a publish that landed after the takeover read is applied by the load rule', async () => {
@@ -62,7 +60,7 @@ describe('the load rule', () => {
     await site.open('b', 'bob', { prepare: answersLocks })
     await site.advance(5000)
 
-    expect([heard.of('lock').length, site.stored(), site.projected(), site.storedState()?.epoch]).toEqual([1, '<p>Published</p>', '<p>Published</p>', 1])
+    expect([heard.of('lock').length, site.stored(), site.projected(), site.storedState()?.gen]).toEqual([1, '<p>Published</p>', '<p>Published</p>', 0])
   })
 
   test('an op queued before the load rule\'s outside op never saves over the write it found, and unsaved typing is shown to its window', async () => {
@@ -78,14 +76,14 @@ describe('the load rule', () => {
     await site.advance(5000)
     const unlock = bob.inbox.find(({ type }) => type === 'unlock') as { base: Uint8Array, prior?: Uint8Array }
 
-    expect([site.stored(), site.projected(), site.storedState()?.epoch, own.pastBase(unlock.base, unlock.prior)]).toEqual(['<p>Outside</p>', '<p>Outside</p>', 1, true])
+    expect([site.stored(), site.projected(), site.storedState()?.gen, own.pastBase(unlock.base, unlock.prior)]).toEqual(['<p>Outside</p>', '<p>Outside</p>', 0, true])
   })
 
   test('a cold load after 40 saves starts no outside op', async () => {
-    const { site, outside, heard } = await savedThenLeft(Array.from({ length: 40 }, (_, at) => `w${at}`))
+    const { site, heard } = await savedThenLeft(Array.from({ length: 40 }, (_, at) => `w${at}`))
     const bob = await site.open('b', 'bob', { prepare: answersLocks })
     await site.advance(5000)
 
-    expect([site.api.state?.version, outside, heard.of('lock').length, bob.inbox]).toEqual([42, [], 0, []])
+    expect([site.api.state?.version, heard.of('lock').length, bob.inbox.filter(({ type }) => type !== 'hello')]).toEqual([42, 0, []])
   })
 })

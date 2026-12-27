@@ -1,4 +1,4 @@
-// A site of servers that co-edit one text through the owner: the fake Redis on a fake clock, the fake API, each server's rooms, relay and owner, and windows that type into a room.
+// A site of servers that co-edit one text through its owner: the fake Redis on a fake clock, the fake API, each server's rooms, relay and owner, and windows that type into the text's one room.
 import * as Y from 'yjs'
 import { roomName, parseRoom } from '../../src/runtime/co-editing/room-name'
 import { decodeStateBlob } from '../../src/runtime/server/text/state-blob'
@@ -7,7 +7,7 @@ import { FIELD } from '../../src/runtime/server/text/y-document'
 import { createOwningServer } from '../../src/runtime/server/owner/server'
 import type { OwningServer } from '../../src/runtime/server/owner/server'
 import type { OwnerHooks } from '../../src/runtime/server/owner/owner'
-import type { RelayHooks } from '../../src/runtime/server/relay/relay'
+import type { CloseWhy, RelayHooks } from '../../src/runtime/server/relay/relay'
 import type { ApiFetch, ApiRequest, ApiResponse } from '../../src/runtime/server/owner/ports'
 import type { Messages } from '../../src/runtime/co-editing/protocol'
 import { createFakeRedis } from './fake-redis'
@@ -29,10 +29,11 @@ type ToWindow = Messages['toWindow']
 export interface Window {
   id: string
   inbox: ToWindow[]
-  joined: Promise<{ moved?: number, name?: string, ended?: string }>
+  joined: Promise<{ lineage?: number }>
   heard?: (message: ToWindow) => void
   send: (message: Messages['fromWindow']) => void
   cut: boolean
+  closed?: CloseWhy
   server: string
   cookie: string
   room: string
@@ -98,9 +99,9 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
       window.inbox.push(message)
       window.heard?.(message)
     },
-    close(conn: string) {
+    close(conn: string, why: CloseWhy) {
       const window = stories.get(conn)
-      window && (window.cut = true)
+      window && Object.assign(window, { cut: true, closed: why })
       window?.unlink()
     },
     flush: async (room: string) => {
@@ -165,23 +166,19 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
     return call.response
   }
 
-  const load = (name: string) => {
-    const room = parseRoom(name)
-    const stored = room && fake.api.stateOf(room.iri)
-    const blob = stored && decodeStateBlob(stored.state)
-    return blob && blob.epoch === room!.epoch ? blob.y : undefined
-  }
+  const rowsOf = () => [fake.api.draftState, fake.api.state].flatMap(stored => stored ? [decodeStateBlob(stored.state)] : []).filter(blob => !!blob)
+  const load = (name: string) => rowsOf().find(blob => blob.gen === parseRoom(name)?.gen)?.y
 
   const servers = new Map<string, { owning: OwningServer, rooms: ReturnType<typeof createFakeRooms>, clients: { quit: () => Promise<unknown> }[] }>()
   for (const name of names) {
     const rooms = createFakeRooms(redis, name, load)
     const clients = [redis.client(`${name}:commands`), redis.client(`${name}:subscriber`)] as const
-    const owning = await createOwningServer({ site: SITE, server: name, redis: clients[0], subscriber: clients[1], clock: clock.for(name), apiUrl: API_URL, fetch: fetchOf(name), openRoom: rooms.open, texts, origin: { source: 'local' }, connectionOf, ownerHooks: () => hooks(name), relayHooks: relayHooks(name), windows })
+    const owning = await createOwningServer({ site: SITE, server: name, redis: clients[0], subscriber: clients[1], clock: clock.for(name), apiUrl: API_URL, fetch: fetchOf(name), openRoom: rooms.open, texts, origin: { source: 'local' }, lone: false, connectionOf, ownerHooks: () => hooks(name), relayHooks: relayHooks(name), windows })
     servers.set(name, { owning, rooms, clients: [...clients, { quit: rooms.close }] })
   }
 
   const server = (name: string) => servers.get(name)!
-  const epochOf = (iri: string) => decodeStateBlob(fake.api.stateOf(iri)?.state)?.epoch ?? 0
+  const genOf = () => names.map(name => server(name).owning.owner(text)?.room()?.gen).find(gen => gen !== undefined) ?? Math.max(0, ...rowsOf().map(blob => blob.gen))
 
   const site = {
     redis,
@@ -206,13 +203,13 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
       const id = `${at}-request-${++made}`
       const inbox: ToWindow[] = []
       asked.set(id, { inbox })
-      const room = roomName({ site: SITE, iri, field: 'html', epoch: epochOf(iri) })
+      const room = roomName({ site: SITE, iri: LIVE, field: 'html', gen: genOf() })
       await server(at).owning.relay.join({ id, text, iri, room, cookie, canWrite: true })
       await settled()
       return { id, cookie, room, inbox, send: (message: Messages['fromWindow']) => server(at).owning.relay.heard(id, message), close: () => server(at).owning.relay.leave(id) }
     },
-    async open(at: string, cookie = `user-${made + 1}`, { iri = LIVE, canWrite = true, epoch, doc = new Y.Doc(), prepare, id = `${at}-window-${++made}` }: { iri?: string, canWrite?: boolean, epoch?: number, doc?: Y.Doc, prepare?: (window: Window) => void, id?: string } = {}) {
-      const room = roomName({ site: SITE, iri, field: 'html', epoch: epoch ?? epochOf(iri) })
+    async open(at: string, cookie = `user-${made + 1}`, { iri = LIVE, canWrite = true, gen, doc = new Y.Doc(), prepare, id = `${at}-window-${++made}` }: { iri?: string, canWrite?: boolean, gen?: number, doc?: Y.Doc, prepare?: (window: Window) => void, id?: string } = {}) {
+      const room = roomName({ site: SITE, iri: LIVE, field: 'html', gen: gen ?? genOf() })
       const hosted = server(at)
       let link: ReturnType<typeof connectWindow> | undefined
       let unlinked = false
@@ -249,12 +246,13 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
       stories.set(id, window)
       prepare?.(window)
       const joined = window.joined = hosted.owning.relay.join({ id, text, iri, room, doc: hosted.rooms.doc(room), cookie, canWrite })
-      joined.then(({ moved, ended }) => moved === undefined && ended === undefined && !unlinked && (link = connectWindow(doc, hosted.rooms.doc(room), id)))
+      joined.then(({ lineage }) => lineage === undefined && !unlinked && (link = connectWindow(doc, hosted.rooms.doc(room), id)))
       await settled()
       return window as Window
     },
     stored: () => fake.api.live.html,
     storedState: (iri = LIVE) => decodeStateBlob(fake.api.stateOf(iri)?.state),
+    gen: () => genOf(),
     projected(iri = LIVE) {
       const blob = site.storedState(iri)
       if (!blob) {
