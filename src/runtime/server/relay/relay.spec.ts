@@ -238,12 +238,17 @@ describe('a window\'s starts and their access checks', () => {
   const RESTORE = { kind: 'restore' as const, iri: LIVE, targetIri: LIVE }
   const settle = () => new Promise(resolve => setTimeout(resolve, 0))
 
-  function hearing() {
+  function hearing({ throwing = '' } = {}) {
     const checks: ReturnType<typeof deferred<boolean>>[] = []
     const heard: string[] = []
     const conn: Window = { id: 'conn-1', room: roomAt(), open: true, person: 'alice', iri: LIVE, canWrite: true }
     const ops = {
-      start: (_conn: Window, opId: string) => heard.push(`start ${opId}`),
+      start: (_conn: Window, opId: string) => {
+        if (opId === throwing) {
+          throw new Error('start failed')
+        }
+        heard.push(`start ${opId}`)
+      },
       done: (_conn: Window, opId: string) => heard.push(`done ${opId}`),
       locked: (_conn: Window, opId: string) => heard.push(`locked ${opId}`),
     } as unknown as RelayOps
@@ -288,6 +293,20 @@ describe('a window\'s starts and their access checks', () => {
     await settle()
 
     expect([asked, heard]).toEqual([1, ['fail op-1', 'start op-2']])
+  })
+
+  test('a start whose handling throws holds back none of its connection\'s later starts', async () => {
+    const { checks, heard, hear } = hearing({ throwing: 'op-1' })
+
+    hear({ type: 'start', opId: 'op-1', op: RESTORE })
+    hear({ type: 'start', opId: 'op-2', op: RESTORE })
+    await settle()
+    checks[0]!.resolve(true)
+    await settle()
+    checks[1]!.resolve(true)
+    await settle()
+
+    expect(heard).toEqual(['start op-2'])
   })
 
   test('a lock answer is never held behind a start\'s access check', () => {

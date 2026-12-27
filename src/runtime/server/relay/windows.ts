@@ -37,7 +37,7 @@ export function hearWindow({ conn, ops, hellos, tell, allowed, refresh }: {
         if (conn.open) {
           yes ? ops.start(conn, message.opId, message.op) : tell(conn.id, { type: 'fail', opId: message.opId, reason: 'refused' })
         }
-      }, () => {})
+      }).catch(() => {})
       turn.of.set(message.opId, turn.last)
       return
     }
