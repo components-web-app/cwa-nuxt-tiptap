@@ -19,7 +19,7 @@ function world({ loaded = true, fresh = { gone: false, iri: '/c/2', draft: true,
   let now = 0
   const people = createPeople({ server: 'a', clock: { now: () => now }, here: () => [] })
   const saves: string[] = []
-  const deps = { now: () => now, room: () => room, term: () => 5, ops: () => 7, origin: 'server', people, pipeline, reads: { fresh: vi.fn(async () => fresh) }, changed: vi.fn(), save: vi.fn(async ({ conn }: { conn: string }) => {
+  const deps = { now: () => now, room: () => room, term: () => 5, ops: () => 7, origin: 'server', people, pipeline, reads: { fresh: vi.fn(async (_iri: string) => fresh) }, changed: vi.fn(), save: vi.fn(async ({ conn }: { conn: string }) => {
     saves.push(`${conn} usable:${people.readers().some(({ conn: held }) => held === conn)}`)
     return 'saved' as const
   }), send: (message: OpBody) => sent.push(message), standDown: vi.fn() }
