@@ -19,12 +19,12 @@ export interface LoadPlan { target: Target, history: Lineage, outside: boolean }
 const htmlOf = (item: Item, field: string) => (item[field] ?? null) as Html
 const versionOf = (item: Item) => Number(item._metadata?.version)
 
-export function planLoad({ found, field, present, hash, newLineage }: { found: Found, field: string, present: boolean, hash: (html: Html) => string, newLineage: () => string }): LoadPlan {
+export function planLoad({ found, field, hash, newLineage }: { found: Found, field: string, hash: (html: Html) => string, newLineage: () => string }): LoadPlan {
   const { live, draft, liveRow, draftRow } = found
   const target: Target = draft
     ? { iri: draft.iri, draft: true, publishable: true, version: versionOf(draft.item), html: htmlOf(draft.item, field), row: draftRow }
     : { iri: live.iri, draft: false, publishable: live.item._metadata?.publishable !== undefined, version: versionOf(live.item), html: htmlOf(live.item, field), row: liveRow }
-  const history = lineageFor({ target: target.row, other: draft ? liveRow : undefined, gens: [liveRow, draftRow].flatMap(row => row ? [row.gen] : []), present, newLineage })
+  const history = lineageFor({ target: target.row, other: draft ? liveRow : undefined, gens: [liveRow, draftRow].flatMap(row => row ? [row.gen] : []), newLineage })
   const outside = 'load' in history && (history.load === target.row ? staleRow(history.load, target, hash) : history.load.htmlHash !== hash(target.html))
   return { target, history, outside }
 }

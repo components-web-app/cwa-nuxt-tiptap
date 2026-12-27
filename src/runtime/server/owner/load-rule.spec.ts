@@ -12,7 +12,7 @@ function rowOf(more: Partial<Row> = {}): Row {
 }
 
 const item = (html: string, version: number, more: Record<string, unknown> = {}) => ({ html, _metadata: { version, ...more } })
-const plan = (found: Parameters<typeof planLoad>[0]['found']) => planLoad({ found, field: 'html', present: true, hash, newLineage: () => 'l-new' })
+const plan = (found: Parameters<typeof planLoad>[0]['found']) => planLoad({ found, field: 'html', hash, newLineage: () => 'l-new' })
 
 describe('the load rule', () => {
   test('with no draft, saves go to the published version, which can be published only when the API says so', () => {

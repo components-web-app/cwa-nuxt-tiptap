@@ -7,6 +7,7 @@ import { reportFailed, reportSaved, reportSaving } from '../saving/reported-save
 import { createStopping } from '../saving/stopping'
 import type { Row } from '../text/state-row'
 import { createAutosave } from './autosave'
+import { compact, COMPACTING_MS } from './compaction'
 import type { Bus } from './bus'
 import type { Fresh, Html, Op, OpBody, OwnerCore, OwnerTexts, Pipeline, SaveInput, SaveOutcome, Saved, Saver, SaverDeps, Target, TextRoom } from './core'
 import { fenceRow } from './fence'
@@ -48,6 +49,7 @@ export interface OwnerDeps {
 }
 
 const SAVE_TRIES = 2
+const COMPACTING_WAIT_MS = 200
 
 export function createOwner(deps: OwnerDeps) {
   const { text, server, bus, redis, clock, openRoom, proxy, texts, origin, lone, here, local: toRelay = () => {}, hooks = {}, newLineage = randomUUID } = deps
@@ -213,11 +215,12 @@ export function createOwner(deps: OwnerDeps) {
     }
     state = 'owning'
     term = counted
+    await compacted()
     stopListening = await bus.listen(names.op, (raw) => {
       const message = decodeMessage('op', raw)
       message && heard(message)
     })
-    const loaded = await loadText({ text, server, texts, origin, reads, openRoom, newLineage, ops: counter, fence, present: () => people.present().length > 0, termed: (next) => {
+    const loaded = await loadText({ text, server, texts, origin, reads, openRoom, newLineage, ops: counter, fence, termed: (next) => {
       term = next
     }, still: () => state === 'owning' }, counted).catch((error) => {
       if (error instanceof ReadFailed) {
@@ -246,6 +249,13 @@ export function createOwner(deps: OwnerDeps) {
     return true
   }
 
+  async function compacted() {
+    const until = clock.now() + COMPACTING_MS
+    while (state === 'owning' && clock.now() < until && await redis.get(names.compacting).catch(() => null) !== null) {
+      await new Promise(resolve => clock.after(COMPACTING_WAIT_MS, () => resolve(undefined)))
+    }
+  }
+
   function tick() {
     stopTick = clock.after(RENEW_MS, async () => {
       if (state !== 'owning') {
@@ -257,7 +267,11 @@ export function createOwner(deps: OwnerDeps) {
         return
       }
       const outcome = dirty() ? await save(undefined) : 'nothing'
-      outcome === 'nothing' || outcome === 'saved' ? await release() : hooks.log?.('unsaved-with-nobody', { room: room?.name })
+      if (outcome !== 'nothing' && outcome !== 'saved') {
+        return hooks.log?.('unsaved-with-nobody', { room: room?.name })
+      }
+      room && await compact({ redis, key: names.compacting, server, room, texts, newLineage, write: async (y, gen, lineage) => !!room && !!await reads.writeRow(room.target, { y, gen, lineage, term, server, ops: counter.ops() }, texts.hash(room.saved.html)) })
+      await release()
     })
   }
 

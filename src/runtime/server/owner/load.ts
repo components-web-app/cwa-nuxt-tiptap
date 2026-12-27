@@ -22,7 +22,6 @@ export interface LoadDeps {
   origin: unknown
   reads: Reads
   openRoom: OpenRoom
-  present: () => boolean
   newLineage: () => string
   ops: { seen: (ops: number) => void, ops: () => number }
   termed: (term: number) => void
@@ -52,7 +51,7 @@ export async function loadText(deps: LoadDeps, counted: number): Promise<Loaded 
   const term = termAbove(counted, rows.map(row => row.term))
   deps.termed(term)
   rows.forEach(row => deps.ops.seen(row.ops))
-  const plan = planLoad({ found, field: text.field, present: deps.present(), hash: texts.hash, newLineage: deps.newLineage })
+  const plan = planLoad({ found, field: text.field, hash: texts.hash, newLineage: deps.newLineage })
   const loading = 'load' in plan.history ? plan.history.load : undefined
   for (const [iri, row] of [[text.iri, found.liveRow], [drafted?.iri, found.draftRow]] as const) {
     if (!row || !iri) {
