@@ -1,0 +1,230 @@
+// A field's session on its text: joins its room, follows its name and whether it is edited alone, rejoins after any end through the fence, locks and unlocks with each op, and shows the conflict message when a window's own words were lost.
+import { ref, shallowRef, watch } from 'vue'
+import { WebSocketStatus } from '@hocuspocus/provider'
+import * as Y from 'yjs'
+import type { TextSession, TextSessionDeps } from './contracts'
+import { afterOp } from './after-op'
+import { useConflict } from './conflict'
+import { useFence } from './fence'
+import { heldOpen } from './held-open'
+import { openJoin } from './join'
+import type { JoinHandlers, OpenJoin } from './join'
+import { requestLadder } from './ladder'
+import { windowLock } from './lock'
+import { encodeMessage } from './protocol'
+import type { Messages } from './protocol'
+import { serverSaves } from './saves'
+import { connected, genOf, noteGen, onSocket } from './socket'
+
+export { HELLO_MS } from './fence'
+export { JOIN_MS } from './join'
+export { COVER_MS, LOCK_EXPIRES_MS } from './lock'
+export const REFUSED_MESSAGE = 'You can no longer edit this text. Sign in again to go on.'
+export const UNREACHABLE_MESSAGE = 'The server for this text can\'t be reached.'
+const EMPTY = Y.encodeSnapshot(Y.emptySnapshot)
+const CLOSES_FORGOTTEN_MS = 30_000
+
+type Unlock = Extract<Messages['toWindow'], { type: 'unlock' }>
+
+export function useTextSession(deps: TextSessionDeps): TextSession {
+  const { ports } = deps
+  const joined = shallowRef<OpenJoin>()
+  const locked = ref(false)
+  const notice = ref<string>()
+  const refused = ref(false)
+  const gone = ref(false)
+  const unreachable = ref(false)
+  const ladder = requestLadder()
+  const locks = new WeakMap<OpenJoin, ReturnType<typeof windowLock>>()
+  const send = (join: OpenJoin, message: Messages['fromWindow']) => join.provider.sendStateless(encodeMessage('fromWindow', message))
+  const held = heldOpen({ saves: () => saves, open: on => openJoin(deps.name(), genOf(deps.name()), deps.baseURL, on), current: () => joined.value })
+  const saves = serverSaves({ saver: deps.saver, provider: () => (joined.value?.synced ? joined.value.provider : undefined) ?? held.provider(), reach: held.ask })
+  const conflicts = useConflict({
+    saver: deps.saver,
+    room: () => joined.value && { name: joined.value.name, send: message => send(joined.value!, message) },
+    copy: deps.copy ?? (text => navigator.clipboard?.writeText(text)),
+    tookTheirs: saves.tookTheirs,
+    started: opId => ladder.begin(`start:${opId}`),
+  })
+  const fence = useFence({ deps, show: conflicts.show, notice: text => notice.value = text, release, lockedOn: join => !!locks.get(join)?.current.value })
+  let wanted = false
+  let closes = 0
+  let lastClose = 0
+  let rejoining: (() => void) | undefined
+
+  function release(replay: boolean) {
+    if (locked.value) {
+      locked.value = false
+      ladder.end('locked')
+      ports.unlockInput(replay)
+    }
+  }
+
+  const handlers: JoinHandlers = {
+    synced(join) {
+      if (join === joined.value) {
+        saves.joined()
+        send(join, { type: 'hello' })
+        fence.synced(join)
+      }
+    },
+    message(join, message) {
+      if (join !== joined.value) {
+        return
+      }
+      switch (message.type) {
+        case 'lock':
+          notice.value = undefined
+          locked.value = true
+          ladder.begin('locked')
+          return locks.get(join)!.heard(message.opId)
+        case 'unlock':
+          return locks.get(join)!.unlock(message)
+        case 'hello':
+          return fence.heard(message, join)
+        case 'lineage':
+          noteGen(join.text, message.gen)
+          return join.end('lineage')
+        case 'go':
+          return ladder.end(`start:${message.opId}`)
+        case 'fail':
+          ladder.end(`start:${message.opId}`)
+          return conflicts.failed(message.opId)
+      }
+    },
+    payload: (join, payload) => join === joined.value ? saves.heard(payload) : held.heard(join, payload),
+    updated(join, fromRoom) {
+      fromRoom ? join.synced && join === fence.built() && !locked.value && saves.typedElsewhere() : saves.typed()
+    },
+    ended(join, reason, isGone) {
+      locks.get(join)?.end()
+      if (join !== joined.value) {
+        return
+      }
+      joined.value = undefined
+      const built = fence.built()
+      if (reason === 'refused') {
+        refused.value = true
+        deps.saver().failed(REFUSED_MESSAGE)
+        built?.own.pastBase(fence.base() ?? EMPTY) && conflicts.show({ text: deps.textOf(built.doc), copyOnly: true }, built.doc)
+        return release(false)
+      }
+      if (isGone || reason === 'alone' || reason === 'unmount') {
+        gone.value ||= isGone
+        return release(false)
+      }
+      rejoinAfter(reason === 'closed' || reason === 'cut', locked.value)
+    },
+    waiting: on => on ? ladder.begin('join') : ladder.end('join'),
+    unreachable(on) {
+      unreachable.value = on
+      on ? conflicts.conflict.value || deps.saver().failed(UNREACHABLE_MESSAGE) : deps.saver().resolved()
+    },
+  }
+
+  function rejoinAfter(closed: boolean, wasLocked: boolean) {
+    const now = Date.now()
+    closes = closed ? (now - lastClose > CLOSES_FORGOTTEN_MS ? 1 : closes + 1) : 0
+    lastClose = closed ? now : lastClose
+    const go = () => {
+      cancelRejoin()
+      wanted && !refused.value && !deps.alone() && join(wasLocked)
+    }
+    if (closed && closes > 1) {
+      const timer = setTimeout(go, Math.min(30_000, 1000 * 2 ** (closes - 2)))
+      rejoining = () => clearTimeout(timer)
+    }
+    else if (!closed && !connected()) {
+      rejoining = onSocket(deps.baseURL, 'status', ({ status }: { status: WebSocketStatus }) => status === WebSocketStatus.Connected && go())
+    }
+    else {
+      go()
+    }
+  }
+
+  function cancelRejoin() {
+    rejoining?.()
+    rejoining = undefined
+  }
+
+  function join(wasLocked = false) {
+    const text = deps.name()
+    const next = openJoin(text, genOf(text), deps.baseURL, handlers)
+    locks.set(next, windowLock({
+      doc: next.doc,
+      ports,
+      send: message => send(next, message),
+      expired: () => next.end('expired'),
+      uncovered(unlock) {
+        fence.saw(unlock)
+        next.end('expired')
+      },
+      unlocked: (unlock, copy) => afterUnlock(next, unlock, copy),
+    }))
+    joined.value = next
+    fence.expect(next, wasLocked)
+  }
+
+  function afterUnlock(join: OpenJoin, unlock: Unlock, copy: Y.Doc) {
+    ladder.end(`start:${unlock.opId}`)
+    fence.saw(unlock)
+    if (fence.unlocked(join, unlock)) {
+      return
+    }
+    locked.value = false
+    ladder.end('locked')
+    const shown = afterOp({ copy, own: join.own, base: unlock.base, prior: unlock.prior, ports, ...(unlock.notice && { notice: unlock.notice }) })
+    shown ? conflicts.show(shown, copy) : notice.value = unlock.notice
+    conflicts.unlocked(unlock.opId, deps.textOf(join.doc))
+  }
+
+  function leave(reason: 'alone' | 'unmount') {
+    cancelRejoin()
+    const current = joined.value
+    current?.synced && saves.busy() && held.linger(current)
+    current?.end(reason)
+    fence.forget()
+  }
+
+  watch([deps.name, deps.alone], ([, alone]) => {
+    if (wanted) {
+      leave(alone ? 'alone' : 'unmount')
+      alone || join()
+    }
+  }, { flush: 'sync' })
+
+  return {
+    joined,
+    locked,
+    conflict: conflicts.conflict,
+    notice,
+    refused,
+    gone,
+    unreachable,
+    ladder: ladder.stage,
+    connect() {
+      wanted = true
+      if (refused.value) {
+        refused.value = false
+        conflicts.drop()
+        fence.forget()
+      }
+      joined.value || rejoining || deps.alone() || join()
+    },
+    disconnect() {
+      wanted = false
+      leave('unmount')
+      conflicts.drop()
+      ladder.clear()
+      release(false)
+    },
+    flush() {
+      const key = `flush:${Date.now()}:${Math.random()}`
+      ladder.begin(key)
+      return saves.flush().finally(() => ladder.end(key))
+    },
+    keepMine: conflicts.keepMine,
+    useTheirs: conflicts.useTheirs,
+    copy: conflicts.copy,
+  }
+}

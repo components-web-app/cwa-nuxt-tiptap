@@ -28,7 +28,7 @@ function covers(fresh: Y.Doc, old: Y.Doc, own: OwnChanges) {
 }
 
 export function rejoin({ old, own, seen, base, fresh, hello, changed = false, textOf }: RejoinInput): Rejoined {
-  if (!own.pastBase(hello?.base ?? base ?? EMPTY, undefined, old)) {
+  if (!own.pastBase(hello?.base ?? base ?? EMPTY, base ?? EMPTY, old)) {
     return { kind: 'build' }
   }
   if (!changed && unchanged(seen, hello) && covers(fresh, old, own) && !own.removedIn(fresh, old)) {

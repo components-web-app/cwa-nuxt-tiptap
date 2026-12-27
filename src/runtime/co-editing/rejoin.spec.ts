@@ -82,6 +82,15 @@ describe('a window rejoining its text with a fresh doc', () => {
     expect(decide(room, window, own, { ops: 8, base: saved, notice: 'Restored by Ann' }).answer).toEqual({ kind: 'conflict', text: 'alpha beta mine', notice: 'Restored by Ann' })
   })
 
+  test('29: unsaved words an op removed while the window was away show the message, though the new base holds them', () => {
+    const { room, window, own, saved } = world()
+    window.set(D(P('alpha beta mine')))
+    sync(window, room)
+    room.set(D(P('restored')), 'restore')
+
+    expect(decide(room, window, own, { ops: 8 }, { base: saved }).answer).toEqual({ kind: 'conflict', text: 'alpha beta mine' })
+  })
+
   test('29: a lock on the fresh join before the window decided counts as an op', () => {
     const { room, window, own, saved } = world()
     window.set(D(P('alpha beta mine')))

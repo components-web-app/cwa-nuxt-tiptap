@@ -1,0 +1,810 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import * as Y from 'yjs'
+import { freshServer } from '../../../test/utils/session-server'
+import type { SessionServer } from '../../../test/utils/session-server'
+import { room, sessionWindow, stubPage, TEXT, typeInto } from '../../../test/utils/session-window'
+import type { SessionWindow } from '../../../test/utils/session-window'
+import { closeTabSocket, holdSynced } from './socket'
+import { COVER_MS, HELLO_MS, JOIN_MS, LOCK_EXPIRES_MS, REFUSED_MESSAGE, UNREACHABLE_MESSAGE } from './text-session'
+
+vi.mock('@hocuspocus/provider', async () => (await import('../../../test/utils/session-server')).hocuspocusDouble)
+
+let server: SessionServer
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  stubPage()
+  server = freshServer()
+})
+
+afterEach(() => {
+  closeTabSocket()
+  vi.useRealTimers()
+})
+
+const sent = (window: SessionWindow, type: string) => server.heardFrom(window.provider()).filter(message => message.type === type)
+
+async function savedAndLocked(window: SessionWindow, opId = 'op-1') {
+  const prior = server.save(room())
+  server.lock(room(), opId)
+  await window.settle()
+  return prior
+}
+
+describe('joining a text', () => {
+  test('a window joins its text\'s room on the tab\'s one socket, session-aware, with a fresh doc, and builds once synced', async () => {
+    const window = await sessionWindow()
+    const join = window.join()
+
+    expect([join.name, window.provider().name, window.provider().sessionAwareness, join.sessionId === window.provider().sessionId, join.doc === window.provider().document, join.provider.awareness === window.provider().awareness, window.builds.length, window.text(), server.sockets.length]).toEqual([room(), room(), true, true, true, true, 1, 'Hello', 1])
+  })
+
+  test('connect while joined does nothing', async () => {
+    const window = await sessionWindow()
+    const join = window.join()
+
+    window.session.connect()
+    await window.settle()
+
+    expect([window.join() === join, server.open()]).toEqual([true, [room()]])
+  })
+
+  test('each join says hello once synced', async () => {
+    const window = await sessionWindow()
+
+    expect(sent(window, 'hello')).toEqual([{ type: 'hello' }])
+  })
+
+  test('a text edited alone joins nothing, and joins fresh once it is no longer alone', async () => {
+    const window = await sessionWindow({ alone: true })
+    const before = [window.session.joined.value, server.open()]
+
+    window.alone.value = false
+    await window.settle()
+
+    expect([before, server.open(), window.builds.length]).toEqual([[undefined, []], [room()], 1])
+  })
+
+  test('8: turning alone ends the join and lets the room go, and turning back joins fresh with no message for its old words', async () => {
+    const window = await sessionWindow()
+    const first = window.join()
+    window.type('mine ')
+    server.raw(window.provider(), JSON.stringify({ saved: { '@id': '/component/1' } }))
+    window.alone.value = true
+    await window.settle()
+    const away = [first.ended, window.session.joined.value, server.open()]
+
+    window.alone.value = false
+    await window.settle()
+
+    expect([away, window.join() !== first, window.session.conflict.value, window.builds.length]).toEqual([[true, undefined, []], true, undefined, 2])
+  })
+
+  test('a new name ends the join and joins that text fresh', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    window.name.value = '/component/2#html'
+    await window.settle()
+
+    expect([server.open(), window.session.conflict.value, window.builds.length]).toEqual([[room(), room(0, '/component/2#html')], undefined, 2])
+  })
+
+  test('disconnect ends the join and lets the room go, with no rejoin', async () => {
+    const window = await sessionWindow()
+    const join = window.join()
+    const provider = window.provider()
+
+    window.session.disconnect()
+    await window.settle(60_000)
+
+    expect([join.ended, provider.destroyed, window.session.joined.value, server.open()]).toEqual([true, true, undefined, []])
+  })
+})
+
+describe('the join deadline', () => {
+  test('a join with no answer in 10 s asks again, and syncs then', async () => {
+    server.answer.dropJoins = 1
+    const window = await sessionWindow()
+    await window.settle(JOIN_MS - 1)
+    const before = [window.builds.length, window.provider().joins]
+
+    await window.settle(1)
+
+    expect([before, [window.builds.length, window.provider().joins], window.calls.filter(([call]) => call === 'failed')]).toEqual([[0, 1], [1, 2], []])
+  })
+
+  test('a join still not synced after two tries says the server can\'t be reached, and builds nothing', async () => {
+    server.answer.dropJoins = 2
+    const window = await sessionWindow()
+    await window.settle(2 * JOIN_MS - 1)
+    const before = window.session.unreachable.value
+
+    await window.settle(1)
+
+    expect([before, window.session.unreachable.value, window.calls.filter(([call]) => call === 'failed'), window.builds.length]).toEqual([false, true, [['failed', UNREACHABLE_MESSAGE]], 0])
+  })
+
+  test('a join that syncs late after the message clears it', async () => {
+    server.answer.holdJoins = true
+    const window = await sessionWindow()
+    await window.settle(2 * JOIN_MS)
+
+    server.releaseJoins()
+    await window.settle()
+
+    expect([window.session.unreachable.value, window.calls.at(-1), window.builds.length]).toEqual([false, ['resolved'], 1])
+  })
+
+  test('a join that syncs in time joins once, with no loader', async () => {
+    const window = await sessionWindow()
+
+    await window.settle(3 * JOIN_MS)
+
+    expect([window.provider().joins, window.builds.length, window.session.unreachable.value, window.session.ladder.value]).toEqual([1, 1, false, undefined])
+  })
+
+  test('a join while the tab\'s socket is down never counts toward the deadline', async () => {
+    const window = await sessionWindow({ connect: false })
+    window.session.connect()
+    server.socket().drop()
+    await window.settle(3 * JOIN_MS)
+
+    expect([window.session.unreachable.value, window.session.ladder.value, window.builds.length]).toEqual([false, undefined, 0])
+  })
+})
+
+describe('a dropped socket', () => {
+  test('ends the join inside the socket\'s disconnect, destroying its provider before any reconnect, and joins again with a fresh doc and session', async () => {
+    const window = await sessionWindow()
+    const first = window.join()
+    const provider = window.provider()
+    let destroyedInDisconnect: boolean | undefined
+    server.socket().on('disconnect', () => destroyedInDisconnect = provider.destroyed)
+
+    server.socket().drop()
+    const during = [first.ended, provider.destroyed, destroyedInDisconnect]
+    server.socket().back()
+    await window.settle()
+
+    expect([during, window.join() !== first, window.join().doc !== first.doc, window.join().sessionId !== first.sessionId, window.builds.length]).toEqual([[true, true, true], true, true, true, 2])
+  })
+
+  test('a join an action holds open is still destroyed at once on a drop', async () => {
+    const window = await sessionWindow()
+    const provider = window.provider()
+    const held = holdSynced(TEXT)
+
+    server.socket().drop()
+    const destroyed = provider.destroyed
+    held?.release()
+
+    expect([!!held, destroyed]).toEqual([true, true])
+  })
+
+  test('opens the next join only once the socket is back, so the socket\'s own retry delays stand', async () => {
+    const window = await sessionWindow()
+
+    server.socket().drop()
+    await window.settle(5000)
+    const down = [server.open(), window.session.joined.value]
+    server.socket().back()
+    await window.settle()
+
+    expect([down, server.open()]).toEqual([[[], undefined], [room()]])
+  })
+
+  test('typing queued while the socket was down never reaches the room from the old session', async () => {
+    const window = await sessionWindow()
+    const old = window.provider()
+    server.socket().status = 'disconnected'
+    window.type('queued ')
+    server.socket().drop()
+    server.state.lost = 0
+
+    server.socket().back()
+    await window.settle()
+
+    expect([server.state.lost, old.destroyed]).toEqual([1, true])
+  })
+
+  test('28: a window that drops with no op meanwhile keeps its unsaved words, merged, with no message', async () => {
+    const window = await sessionWindow()
+    server.socket().drop()
+    window.type('offline ')
+    server.typeElsewhere(room(), ' theirs', 5)
+
+    server.socket().back()
+    await window.settle()
+
+    expect([server.text(room()), window.text(), window.session.conflict.value, window.builds.length]).toEqual(['offline Hello theirs', 'offline Hello theirs', undefined, 2])
+  })
+
+  test('28: merged words count as the window\'s own, so a drop before they reach the server still keeps them', async () => {
+    const window = await sessionWindow()
+    server.socket().drop()
+    window.type('one ')
+    const hello = server.answer.hello
+    server.answer.hello = (shared) => {
+      server.answer.hello = hello
+      server.socket().status = 'disconnected'
+      return hello(shared)
+    }
+    server.socket().back()
+    await window.settle()
+    const merged = [window.text(), server.text(room())]
+    server.socket().drop()
+
+    server.socket().back()
+    await window.settle()
+
+    expect([merged, window.session.conflict.value, server.text(room())]).toEqual([['one Hello', 'Hello'], undefined, 'one Hello'])
+  })
+
+  test('29: a window that drops while an op runs shows its words on rejoin, with the notice', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    server.socket().drop()
+    server.state.ops++
+    server.state.notice = 'Restored by Ann'
+    server.set(room(), 'Restored')
+
+    server.socket().back()
+    await window.settle()
+
+    expect([window.session.conflict.value, window.calls.filter(([call]) => call === 'conflict'), window.text(), window.session.notice.value]).toEqual([{ text: 'mine Hello', notice: 'Restored by Ann' }, [['conflict', 'mine Hello']], 'Restored', 'Restored by Ann'])
+  })
+
+  test('29: a window with nothing unsaved that drops while an op runs gets just the notice', async () => {
+    const window = await sessionWindow()
+    server.socket().drop()
+    server.state.ops++
+    server.state.notice = 'Restored by Ann'
+    server.set(room(), 'Restored')
+
+    server.socket().back()
+    await window.settle()
+
+    expect([window.session.conflict.value, window.session.notice.value, window.text()]).toEqual([undefined, 'Restored by Ann', 'Restored'])
+  })
+
+  test('30: a rejoin never merges a stale copy of others\' words the room no longer has', async () => {
+    const window = await sessionWindow()
+    const other = new Y.Doc()
+    Y.applyUpdate(other, Y.encodeStateAsUpdate(window.doc()))
+    typeInto(other, 'cut ')
+    server.socket().drop()
+    Y.applyUpdate(window.doc(), Y.encodeStateAsUpdate(other, Y.encodeStateVector(window.doc())), 'peer')
+    window.type('mine ')
+
+    server.socket().back()
+    await window.settle()
+
+    expect([server.text(room()), window.session.conflict.value?.text]).toEqual(['Hello', 'mine cut Hello'])
+  })
+
+  test('31: a new owner while the window was away counts as changed', async () => {
+    const window = await sessionWindow()
+    server.socket().drop()
+    window.type('mine ')
+    server.state.term++
+
+    server.socket().back()
+    await window.settle()
+
+    expect([window.session.conflict.value?.text, server.text(room())]).toEqual(['mine Hello', 'Hello'])
+  })
+
+  test('32: with no answer from the owner in 2 s it counts as changed', async () => {
+    const window = await sessionWindow()
+    server.socket().drop()
+    window.type('mine ')
+    server.answer.hello = () => undefined
+
+    server.socket().back()
+    await window.settle(HELLO_MS - 1)
+    const waiting = [window.builds.length, window.session.conflict.value]
+    await window.settle(1)
+
+    expect([waiting, window.builds.length, window.session.conflict.value?.text]).toEqual([[1, undefined], 2, 'mine Hello'])
+  })
+
+  test('a rejoin with nothing of its own builds at once, without waiting for the owner', async () => {
+    const window = await sessionWindow()
+    server.socket().drop()
+    server.answer.hello = () => undefined
+
+    server.socket().back()
+    await window.settle()
+
+    expect([window.builds.length, window.session.conflict.value]).toEqual([2, undefined])
+  })
+
+  test('typing into the old doc while the rejoin waits is kept in what it decides', async () => {
+    const window = await sessionWindow()
+    server.socket().drop()
+    window.type('one ')
+    server.answer.hello = () => undefined
+    server.socket().back()
+    await window.settle()
+
+    window.type('two ')
+    await window.settle(HELLO_MS)
+
+    expect(window.session.conflict.value?.text).toBe('two one Hello')
+  })
+})
+
+describe('a server closing one session', () => {
+  test('36: ends that window\'s join, and it rejoins fresh on the same socket', async () => {
+    const window = await sessionWindow()
+    const first = window.join()
+
+    server.close(window.provider())
+    await window.settle()
+
+    expect([first.ended, window.join() !== first, window.builds.length, server.sockets.length, window.session.conflict.value]).toEqual([true, true, 2, 1, undefined])
+  })
+
+  test('36: a session the server keeps closing rejoins ever more slowly, never in a tight loop', async () => {
+    const window = await sessionWindow()
+    let joins = 0
+    for (let close = 0; close < 6; close++) {
+      server.sessions(room()).forEach(session => server.close(session))
+      await window.settle(100)
+      joins = server.sessions(room()).length ? joins + 1 : joins
+    }
+
+    expect(joins).toBeLessThan(4)
+  })
+
+  test('37: a `lineage` moves the window to that gen, with its unsaved words in the message', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    server.state.gen = 1
+    server.tell(room(), { type: 'lineage', gen: 1 })
+    await window.settle()
+
+    expect([server.open(), window.join().name, window.session.conflict.value?.text]).toEqual([[room(1)], room(1), 'mine Hello'])
+  })
+
+  test('37: a window that later joins the text again joins the newest gen', async () => {
+    const window = await sessionWindow()
+    server.state.gen = 2
+    server.tell(room(), { type: 'lineage', gen: 2 })
+    await window.settle()
+    window.session.disconnect()
+
+    window.session.connect()
+    await window.settle()
+
+    expect(window.join().name).toBe(room(2))
+  })
+
+  test('a refused window goes read-only with the message, shows its unsaved words with Copy only, and never rejoins until connect', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    server.refuse(window.provider())
+    await window.settle(60_000)
+    const refused = [window.session.refused.value, window.session.conflict.value, window.calls.filter(([call]) => call === 'failed' || call === 'conflict'), server.open()]
+
+    window.session.connect()
+    await window.settle()
+
+    expect([refused, window.session.refused.value, server.open()]).toEqual([[true, { text: 'mine Hello', copyOnly: true }, [['failed', REFUSED_MESSAGE]], []], false, [room()]])
+  })
+
+  test('a refused window that typed nothing shows no message', async () => {
+    const window = await sessionWindow()
+
+    server.refuse(window.provider())
+    await window.settle()
+
+    expect([window.session.refused.value, window.session.conflict.value]).toEqual([true, undefined])
+  })
+})
+
+describe('a lock', () => {
+  test('locks input at once, then answers `locked` with its state vector after its typing', async () => {
+    const window = await sessionWindow()
+    const order: string[] = []
+    window.ports.lockInput = vi.fn(() => {
+      order.push(`lockInput ${window.provider().stateless.filter(payload => payload.includes('"locked"')).length}`)
+    })
+    window.type('typed ')
+
+    server.lock(room())
+    const synchronous = [...order, window.session.locked.value]
+    await window.settle()
+    const locked = sent(window, 'locked')
+
+    expect([synchronous, locked.length, Y.decodeStateVector((locked[0] as { sv: Uint8Array }).sv), server.text(room())]).toEqual([['lockInput 0', true], 1, Y.decodeStateVector(Y.encodeStateVector(window.doc())), 'typed Hello'])
+  })
+
+  test('a renewal of the same lock answers once', async () => {
+    const window = await sessionWindow()
+
+    server.lock(room())
+    server.lock(room())
+    await window.settle()
+
+    expect(sent(window, 'locked').length).toBe(1)
+  })
+
+  test('16: a window turns editable only once it holds the op\'s edit', async () => {
+    const window = await sessionWindow()
+    const prior = await savedAndLocked(window)
+    server.hold(window.provider())
+    server.set(room(), 'Restored')
+    server.unlock(room(), { prior })
+    await window.settle()
+    const waiting = [window.session.locked.value, window.ports.unlockInput.mock.calls.length]
+
+    server.release(window.provider())
+    await window.settle()
+
+    expect([waiting, window.session.locked.value, window.text(), window.ports.unlockInput.mock.calls]).toEqual([[true, 0], false, 'Restored', [[true]]])
+  })
+
+  test('16: an edit that only adds is waited for too', async () => {
+    const window = await sessionWindow()
+    const prior = await savedAndLocked(window)
+    server.hold(window.provider())
+    server.typeElsewhere(room(), 'theirs ')
+    server.unlock(room(), { prior })
+    await window.settle()
+    const waiting = window.session.locked.value
+
+    server.release(window.provider())
+    await window.settle()
+
+    expect([waiting, window.session.locked.value, window.text()]).toEqual([true, false, 'theirs Hello'])
+  })
+
+  test('16: an edit that only deletes is waited for too', async () => {
+    const window = await sessionWindow()
+    const prior = await savedAndLocked(window)
+    server.hold(window.provider())
+    server.set(room(), '')
+    server.unlock(room(), { prior })
+    await window.settle()
+    const waiting = window.session.locked.value
+
+    server.release(window.provider())
+    await window.settle()
+
+    expect([waiting, window.session.locked.value, window.text()]).toEqual([true, false, ''])
+  })
+
+  test('an unlock whose edit doesn\'t arrive in 2 s ends the join and rejoins', async () => {
+    const window = await sessionWindow()
+    const first = window.join()
+    const prior = await savedAndLocked(window)
+    server.hold(window.provider())
+    server.set(room(), 'Restored')
+    server.unlock(room(), { prior })
+    await window.settle(COVER_MS)
+
+    expect([first.ended, window.join() !== first, window.text(), window.session.locked.value, window.session.conflict.value]).toEqual([true, true, 'Restored', false, undefined])
+  })
+
+  test('18: a lock that expires ends the join, and the window rejoins through the fence, with its held keys in the message', async () => {
+    const window = await sessionWindow()
+    const first = window.join()
+    server.state.base = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    server.lock(room())
+    window.type('held ')
+    await window.settle(LOCK_EXPIRES_MS)
+
+    expect([first.ended, window.join() !== first, window.session.conflict.value?.text, window.session.locked.value]).toEqual([true, true, 'held mine Hello', false])
+  })
+
+  test('18: a lock renewed within 20 s never expires', async () => {
+    const window = await sessionWindow()
+    const first = window.join()
+    server.lock(room())
+    await window.settle(LOCK_EXPIRES_MS - 1000)
+    server.tell(room(), { type: 'lock', opId: 'op-1', until: Date.now() + 5000 })
+    await window.settle(LOCK_EXPIRES_MS - 1000)
+
+    expect([first.ended, window.session.locked.value]).toEqual([false, true])
+  })
+
+  test('22: a window whose words were all saved shows nothing after an op, gets the notice, clears undo and replays its keys', async () => {
+    const window = await sessionWindow()
+    window.type('saved ')
+    await window.settle()
+    const prior = await savedAndLocked(window)
+    window.type('held ')
+    server.set(room(), 'saved Restored')
+    server.unlock(room(), { prior, notice: 'Restored by Ann' })
+    await window.settle()
+
+    expect([window.session.conflict.value, window.session.notice.value, window.ports.clearUndo.mock.calls.length, window.text(), window.session.locked.value]).toEqual([undefined, 'Restored by Ann', 1, 'held saved Restored', false])
+  })
+
+  test('20 and 24: unsaved words an outside write removed show the message, with the keys held during the lock', async () => {
+    const window = await sessionWindow()
+    const prior = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    server.lock(room())
+    await window.settle()
+    window.type('held ')
+    server.set(room(), 'Outside')
+    server.unlock(room(), { prior, notice: 'Changed outside the editor' })
+    await window.settle()
+
+    expect([window.session.conflict.value, window.calls.filter(([call]) => call === 'conflict'), window.text(), window.session.notice.value]).toEqual([{ text: 'held mine Hello', notice: 'Changed outside the editor' }, [['conflict', 'held mine Hello']], 'Outside', undefined])
+  })
+
+  test('21: unsaved words a restore removed show the message', async () => {
+    const window = await sessionWindow()
+    const prior = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    server.lock(room())
+    await window.settle()
+    server.set(room(), 'Restored')
+    server.unlock(room(), { prior, notice: 'Restored by Ann' })
+    await window.settle()
+
+    expect(window.session.conflict.value?.text).toBe('mine Hello')
+  })
+
+  test('23: the publisher, whose cut save holds its words, shows nothing after a Publish', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    server.lock(room())
+    await window.settle()
+    const cut = server.save(room())
+    server.unlock(room(), { prior: cut, notice: 'Published by Ann' })
+    await window.settle()
+
+    expect([window.session.conflict.value, window.text(), window.session.locked.value]).toEqual([undefined, 'mine Hello', false])
+  })
+
+  test('a window joining during a lock is locked too, answers, and is released by the unlock', async () => {
+    const window = await sessionWindow({ connect: false })
+    server.state.ops++
+    const prior = server.save(room())
+    window.session.connect()
+    server.tell(room(), { type: 'lock', opId: 'op-1', until: Date.now() + 5000 })
+    await window.settle()
+    const during = [window.session.locked.value, sent(window, 'locked').length]
+
+    server.unlock(room(), { prior })
+    await window.settle()
+
+    expect([during, window.session.locked.value, window.builds.length]).toEqual([[true, 1], false, 1])
+  })
+
+  test('a rejoin waits for a lock on its fresh join to end, then counts the op as a change', async () => {
+    const window = await sessionWindow()
+    server.socket().drop()
+    window.type('mine ')
+    server.answer.holdJoins = true
+    server.socket().back()
+    await window.settle()
+    const prior = server.save(room())
+    server.tell(room(), { type: 'lock', opId: 'op-9', until: Date.now() + 5000 })
+    server.answer.holdJoins = false
+    server.releaseJoins()
+    await window.settle()
+    const during = [window.builds.length, window.session.locked.value]
+
+    server.unlock(room(), { opId: 'op-9', prior })
+    await window.settle()
+
+    expect([during, window.builds.length, window.session.conflict.value?.text, server.text(room())]).toEqual([[1, true], 2, 'mine Hello', 'Hello'])
+  })
+
+  test('plain typing never shows the loader or locks, however long offline', async () => {
+    const window = await sessionWindow()
+    server.socket().drop()
+
+    for (let second = 0; second < 60; second++) {
+      window.type('a')
+      await window.settle(1000)
+    }
+
+    expect([window.session.ladder.value, window.session.locked.value]).toEqual([undefined, false])
+  })
+
+  test('a window locked past 8 s shows "Waiting for the server…" until the unlock', async () => {
+    const window = await sessionWindow()
+    const prior = await savedAndLocked(window)
+    await window.settle(2000)
+    const loading = window.session.ladder.value
+    await window.settle(6000)
+    const waiting = window.session.ladder.value
+
+    server.unlock(room(), { prior })
+    await window.settle()
+
+    expect([loading, waiting, window.session.ladder.value]).toEqual(['loading', 'waiting', undefined])
+  })
+
+  test('typing another window sent before its `locked` reaches this one while locked', async () => {
+    const window = await sessionWindow()
+    server.lock(room())
+    await window.settle()
+
+    server.typeElsewhere(room(), 'theirs ')
+
+    expect([window.text(), window.session.locked.value]).toEqual(['theirs Hello', true])
+  })
+
+  test.each([
+    ['a lock with no id', '{"type":"lock","until":5}'],
+    ['an unlock with a broken base', '{"type":"unlock","opId":"op-1","ops":3,"sv":"","edit":"","base":"%%","prior":""}'],
+    ['a lineage with a negative gen', '{"type":"lineage","gen":-1}'],
+    ['a cut, which no window is sent', '{"type":"cut","opId":"op-1","conns":["c"]}'],
+    ['no JSON at all', 'lock'],
+  ])('%s changes nothing', async (_, payload) => {
+    const window = await sessionWindow()
+    const join = window.join()
+    server.lock(room())
+    await window.settle()
+
+    server.raw(window.provider(), payload)
+    await window.settle()
+
+    expect([window.join() === join, join.ended, window.session.locked.value, window.session.conflict.value]).toEqual([true, false, true, undefined])
+  })
+
+  test('an unlock or the op\'s own messages for another op change nothing', async () => {
+    const window = await sessionWindow()
+    const prior = await savedAndLocked(window)
+
+    server.unlock(room(), { opId: 'op-2', prior })
+    await window.settle()
+
+    expect(window.session.locked.value).toBe(true)
+  })
+})
+
+describe('the conflict message', () => {
+  async function conflicted() {
+    const window = await sessionWindow()
+    const prior = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    server.lock(room())
+    await window.settle()
+    server.set(room(), 'Restored')
+    server.unlock(room(), { prior, notice: 'Restored by Ann' })
+    await window.settle()
+    return window
+  }
+
+  test('Keep mine starts a `keep` op in the window\'s room, with its words', async () => {
+    const window = await conflicted()
+
+    await window.session.keepMine()
+    await window.settle()
+    const start = sent(window, 'start')[0] as Extract<ReturnType<typeof server.heard>[number], { type: 'start' }>
+    const kept = new Y.Doc()
+    start.op.kind === 'keep' && Y.applyUpdate(kept, start.op.update)
+
+    expect([start.op.kind, start.op.kind === 'keep' && start.op.room, (await import('../../../test/utils/session-window')).textOf(kept), window.session.conflict.value, window.calls.at(-1)]).toEqual(['keep', room(), 'mine Hello', undefined, ['resolved']])
+  })
+
+  test('Keep mine through the module\'s popover does the same', async () => {
+    const window = await conflicted()
+
+    await window.conflicts[0]!.keepMine()
+    await window.settle()
+
+    expect(sent(window, 'start').map(message => message.type === 'start' && message.op.kind)).toEqual(['keep'])
+  })
+
+  test('a keep whose unlock leaves the text as theirs shows the message again, and one whose text went in ends quietly', async () => {
+    const window = await conflicted()
+    await window.session.keepMine()
+    await window.settle()
+    const opId = (sent(window, 'start')[0] as { opId: string }).opId
+    server.lock(room(), opId)
+    await window.settle()
+    const prior = server.save(room())
+    server.unlock(room(), { opId, prior })
+    await window.settle()
+    const again = window.session.conflict.value?.text
+    await window.session.keepMine()
+    await window.settle()
+    const second = (sent(window, 'start')[1] as { opId: string }).opId
+    server.lock(room(), second)
+    await window.settle()
+    server.set(room(), 'mine Hello')
+    server.unlock(room(), { opId: second, prior: server.save(room()) })
+    await window.settle()
+
+    expect([again, window.session.conflict.value]).toEqual(['mine Hello', undefined])
+  })
+
+  test('a keep that fails shows the message again with the same words', async () => {
+    const window = await conflicted()
+    await window.session.keepMine()
+    await window.settle()
+    const opId = (sent(window, 'start')[0] as { opId: string }).opId
+
+    server.tell(room(), { type: 'fail', opId, reason: 'outside' })
+    await window.settle()
+
+    expect(window.session.conflict.value?.text).toBe('mine Hello')
+  })
+
+  test('Use theirs drops the message, changes nothing and sends nothing', async () => {
+    const window = await conflicted()
+
+    window.session.useTheirs()
+    await window.settle()
+
+    expect([window.session.conflict.value, sent(window, 'start'), window.text(), window.calls.slice(-2)]).toEqual([undefined, [], 'Restored', [['resolved'], ['saved']]])
+  })
+
+  test('Copy copies the message\'s words and leaves it open', async () => {
+    const window = await conflicted()
+
+    await window.session.copy()
+
+    expect([window.copied, window.session.conflict.value?.text]).toEqual([['mine Hello'], 'mine Hello'])
+  })
+
+  test('a message with Copy only sends nothing on Keep mine', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    server.refuse(window.provider())
+    await window.settle()
+
+    await window.session.keepMine()
+
+    expect([window.session.conflict.value?.copyOnly, server.heard().filter(message => message.type === 'start')]).toEqual([true, []])
+  })
+
+  test('typing into the old doc a rejoin showed in the message never reaches the room', async () => {
+    const window = await sessionWindow()
+    server.socket().drop()
+    window.type('mine ')
+    server.state.term++
+    server.socket().back()
+    await window.settle()
+
+    typeInto(window.builds[0]!.join.doc, 'late ')
+    await window.settle()
+
+    expect([window.session.conflict.value?.text, server.text(room())]).toEqual(['mine Hello', 'Hello'])
+  })
+
+  test('disconnecting with the message open drops it and sends nothing (a Known limit)', async () => {
+    const window = await conflicted()
+    const heard = server.heard().length
+
+    window.session.disconnect()
+    await window.settle()
+
+    expect([window.session.conflict.value, server.heard().length - heard]).toEqual([undefined, 0])
+  })
+
+  test('a later op leaves an open message as it was', async () => {
+    const window = await conflicted()
+    const prior = server.save(room())
+    server.lock(room(), 'op-2')
+    await window.settle()
+    server.unlock(room(), { opId: 'op-2', prior })
+    await window.settle()
+
+    expect(window.session.conflict.value?.text).toBe('mine Hello')
+  })
+})
+
+test('the room name a window joins is its text\'s, with the site and the gen', async () => {
+  const window = await sessionWindow({ text: TEXT })
+
+  expect(window.join().name).toBe('site.test/component/1#html@0')
+})

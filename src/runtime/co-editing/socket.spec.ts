@@ -1,69 +1,26 @@
-import { describe, expect, test, vi } from 'vitest'
-import { closeTabSocket, collaborationUrl, createTab, holdSharedText } from './socket'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { freshServer } from '../../../test/utils/session-server'
+import type { FakeProvider, SessionServer } from '../../../test/utils/session-server'
+import { stubPage } from '../../../test/utils/session-window'
+import { closeTabSocket, collaborationUrl, genOf, holdSynced, knownTexts, noteGen, open } from './socket'
 
-const made = vi.hoisted(() => ({ providers: [] as { name: string, attached: boolean, destroyed: boolean, closesSent: number, emit: (event: string) => void, document: { destroyed: boolean, destroy: () => void } }[], sockets: [] as { url: string, destroyed: boolean }[] }))
-type Made = (typeof made.providers)[number]
-const fake = (provider: unknown) => provider as Made
+vi.mock('@hocuspocus/provider', async () => (await import('../../../test/utils/session-server')).hocuspocusDouble)
 
-vi.mock('@hocuspocus/provider', () => ({
-  WebSocketStatus: { Connected: 'connected', Disconnected: 'disconnected' },
-  HocuspocusProviderWebsocket: class {
-    url: string
-    destroyed = false
-    status = 'connected'
-    configuration = { providerMap: new Map<string, unknown>() }
-    constructor({ url }: { url: string }) {
-      this.url = url
-      made.sockets.push(this)
-    }
+let server: SessionServer
 
-    destroy() {
-      this.destroyed = true
-    }
-  },
-  HocuspocusProvider: class {
-    name: string
-    attached = false
-    destroyed = false
-    closesSent = 0
-    listeners = new Map<string, (() => void)[]>()
-    socket: { configuration: { providerMap: Map<string, unknown> } }
-    document = { destroyed: false, destroy() {
-      this.destroyed = true
-    } }
+beforeEach(() => {
+  vi.useFakeTimers()
+  stubPage()
+  server = freshServer()
+})
 
-    constructor({ name, websocketProvider }: { name: string, websocketProvider: { configuration: { providerMap: Map<string, unknown> } } }) {
-      this.name = name
-      this.socket = websocketProvider
-      made.providers.push(this)
-    }
+afterEach(() => {
+  closeTabSocket()
+  vi.useRealTimers()
+})
 
-    get effectiveName() {
-      return this.name
-    }
-
-    on(event: string, listener: () => void) {
-      this.listeners.set(event, [...this.listeners.get(event) ?? [], listener])
-    }
-
-    emit(event: string) {
-      this.listeners.get(event)?.forEach(listener => listener())
-    }
-
-    attach() {
-      this.attached = true
-      this.socket.configuration.providerMap.set(this.name, this)
-    }
-
-    destroy() {
-      this.destroyed = true
-      if (this.socket.configuration.providerMap.get(this.name) === this) {
-        this.closesSent++
-        this.socket.configuration.providerMap.delete(this.name)
-      }
-    }
-  },
-}))
+const fake = (provider: unknown) => provider as FakeProvider
+const ROOM = 'site.test/_api/a#html@0'
 
 describe('the address a tab co-edits at', () => {
   test('is under the site\'s base URL, with or without its slashes', () => {
@@ -81,109 +38,78 @@ describe('the address a tab co-edits at', () => {
   })
 })
 
-describe('the shared texts a tab holds', () => {
-  test('each new room opens with a new Y.Doc, on the tab\'s one socket, named for the site', () => {
-    const tab = createTab()
-    const old = tab.holdSharedText('/_api/a#html@0', '/')
-    const next = tab.holdSharedText('/_api/a#html@1', '/')
+describe('the providers a tab opens', () => {
+  test('each open is a new session-aware provider with a fresh doc, attached to the tab\'s one socket', () => {
+    const one = open('/_api/a#html', ROOM, '/')
+    const two = open('/_api/a#html', ROOM, '/')
 
-    expect([old.provider === next.provider, old.provider.document === next.provider.document, next.name, made.sockets.filter(socket => !socket.destroyed).length]).toEqual([false, false, `${location.host}/_api/a#html@1`, 1])
-    tab.closeTabSocket()
+    expect([one.provider === two.provider, one.provider.document === two.provider.document, fake(one.provider).sessionAwareness, fake(one.provider).attached, fake(one.provider).socket === fake(two.provider).socket, server.sockets.length, server.socket().url]).toEqual([false, false, true, true, true, 1, 'wss://site.test/_cwa/collaboration'])
   })
 
-  test('a room let go with its document kept, as for a conflict message, closes but leaves the document', () => {
-    const tab = createTab()
-    const old = tab.holdSharedText('/_api/a#html@0', '/')
+  test('a provider let go is destroyed, and one an action holds stays until both let it go', async () => {
+    const plain = open('/_api/a#html', ROOM, '/')
+    const kept = open('/_api/b#html', 'site.test/_api/b#html@0', '/')
+    await vi.advanceTimersByTimeAsync(0)
+    const hold = holdSynced('/_api/b#html')
 
-    old.release({ keepDocument: true })
+    plain.release(false)
+    kept.release(false)
+    const between = [fake(plain.provider).destroyed, fake(kept.provider).destroyed]
+    hold?.release()
 
-    expect([fake(old.provider).destroyed, fake(old.provider).document.destroyed]).toEqual([true, false])
-    tab.closeTabSocket()
+    expect([between, fake(kept.provider).destroyed]).toEqual([[true, false], true])
   })
 
-  test('one text held twice is one provider over the tab\'s one socket, named for the site, kept until both let go', () => {
-    const tab = createTab()
-    const [one, two] = [tab.holdSharedText('/_api/a#html', '/'), tab.holdSharedText('/_api/a#html', '/')]
-    const other = tab.holdSharedText('/_api/b#html', '/')
-    one.release()
-    const afterOne = fake(one.provider).destroyed
-    two.release()
+  test('a provider let go at once is destroyed whatever holds it', async () => {
+    const opened = open('/_api/a#html', ROOM, '/')
+    await vi.advanceTimersByTimeAsync(0)
+    holdSynced('/_api/a#html')
 
-    expect([one.provider === two.provider, other.provider === one.provider, fake(one.provider).name, fake(one.provider).attached, afterOne, fake(one.provider).destroyed, fake(one.provider).document.destroyed, fake(other.provider).destroyed, made.sockets.filter(socket => !socket.destroyed).length]).toEqual([true, false, `${location.host}/_api/a#html`, true, false, true, true, false, 1])
-    tab.closeTabSocket()
+    opened.release(true)
+
+    expect(fake(opened.provider).destroyed).toBe(true)
   })
 
-  test('a text the server closed is let go without closing it again, as the server would hold that close for the next window to open it on the tab\'s socket', () => {
-    const tab = createTab()
-    const closed = tab.holdSharedText('/_api/a#html', '/')
-    const open = tab.holdSharedText('/_api/b#html', '/')
-    const reopened = tab.holdSharedText('/_api/c#html', '/')
-    fake(closed.provider).emit('close')
-    fake(reopened.provider).emit('close')
-    fake(reopened.provider).emit('authenticated')
+  test('a release given twice lets go once, so another hold keeps the provider', async () => {
+    const opened = open('/_api/a#html', ROOM, '/')
+    await vi.advanceTimersByTimeAsync(0)
+    const hold = opened.hold()
+    hold()
+    hold()
 
-    closed.release()
-    open.release()
-    reopened.release()
+    const kept = fake(opened.provider).destroyed
+    opened.release(false)
 
-    expect([closed, open, reopened].map(({ provider }) => [fake(provider).destroyed, fake(provider).closesSent])).toEqual([[true, 0], [true, 1], [true, 1]])
-    tab.closeTabSocket()
+    expect([kept, fake(opened.provider).destroyed]).toEqual([false, true])
   })
 
-  test('a text whose socket dropped and came back is closed on the server when let go before it is open again, as only the server\'s own close is held back', () => {
-    const tab = createTab()
-    const dropped = tab.holdSharedText('/_api/a#html', '/')
-    const socket = made.sockets.at(-1) as unknown as { status: string }
-    socket.status = 'disconnected'
-    fake(dropped.provider).emit('close')
-    socket.status = 'connected'
+  test('only a synced provider is held for an action, the newest one', async () => {
+    const before = holdSynced('/_api/a#html')
+    open('/_api/a#html', ROOM, '/')
+    const newest = open('/_api/a#html', ROOM, '/')
+    await vi.advanceTimersByTimeAsync(0)
 
-    dropped.release()
-
-    expect([fake(dropped.provider).destroyed, fake(dropped.provider).closesSent]).toEqual([true, 1])
-    tab.closeTabSocket()
+    expect([before, holdSynced('/_api/a#html')?.provider]).toEqual([undefined, newest.provider])
   })
 
-  test('a hold released twice lets go once, so another holder keeps the provider', () => {
-    const tab = createTab()
-    const [one, two] = [tab.holdSharedText('/_api/a#html', '/'), tab.holdSharedText('/_api/a#html', '/')]
+  test('closing the tab\'s socket destroys every provider and the socket, and the next open makes a new socket', () => {
+    const opened = open('/_api/a#html', ROOM, '/')
+    const first = server.socket()
 
-    one.release()
-    one.release()
-
-    expect([fake(two.provider).destroyed]).toEqual([false])
-    tab.closeTabSocket()
-  })
-
-  test('a release of a provider the tab no longer holds leaves the one opened since', () => {
-    const tab = createTab()
-    const old = tab.holdSharedText('/_api/a#html', '/')
-    tab.closeTabSocket()
-    const fresh = tab.holdSharedText('/_api/a#html', '/')
-
-    old.release()
-
-    expect([old.provider === fresh.provider, fake(fresh.provider).destroyed, tab.holdSharedText('/_api/a#html', '/').provider === fresh.provider]).toEqual([false, false, true])
-    tab.closeTabSocket()
-  })
-
-  test('closing the tab\'s socket destroys every provider and the socket, and the next hold opens a new socket', () => {
-    const tab = createTab()
-    const held = tab.holdSharedText('/_api/a#html', '/')
-    const socketsBefore = made.sockets.length
-    tab.closeTabSocket()
-    const closed = [fake(held.provider).destroyed, fake(held.provider).document.destroyed, made.sockets.at(-1)!.destroyed]
-    tab.holdSharedText('/_api/a#html', '/sub/')
-
-    expect([closed, made.sockets.length - socketsBefore, made.sockets.at(-1)!.url]).toEqual([[true, true, true], 1, `ws://${location.host}/sub/_cwa/collaboration`])
-    tab.closeTabSocket()
-  })
-
-  test('the page has one tab, whose holds these are', () => {
-    const one = holdSharedText('/_api/a#html', '/')
-    const two = holdSharedText('/_api/a#html', '/')
-
-    expect(one.provider).toBe(two.provider)
     closeTabSocket()
+    open('/_api/a#html', ROOM, '/')
+
+    expect([fake(opened.provider).destroyed, first.destroyed, server.sockets.length]).toEqual([true, true, 2])
+  })
+})
+
+describe('the gens a tab knows', () => {
+  test('start at 0, only go up, and name the texts the tab has co-edited', () => {
+    const start = genOf('/_api/a#html')
+    noteGen('/_api/a#html', 3)
+    noteGen('/_api/a#html', 1)
+    open('/_api/b#html', 'site.test/_api/b#html@0', '/')
+
+    expect([start, genOf('/_api/a#html'), knownTexts().sort()]).toEqual([0, 3, ['/_api/a#html', '/_api/b#html']])
   })
 })

@@ -1,16 +1,28 @@
-// The one WebSocket each tab opens to the site's server, the provider each room has in the tab, each with a new document, and the newest epoch the tab knows for each text it has co-edited.
+// The tab's one WebSocket to the site's server, a session-aware provider with a fresh document for each join, the joins an action may hold open, and the newest gen the tab knows for each text.
 import { HocuspocusProvider, HocuspocusProviderWebsocket, WebSocketStatus } from '@hocuspocus/provider'
-import { COLLABORATION_ROUTE, siteTextName } from './shared-text'
+import * as Y from 'yjs'
+import { COLLABORATION_ROUTE } from './shared-text'
 
 export function collaborationUrl(page: Pick<Location, 'protocol' | 'host'>, baseURL: string) {
   const path = `/${baseURL}/${COLLABORATION_ROUTE}`.replace(/\/{2,}/g, '/')
   return `${page.protocol === 'https:' ? 'wss' : 'ws'}://${page.host}${path}`
 }
 
+export interface Opened {
+  text: string
+  provider: HocuspocusProvider
+  release: (atOnce: boolean) => void
+  hold: () => () => void
+}
+
+type SocketEvent = 'status' | 'disconnect'
+
+interface Held { text: string, provider: HocuspocusProvider, holders: number }
+
 export function createTab() {
   let socket: HocuspocusProviderWebsocket | undefined
-  const texts = new Map<string, { provider: HocuspocusProvider, holders: number, closed: boolean }>()
-  const epochs = new Map<string, number>()
+  const opened = new Set<Held>()
+  const gens = new Map<string, number>()
 
   function tabSocket(baseURL: string) {
     return socket ??= new HocuspocusProviderWebsocket({
@@ -22,65 +34,60 @@ export function createTab() {
     })
   }
 
-  function forget(provider: HocuspocusProvider) {
-    const providers = socket?.configuration.providerMap
-    providers?.get(provider.effectiveName) === provider && providers.delete(provider.effectiveName)
+  function destroy(held: Held) {
+    opened.delete(held)
+    held.provider.destroy()
   }
 
-  function holdSharedText(name: string, baseURL: string) {
-    let held = texts.get(name)
-    if (!held) {
-      const provider = new HocuspocusProvider({ websocketProvider: tabSocket(baseURL), name: siteTextName(location.host, name) })
-      provider.attach()
-      const text = { provider, holders: 0, closed: false }
-      provider.on('close', () => text.closed = socket?.status === WebSocketStatus.Connected)
-      provider.on('authenticated', () => text.closed = false)
-      held = text
-      texts.set(name, held)
-    }
-    return { provider: held.provider, name: siteTextName(location.host, name), release: holding(name, held) }
-  }
-
-  function holding(name: string, held: { provider: HocuspocusProvider, holders: number, closed: boolean }) {
+  function holding(held: Held) {
     held.holders++
     let released = false
-    return ({ keepDocument = false } = {}) => {
+    return (atOnce: boolean) => {
       if (released) {
         return
       }
       released = true
-      if (--held.holders === 0 && texts.get(name) === held) {
-        texts.delete(name)
-        held.closed && forget(held.provider)
-        held.provider.destroy()
-        keepDocument || held.provider.document.destroy()
-      }
+      held.holders--
+      ;(atOnce || held.holders === 0) && opened.has(held) && destroy(held)
     }
   }
 
-  function closeTabSocket() {
-    texts.forEach(({ provider }) => {
-      provider.destroy()
-      provider.document.destroy()
-    })
-    texts.clear()
-    epochs.clear()
-    socket?.destroy()
-    socket = undefined
+  function open(text: string, room: string, baseURL: string): Opened {
+    const provider = new HocuspocusProvider({ websocketProvider: tabSocket(baseURL), name: room, document: new Y.Doc(), sessionAwareness: true })
+    const held: Held = { text, provider, holders: 0 }
+    opened.add(held)
+    provider.attach()
+    return { text, provider, release: holding(held), hold: () => holding(held).bind(undefined, false) }
   }
 
   return {
-    holdSharedText,
-    closeTabSocket,
-    epochOf: (text: string) => epochs.get(text) ?? 0,
-    knownTexts: () => [...epochs.keys()],
-    holdSynced(text: string) {
-      const name = `${text}@${epochs.get(text) ?? 0}`
-      const held = texts.get(name)
-      return held?.provider.synced ? { provider: held.provider, release: holding(name, held) } : undefined
+    open,
+    connected: () => socket?.status === WebSocketStatus.Connected,
+    onSocket(baseURL: string, event: SocketEvent, listener: (event: never) => void) {
+      const on = tabSocket(baseURL)
+      on.on(event, listener)
+      return () => {
+        on.off(event, listener)
+      }
     },
-    noteEpoch: (text: string, epoch: number) => epochs.set(text, Math.max(epoch, epochs.get(text) ?? 0)),
+    holdSynced(text: string) {
+      const held = [...opened].reverse().find(one => one.text === text && one.provider.synced)
+      if (!held) {
+        return undefined
+      }
+      const release = holding(held)
+      return { provider: held.provider, release: () => release(false) }
+    },
+    genOf: (text: string) => gens.get(text) ?? 0,
+    noteGen: (text: string, gen: number) => gens.set(text, Math.max(gen, gens.get(text) ?? 0)),
+    knownTexts: () => [...new Set([...gens.keys(), ...[...opened].map(held => held.text)])],
+    closeTabSocket() {
+      opened.forEach(destroy)
+      gens.clear()
+      socket?.destroy()
+      socket = undefined
+    },
   }
 }
 
-export const { holdSharedText, closeTabSocket, epochOf, noteEpoch, knownTexts, holdSynced } = createTab()
+export const { open, connected, onSocket, holdSynced, genOf, noteGen, knownTexts, closeTabSocket } = createTab()

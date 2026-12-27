@@ -5,17 +5,17 @@ export const LOADER_MS = 2000
 export const WAITING_MS = 8000
 export const WAITING_TEXT = 'Waiting for the server…'
 
-export type LadderStage = 'none' | 'loader' | 'waiting'
+export type LadderStage = 'loading' | 'waiting' | undefined
 
 export function requestLadder() {
-  const stage = ref<LadderStage>('none')
+  const stage = ref<LadderStage>()
   const started = new Map<string, number>()
   const timers = new Map<string, ReturnType<typeof setTimeout>[]>()
 
   function restage() {
     const oldest = Math.min(...started.values())
     const waited = Date.now() - oldest
-    stage.value = !started.size ? 'none' : waited >= WAITING_MS ? 'waiting' : waited >= LOADER_MS ? 'loader' : 'none'
+    stage.value = !started.size ? undefined : waited >= WAITING_MS ? 'waiting' : waited >= LOADER_MS ? 'loading' : undefined
   }
 
   function end(key: string) {
