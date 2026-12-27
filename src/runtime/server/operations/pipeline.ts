@@ -17,7 +17,7 @@ import { noticeOf } from './notice'
 import { publishOp } from './ops/publish'
 import { deleteDraftOp } from './ops/delete-draft'
 import { restoreOp } from './ops/restore'
-import { movedOnly, outsideOp } from './ops/outside'
+import { movedOnly, outsideOp, pastOfRoom } from './ops/outside'
 import { keepOp, missed } from './ops/keep'
 import { refuseOp } from './ops/refuse'
 import { goneOp } from './ops/gone'
@@ -103,7 +103,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
         }
         started.outside = outside = fresh
       }
-      return held(outside) || await movedOnly(core, outside) ? 'none' : 'run'
+      return held(outside) || pastOfRoom(core, outside) || await movedOnly(core, outside) ? 'none' : 'run'
     }
     catch {
       return 'again'

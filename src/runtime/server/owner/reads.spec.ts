@@ -100,4 +100,54 @@ describe('the owner\'s reads', () => {
 
     expect([created.sent[0]!.kind, created.sent[0]!.iri, made?.version, await refused.reads.writeRow({ iri: DRAFT, version: 1, row: { iri: ROW, version: 4 } }, blob, 'hash')]).toEqual(['createRow', DRAFT, 1, undefined])
   })
+
+  test('a row write whose answer never came is read back, and has landed when the row holds what was sent', async () => {
+    let held = stored(4)
+    const { reads, sent } = api((request) => {
+      if (request.kind === 'rows') {
+        return { status: 200, body: { member: [held] } }
+      }
+      held = { ...stored(5), state: request.body!.state as string, htmlHash: 'hash' }
+      return { status: 0 }
+    })
+    const row = await reads.writeRow({ iri: DRAFT, version: 1, row: { iri: ROW, version: 4 } }, blob, 'hash')
+
+    expect([row?.version, sent.filter(({ kind }) => kind === 'writeRow').length]).toEqual([5, 1])
+  })
+
+  test('a row write whose answer never came and that the row doesn\'t hold is sent again over the same version, so it can never land after it was given up', async () => {
+    const { reads, sent } = api((request) => {
+      if (request.kind === 'rows') {
+        return { status: 200, body: { member: [stored(4)] } }
+      }
+      return sent.filter(({ kind }) => kind === 'writeRow').length > 1 ? { status: 200, body: { ...stored(5), state: request.body!.state, htmlHash: 'hash' } } : { status: 0 }
+    })
+    const row = await reads.writeRow({ iri: DRAFT, version: 1, row: { iri: ROW, version: 4 } }, blob, 'hash')
+
+    expect([row?.version, sent.filter(({ kind }) => kind === 'writeRow').map(({ ifMatch }) => ifMatch)]).toEqual([5, ['"4"', '"4"']])
+  })
+
+  test('a row write sent again and refused, because its first try landed late, has landed only when the row holds what was sent', async () => {
+    let held = stored(4)
+    let writes = 0
+    const { reads } = api((request) => {
+      if (request.kind === 'rows') {
+        return { status: 200, body: { member: [held] } }
+      }
+      if (++writes === 1) {
+        return { status: 0 }
+      }
+      held = { ...stored(5), state: request.body!.state as string, htmlHash: 'hash' }
+      return { status: 412, body: held }
+    })
+    const other = api(request => request.kind === 'rows' ? { status: 200, body: { member: [stored(4)] } } : { status: 0 })
+
+    expect([(await reads.writeRow({ iri: DRAFT, version: 1, row: { iri: ROW, version: 4 } }, blob, 'hash'))?.version, await other.reads.writeRow({ iri: DRAFT, version: 1, row: { iri: ROW, version: 4 } }, blob, 'hash'), other.sent.filter(({ kind }) => kind === 'writeRow').length]).toEqual([5, undefined, 3])
+  })
+
+  test('a new row whose answer never came is read back, but never created again', async () => {
+    const { reads, sent } = api(request => request.kind === 'rows' ? { status: 200, body: { member: [] } } : { status: 0 })
+
+    expect([await reads.writeRow({ iri: DRAFT, version: 1, row: undefined }, blob, 'hash'), sent.map(({ kind }) => kind)]).toEqual([undefined, ['createRow', 'rows']])
+  })
 })

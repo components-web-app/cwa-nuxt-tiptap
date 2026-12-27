@@ -1,4 +1,4 @@
-// Reads and writes what the API stores for a text's owner: a component as published or as its draft, its state row or, when that can't be used, where it is, both together, the row written for a version, the text a version leads to now, and a read of the room's target that no save or op moved on meanwhile.
+// Reads and writes what the API stores for a text's owner: a component as published or as its draft, its state row or, when that can't be used, where it is, both together, the row written for a version, read back when its answer never came and sent again over the same version until the row or an answer says it landed, so it never lands after it was given up, the text a version leads to now, and a read of the room's target that no save or op moved on meanwhile.
 import type { Answer, OwnerRequest } from '../linking/relay-write'
 import type { StateBlob, TextBlobs } from '../text/state-blob'
 import { readRow, readUnread } from '../text/state-row'
@@ -12,6 +12,7 @@ export class ReadFailed extends Error {
 }
 
 const ok = (answer: Answer) => answer.status >= 200 && answer.status < 300
+const WRITE_TRIES = 3
 
 export function createReads({ field, live, blobs, request }: { field: string, live: string, blobs: TextBlobs, request: (build: OwnerRequest, iri: string) => Promise<Answer> }) {
   async function storedRow(iri: string) {
@@ -43,10 +44,21 @@ export function createReads({ field, live, blobs, request }: { field: string, li
     async writeRow(target: Pick<Target, 'iri' | 'version' | 'unread'> & { row: Pick<Row, 'iri' | 'version'> | undefined }, blob: StateBlob, htmlHash: string): Promise<Row | undefined> {
       const body = { state: blobs.encode(blob, htmlHash), htmlHash, forVersion: target.version }
       const row = target.row ?? target.unread
-      const answer = row
-        ? await request({ kind: 'writeRow', iri: target.iri, row: row.iri, ifMatch: `"${row.version}"`, background: true, body }, target.iri)
-        : await request({ kind: 'createRow', iri: target.iri, background: true, body }, target.iri)
-      return ok(answer) ? readRow(answer.body, blobs) : undefined
+      const landed = () => rowOf(target.iri).then(held => held?.state === body.state ? held : undefined, () => undefined)
+      for (let tries = 0; tries < WRITE_TRIES; tries++) {
+        const answer = row
+          ? await request({ kind: 'writeRow', iri: target.iri, row: row.iri, ifMatch: `"${row.version}"`, background: true, body }, target.iri)
+          : await request({ kind: 'createRow', iri: target.iri, background: true, body }, target.iri)
+        if (ok(answer)) {
+          return readRow(answer.body, blobs)
+        }
+        const unanswered = answer.status === 0
+        const held = unanswered || (tries > 0 && answer.status === 412) ? await landed() : undefined
+        if (held || !unanswered || !row) {
+          return held
+        }
+      }
+      return undefined
     },
   }
 }
