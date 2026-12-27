@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { ownChanges } from '../../co-editing/own-changes'
 import { roomName } from '../../co-editing/room-name'
-import { decodeStateBlob } from '../text/state-blob'
 import { createOwnerSite, LIVE, SITE } from '../../../../test/utils/owner-site'
 import type { Call, OwnerSite } from '../../../../test/utils/owner-site'
 import { answersLocks, heardOn, restore, startOp, untilGo } from '../../../../test/utils/owner-ops'
