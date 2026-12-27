@@ -21,6 +21,7 @@ export interface Messages {
     | { type: 'lineage', gen: number }
     | { type: 'go', opId: string }
     | { type: 'fail', opId: string, reason: string }
+    | { type: 'saved', base: Uint8Array }
   op:
     | { type: 'owner', term: number, server: string }
     | { type: 'typed', term: number, server: string, conn: string, room: string }
@@ -66,6 +67,7 @@ const shapes: { [H in Hop]: Record<string, Shape> } = {
     lineage: { gen: 'count' },
     go: { opId: 'text' },
     fail: { opId: 'text', reason: 'text' },
+    saved: { base: 'bytes' },
   },
   op: {
     owner: { term: 'count', server: 'text' },

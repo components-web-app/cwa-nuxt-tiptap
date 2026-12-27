@@ -1,4 +1,4 @@
-// One text as one relay holds it: its windows, the highest owner term it has heard, its op channel, and its part in the text's locks, hellos, lineage, presence and refusals.
+// One text as one relay holds it: its windows, the highest owner term it has heard, its op channel, and its part in the text's locks, hellos, saves, lineage, presence and refusals.
 import type * as Y from 'yjs'
 import { decodeMessage } from '../../co-editing/protocol'
 import type { Messages } from '../../co-editing/protocol'
@@ -73,6 +73,7 @@ export async function holdText(text: Text, deps: HeldDeps) {
         return
       case 'saved':
         held.highest = message.term
+        windows().filter(conn => conn.room === message.room).forEach(conn => deps.tell(conn.id, { type: 'saved', base: message.snapshot }))
         return deps.saved(conns, message.room, message.snapshot)
       case 'unlock':
         return refusals.unlocked(message.opId)

@@ -1,4 +1,4 @@
-// The fence a session rejoins through: the join its editor was last built on, what the window last saw of the owner, and a rejoin's wait for the owner's hello before it builds, merges only its own words, or shows them in the conflict message.
+// The fence a session rejoins through: the join its editor was last built on, what the window last saw of the owner and its last save, and a rejoin's wait for the owner's hello before it builds, merges only its own words, or shows them in the conflict message, and then settles any Keep mine still pending against the fresh doc.
 import * as Y from 'yjs'
 import type { Conflict, Hello, Seen, TextSessionDeps } from './contracts'
 import type { OpenJoin } from './join'
@@ -15,6 +15,7 @@ export interface FenceDeps {
   notice: (text: string | undefined) => void
   release: (replay: boolean) => void
   lockedOn: (join: OpenJoin) => boolean
+  keeps: { any: () => boolean, rejoined: (doc: Y.Doc) => void }
 }
 
 function copyOf(doc: Y.Doc) {
@@ -23,7 +24,7 @@ function copyOf(doc: Y.Doc) {
   return copy
 }
 
-export function useFence({ deps, show, notice, release, lockedOn }: FenceDeps) {
+export function useFence({ deps, show, notice, release, lockedOn, keeps }: FenceDeps) {
   let built: OpenJoin | undefined
   let seen: Seen | undefined
   let base: Uint8Array | undefined
@@ -63,6 +64,7 @@ export function useFence({ deps, show, notice, release, lockedOn }: FenceDeps) {
     }
     build(join)
     decided.kind === 'conflict' && show({ text: decided.text, ...(decided.notice && { notice: decided.notice }) }, old)
+    keeps.rejoined(join.doc)
     hello && heard(hello, join)
     release(decided.kind !== 'conflict')
   }
@@ -85,7 +87,7 @@ export function useFence({ deps, show, notice, release, lockedOn }: FenceDeps) {
     },
     synced(join: OpenJoin) {
       const pending = waiting?.join === join ? waiting : undefined
-      if (pending && built?.own.any()) {
+      if (pending && (built?.own.any() || keeps.any())) {
         pending.timer = setTimeout(() => {
           pending.timedOut = true
           decide()
@@ -95,6 +97,9 @@ export function useFence({ deps, show, notice, release, lockedOn }: FenceDeps) {
       waiting = undefined
       build(join)
       lockedOn(join) || release(true)
+    },
+    saved(next: Uint8Array) {
+      base = next
     },
     saw(unlock: { ops: number, base: Uint8Array }) {
       seen &&= { ...seen, ops: unlock.ops }

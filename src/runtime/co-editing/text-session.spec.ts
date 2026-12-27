@@ -368,6 +368,35 @@ describe('a server closing one session', () => {
     expect([server.open(), window.join().name, window.session.conflict.value?.text]).toEqual([[room(1)], room(1), 'mine Hello'])
   })
 
+  test('37: a window whose typing was all saved moves to a new gen with no message, its base being the last save', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    server.tell(room(), { type: 'saved', base: server.save(room()) })
+    await window.settle()
+    server.set(room(1), 'mine Hello')
+    server.state.gen = 1
+    server.tell(room(), { type: 'lineage', gen: 1 })
+    await window.settle()
+
+    expect([window.join().name, window.text(), window.session.conflict.value]).toEqual([room(1), 'mine Hello', undefined])
+  })
+
+  test('37: typing after the last save still shows in the message on a move to a new gen', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    server.tell(room(), { type: 'saved', base: server.save(room()) })
+    window.type('more ')
+    await window.settle()
+    server.set(room(1), 'mine Hello')
+    server.state.gen = 1
+    server.tell(room(), { type: 'lineage', gen: 1 })
+    await window.settle()
+
+    expect(window.session.conflict.value?.text).toBe('more mine Hello')
+  })
+
   test('37: a window that later joins the text again joins the newest gen', async () => {
     const window = await sessionWindow()
     server.state.gen = 2
@@ -748,6 +777,143 @@ describe('the conflict message', () => {
     await window.settle()
 
     expect(window.session.conflict.value?.text).toBe('mine Hello')
+  })
+
+  async function keptTwice() {
+    const window = await conflicted()
+    await window.session.keepMine()
+    await window.settle()
+    const prior = server.save(room())
+    window.type('more ')
+    await window.settle()
+    server.lock(room(), 'op-2')
+    await window.settle()
+    server.set(room(), 'Again')
+    server.unlock(room(), { opId: 'op-2', saved: prior })
+    await window.settle()
+    const shown = window.session.conflict.value?.text
+    await window.session.keepMine()
+    await window.settle()
+    const [first, second] = sent(window, 'start').map(message => (message as { opId: string }).opId)
+    return { window, shown, first: first!, second: second! }
+  }
+
+  test('a second Keep mine while the first is pending keeps both: the first failing shows its words again', async () => {
+    const { window, shown, first } = await keptTwice()
+
+    server.tell(room(), { type: 'fail', opId: first, reason: 'unsaved' })
+    await window.settle()
+
+    expect([shown, window.session.conflict.value?.text]).toEqual(['more Restored', 'mine Hello'])
+  })
+
+  test('two keeps that both fail show their words one after the other, never one over the other', async () => {
+    const { window, first, second } = await keptTwice()
+    server.tell(room(), { type: 'fail', opId: first, reason: 'unsaved' })
+    server.tell(room(), { type: 'fail', opId: second, reason: 'unsaved' })
+    await window.settle()
+    const shown = window.session.conflict.value?.text
+
+    window.session.useTheirs()
+    await window.settle()
+
+    expect([shown, window.session.conflict.value?.text]).toEqual(['mine Hello', 'more Restored'])
+  })
+
+  test('a keep\'s fail heard twice shows its words once', async () => {
+    const window = await conflicted()
+    await window.session.keepMine()
+    await window.settle()
+    const opId = (sent(window, 'start')[0] as { opId: string }).opId
+    server.tell(room(), { type: 'fail', opId, reason: 'unsaved' })
+    await window.settle()
+    window.session.useTheirs()
+
+    server.tell(room(), { type: 'fail', opId, reason: 'unsaved' })
+    await window.settle()
+
+    expect(window.session.conflict.value).toBeUndefined()
+  })
+
+  test('disconnecting forgets the words still waiting to be shown again', async () => {
+    const { window, first, second } = await keptTwice()
+    server.tell(room(), { type: 'fail', opId: first, reason: 'unsaved' })
+    server.tell(room(), { type: 'fail', opId: second, reason: 'unsaved' })
+    await window.settle()
+    window.session.disconnect()
+    window.session.connect()
+    await window.settle()
+    const prior = server.save(room())
+    window.type('late ')
+    await window.settle()
+    server.lock(room(), 'op-3')
+    await window.settle()
+    server.set(room(), 'Third')
+    server.unlock(room(), { opId: 'op-3', saved: prior })
+    await window.settle()
+    const shown = window.session.conflict.value?.text
+
+    window.session.useTheirs()
+    await window.settle()
+
+    expect([shown, window.session.conflict.value]).toEqual(['late Again', undefined])
+  })
+
+  async function keptThenLockExpired() {
+    const window = await conflicted()
+    await window.session.keepMine()
+    await window.settle()
+    const opId = (sent(window, 'start').at(-1) as { opId: string }).opId
+    server.lock(room(), opId)
+    await window.settle()
+    return { window, opId, first: window.join() }
+  }
+
+  test('a Keep mine pending when its join ends shows its words again on the rejoin', async () => {
+    const { window, first } = await keptThenLockExpired()
+
+    await window.settle(LOCK_EXPIRES_MS)
+
+    expect([first.ended, window.join() !== first, window.session.conflict.value?.text]).toEqual([true, true, 'mine Hello'])
+  })
+
+  test('a Keep mine pending when its join ends ends quietly on a rejoin whose fresh doc holds its words', async () => {
+    const { window, first } = await keptThenLockExpired()
+    server.hold(window.provider())
+    server.set(room(), 'mine Hello')
+
+    await window.settle(LOCK_EXPIRES_MS)
+
+    expect([first.ended, window.session.conflict.value]).toEqual([true, undefined])
+  })
+
+  test('a Keep mine pending when its join ends is settled by its unlock on the rejoin, which the op locked too', async () => {
+    const { window, opId, first } = await keptThenLockExpired()
+    server.answer.holdJoins = true
+    await window.settle(LOCK_EXPIRES_MS)
+    server.tell(room(), { type: 'lock', opId, until: Date.now() + 5000 })
+    server.answer.holdJoins = false
+    server.releaseJoins()
+    await window.settle()
+    const during = window.session.conflict.value
+
+    server.unlock(room(), { opId, saved: server.save(room()) })
+    await window.settle()
+
+    expect([first.ended, during, window.session.conflict.value?.text]).toEqual([true, undefined, 'mine Hello'])
+  })
+
+  test('a Keep mine pending when a join with nothing typed ends shows its words again on the rejoin', async () => {
+    const { window } = await keptThenLockExpired()
+    await window.settle(LOCK_EXPIRES_MS)
+    await window.session.keepMine()
+    await window.settle()
+    const second = window.join()
+
+    server.close(window.provider())
+    await window.settle(HELLO_MS)
+
+    expect([second.ended, window.session.conflict.value?.text]).toEqual([true, 'mine Hello'])
   })
 
   test('Use theirs drops the message, changes nothing and sends nothing', async () => {

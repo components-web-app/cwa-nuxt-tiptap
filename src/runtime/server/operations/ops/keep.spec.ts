@@ -24,13 +24,31 @@ describe('keep mine', () => {
     ])
   })
 
+  test.each(['outside', 'failed', 'unsaved'] as const)('a keep whose own save ends %s fails before its unlock, so its window shows its words again while the room still holds them', async (outcome) => {
+    const { world } = ready({ servers: ['a', 'b'] })
+    world.saving = async input => input.html === world.room.saved.html ? 'nothing' : outcome
+    world.start(keepOf('<p>Mine</p>', world.room.saved.y), { server: 'b', conn: 'b-keeper' })
+    await world.advance(2000)
+
+    expect([world.html(), world.sent.flatMap(message => message.type === 'fail' || message.type === 'unlock' ? [[message.type, message.opId]] : [])]).toEqual(['<p>Mine</p>', [['fail', 'op-1'], ['unlock', 'op-1']]])
+  })
+
+  test.each(['saved', 'nothing'] as const)('a keep whose own save ends %s only unlocks', async (outcome) => {
+    const { world } = ready({ servers: ['a', 'b'] })
+    world.saving = async input => input.html === world.room.saved.html ? 'nothing' : outcome
+    world.start(keepOf('<p>Mine</p>', world.room.saved.y), { server: 'b', conn: 'b-keeper' })
+    await world.advance(2000)
+
+    expect(world.sent.flatMap(message => message.type === 'fail' || message.type === 'unlock' ? [message.type] : [])).toEqual(['unlock'])
+  })
+
   test('use theirs changes nothing: a window keeping the text the room already holds edits nothing and notices nobody (26)', async () => {
     const { world, unlocked } = ready()
     const before = Y.encodeStateVector(world.doc)
     world.start(keepOf('<p>Start</p>', world.room.saved.y), { server: 'b', conn: 'b-keeper' })
     await world.advance(2000)
 
-    expect([Y.encodeStateVector(world.doc), world.saves.length, world.writes.length, unlocked()?.notice]).toEqual([before, 1, 0, undefined])
+    expect([Y.encodeStateVector(world.doc), world.saves.length, world.writes.length, unlocked()?.notice, world.of('fail')]).toEqual([before, 1, 0, undefined, []])
   })
 })
 

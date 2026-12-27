@@ -25,6 +25,7 @@ const samples: { [H in Hop]: Messages[H][] } = {
     { type: 'lineage', gen: 2 },
     { type: 'go', opId: 'op-1' },
     { type: 'fail', opId: 'op-1', reason: 'timeout' },
+    { type: 'saved', base: bytes(3, 4) },
   ],
   op: [
     { type: 'owner', term: 7, server: 'server-a' },

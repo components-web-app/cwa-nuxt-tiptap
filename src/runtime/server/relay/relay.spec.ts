@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
-import { createRelayWorld, LIVE, SITE } from '../../../../test/utils/relay-world'
+import { createRelayWorld, LIVE, roomAt, SITE } from '../../../../test/utils/relay-world'
 import { personKey } from '../access/access'
 import { RENEW_MS } from '../owner/lease'
 import type { ApiFetch } from '../owner/ports'
@@ -94,6 +94,18 @@ describe('typing and leaving', () => {
     await world.advance(0)
 
     expect([claimed, world.relay().claimed(alice.id), world.of('typed').length]).toEqual([false, true, 2])
+  })
+
+  test('a save tells each window in its room the save\'s snapshot as its base, and none in another room', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    const bob = await world.open()
+    const snapshot = Y.encodeSnapshot(Y.snapshot(world.roomDoc()))
+
+    await world.say({ type: 'saved', room: alice.room, version: 2, snapshot })
+    await world.say({ type: 'saved', room: roomAt(1), version: 3, snapshot: Y.encodeSnapshot(Y.emptySnapshot) })
+
+    expect([alice.told('saved'), bob.told('saved')]).toEqual([[{ type: 'saved', base: snapshot }], [{ type: 'saved', base: snapshot }]])
   })
 
   test('a window leaving with typing unsaved hands it to the owner to save as them', async () => {

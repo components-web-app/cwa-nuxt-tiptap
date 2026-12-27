@@ -89,6 +89,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
     let base = Y.encodeSnapshot(core.room().saved.snapshot)
     let said: string | undefined
     let reason: string | undefined
+    let landed = true
     try {
       ops = await core.nextOps()
       acting()
@@ -114,7 +115,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
       current.edited = true
       edited = applyEdit(core, own ?? (folded && { html: folded.html }), from)
       if (edited.changed || core.room().target !== settled || current.folded) {
-        await saveEdit(core, edited, holderFor(started))
+        landed = ['saved', 'nothing'].includes(await saveEdit(core, edited, holderFor(started)))
       }
       await desc.after?.(ctx)
       said = desc.notice(ctx) ?? (folded && edited.changed ? noticeOf('outside') : undefined)
@@ -139,6 +140,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
     }
     else {
       notice = said
+      started.kind === 'keep' && !landed && fail(started, 'unsaved')
     }
     unlock(core, { opId: started.opId, ops, edited: edited ?? applyEdit(core, undefined, from), base, notice: edited && said, actor: started.person })
     core.log('unlock', { op: started.opId, kind: started.kind })
