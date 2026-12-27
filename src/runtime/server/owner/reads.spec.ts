@@ -3,6 +3,7 @@ import * as Y from 'yjs'
 import { blobs } from '../../../../test/utils/signed-blobs'
 import type { Answer, OwnerRequest } from '../linking/relay-write'
 import { createReads, ReadFailed } from './reads'
+import { createStateBlobs } from '../text/state-blob'
 
 const LIVE = '/_api/component/html_contents/1'
 const DRAFT = '/_api/component/html_contents/2'
@@ -47,6 +48,15 @@ describe('the owner\'s reads', () => {
       { gone: false, iri: LIVE, draft: false, version: 7, html: '<p>Live</p>', row: undefined, item: items[LIVE] },
       { gone: false, iri: DRAFT, draft: true, version: 1, html: '<p>Draft</p>', row: { iri: ROW, version: 4, gen: 1 } },
     ])
+  })
+
+  test('fresh gives where a stored row is and the generation it names, when its state can\'t be used, and no row', async () => {
+    const other = createStateBlobs('another secret, of at least 32 characters')
+    const { reads } = api(request => request.kind === 'rows' ? { status: 200, body: { member: [{ ...stored(), state: other.encode({ ...blob, gen: 2 }) }] } } : answers(request))
+    const fresh = await reads.fresh(DRAFT)
+    const usable = await api(answers).reads.fresh(DRAFT)
+
+    expect([fresh, usable]).toMatchObject([{ row: undefined, unread: { iri: ROW, version: 4, gen: 2 } }, { row: { iri: ROW }, unread: undefined }])
   })
 
   test('a component the API no longer has is gone', async () => {

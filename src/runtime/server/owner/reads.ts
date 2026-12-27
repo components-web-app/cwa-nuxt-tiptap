@@ -1,7 +1,7 @@
-// Reads and writes what the API stores for a text's owner: a component as published or as its draft, its state row, both together, the row written for a version, the text a version leads to now, and a read of the room's target that no save or op moved on meanwhile.
+// Reads and writes what the API stores for a text's owner: a component as published or as its draft, its state row or, when that can't be used, where it is, both together, the row written for a version, the text a version leads to now, and a read of the room's target that no save or op moved on meanwhile.
 import type { Answer, OwnerRequest } from '../linking/relay-write'
 import type { StateBlob, StateBlobs } from '../text/state-blob'
-import { readRow } from '../text/state-row'
+import { readRow, readUnread } from '../text/state-row'
 import type { Row } from '../text/state-row'
 import type { Fresh, Html, Target, TextRoom } from './core'
 
@@ -14,18 +14,23 @@ export class ReadFailed extends Error {
 const ok = (answer: Answer) => answer.status >= 200 && answer.status < 300
 
 export function createReads({ field, live, blobs, request }: { field: string, live: string, blobs: StateBlobs, request: (build: OwnerRequest, iri: string) => Promise<Answer> }) {
-  async function rowOf(iri: string) {
+  async function storedRow(iri: string) {
     const answer = await request({ kind: 'rows', iri, background: true }, iri)
     if (!ok(answer)) {
       throw new ReadFailed(iri, answer.status)
     }
-    return readRow((((answer.body ?? {}) as { member?: unknown[] }).member ?? [])[0], blobs)
+    return (((answer.body ?? {}) as { member?: unknown[] }).member ?? [])[0]
+  }
+
+  async function rowOf(iri: string) {
+    return readRow(await storedRow(iri), blobs)
   }
 
   return {
     rowOf,
     async fresh(iri: string): Promise<Fresh> {
-      const [answer, row] = await Promise.all([request({ kind: 'read', iri, ...(iri === live && { published: true }), background: true }, iri), rowOf(iri)])
+      const [answer, stored] = await Promise.all([request({ kind: 'read', iri, ...(iri === live && { published: true }), background: true }, iri), storedRow(iri)])
+      const row = readRow(stored, blobs)
       if (answer.status === 404) {
         return { gone: true }
       }
@@ -33,12 +38,13 @@ export function createReads({ field, live, blobs, request }: { field: string, li
         throw new ReadFailed(iri, answer.status)
       }
       const item = (answer.body ?? {}) as Record<string, any>
-      return { gone: false, iri, draft: iri !== live, version: Number(item._metadata?.version), html: (item[field] ?? null) as Html, row, item }
+      return { gone: false, iri, draft: iri !== live, version: Number(item._metadata?.version), html: (item[field] ?? null) as Html, row, unread: row ? undefined : readUnread(stored), item }
     },
-    async writeRow(target: Pick<Target, 'iri' | 'version'> & { row: Pick<Row, 'iri' | 'version'> | undefined }, blob: StateBlob, htmlHash: string): Promise<Row | undefined> {
+    async writeRow(target: Pick<Target, 'iri' | 'version' | 'unread'> & { row: Pick<Row, 'iri' | 'version'> | undefined }, blob: StateBlob, htmlHash: string): Promise<Row | undefined> {
       const body = { state: blobs.encode(blob), htmlHash, forVersion: target.version }
-      const answer = target.row
-        ? await request({ kind: 'writeRow', iri: target.iri, row: target.row.iri, ifMatch: `"${target.row.version}"`, background: true, body }, target.iri)
+      const row = target.row ?? target.unread
+      const answer = row
+        ? await request({ kind: 'writeRow', iri: target.iri, row: row.iri, ifMatch: `"${row.version}"`, background: true, body }, target.iri)
         : await request({ kind: 'createRow', iri: target.iri, background: true, body }, target.iri)
       return ok(answer) ? readRow(answer.body, blobs) : undefined
     },

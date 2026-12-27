@@ -4,7 +4,7 @@ import type { Messages } from '../../co-editing/protocol'
 import type { Answer, OwnerRequest } from '../linking/relay-write'
 import type { Holder } from '../saving/proxy'
 import type { StateBlobs } from '../text/state-blob'
-import type { Row } from '../text/state-row'
+import type { Row, Unread } from '../text/state-row'
 import type { Text } from './names'
 import type { Clock } from './ports'
 
@@ -21,6 +21,7 @@ export interface Target {
   version: number
   html: Html
   row: Row | undefined
+  unread?: Unread
 }
 
 export interface Saved {
@@ -41,7 +42,7 @@ export interface TextRoom {
 
 export type Fresh
   = | { gone: true }
-    | { gone: false, iri: string, draft: boolean, version: number, html: Html, row: Row | undefined, item: unknown }
+    | { gone: false, iri: string, draft: boolean, version: number, html: Html, row: Row | undefined, unread?: Unread, item: unknown }
 
 export interface SaveInput {
   y: Uint8Array

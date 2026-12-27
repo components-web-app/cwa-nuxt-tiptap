@@ -54,7 +54,7 @@ export async function saveEdit(core: OwnerCore, edited: Edited, holder?: Holder)
   return row ? 'saved' : 'failed'
 }
 
-export const targetOf = (core: OwnerCore, fresh: Extract<Fresh, { gone: false }>): Target => ({ iri: fresh.iri, draft: fresh.draft, publishable: core.room().target.publishable, version: fresh.version, html: fresh.html, row: fresh.row })
+export const targetOf = (core: OwnerCore, fresh: Extract<Fresh, { gone: false }>): Target => ({ iri: fresh.iri, draft: fresh.draft, publishable: core.room().target.publishable, version: fresh.version, html: fresh.html, row: fresh.row, unread: fresh.unread })
 
 export function rebuilt(core: OwnerCore, y: Uint8Array, html: Html) {
   const doc = new Y.Doc({ gc: false })

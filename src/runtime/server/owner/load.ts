@@ -48,7 +48,7 @@ export async function loadText(deps: LoadDeps, counted: number): Promise<Loaded 
   const draftIri = (live.item as Record<string, unknown>).draftResource
   const draft = typeof draftIri === 'string' ? await reads.fresh(draftIri) : undefined
   const drafted = draft && !draft.gone ? draft : undefined
-  const found: Found = { live: { iri: text.iri, item: live.item as Record<string, unknown> }, liveRow: live.row, ...(drafted && { draft: { iri: drafted.iri, item: drafted.item as Record<string, unknown> }, draftRow: drafted.row }) }
+  const found: Found = { live: { iri: text.iri, item: live.item as Record<string, unknown> }, liveRow: live.row, liveUnread: live.unread, ...(drafted && { draft: { iri: drafted.iri, item: drafted.item as Record<string, unknown> }, draftRow: drafted.row, draftUnread: drafted.unread }) }
   const rows = [found.liveRow, found.draftRow].filter((row): row is Row => !!row)
   const term = termAbove(counted, rows.map(row => row.term))
   deps.termed(term)

@@ -34,6 +34,13 @@ describe('the history a text\'s room is loaded from', () => {
     ]).toEqual([{ seed: { gen: 0, lineage: 'l-new' } }, { seed: { gen: 4, lineage: 'l-new' } }])
   })
 
+  test('of a target whose stored row can\'t be used, is seeded from the HTML, even beside the other version\'s row, one generation above any the rows name', () => {
+    expect([
+      lineageFor({ target: undefined, unread: true, other: rowOf({ gen: 1 }), gens: [5, 1], newLineage: fresh }),
+      lineageFor({ target: undefined, unread: true, other: undefined, newLineage: fresh }),
+    ]).toEqual([{ seed: { gen: 6, lineage: 'l-new' } }, { seed: { gen: 0, lineage: 'l-new' } }])
+  })
+
   test('of another lineage than the other version\'s row, is loaded one generation above both, so a window holding the other history never merges into it', () => {
     const target = rowOf({ gen: 2, lineage: 'l-2' })
 

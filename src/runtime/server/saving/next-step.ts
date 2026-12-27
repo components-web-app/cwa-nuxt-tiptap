@@ -76,7 +76,7 @@ export function judge(kind: Judge, fresh: Fresh, { target, savedHtml, lineage, t
   const room = { savedHtml: lastSaved(savedHtml, target), lineage }
   const ourUncleaned = !!row && row.state === uncleaned && row.lineage === lineage && fresh.html === room.savedHtml
   if (kind === 'draftGone' && !fresh.draft ? tookOurWords(fresh, room) : adopts(fresh, room, hash) || ourUncleaned) {
-    return { is: 'adopt', target: { iri: fresh.iri, draft: fresh.draft, publishable: target.publishable, version: fresh.version, html: fresh.html, row } }
+    return { is: 'adopt', target: { iri: fresh.iri, draft: fresh.draft, publishable: target.publishable, version: fresh.version, html: fresh.html, row, unread: fresh.unread } }
   }
   return { is: 'outside', fresh }
 }

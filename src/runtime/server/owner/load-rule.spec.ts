@@ -53,6 +53,20 @@ describe('the load rule', () => {
     expect([found.history, found.outside]).toEqual([{ seed: { gen: 0, lineage: 'l-new' } }, false])
   })
 
+  test('a version whose stored row can\'t be used keeps where that row is, and is seeded from its HTML, one generation above any either version\'s row names, and runs no outside op', () => {
+    const live = { iri: LIVE, item: item('<p>Live</p>', 4) }
+    const unread = { iri: '/_/collaboration_states/2', version: 5, gen: 2 }
+    const alone = plan({ live, liveUnread: unread })
+    const drafted = plan({ live, draft: { iri: DRAFT, item: item('<p>Draft</p>', 1) }, liveRow: rowOf({ gen: 1 }), draftUnread: unread })
+    const beside = plan({ live, draft: { iri: DRAFT, item: item('<p>Draft</p>', 1) }, draftRow: rowOf({ gen: 1 }), liveUnread: { ...unread, gen: 6 } })
+
+    expect([alone.history, alone.outside, alone.target.unread, drafted.history, drafted.target.unread, beside.history, beside.target.unread]).toEqual([
+      { seed: { gen: 3, lineage: 'l-new' } }, false, unread,
+      { seed: { gen: 3, lineage: 'l-new' } }, unread,
+      { load: rowOf({ gen: 1 }), gen: 1 }, undefined,
+    ])
+  })
+
   test('a field with no HTML is stored as none', () => {
     expect(plan({ live: { iri: LIVE, item: { _metadata: { version: 1 } } } }).target.html).toBeNull()
   })

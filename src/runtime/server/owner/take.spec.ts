@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest'
 import { createOwnerSite, LIVE, rowFor, SITE } from '../../../../test/utils/owner-site'
 import type { Call, OwnerSite } from '../../../../test/utils/owner-site'
 import { answersLocks, restore, startOp, untilGo } from '../../../../test/utils/owner-ops'
+import { createStateBlobs } from '../text/state-blob'
 
 const STATES = '/_/collaboration_states'
 
@@ -196,6 +197,49 @@ describe('taking a text', () => {
     await site.advance(1000)
 
     expect([stateCalls(site).map(({ method }) => method), site.api.state?.forVersion, site.storedState()?.gen, window.html(), site.projected()]).toEqual([['GET', 'POST'], 2, 0, '<p>From the HTML</p>', '<p>From the HTML</p>'])
+  })
+
+  describe('a version whose stored row can\'t be used', () => {
+    const other = createStateBlobs('another secret, of at least 32 characters')
+    const tampered = (field: 'y' | 'authors') => {
+      const stored = rowFor(['Old'])
+      const changed = { y: JSON.parse(rowFor(['Other']).state).y, authors: { users: ['/u/1'], ids: [[7, 0]] } }
+      return { ...stored, state: JSON.stringify({ ...JSON.parse(stored.state), [field]: changed[field] }) }
+    }
+
+    test.each([
+      ['signed under another secret', rowFor(['Old'], { signedWith: other })],
+      ['with its state changed after it was signed', tampered('y')],
+      ['with its authors changed after it was signed', tampered('authors')],
+      ['of the earlier form', { ...rowFor(['Old']), state: JSON.stringify({ doc: 'AAA=', ledger: { at: {} } }) }],
+    ])('%s, is rebuilt from its HTML under a new lineage, written over that row', async (_name, state) => {
+      const site = await createOwnerSite({ live: { html: '<p>From the HTML</p>', version: 2 }, state })
+      const version = site.api.state!.version
+      await site.open('a')
+      await site.advance(1000)
+      const window = await site.open('a')
+      await site.advance(1000)
+
+      expect([stateCalls(site).map(({ method, ifMatch }) => [method, ifMatch]), site.api.state?.version, site.storedState()?.lineage === 'l-1', window.html(), site.projected()]).toEqual([[['GET', undefined], ['PATCH', `"${version}"`]], version + 1, false, '<p>From the HTML</p>', '<p>From the HTML</p>'])
+    })
+
+    test('is rebuilt one generation above the one it names, so a window on that generation\'s room is moved to the new one', async () => {
+      const site = await createOwnerSite({ live: { html: '<p>From the HTML</p>', version: 2 }, state: rowFor(['Old'], { gen: 2, signedWith: other }) })
+      await site.open('a')
+      await site.advance(1000)
+      const stale = await site.open('b', 'bob', { gen: 2 })
+      await site.advance(5000)
+
+      expect([site.storedState()?.gen, stale.inbox.filter(({ type }) => type === 'lineage'), stale.closed]).toEqual([3, [{ type: 'lineage', gen: 3 }], 'lineage'])
+    })
+
+    test('signed under the site\'s secret, it loads as it is', async () => {
+      const site = await createOwnerSite({ live: { html: '<p>Old</p>', version: 2 }, state: { ...rowFor(['Old']), forVersion: 2 } })
+      const window = await site.open('a')
+      await site.advance(1000)
+
+      expect([stateCalls(site).map(({ method }) => method), site.storedState()?.lineage, window.html()]).toEqual([['GET', 'PATCH'], 'l-1', '<p>Old</p>'])
+    })
   })
 
   test.each([500, 409, 412])('a lost row create (%i) re-reads and serves the winner\'s y', async (status) => {

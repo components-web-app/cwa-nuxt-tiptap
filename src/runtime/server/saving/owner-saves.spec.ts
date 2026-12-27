@@ -2,7 +2,8 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import type * as Y from 'yjs'
 import { decompressRelay } from '../linking/relay-write'
 import { HOCUSPOCUS_REDIS, storeNothing } from '../owner/hocuspocus'
-import { createOwnerSite, LIVE, SITE } from '../../../../test/utils/owner-site'
+import { createOwnerSite, LIVE, rowFor, SITE } from '../../../../test/utils/owner-site'
+import { createStateBlobs } from '../text/state-blob'
 import type { Call, OwnerSite } from '../../../../test/utils/owner-site'
 
 const isState = ({ url }: Call) => url.includes('/_/collaboration_states')
@@ -285,5 +286,35 @@ describe('the one-write save', () => {
       [alice.room, { saving: true }, undefined],
       [alice.room, { failed: 403 }, alice.id],
     ])
+  })
+})
+
+describe('a row that can\'t be used, met while saving', () => {
+  test('is written over by the save, when the version still holds our last saved HTML', async () => {
+    const other = createStateBlobs('another secret, of at least 32 characters')
+    const site = await createOwnerSite({ live: { html: '<p>Start</p>', version: 1 }, state: { ...rowFor(['Start']), forVersion: 1 } })
+    const window = await site.open('a')
+    await site.advance(1000)
+    window.type('one')
+    await site.advance(3000)
+    site.api.state = { ...site.api.state!, state: other.encode({ ...site.storedState()!, lineage: 'l-2' }), version: site.api.state!.version + 1 }
+    const before = site.writes().length
+    window.type('two')
+    await site.advance(10_000)
+
+    expect([site.stored(), site.projected(), site.storedState()?.lineage, site.writes().length - before]).toEqual(['<p>Start one two</p>', '<p>Start one two</p>', 'l-1', 2])
+  })
+
+  test('is written over by the change from outside it meets, when the version holds other HTML', async () => {
+    const other = createStateBlobs('another secret, of at least 32 characters')
+    const site = await createOwnerSite({ live: { html: '<p>Start</p>', version: 1 }, state: { ...rowFor(['Start']), forVersion: 1 } })
+    const window = await site.open('a')
+    await site.advance(1000)
+    site.api.live = { html: '<p>Changed</p>', version: 2 }
+    site.api.state = { ...site.api.state!, state: other.encode({ ...site.storedState()!, lineage: 'l-2' }), version: site.api.state!.version + 1, forVersion: 2 }
+    window.type('typed')
+    await site.advance(10_000)
+
+    expect([site.stored(), site.projected(), site.storedState()?.lineage]).toEqual(['<p>Changed</p>', '<p>Changed</p>', 'l-1'])
   })
 })

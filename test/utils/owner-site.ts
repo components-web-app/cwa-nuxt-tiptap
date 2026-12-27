@@ -1,7 +1,8 @@
 // A site of servers that co-edit one text through its owner: the fake Redis on a fake clock, the fake API, each server's rooms, relay and owner, and windows that type into the text's one room.
 import * as Y from 'yjs'
 import { roomName, parseRoom } from '../../src/runtime/co-editing/room-name'
-import { blobs, decodeBlob, encodeBlob } from './signed-blobs'
+import type { StateBlobs } from '../../src/runtime/server/text/state-blob'
+import { blobs, decodeBlob } from './signed-blobs'
 import { createTexts } from '../../src/runtime/server/text/text'
 import { FIELD } from '../../src/runtime/server/text/y-document'
 import { createOwningServer } from '../../src/runtime/server/owner/server'
@@ -78,10 +79,10 @@ export function eraseFrom(doc: Y.Doc, count: number) {
   line && line.length && doc.transact(() => line.delete(Math.max(0, line.length - count), Math.min(count, line.length)))
 }
 
-export function rowFor(words: string[], { gen = 0, term = 1, lineage = 'l-1', server = 'old', ops = 0, version = 3 }: { gen?: number, term?: number, lineage?: string, server?: string, ops?: number, version?: number } = {}) {
+export function rowFor(words: string[], { gen = 0, term = 1, lineage = 'l-1', server = 'old', ops = 0, version = 3, signedWith = blobs }: { gen?: number, term?: number, lineage?: string, server?: string, ops?: number, version?: number, signedWith?: StateBlobs } = {}) {
   const doc = new Y.Doc()
   words.forEach(word => typeInto(doc, word))
-  return { state: encodeBlob({ y: Y.encodeStateAsUpdate(doc), gen, lineage, term, server, ops }), htmlHash: texts.hash(texts.toHtml(doc)), version }
+  return { state: signedWith.encode({ y: Y.encodeStateAsUpdate(doc), gen, lineage, term, server, ops, authors: { users: [], ids: [] } }), htmlHash: texts.hash(texts.toHtml(doc)), version }
 }
 
 export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () => ({}), relayHooks = () => ({}), ...options }: FakeApiOptions & { servers?: string[], hooks?: (server: string) => OwnerHooks, relayHooks?: (server: string) => RelayHooks } = {}) {

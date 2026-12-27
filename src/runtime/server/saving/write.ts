@@ -1,4 +1,4 @@
-// Builds a save's one request from the state, snapshot and HTML it was given, taken together, and the version it goes to, and sends it only while the owner still holds the text.
+// Builds a save's one request from the state, snapshot and HTML it was given, taken together, and the version it goes to, over that version's stored row even when it can't be used, and sends it only while the owner still holds the text.
 import type { StateBlob, StateBlobs } from '../text/state-blob'
 import type { Answer, OwnerRequest } from '../linking/relay-write'
 import type { Html, SaveInput, SaverDeps, Target } from '../owner/core'
@@ -10,14 +10,15 @@ export function buildWrite({ input, target, field, blob, blobs, hash, background
   const state = blobs.encode({ ...blob, y: input.y })
   const htmlHash = hash(input.html)
   const written = { input, state, htmlHash }
+  const row = target.row ?? target.unread
   if (input.html !== target.html) {
-    const version = target.draft || !target.publishable ? target.row?.version : undefined
+    const version = target.draft || !target.publishable ? row?.version : undefined
     return { ...written, request: { kind: 'write', iri: target.iri, ifMatch: `"${target.version}"`, background, body: { [field]: input.html, collaborationStates: { [field]: { state, htmlHash, ...(version !== undefined && { version }) } } } } }
   }
-  if (!target.row) {
+  if (!row) {
     return { ...written, request: { kind: 'createRow', iri: target.iri, background, body: { state, htmlHash, forVersion: target.version } } }
   }
-  return { ...written, request: { kind: 'writeRow', iri: target.iri, row: target.row.iri, ifMatch: `"${target.row.version}"`, background, body: { state, htmlHash } } }
+  return { ...written, request: { kind: 'writeRow', iri: target.iri, row: row.iri, ifMatch: `"${row.version}"`, background, body: { state, htmlHash } } }
 }
 
 export async function sendWrite(deps: Pick<SaverDeps, 'acting' | 'request'>, request: OwnerRequest, holder: Holder): Promise<Answer | undefined> {
