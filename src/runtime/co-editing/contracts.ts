@@ -1,6 +1,7 @@
 // The contracts between a field's editor and its text's session: the join it builds on, the lock it obeys, the conflict it shows, and the ports the editor lends so this folder never imports TipTap.
 import type { Ref, ShallowRef } from 'vue'
 import type * as Y from 'yjs'
+import type { Awareness } from 'y-protocols/awareness'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
 
 export type CwaResource = NonNullable<Parameters<CwaFieldSaver['saved']>[0]>
@@ -22,7 +23,7 @@ export interface Join {
   name: string
   sessionId: string
   doc: Y.Doc
-  provider: { sendStateless: (payload: string) => void }
+  provider: { sendStateless: (payload: string) => void, awareness: Awareness | null }
   ended: boolean
   end: (reason: JoinEnd) => void
 }
