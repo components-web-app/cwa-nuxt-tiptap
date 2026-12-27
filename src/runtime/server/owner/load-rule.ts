@@ -1,0 +1,30 @@
+// Plans a text's load from what the API stores: the version its saves go to, the history its room loads, and whether that history needs an outside op to match the stored HTML.
+import type { Row } from '../text/state-row'
+import type { Html, Target } from './core'
+import { lineageFor } from './lineage'
+import type { Lineage } from './lineage'
+import { staleRow } from './stale-row'
+
+type Item = Record<string, any>
+
+export interface Found {
+  live: { iri: string, item: Item }
+  draft?: { iri: string, item: Item }
+  liveRow?: Row
+  draftRow?: Row
+}
+
+export interface LoadPlan { target: Target, history: Lineage, outside: boolean }
+
+const htmlOf = (item: Item, field: string) => (item[field] ?? null) as Html
+const versionOf = (item: Item) => Number(item._metadata?.version)
+
+export function planLoad({ found, field, present, hash, newLineage }: { found: Found, field: string, present: boolean, hash: (html: Html) => string, newLineage: () => string }): LoadPlan {
+  const { live, draft, liveRow, draftRow } = found
+  const target: Target = draft
+    ? { iri: draft.iri, draft: true, publishable: true, version: versionOf(draft.item), html: htmlOf(draft.item, field), row: draftRow }
+    : { iri: live.iri, draft: false, publishable: live.item._metadata?.publishable !== undefined, version: versionOf(live.item), html: htmlOf(live.item, field), row: liveRow }
+  const history = lineageFor({ target: target.row, other: draft ? liveRow : undefined, gens: [liveRow, draftRow].flatMap(row => row ? [row.gen] : []), present, newLineage })
+  const outside = 'load' in history && (history.load === target.row ? staleRow(history.load, target, hash) : history.load.htmlHash !== hash(target.html))
+  return { target, history, outside }
+}
