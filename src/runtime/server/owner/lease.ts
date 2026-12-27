@@ -1,4 +1,4 @@
-// Holds a text's lease in Redis: taken only when free, renewed every 5 s only while still ours, released only if ours, and acted on only while the last renewal is under 10 s old.
+// Holds a text's lease in Redis: taken only when free, with a lost answer read back, renewed every 5 s only while still ours, released only if ours, and acted on only while the last renewal, counted from when it was sent, is under 10 s old.
 import type { Clock, Redis } from './ports'
 
 export const LEASE_MS = 15_000
@@ -70,7 +70,11 @@ export function createLease({ redis, clock, key, termKey, server, lost }: { redi
       }
       const sent = clock.now()
       const mine = `${server}:${counted}`
-      if (await redis.set(key, mine, 'PX', LEASE_MS, 'NX').catch(() => null) !== 'OK') {
+      const taken = await redis.set(key, mine, 'PX', LEASE_MS, 'NX').then(
+        answer => answer === 'OK',
+        () => redis.get(key).then(held => held === mine, () => false),
+      )
+      if (!taken) {
         return undefined
       }
       value = mine
