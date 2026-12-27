@@ -1,0 +1,33 @@
+// Keeps, in Redis, which user owns each editor ID of one text's history: an ID is claimed once, by the first user to name it, and the owners last a week past the last claim or seed.
+import type { Redis } from '../owner/ports'
+
+export const AUTHORS_MS = 7 * 24 * 3_600_000
+
+export type AuthorEntry = [clientId: number, user: string]
+
+export function createAuthors({ redis, key }: { redis: Pick<Redis, 'hsetnx' | 'hset' | 'hget' | 'hmget' | 'pexpire'>, key: string }) {
+  return {
+    async claim(ids: number[], user: string) {
+      const owned = await Promise.all(ids.map(async id => await redis.hsetnx(key, String(id), user) === 1 || await redis.hget(key, String(id)) === user))
+      await redis.pexpire(key, AUTHORS_MS)
+      return owned.every(Boolean)
+    },
+    owner: (id: number) => redis.hget(key, String(id)),
+    async seed(entries: AuthorEntry[]) {
+      if (!entries.length) {
+        return
+      }
+      await redis.hset(key, ...entries.flatMap(([id, user]) => [String(id), user]))
+      await redis.pexpire(key, AUTHORS_MS)
+    },
+    async entries(clients: number[]): Promise<AuthorEntry[]> {
+      if (!clients.length) {
+        return []
+      }
+      const users = await redis.hmget(key, ...clients.map(String))
+      return clients.flatMap((id, at): AuthorEntry[] => users[at] ? [[id, users[at]!]] : [])
+    },
+  }
+}
+
+export type Authors = ReturnType<typeof createAuthors>
