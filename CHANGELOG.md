@@ -6,6 +6,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
+- A Publish, Restore or other change that fails before its turn no longer leaves every window read-only for 30 seconds [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A save never goes out with the cookie of someone whose connection closed while the server checked their access [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - Words you typed that aren't saved yet stay yours after the conflict message, **Use theirs**, a join the server wouldn't take, or being signed in again after a refusal, so a later Restore or other change that removes them shows you the message again [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A Restore or other change from outside the editor that a server taking over the text can't apply at once, because another server didn't answer, is tried again with saves waiting, so the next save can no longer write over it [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
