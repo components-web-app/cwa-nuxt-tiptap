@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { computed, nextTick } from 'vue'
+import type { Editor } from '@tiptap/core'
 import { BubbleMenu } from '@tiptap/vue-3/menus'
 import { CwaUiLinkPopover } from '#components'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
@@ -265,6 +266,76 @@ describe('CwaTipTapEditor rebuilt on a new join', () => {
     watcher.disconnect()
 
     expect([...seen].sort()).toEqual(['Hello', 'Hello there'])
+  })
+
+  const rejoined = async (editor: () => Editor, fake: ReturnType<typeof sessions.last>, away: (fresh: Y.Doc, old: Y.Doc) => void) => {
+    const before = editor()
+    sessions.timing.joinMs = 30
+    fake.drop()
+    away(fake.joins.at(-1)!.doc, fake.joins.at(-2)!.doc)
+    await vi.waitFor(() => expect(editor()).not.toBe(before))
+    await settled()
+    await wait(5)
+  }
+
+  test('words others typed before the selection while the server was away leave it on the same words after the rejoin', async () => {
+    const { editor, fake } = await locked('<p>Hello there</p>')
+    editor().commands.setTextSelection({ from: 7, to: 12 })
+
+    await rejoined(editor, fake, () => sessions.typeElsewhere(TEXT, 'Oh ', 0))
+
+    expect([editor().state.selection.from, editor().state.selection.to, editor().state.doc.textBetween(editor().state.selection.from, editor().state.selection.to), editor().view.hasFocus()]).toEqual([10, 15, 'there', true])
+  })
+
+  test('the caret after words this window typed while the server was away, merged into the new join, stays after them, with others\' words before', async () => {
+    const { editor, fake } = await locked('<p>Hello there</p>', 6)
+
+    await rejoined(editor, fake, (fresh, old) => {
+      editor().commands.insertContent(' mine')
+      sessions.typeElsewhere(TEXT, 'Oh ', 0)
+      sessions.timing.beforeBuild = () => Y.applyUpdate(fresh, Y.encodeStateAsUpdate(old, Y.encodeStateVector(fresh)))
+    })
+    editor().commands.insertContent('!')
+
+    expect([editor().getText(), editor().state.selection.from]).toEqual(['Oh Hello mine! there', 15])
+  })
+
+  test('keys held through a lock across a rejoin go in, in order, after the letter the caret was after', async () => {
+    const { editor, fake, lock, press } = await locked('<p>Hello there</p>', 6)
+    await lock()
+    ;['a', 'b'].forEach(key => press(key))
+
+    await rejoined(editor, fake, () => sessions.typeElsewhere(TEXT, 'Oh ', 0))
+    fake.unlock()
+
+    await vi.waitFor(() => expect(editor().getText()).toBe('Oh Helloab there'))
+    expect(editor().state.selection.from).toBe(11)
+  })
+
+  test('a rejoin with nothing changed leaves the selection as it was', async () => {
+    const { editor, fake } = await locked('<p>Hello there</p>')
+    editor().commands.setTextSelection({ from: 3, to: 9 })
+
+    await rejoined(editor, fake, () => {})
+
+    expect([editor().state.selection.from, editor().state.selection.to]).toEqual([3, 9])
+  })
+
+  test('a rejoin on a text whose words under the caret are gone puts the caret back at the same place in the text', async () => {
+    const { editor, fake } = await locked('<p>Hello there</p>', 6)
+
+    await rejoined(editor, fake, fresh => sessions.replace('<p>Brand new words</p>')(fresh))
+
+    expect([editor().getText(), editor().state.selection.from]).toEqual(['Brand new words', 6])
+  })
+
+  test('a selection with one end in words now gone is put back at the same place in the text, both ends', async () => {
+    const { editor, fake } = await locked('<p>Hello</p><p>there</p>')
+    editor().commands.setTextSelection({ from: 3, to: 11 })
+
+    await rejoined(editor, fake, fresh => fresh.getXmlFragment('default').delete(1, 1))
+
+    expect([editor().getText(), editor().state.selection.from, editor().state.selection.to]).toEqual(['Hello', 3, 6])
   })
 
   test('a link popover open over the selection stays open across a rebuild, and applies to the same words', async () => {
