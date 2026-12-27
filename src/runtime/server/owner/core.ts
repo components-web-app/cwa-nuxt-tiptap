@@ -77,8 +77,13 @@ export interface SaverDeps {
   log?: (event: string, fields: Record<string, unknown>) => void
 }
 
+export interface SaveOptions {
+  alone?: boolean
+  background?: boolean
+}
+
 export interface Saver {
-  save: (input: SaveInput, holder: Holder, alone?: boolean) => Promise<SaveOutcome>
+  save: (input: SaveInput, holder: Holder, options?: SaveOptions) => Promise<SaveOutcome>
 }
 
 export interface OwnerCore {
