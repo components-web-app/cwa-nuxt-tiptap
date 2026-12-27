@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { freshServer } from '../../../test/utils/session-server'
 import type { FakeProvider, SessionServer } from '../../../test/utils/session-server'
 import { stubPage } from '../../../test/utils/session-window'
-import { askEditorId, closeTabSocket, collaborationUrl, genOf, holdSynced, knownTexts, noteGen, open } from './socket'
+import { askEditorId, closeTabSocket, collaborationUrl, genOf, holdSynced, JOIN_MS, knownTexts, noteGen, open } from './socket'
 
 vi.mock('@hocuspocus/provider', async () => (await import('../../../test/utils/session-server')).hocuspocusDouble)
 
@@ -130,13 +130,30 @@ describe('the providers a tab opens', () => {
 describe('the editor ID a tab asks for before each join', () => {
   const answering = (status: number, body: unknown = {}) => vi.fn(async (_url: string, _init?: RequestInit) => ({ ok: status === 200, status, json: async () => body }))
 
-  test('is asked of the site\'s server under its base URL, for the text and gen, with the page\'s cookie, and is the ID and grant it answers', async () => {
+  test('is asked of the site\'s server under its base URL, as a POST naming the text and gen, with the page\'s cookie and kept by no cache, and is the ID and grant it answers', async () => {
     const asked = answering(200, { clientId: Number.MAX_SAFE_INTEGER, grant: 'g' })
     vi.stubGlobal('fetch', asked)
 
     const issued = await askEditorId('/_api/a#html', 3, '/sub/')
 
-    expect([issued, asked.mock.calls]).toEqual([{ clientId: Number.MAX_SAFE_INTEGER, grant: 'g' }, [['/sub/_cwa/collaboration/id?text=%2F_api%2Fa%23html&gen=3', { credentials: 'same-origin' }]]])
+    expect([issued, asked.mock.calls]).toEqual([{ clientId: Number.MAX_SAFE_INTEGER, grant: 'g' }, [['/sub/_cwa/collaboration/id', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: '/_api/a#html', gen: 3 }), credentials: 'same-origin', cache: 'no-store', signal: expect.any(AbortSignal) }]]])
+  })
+
+  test('given no answer in 10 s is no ID, to be asked for again', async () => {
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const timer = new AbortController()
+      setTimeout(() => timer.abort(new DOMException('', 'TimeoutError')), ms)
+      return timer.signal
+    })
+    vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit) => new Promise((_, reject) => init.signal!.addEventListener('abort', () => reject(init.signal!.reason)))))
+    let answered: unknown = 'waiting'
+    void askEditorId('/_api/a#html', 0, '/').then(issued => answered = issued)
+
+    await vi.advanceTimersByTimeAsync(JOIN_MS - 1)
+    const before = answered
+    await vi.advanceTimersByTimeAsync(1)
+
+    expect([before, answered]).toEqual(['waiting', undefined])
   })
 
   test.each([401, 403])('answered %s is refused', async (status) => {

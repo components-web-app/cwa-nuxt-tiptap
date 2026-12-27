@@ -41,7 +41,7 @@ export default defineNuxtModule({
     addTipTapConfig(nuxt, resolve('./runtime/tiptap/config'))
     addPlugin({ src: resolve('./runtime/co-editing/plugin.client'), mode: 'client' })
     addServerHandler({ route: COLLABORATION_ROUTE, handler: resolve('./runtime/server/route') })
-    addServerHandler({ route: ID_ROUTE, method: 'get', handler: resolve('./runtime/server/access/id-route') })
+    addServerHandler({ route: ID_ROUTE, method: 'post', handler: resolve('./runtime/server/access/id-route') })
     addServerHandler({ route: OP_ROUTE, method: 'post', handler: resolve('./runtime/server/operations/route') })
     addServerPlugin(resolve('./runtime/server/shutdown'))
     addTypeTemplate({ filename: 'types/cwa-tiptap-server-hooks.d.ts', getContents: () => serverHooksTypes(resolve('./runtime/server/access/site-host')) }, { nitro: true, nuxt: true })

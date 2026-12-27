@@ -1,4 +1,4 @@
-// The tab's one WebSocket to the site's server, the editor ID it asks the server for before each join, a session-aware provider with a fresh document for each join that writes under that ID and names it and the pairs it kept, the same at every sign-in, the joins an action may hold open, and the gen the server last named to the tab for each text.
+// The tab's one WebSocket to the site's server, how long a join or the ask before it may take, the editor ID it asks the server for before each join, a session-aware provider with a fresh document for each join that writes under that ID and names it and the pairs it kept, the same at every sign-in, the joins an action may hold open, and the gen the server last named to the tab for each text.
 import { HocuspocusProvider, HocuspocusProviderWebsocket, WebSocketStatus } from '@hocuspocus/provider'
 import * as Y from 'yjs'
 import { COLLABORATION_ROUTE, ID_ROUTE, pairOf, routeUnder } from './shared-text'
@@ -9,11 +9,13 @@ export function collaborationUrl(page: Pick<Location, 'protocol' | 'host'>, base
   return `${page.protocol === 'https:' ? 'wss' : 'ws'}://${page.host}${path}`
 }
 
+export const JOIN_MS = 10_000
+
 const isIssued = (body: unknown): body is Issued => Number.isSafeInteger((body as Issued | undefined)?.clientId) && (body as Issued).clientId >= 1 && typeof (body as Issued).grant === 'string'
 
 export async function askEditorId(text: string, gen: number, baseURL: string): Promise<Issued | 'refused' | undefined> {
   try {
-    const response = await fetch(`${routeUnder(baseURL, ID_ROUTE)}?${new URLSearchParams({ text, gen: String(gen) })}`, { credentials: 'same-origin' })
+    const response = await fetch(routeUnder(baseURL, ID_ROUTE), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, gen }), credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(JOIN_MS) })
     if (response.status === 401 || response.status === 403) {
       return 'refused'
     }

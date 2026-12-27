@@ -1,14 +1,14 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
-import { authFrame, createGuardedServers, SITE, stepTwoFrame, updateFrame } from '../../../../test/utils/relay-sockets'
+import { authFrame, createGuardedServers, SITE, stepOneFrame, stepTwoFrame, updateFrame } from '../../../../test/utils/relay-sockets'
 import { SESSION_CLOSES } from '../hooks/closes'
 import { guardUpdates } from './update-guard'
 
 const ANN = 11
 const BEN = 21
 const MANY = Array.from({ length: 130 }, (_, at) => 1000 + at)
-const ISSUED: Record<string, { user: string, ids: number[] }> = { 'ann': { user: 'ann', ids: [ANN, ANN + 1, ANN + 2, ...MANY] }, 'ann-2': { user: 'ann', ids: [ANN + 5] }, 'ben': { user: 'ben', ids: [BEN] } }
-const personOf = (token: string): object => ({ site: SITE, key: token, user: ISSUED[token]?.user ?? token, ids: new Set(ISSUED[token]?.ids) })
+const ISSUED: Record<string, { user: string, ids: number[], fresh?: number }> = { 'ann': { user: 'ann', ids: [ANN, ANN + 1, ANN + 2, ...MANY] }, 'ann-2': { user: 'ann', ids: [ANN + 5] }, 'ann-fresh': { user: 'ann', ids: [ANN + 6], fresh: ANN + 6 }, 'ben': { user: 'ben', ids: [BEN] }, 'ben-again': { user: 'ben', ids: [BEN], fresh: BEN } }
+const personOf = (token: string): object => ({ site: SITE, key: token, user: ISSUED[token]?.user ?? token, ids: new Set(ISSUED[token]?.ids), fresh: ISSUED[token]?.fresh })
 
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -311,5 +311,46 @@ describe('a window\'s update, before it is applied', () => {
     await made.send('ann', new Uint8Array([1, 1, 200]))
 
     expect(made.closes('ann')).toEqual([SESSION_CLOSES.unapplied.reason])
+  })
+})
+
+describe('a join\'s first message, under the fresh editor ID it was let in with', () => {
+  test('from a doc that holds nothing, in a room that holds nothing under that ID, syncs and types on', async () => {
+    const made = await world()
+    const fresh = await made.window('ann-fresh')
+    const doc = docOf(ANN + 6)
+
+    await fresh.send(stepOneFrame('ann-fresh', doc))
+    await made.send('ann-fresh', since(doc, doc => doc.getText('t').insert(0, 'new')))
+
+    expect([made.text('a'), made.closes('ann-fresh')]).toEqual(['new', []])
+  })
+
+  test('from a doc that lacks the words the room holds under that ID, closes the session before it syncs, and the room keeps its words', async () => {
+    const made = await benTyped()
+    const again = await made.window('ben-again')
+
+    await again.send(stepOneFrame('ben-again', docOf(BEN)))
+
+    expect([made.text('a'), made.closes('ben-again')]).toEqual(['abc', [SESSION_CLOSES.unapplied.reason]])
+  })
+
+  test('as an update under that ID with no step 1 first, typed a letter at a time at the start, in a room that already holds words under it, closes the session, and the update is not taken', async () => {
+    const made = await benTyped()
+    await made.window('ben-again')
+
+    await made.send('ben-again', since(made.ben, doc => Array.from({ length: BEN }, () => doc.getText('t').insert(0, 'd'))))
+
+    expect([made.text('a'), made.closes('ben-again')]).toEqual(['abc', [SESSION_CLOSES.unapplied.reason]])
+  })
+
+  test('from the doc that typed the room\'s words under that ID, joining again, syncs and types on', async () => {
+    const made = await benTyped()
+    const again = await made.window('ben-again')
+
+    await again.send(stepOneFrame('ben-again', made.ben))
+    await made.send('ben-again', since(made.ben, doc => doc.getText('t').insert(3, 'd')))
+
+    expect([made.text('a'), made.closes('ben-again')]).toEqual(['abcd', []])
   })
 })

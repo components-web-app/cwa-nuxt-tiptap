@@ -1,4 +1,4 @@
-// Asks the API, as the person who would edit it, whether they may edit a field's shared text, which text an IRI names: its published IRI, and the version an admin's read of it resolves to, which user they are, and all of that for a text named by its published IRI.
+// Asks the API, as the person who would edit it, whether they may edit a field's shared text, which text an IRI names: its published IRI, and the version an admin's read of it resolves to, which user they are, all of that for a text named by its published IRI, and whether a join that failed was refused, by the API or for failing too often, or met an API that could not answer.
 import type { Text } from '../owner/names'
 import type { ApiFetch } from '../owner/ports'
 import { API_ORIGIN } from '../saving/api'
@@ -8,6 +8,13 @@ export class Refused extends Error {
   constructor(public status?: number) {
     super('Refused')
   }
+}
+
+const REFUSALS = [401, 403, 404]
+
+export function isRefusal(error: unknown) {
+  const cause = (error as { cause?: unknown } | undefined)?.cause
+  return cause === undefined || (cause instanceof Refused && (cause.status === undefined || REFUSALS.includes(cause.status)))
 }
 
 export function createTextAccess(fetchOf: (site: string) => Promise<ApiFetch>) {

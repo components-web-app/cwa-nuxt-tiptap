@@ -33,6 +33,8 @@ export const authFrame = (session?: string, token = '') => frame(session, AUTH, 
 
 export const updateFrame = (session: string | undefined, update: Uint8Array) => frame(session, SYNC, encoder => syncProtocol.writeUpdate(encoder, update))
 
+export const stepOneFrame = (session: string | undefined, doc: Y.Doc) => frame(session, SYNC, encoder => syncProtocol.writeSyncStep1(encoder, doc))
+
 export const stepTwoFrame = (session: string | undefined, update: Uint8Array) => frame(session, SYNC, (encoder) => {
   encoding.writeVarUint(encoder, syncProtocol.messageYjsSyncStep2)
   encoding.writeVarUint8Array(encoder, update)

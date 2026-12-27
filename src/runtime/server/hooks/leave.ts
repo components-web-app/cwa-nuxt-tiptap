@@ -1,4 +1,4 @@
-// Lets a window's session go: out of the relay, with typing it left unsaved handed to the owner to save as them, its person's access forgotten once none of their sessions is left, and its cookie dropped.
+// Lets a window's session go: its fresh editor ID free, out of the relay, with typing it left unsaved handed to the owner to save as them, its person's access forgotten once none of their sessions is left, and its cookie dropped.
 import type { onDisconnectPayload } from '@hocuspocus/server'
 import type { Relay } from '../relay/relay'
 import type { CollaborationLog } from '../collaboration-log'
@@ -10,6 +10,7 @@ export function createLeave({ sessions, siteOf, forget, log }: { sessions: Sessi
     if (!isPerson(context)) {
       return
     }
+    context.fresh === undefined || sessions.release(context.fresh)
     const { relay } = await siteOf(context.site)
     context.loader && relay.leave(context.loader)
     if (context.id) {

@@ -1,9 +1,10 @@
-// Takes a window's update only if it applies whole in its own transaction: items only under the editor IDs its join's grants name as its own, none waiting for items the room lacks, for a later item of its own ID or in a ring across IDs, and deletes only of items the room holds or the update brings, with what it took kept on the connection for the typing it credits.
+// Closes a join whose first message shows its doc lacks words the room already holds under its fresh editor ID, and takes a window's update only if it applies whole in its own transaction: items only under the editor IDs its join's grants name as its own, none waiting for items the room lacks, for a later item of its own ID or in a ring across IDs, and deletes only of items the room holds or the update brings, with what it took kept on the connection for the typing it credits.
 import * as Y from 'yjs'
 import type { Extension } from '@hocuspocus/server'
 import { closeError, SESSION_CLOSES } from '../hooks/closes'
 import { isPerson } from '../hooks/sessions'
 
+const SYNC_STEP_1 = 0
 const SYNC_STEP_2 = 1
 const UPDATE = 2
 
@@ -77,9 +78,25 @@ export function acceptedIfWhole(doc: Y.Doc, update: Uint8Array): Accepted | unde
   return missing || inRing(waits) || deletesAhead ? undefined : { clients: [...new Set(structs.map(struct => struct.id.client))], deletes: ds }
 }
 
+function knownUnder(type: number, payload: Uint8Array, client: number) {
+  try {
+    return type === SYNC_STEP_1 ? Y.decodeStateVector(payload).get(client) ?? 0 : 0
+  }
+  catch {
+    return 0
+  }
+}
+
 export function guardUpdates(): Extension {
+  const heard = new WeakSet<object>()
   return {
     async beforeSync({ type, payload, document, context }) {
+      if (isPerson(context) && !heard.has(context)) {
+        heard.add(context)
+        if (context.fresh !== undefined && Y.getState(document.store, context.fresh) > knownUnder(type, payload, context.fresh)) {
+          throw closeError(SESSION_CLOSES.unapplied)
+        }
+      }
       if (type !== SYNC_STEP_2 && type !== UPDATE) {
         return
       }
