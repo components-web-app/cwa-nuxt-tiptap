@@ -9,7 +9,10 @@ import { createFakeCwaApi } from '../../../test/utils/fake-cwa-api'
 import { fakeApi, HOST, LIVE, roomOf, serve, texts, type, until } from '../../../test/utils/site-collaboration'
 import type { FakeCwaApi } from '../../../test/utils/fake-cwa-api'
 import { encodeStateBlob } from './text/state-blob'
-import { TAKEN_REASON } from '../co-editing/shared-text'
+import * as encoding from 'lib0/encoding'
+import * as syncProtocol from 'y-protocols/sync'
+import type { HocuspocusProvider } from '@hocuspocus/provider'
+import { TAKEN_REASON, UNAPPLIED_REASON } from '../co-editing/shared-text'
 
 const site = vi.hoisted(() => ({ fake: undefined as unknown as FakeCwaApi, settings: {} as Record<string, unknown>, linking: undefined as undefined | (() => Promise<never>) }))
 
@@ -283,6 +286,115 @@ describe('the site\'s Hocuspocus, on the owner, relay and pipeline', { timeout: 
     const sources = readdirSync(src, { recursive: true, encoding: 'utf8' }).filter(file => /\.(?:ts|vue)$/.test(file) && !file.endsWith('.spec.ts'))
 
     expect([world.collaboration.hocuspocus.configuration.flushDelay, sources.filter(file => readFileSync(join(src, file), 'utf8').includes('flushDelay'))]).toEqual([new Hocuspocus().configuration.flushDelay, []])
+  })
+})
+
+describe('a window\'s update, on the site\'s Hocuspocus', { timeout: 20_000 }, () => {
+  const words = (doc: Y.Doc) => (doc.getXmlFragment('default').get(0) as Y.XmlElement).get(0) as Y.XmlText
+  const html = (doc: Y.Doc) => texts.toHtml(doc)
+  const room = (world: Awaited<ReturnType<typeof start>>) => world.collaboration.hocuspocus.documents.get(roomOf(LIVE))!
+
+  function copyAs(client: number, from: Y.Doc) {
+    const doc = new Y.Doc()
+    doc.clientID = client
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(from))
+    return doc
+  }
+
+  function sendUpdate(window: HocuspocusProvider, update: Uint8Array) {
+    const encoder = encoding.createEncoder()
+    encoding.writeVarString(encoder, window.effectiveName)
+    encoding.writeVarUint(encoder, 0)
+    syncProtocol.writeUpdate(encoder, update)
+    window.configuration.websocketProvider.send(encoding.toUint8Array(encoder))
+  }
+
+  async function twoWindows() {
+    const world = await start()
+    const typist = world.open('session=a')
+    const other = world.open('session=b')
+    await world.synced(typist)
+    await world.synced(other)
+    words(typist.document).insert(5, ' abc')
+    await until(() => html(other.document) === '<p>Start abc</p>')
+    return { world, typist, other }
+  }
+
+  test('an update whose items wait for items the room lacks is refused with its own close, and the co-editor\'s next typing reaches everyone and is saved', async () => {
+    const { world, typist, other } = await twoWindows()
+    const ahead = copyAs(typist.document.clientID, other.document)
+    words(ahead).insert(9, 'X')
+    const after = copyAs(other.document.clientID, ahead)
+    words(after).insert(10, 'more')
+
+    sendUpdate(other, Y.encodeStateAsUpdate(after, Y.encodeStateVector(ahead)))
+    await until(() => other.closedWith !== undefined)
+    words(typist.document).insert(9, 'Y')
+    await until(() => world.stored() === '<p>Start abcY</p>')
+
+    expect([other.closedWith, html(room(world)), room(world).store.pendingStructs]).toEqual([UNAPPLIED_REASON, '<p>Start abcY</p>', null])
+  })
+
+  test('an update deleting items the room lacks is refused with its own close, and the co-editor\'s next typing is kept and saved', async () => {
+    const { world, typist, other } = await twoWindows()
+    const ahead = copyAs(typist.document.clientID, other.document)
+    words(ahead).insert(9, 'qwerty')
+    words(ahead).delete(9, 6)
+
+    sendUpdate(other, Y.encodeStateAsUpdate(ahead, Y.encodeStateVector(ahead)))
+    await until(() => other.closedWith !== undefined)
+    words(typist.document).insert(9, ' hello!')
+    await until(() => world.stored() === '<p>Start abc hello!</p>')
+
+    expect([other.closedWith, html(room(world)), room(world).store.pendingDs]).toEqual([UNAPPLIED_REASON, '<p>Start abc hello!</p>', null])
+  })
+
+  test('a rejoin naming its old doc\'s ID merges the words that doc typed offline, saved as its person', async () => {
+    const world = await start()
+    const first = await typed(world)
+    await until(() => world.stored() === '<p>Start typed</p>')
+    await world.close(first)
+    words(first.document).insert(0, 'offline ')
+
+    const again = world.open('session=a', { ids: [first.document.clientID] })
+    await world.synced(again)
+    Y.applyUpdate(again.document, Y.encodeStateAsUpdate(first.document, Y.encodeStateVector(again.document)), 'merged')
+    await until(() => world.stored() === '<p>offline Start typed</p>')
+
+    expect([again.closedWith, world.writes().filter(({ request }) => !request.includes('collaboration_states')).map(({ cookie }) => cookie)]).toEqual([undefined, ['session=a', 'session=a']])
+  })
+
+  test('another user\'s window sending those offline words has them refused with its own close, never as forbidden', async () => {
+    const world = await start()
+    const first = await typed(world)
+    await until(() => world.stored() === '<p>Start typed</p>')
+    await world.close(first)
+    words(first.document).insert(0, 'offline ')
+
+    const again = world.open('session=b')
+    await world.synced(again)
+    Y.applyUpdate(again.document, Y.encodeStateAsUpdate(first.document, Y.encodeStateVector(again.document)), 'merged')
+    await until(() => again.closedWith !== undefined)
+
+    expect([again.closedWith, again.refused, html(room(world)), world.stored()]).toEqual([UNAPPLIED_REASON, false, '<p>Start typed</p>', '<p>Start typed</p>'])
+  })
+
+  test('Keep mine puts back words typed under IDs nobody owns, as the server\'s edit', async () => {
+    const world = await start()
+    const window = world.open('session=a')
+    await world.synced(window)
+    window.on('stateless', ({ payload }: { payload: string }) => {
+      const message = JSON.parse(payload) as { type?: string, opId?: string }
+      message.type === 'lock' && window.sendStateless(encodeMessage('fromWindow', { type: 'locked', opId: message.opId!, sv: Y.encodeStateVector(window.document) }))
+    })
+    const mine = copyAs(4_000_000_001, window.document)
+    words(mine).insert(0, 'kept ')
+
+    window.sendStateless(encodeMessage('fromWindow', { type: 'start', opId: 'op-1', op: { kind: 'keep', room: roomOf(LIVE), update: Y.encodeStateAsUpdate(mine), seen: Y.encodeSnapshot(Y.snapshot(window.document)) } }))
+    await until(() => window.told.some(message => message.type === 'unlock'))
+    await until(() => world.stored() === '<p>kept Start</p>')
+
+    expect([window.closedWith, html(window.document)]).toEqual([undefined, '<p>kept Start</p>'])
   })
 })
 

@@ -1,4 +1,4 @@
-// Sets up the site's own Hocuspocus for co-editing: linked to the other servers through Redis, each window's session let in once by the join guard and by its cookie with its editor IDs claimed for its user, loaded, joined, heard and let go by the hooks, its access checked again while it stays, and an admin's plain request to start or finish an action.
+// Sets up the site's own Hocuspocus for co-editing: linked to the other servers through Redis, each window's session let in once by the join guard and by its cookie with its editor IDs claimed for its user, each update taken only if it applies whole under IDs its user owns, loaded, joined, heard and let go by the hooks, its access checked again while it stays, and an admin's plain request to start or finish an action.
 import { randomUUID } from 'node:crypto'
 import { hostname } from 'node:os'
 import { Hocuspocus } from '@hocuspocus/server'
@@ -8,6 +8,7 @@ import { useRuntimeConfig } from '#imports'
 import configs from '#tiptap-server-config'
 import { createTexts } from './text/text'
 import { limitMessages } from './text/message-limit'
+import { guardUpdates } from './text/update-guard'
 import { storeNothing } from './owner/hocuspocus'
 import type { Clock } from './owner/ports'
 import type { EntryAnswer, OpRequest } from './operations/entry'
@@ -98,7 +99,7 @@ export async function createCollaboration() {
   const hocuspocus: Hocuspocus = new Hocuspocus({
     quiet: true,
     yDocOptions: { gc: false, gcFilter: () => true },
-    extensions: [guard.extension, limitMessages(), access.extension, ...(extension ? [extension] : []), ...(import.meta.dev ? [new Logger() as Extension] : [])],
+    extensions: [guard.extension, limitMessages(), access.extension, guardUpdates({ authorsOf }), ...(extension ? [extension] : []), ...(import.meta.dev ? [new Logger() as Extension] : [])],
     ...storeNothing,
     onAuthenticate: createAuth({ textAccess, joins, letIn: person => access.letIn(person), known: key => sessions.people().some(person => person.key === key), log, claim: (person, ids) => authorsOf(person).claim(ids, person.user) }),
     onLoadDocument: createLoad({ server, clock, siteOf: relayOf }),

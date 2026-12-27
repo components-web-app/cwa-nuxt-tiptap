@@ -1,4 +1,4 @@
-// One join of a text: a fresh doc on a new session-aware provider naming the editor IDs it may send, its deadline to sync, and its end on a drop, a close, a refusal, an editor ID taken or the session's say, with its provider destroyed at once unless an action still holds it.
+// One join of a text: a fresh doc on a new session-aware provider naming the editor IDs it may send, its deadline to sync, and its end on a drop, a close, a refusal, an editor ID taken, an update the room would not take or the session's say, with its provider destroyed at once unless an action still holds it.
 import { WebSocketStatus } from '@hocuspocus/provider'
 import * as Y from 'yjs'
 import type { Join, JoinEnd } from './contracts'
@@ -7,7 +7,7 @@ import type { OwnChanges } from './own-changes'
 import { decodeMessage, encodeMessage } from './protocol'
 import type { Messages } from './protocol'
 import { roomName } from './room-name'
-import { CUT_REASON, GONE_REASON, TAKEN_REASON } from './shared-text'
+import { CUT_REASON, GONE_REASON, TAKEN_REASON, UNAPPLIED_REASON } from './shared-text'
 import { onSocket, open } from './socket'
 
 export const JOIN_MS = 10_000
@@ -33,7 +33,7 @@ export interface JoinHandlers {
 const HELD_OPEN: JoinEnd[] = ['unmount', 'alone']
 
 function classify(reason: string | undefined): JoinEnd {
-  return reason === 'Forbidden' ? 'refused' : reason === CUT_REASON ? 'cut' : 'closed'
+  return reason === 'Forbidden' ? 'refused' : reason === CUT_REASON ? 'cut' : reason === UNAPPLIED_REASON ? 'unapplied' : 'closed'
 }
 
 export function openJoin(text: string, gen: number, baseURL: string, on: JoinHandlers, ids?: () => Iterable<number>): OpenJoin {

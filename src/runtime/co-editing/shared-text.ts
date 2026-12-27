@@ -5,6 +5,7 @@ export const FORBIDDEN = 4403
 export const CUT_REASON = 'cwa:cut'
 export const GONE_REASON = 'cwa:gone'
 export const TAKEN_REASON = 'cwa:taken'
+export const UNAPPLIED_REASON = 'cwa:unapplied'
 
 const NAME = /^((?:[\w-]+\.)*[\w-]+(?::\d{1,5})?|\[[\da-f:.]+\](?::\d{1,5})?)(\/[\w/-]+)#(\w+)$/i
 

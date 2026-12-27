@@ -5,7 +5,7 @@ import type { SessionServer } from '../../../test/utils/session-server'
 import { room, sessionWindow, stubPage, TEXT, typeInto } from '../../../test/utils/session-window'
 import type { SessionWindow } from '../../../test/utils/session-window'
 import { MISSED_AN_OP } from './protocol'
-import { TAKEN_REASON } from './shared-text'
+import { TAKEN_REASON, UNAPPLIED_REASON } from './shared-text'
 import { closeTabSocket, holdSynced } from './socket'
 import { COVER_MS, HELLO_MS, JOIN_MS, LOCK_EXPIRES_MS, REFUSED_MESSAGE, UNREACHABLE_MESSAGE } from './text-session'
 
@@ -480,6 +480,43 @@ describe('the editor IDs a join names', () => {
     await window.settle()
 
     expect([window.session.conflict.value, window.builds.length, window.text()]).toEqual([undefined, 2, 'Hello'])
+  })
+
+  test('a join closed because the room would not take its typing shows its unsaved words in the message and joins again on a fresh doc naming that alone, never read-only', async () => {
+    const window = await sessionWindow()
+    const first = window.doc()
+    window.type('mine ')
+    await window.settle()
+
+    server.close(window.provider(), UNAPPLIED_REASON)
+    await window.settle()
+
+    expect([window.session.refused.value, window.session.conflict.value, window.doc() !== first, named(window), window.calls.filter(([call]) => call === 'failed')]).toEqual([false, { text: 'mine Hello' }, true, [window.doc().clientID], []])
+  })
+
+  test('a rejoin whose merge the room would not take shows the merged words in the message instead', async () => {
+    const window = await sessionWindow()
+    server.socket().drop()
+    window.type('offline ')
+    server.socket().back()
+    await window.settle()
+
+    server.close(window.provider(), UNAPPLIED_REASON)
+    await window.settle()
+
+    expect([window.session.refused.value, window.session.conflict.value, window.builds.length]).toEqual([false, { text: 'offline Hello' }, 3])
+  })
+
+  test('a window the room keeps refusing rejoins ever more slowly, never in a tight loop', async () => {
+    const window = await sessionWindow()
+    const joins = () => server.providers.length
+    server.close(window.provider(), UNAPPLIED_REASON)
+    await window.settle()
+    const once = joins()
+    server.close(window.provider(), UNAPPLIED_REASON)
+    await window.settle(500)
+
+    expect([once, joins()]).toEqual([2, 2])
   })
 
   test('a first join refused as taken joins again at once, with no message', async () => {
