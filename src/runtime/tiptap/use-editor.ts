@@ -30,7 +30,7 @@ export interface EditorDeps {
   carets: ReturnType<typeof caretFor>
 }
 
-export function useEditor({ html, site, classes, editable, locked, shownLocked, user, carets }: EditorDeps) {
+export function useEditorBuild({ html, site, classes, editable, locked, shownLocked, user, carets }: EditorDeps) {
   const editor = shallowRef<Editor>()
   const editorKey = ref(0)
   const builtOn = shallowRef<Join>()

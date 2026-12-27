@@ -198,7 +198,7 @@ import { useMarkPopover } from './mark-popover'
 import { GONE, HELD, UNREACHABLE, WAITING, conflictMessage } from './messages'
 import { useTouchPanel } from './touch-panel'
 import { useCoEditing } from './use-co-editing'
-import { useEditor } from './use-editor'
+import { useEditorBuild } from './use-editor'
 import { caretFor, relabel } from './caret'
 import siteConfigs from '#build/cwa-tiptap-config'
 import { useCwa, useCwaInlineEditor, useCwaRealtime } from '#imports'
@@ -226,7 +226,7 @@ const { peers } = useCwaRealtime(() => props.iri)
 const me = computed(() => ({ userId: $cwa.auth?.user?.['@id'] as string | undefined, color: '#a8a29e' }))
 const carets = caretFor({ ownUserId: () => me.value.userId, peer: userId => peers.value.find(peer => peer.user.id === userId) })
 
-const built = useEditor({
+const built = useEditorBuild({
   html,
   site: mergeConfigs(siteConfigs),
   classes: () => props.editorClasses || '',

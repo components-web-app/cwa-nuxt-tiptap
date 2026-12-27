@@ -36,7 +36,7 @@ async function show(html = '<p>Hello there</p>', options: { touch?: boolean, sha
   state.cwa = {
     services: new CwaServices(),
     events: new CwaEvents(CWA_EVENTS),
-    admin: { resourceStackManager: { currentIri: ref(IRI), currentStackItem: ref(selection) } },
+    admin: { resourceStackManager: { currentIri: ref(IRI), currentStackItem: ref(selection), forcePublishedVersion: ref(false) } },
     resources: {
       isNewResource: () => !options.shared,
       getResourceTypeFromIri,

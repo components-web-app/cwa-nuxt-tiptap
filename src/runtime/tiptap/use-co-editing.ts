@@ -11,7 +11,7 @@ import type { HeldKeys } from './held-keys'
 import { caretOf, heldText } from './held-text'
 import type { HeldCaret } from './held-text'
 import { showLock } from './input-lock'
-import type { useEditor } from './use-editor'
+import type { useEditorBuild } from './use-editor'
 import { useCwa, useCwaEvents, useCwaFieldSaver, useRuntimeConfig } from '#imports'
 
 export interface CoEditingDeps {
@@ -20,22 +20,22 @@ export interface CoEditingDeps {
   label: string
   disabled: () => boolean
   readOnly: () => boolean
-  editor: ReturnType<typeof useEditor>
+  editor: ReturnType<typeof useEditorBuild>
 }
 
 export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: CoEditingDeps) {
   const $cwa = useCwa()
   const signedOut = ref(false)
   const liveBeside = computed(() => {
-    const draft = $cwa.resources.findDraftComponentIri?.(iri())?.value
-    return $cwa.admin?.resourceStackManager?.forcePublishedVersion?.value === true && !!draft && draft !== iri()
+    const draft = $cwa.resources.findDraftComponentIri(iri()).value
+    return $cwa.admin.resourceStackManager.forcePublishedVersion.value === true && !!draft && draft !== iri()
   })
   const aloneByDesign = computed(() => $cwa.resources.isNewResource(iri()) || liveBeside.value)
   const offline = computed(() => disabled() || readOnly() || signedOut.value)
   const published = new Map<string, string>()
   const name = computed(() => {
     const shown = iri()
-    const found = $cwa.resources.findPublishedComponentIri?.(shown)?.value ?? published.get(shown) ?? shown
+    const found = $cwa.resources.findPublishedComponentIri(shown).value ?? published.get(shown) ?? shown
     published.set(shown, found)
     return sharedTextName(found, field)
   })
