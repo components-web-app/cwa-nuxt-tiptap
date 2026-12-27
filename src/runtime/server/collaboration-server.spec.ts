@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 
-const made = vi.hoisted(() => ({ loaded: 0, created: [] as { hocuspocus: { handleConnection: ReturnType<typeof vi.fn> }, stop: ReturnType<typeof vi.fn> }[] }))
+const made = vi.hoisted(() => ({ loaded: 0, secret: undefined as unknown, created: [] as { secret: string, hocuspocus: { handleConnection: ReturnType<typeof vi.fn> }, stop: ReturnType<typeof vi.fn> }[] }))
 
-vi.mock('#imports', () => ({ defineWebSocketHandler: (hooks: unknown) => hooks, defineNitroPlugin: (plugin: unknown) => plugin }))
+vi.mock('#imports', () => ({ defineWebSocketHandler: (hooks: unknown) => hooks, defineNitroPlugin: (plugin: unknown) => plugin, useRuntimeConfig: () => ({ cwa: { collaborationSecret: made.secret } }) }))
 function collaboration() {
   made.loaded++
   return {
-    createCollaboration: async () => {
-      const server = { hocuspocus: { handleConnection: vi.fn((..._: unknown[]) => ({})) }, stop: vi.fn(async () => {}) }
+    createCollaboration: async (secret: string) => {
+      const server = { secret, hocuspocus: { handleConnection: vi.fn((..._: unknown[]) => ({})) }, stop: vi.fn(async () => {}) }
       made.created.push(server)
       await new Promise<void>(resolve => setTimeout(resolve, 10))
       return server
@@ -34,6 +34,7 @@ beforeEach(() => {
   vi.doMock('./collaboration', collaboration)
   made.loaded = 0
   made.created.length = 0
+  made.secret = 'a secret of at least thirty-two characters'
 })
 
 describe('the site\'s Hocuspocus', () => {
@@ -73,6 +74,23 @@ describe('the site\'s Hocuspocus', () => {
     route.open({ ...peer(), remoteAddress: '192.0.2.4' })
 
     expect(made.created[0]!.hocuspocus.handleConnection.mock.calls[0]).toEqual([{}, expect.any(Object), { address: '192.0.2.4' }])
+  })
+
+  test('is made with the site\'s secret', async () => {
+    const { route } = await load()
+    await route.upgrade(upgrade())
+
+    expect(made.created.map(({ secret }) => secret)).toEqual(['a secret of at least thirty-two characters'])
+  })
+
+  test.each([['no', undefined], ['a short', 'x'.repeat(31)]])('with %s secret, is neither loaded nor made, each upgrade is answered 503 as a server that can\'t be reached, and one error names the setting', async (_name, secret) => {
+    made.secret = secret
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { route, close } = await load()
+    const answers = await Promise.all([route.upgrade(upgrade()), route.upgrade(upgrade())].map(upgrading => upgrading.catch((answer: Response) => answer.status)))
+    await close()
+
+    expect([made.loaded, made.created.length, answers, error.mock.calls]).toEqual([0, 0, [503, 503], [[expect.stringMatching(/^\[@cwa\/nuxt-tiptap\] .*NUXT_CWA_COLLABORATION_SECRET.*at least 32 characters/)]]])
   })
 
   test('is stopped with the server once it was made', async () => {

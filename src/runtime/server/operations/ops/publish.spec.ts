@@ -18,7 +18,7 @@ function publishing(stored?: string) {
   return { ...made, atGo }
 }
 
-const oldRow = (y: Uint8Array, forVersion = 4, html = '<p>Live</p>'): Row => ({ iri: `${LIVE}/row`, version: 9, forVersion, htmlHash: texts.hash(html), state: '', y, gen: 0, lineage: 'lineage-1', term: 1, server: 'a', ops: 0 })
+const oldRow = (y: Uint8Array, forVersion = 4, html = '<p>Live</p>'): Row => ({ iri: `${LIVE}/row`, version: 9, forVersion, htmlHash: texts.hash(html), state: '', y, gen: 0, lineage: 'lineage-1', term: 1, server: 'a', ops: 0, authors: { users: [], ids: [] } })
 
 describe('publish', () => {
   test('writes the live version\'s row from the room before the publish, created at its current version, and again at its new version after (38)', async () => {

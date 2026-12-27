@@ -42,7 +42,7 @@ pnpm exec nuxt build
 
 node -e "require('node:http').createServer((req, res) => req.url.includes('/site_config_parameters') ? res.writeHead(200, { 'content-type': 'application/ld+json' }).end('{\"member\":[]}') : res.writeHead(404, { 'content-type': 'application/ld+json' }).end('{}')).listen($api, '127.0.0.1')" &
 servers="$!"
-NUXT_CWA_API_URL="http://127.0.0.1:$api/_api" NUXT_PUBLIC_CWA_API_URL_BROWSER="http://127.0.0.1:$api/_api" PORT="$port" node .output/server/index.mjs > "$work/server.log" 2>&1 &
+NUXT_CWA_COLLABORATION_SECRET="the secret of the template app's one server" NUXT_CWA_API_URL="http://127.0.0.1:$api/_api" NUXT_PUBLIC_CWA_API_URL_BROWSER="http://127.0.0.1:$api/_api" PORT="$port" node .output/server/index.mjs > "$work/server.log" 2>&1 &
 servers="$servers $!"
 tries=0
 until status="$(curl -s -H 'accept: text/html' -o "$work/page.html" -w '%{http_code}' "http://127.0.0.1:$port/")" && [ "$status" != "000" ]; do

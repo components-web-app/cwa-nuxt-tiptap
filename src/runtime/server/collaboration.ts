@@ -7,6 +7,7 @@ import { Logger } from '@hocuspocus/extension-logger'
 import { useRuntimeConfig } from '#imports'
 import configs from '#tiptap-server-config'
 import { createTexts } from './text/text'
+import { createStateBlobs } from './text/state-blob'
 import { limitMessages } from './text/message-limit'
 import { storeNothing } from './owner/hocuspocus'
 import type { Clock } from './owner/ports'
@@ -38,8 +39,9 @@ export const clock: Clock = {
 
 export type Collaboration = Awaited<ReturnType<typeof createCollaboration>>
 
-export async function createCollaboration() {
+export async function createCollaboration(secret: string) {
   const texts = createTexts(configs)
+  const blobs = createStateBlobs(secret)
   const server = randomUUID()
   const settings = useRuntimeConfig().cwa
   const log = createCollaborationLog({ enabled: collaborationLogOn(settings?.collaborationLog), host: hostname() })
@@ -58,7 +60,7 @@ export async function createCollaboration() {
   })
   const { redis, subscriber, extension }: Awaited<ReturnType<typeof linkServers>> = linked ?? createLoneRedis()
 
-  const sites = createSites({ server, redis, subscriber, lone: !extension, clock, texts, log, sessions, allowed: async (conn) => {
+  const sites = createSites({ server, redis, subscriber, lone: !extension, clock, texts, blobs, log, sessions, allowed: async (conn) => {
     const who = sessions.person(conn)
     return who ? access.confirm(who, true) : true
   }, hocuspocus: () => hocuspocus })
@@ -97,7 +99,7 @@ export async function createCollaboration() {
     extensions: [guard.extension, limitMessages(), access.extension, ...(extension ? [extension] : []), ...(import.meta.dev ? [new Logger() as Extension] : [])],
     ...storeNothing,
     onAuthenticate: createAuth({ textAccess, joins, letIn: person => access.letIn(person), known: key => sessions.people().some(person => person.key === key), log }),
-    onLoadDocument: createLoad({ server, clock, siteOf: relayOf }),
+    onLoadDocument: createLoad({ server, clock, blobs, siteOf: relayOf }),
     connected: createJoin({ refusal: guard.refusal, sessions, siteOf: relayOf, log }),
     onDisconnect: createLeave({ sessions, siteOf: relayOf, forget: key => access.forget(key), log }),
     onStateless: createStateless({ siteOf: relayOf }),

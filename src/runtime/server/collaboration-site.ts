@@ -7,6 +7,7 @@ import { encodeMessage } from '../co-editing/protocol'
 import { createOwningServer } from './owner/server'
 import type { OwningServer } from './owner/server'
 import type { OwnerTexts } from './owner/core'
+import type { StateBlobs } from './text/state-blob'
 import type { Text } from './owner/names'
 import { namesOf } from './owner/names'
 import type { ApiFetch, Clock, Redis, Subscriber } from './owner/ports'
@@ -27,13 +28,14 @@ async function siteHeaders(host: string) {
   return request.headers
 }
 
-export function createSites({ server, redis, subscriber, lone, clock, texts, log, sessions, allowed, hocuspocus }: {
+export function createSites({ server, redis, subscriber, lone, clock, texts, blobs, log, sessions, allowed, hocuspocus }: {
   server: string
   redis: Redis
   subscriber: Subscriber
   lone: boolean
   clock: Clock
   texts: OwnerTexts
+  blobs: StateBlobs
   log: CollaborationLog
   sessions: Sessions
   allowed: (conn: string) => Promise<boolean>
@@ -59,6 +61,7 @@ export function createSites({ server, redis, subscriber, lone, clock, texts, log
         return { document: direct.document, transact: change => direct.transact(change), disconnect: () => direct.disconnect() }
       },
       texts,
+      blobs,
       origin: { source: 'local' },
       lone,
       connectionOf: (origin) => {

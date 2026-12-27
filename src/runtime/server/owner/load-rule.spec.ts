@@ -8,7 +8,7 @@ const DRAFT = '/_api/component/html_contents/2'
 const hash = (html: string | null) => `#${html}`
 
 function rowOf(more: Partial<Row> = {}): Row {
-  return { iri: '/_/collaboration_states/1', version: 3, forVersion: 4, htmlHash: '#<p>Live</p>', state: '', y: Y.encodeStateAsUpdate(new Y.Doc()), gen: 0, lineage: 'l-1', term: 2, server: 's', ops: 0, ...more }
+  return { iri: '/_/collaboration_states/1', version: 3, forVersion: 4, htmlHash: '#<p>Live</p>', state: '', y: Y.encodeStateAsUpdate(new Y.Doc()), gen: 0, lineage: 'l-1', term: 2, server: 's', ops: 0, authors: { users: [], ids: [] }, ...more }
 }
 
 const item = (html: string, version: number, more: Record<string, unknown> = {}) => ({ html, _metadata: { version, ...more } })

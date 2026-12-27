@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { decodeStateBlob, encodeStateBlob } from '../text/state-blob'
+import { blobs } from '../../../../test/utils/signed-blobs'
 import type { Answer, OwnerRequest } from '../linking/relay-write'
 import { createReads, ReadFailed } from './reads'
 
@@ -8,12 +8,12 @@ const LIVE = '/_api/component/html_contents/1'
 const DRAFT = '/_api/component/html_contents/2'
 const ROW = '/_/collaboration_states/9'
 const y = Y.encodeStateAsUpdate(new Y.Doc())
-const blob = { y, gen: 1, lineage: 'l-1', term: 3, server: 's', ops: 2 }
-const stored = (version = 4) => ({ '@id': ROW, 'state': encodeStateBlob(blob), 'htmlHash': 'h', 'forVersion': 1, '_metadata': { version } })
+const blob = { y, gen: 1, lineage: 'l-1', term: 3, server: 's', ops: 2, authors: { users: [], ids: [] } }
+const stored = (version = 4) => ({ '@id': ROW, 'state': blobs.encode(blob), 'htmlHash': 'h', 'forVersion': 1, '_metadata': { version } })
 
 function api(answer: (request: OwnerRequest) => Answer) {
   const sent: OwnerRequest[] = []
-  const reads = createReads({ field: 'html', live: LIVE, request: async (request) => {
+  const reads = createReads({ field: 'html', live: LIVE, blobs, request: async (request) => {
     sent.push(request)
     return answer(request)
   } })
@@ -80,7 +80,7 @@ describe('the owner\'s reads', () => {
     const { reads, sent } = api(request => ({ status: 200, body: { ...stored(5), state: request.body!.state } }))
     const row = await reads.writeRow({ iri: DRAFT, version: 1, row: { iri: ROW, version: 4 } }, blob, 'hash')
 
-    expect([sent[0]!.kind, sent[0]!.row, sent[0]!.ifMatch, sent[0]!.body!.htmlHash, sent[0]!.body!.forVersion, decodeStateBlob(sent[0]!.body!.state as string)?.gen, row?.version]).toEqual(['writeRow', ROW, '"4"', 'hash', 1, 1, 5])
+    expect([sent[0]!.kind, sent[0]!.row, sent[0]!.ifMatch, sent[0]!.body!.htmlHash, sent[0]!.body!.forVersion, blobs.decode(sent[0]!.body!.state as string)?.gen, row?.version]).toEqual(['writeRow', ROW, '"4"', 'hash', 1, 1, 5])
   })
 
   test('a target with no row has one created, and a refused write gives no row, even when the API answers with the row it holds', async () => {

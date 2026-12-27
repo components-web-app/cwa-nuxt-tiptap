@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { decodeStateBlob } from '../text/state-blob'
+import { decodeBlob } from '../../../../test/utils/signed-blobs'
 import { staleRow } from '../owner/stale-row'
 import { blobOf, createSavingWorld, D, htmlOf, isRowWrite, isWrite, LINEAGE, P, texts } from '../../../../test/utils/saving-world'
 import type { SavingWorld } from '../../../../test/utils/saving-world'
@@ -84,7 +84,7 @@ describe('where a save goes (test 51)', () => {
     world.write('<p>Start more</p>')
     await world.save()
 
-    const { gen, lineage, term, server, ops } = decodeStateBlob(stateOf(world.writes()[0]!).state)!
+    const { gen, lineage, term, server, ops } = decodeBlob(stateOf(world.writes()[0]!).state)!
     expect({ gen, lineage, term, server, ops }).toEqual({ gen: 0, lineage: LINEAGE, term: 3, server: 'a', ops: 0 })
   })
 

@@ -1,7 +1,7 @@
 // A text's saver on the fake API through the real relay writes: a room on the text, the owner's side of the saver's deps recorded as calls, and faults a test puts on the API's answers.
 import * as Y from 'yjs'
 import { createTexts } from '../../src/runtime/server/text/text'
-import { encodeStateBlob } from '../../src/runtime/server/text/state-blob'
+import { blobs, encodeBlob } from './signed-blobs'
 import { readRow } from '../../src/runtime/server/text/state-row'
 import type { Row } from '../../src/runtime/server/text/state-row'
 import { createRelayWrites } from '../../src/runtime/server/linking/relay-write'
@@ -33,7 +33,7 @@ export const isWrite = (call: Call) => call.method === 'PATCH' && !call.path.inc
 export const isRowWrite = (call: Call) => call.method !== 'GET' && call.path.includes('/_/collaboration_states')
 
 export function blobOf(y: Uint8Array, term = 1, lineage = LINEAGE) {
-  return encodeStateBlob({ y, gen: 0, lineage, term, server: 'a', ops: 0 })
+  return encodeBlob({ y, gen: 0, lineage, term, server: 'a', ops: 0 })
 }
 
 export function htmlOf(y: Uint8Array) {
@@ -135,11 +135,11 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
     if (rows.status !== 200) {
       throw Object.assign(new Error(`The rows of ${iri} answered ${rows.status}`), { iri, status: rows.status })
     }
-    return { gone: false, iri: item['@id'], draft: item['@id'] !== P, version: item._metadata.version, html: (item[FIELD] ?? null) as Html, row: readRow(((rows.body as { member: unknown[] }).member ?? [])[0]), item }
+    return { gone: false, iri: item['@id'], draft: item['@id'] !== P, version: item._metadata.version, html: (item[FIELD] ?? null) as Html, row: readRow(((rows.body as { member: unknown[] }).member ?? [])[0], blobs), item }
   }
 
   const stored = (iri: string) => fake.handle('admin', iri, {}) as Record<string, any>
-  const rowOf = (iri: string): Row | undefined => readRow((fake.handle('admin', '/_/collaboration_states', { query: { component: iri, field: FIELD } }) as { member: unknown[] }).member[0])
+  const rowOf = (iri: string): Row | undefined => readRow((fake.handle('admin', '/_/collaboration_states', { query: { component: iri, field: FIELD } }) as { member: unknown[] }).member[0], blobs)
   const targetOf = (iri: string): Target => {
     const item = stored(iri)
     return { iri: item['@id'], draft: typeof item.publishedResource === 'string', publishable, version: item._metadata.version, html: item[FIELD] ?? null, row: rowOf(item['@id']) }
@@ -168,6 +168,7 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
     text: room.text,
     server: 'a',
     texts,
+    blobs,
     origin,
     room: () => room,
     term: () => world.term,

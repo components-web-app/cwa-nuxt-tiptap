@@ -1,7 +1,7 @@
 // A site of servers that co-edit one text through its owner: the fake Redis on a fake clock, the fake API, each server's rooms, relay and owner, and windows that type into the text's one room.
 import * as Y from 'yjs'
 import { roomName, parseRoom } from '../../src/runtime/co-editing/room-name'
-import { decodeStateBlob, encodeStateBlob } from '../../src/runtime/server/text/state-blob'
+import { blobs, decodeBlob, encodeBlob } from './signed-blobs'
 import { createTexts } from '../../src/runtime/server/text/text'
 import { FIELD } from '../../src/runtime/server/text/y-document'
 import { createOwningServer } from '../../src/runtime/server/owner/server'
@@ -81,7 +81,7 @@ export function eraseFrom(doc: Y.Doc, count: number) {
 export function rowFor(words: string[], { gen = 0, term = 1, lineage = 'l-1', server = 'old', ops = 0, version = 3 }: { gen?: number, term?: number, lineage?: string, server?: string, ops?: number, version?: number } = {}) {
   const doc = new Y.Doc()
   words.forEach(word => typeInto(doc, word))
-  return { state: encodeStateBlob({ y: Y.encodeStateAsUpdate(doc), gen, lineage, term, server, ops }), htmlHash: texts.hash(texts.toHtml(doc)), version }
+  return { state: encodeBlob({ y: Y.encodeStateAsUpdate(doc), gen, lineage, term, server, ops }), htmlHash: texts.hash(texts.toHtml(doc)), version }
 }
 
 export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () => ({}), relayHooks = () => ({}), ...options }: FakeApiOptions & { servers?: string[], hooks?: (server: string) => OwnerHooks, relayHooks?: (server: string) => RelayHooks } = {}) {
@@ -172,14 +172,14 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
     return call.response
   }
 
-  const rowsOf = () => [fake.api.draftState, fake.api.state].flatMap(stored => stored ? [decodeStateBlob(stored.state)] : []).filter(blob => !!blob)
+  const rowsOf = () => [fake.api.draftState, fake.api.state].flatMap(stored => stored ? [decodeBlob(stored.state)] : []).filter(blob => !!blob)
   const load = (name: string) => rowsOf().find(blob => blob.gen === parseRoom(name)?.gen)?.y
 
   const servers = new Map<string, { owning: OwningServer, rooms: ReturnType<typeof createFakeRooms>, clients: { quit: () => Promise<unknown> }[] }>()
   for (const name of names) {
     const rooms = createFakeRooms(redis, name, load)
     const clients = [redis.client(`${name}:commands`), redis.client(`${name}:subscriber`)] as const
-    const owning = await createOwningServer({ site: SITE, server: name, redis: clients[0], subscriber: clients[1], clock: clock.for(name), apiUrl: API_URL, fetch: fetchOf(name), openRoom: rooms.open, texts, origin: { source: 'local' }, lone: false, connectionOf, ownerHooks: () => hooks(name), relayHooks: relayHooks(name), windows })
+    const owning = await createOwningServer({ site: SITE, server: name, redis: clients[0], subscriber: clients[1], clock: clock.for(name), apiUrl: API_URL, fetch: fetchOf(name), openRoom: rooms.open, texts, blobs, origin: { source: 'local' }, lone: false, connectionOf, ownerHooks: () => hooks(name), relayHooks: relayHooks(name), windows })
     servers.set(name, { owning, rooms, clients: [...clients, { quit: rooms.close }] })
   }
 
@@ -257,7 +257,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
       return window as Window
     },
     stored: () => fake.api.live.html,
-    storedState: (iri = LIVE) => decodeStateBlob(fake.api.stateOf(iri)?.state),
+    storedState: (iri = LIVE) => decodeBlob(fake.api.stateOf(iri)?.state),
     gen: () => genOf(),
     projected(iri = LIVE) {
       const blob = site.storedState(iri)

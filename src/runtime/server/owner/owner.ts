@@ -5,6 +5,8 @@ import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
 import type { Holder, Proxy } from '../saving/proxy'
 import { reportFailed, reportSaved, reportSaving } from '../saving/reported-save'
 import { createStopping } from '../saving/stopping'
+import { noAuthors } from '../text/state-blob'
+import type { StateBlobs } from '../text/state-blob'
 import type { Row } from '../text/state-row'
 import { createAutosave } from './autosave'
 import { compactOnLoad, markForCompaction } from './compaction'
@@ -43,6 +45,7 @@ export interface OwnerDeps {
   openRoom: OpenRoom
   proxy: Proxy
   texts: OwnerTexts
+  blobs: StateBlobs
   origin: unknown
   lone: boolean
   here: () => Holder[]
@@ -54,7 +57,7 @@ export interface OwnerDeps {
 }
 
 export function createOwner(deps: OwnerDeps) {
-  const { text, server, bus, redis, clock, openRoom, proxy, texts, origin, lone, here, local: toRelay = () => {}, hooks = {}, newLineage = randomUUID } = deps
+  const { text, server, bus, redis, clock, openRoom, proxy, texts, blobs, origin, lone, here, local: toRelay = () => {}, hooks = {}, newLineage = randomUUID } = deps
   const names = namesOf(text)
   let term = 0
   let state: 'idle' | 'owning' | 'over' = 'idle'
@@ -75,8 +78,8 @@ export function createOwner(deps: OwnerDeps) {
   const windows = (conn?: string) => ({ all: (message: string) => room && hooks.report?.(room.name, message), own: (message: string) => room && hooks.report?.(room.name, message, conn) })
 
   const requests = createRequests({ server, proxy, people, term: () => term, acting })
-  const reads = createReads({ field: text.field, live: text.iri, request: requests.any })
-  const readsAs = (holder: Holder) => createReads({ field: text.field, live: text.iri, request: build => requests.as(build, holder) })
+  const reads = createReads({ field: text.field, live: text.iri, blobs, request: requests.any })
+  const readsAs = (holder: Holder) => createReads({ field: text.field, live: text.iri, blobs, request: build => requests.as(build, holder) })
 
   function retarget(target: Target, saved?: Saved) {
     if (room) {
@@ -89,7 +92,7 @@ export function createOwner(deps: OwnerDeps) {
     if (!room || !acting()) {
       return undefined
     }
-    const row = await reads.writeRow(target, { y, gen: room.gen, lineage: room.lineage, term, server, ops: counter.ops() }, texts.hash(html))
+    const row = await reads.writeRow(target, { y, gen: room.gen, lineage: room.lineage, term, server, ops: counter.ops(), authors: noAuthors() }, texts.hash(html))
     row && room.target.iri === target.iri && (room.target = { ...room.target, row })
     return row
   }
@@ -106,6 +109,7 @@ export function createOwner(deps: OwnerDeps) {
     text,
     server,
     texts,
+    blobs,
     origin,
     room: () => room!,
     term: () => term,
@@ -162,7 +166,7 @@ export function createOwner(deps: OwnerDeps) {
   const messages = createHeard({ now: clock.now, room: () => room, term: () => term, ops: counter.ops, origin, people, pipeline, reads, changed: () => autosave.changed(), save: holder => save(undefined, holder), send: sendOp, standDown: () => standDown() })
 
   async function fence(iri: string, row: Row, gen?: number) {
-    const fenced = await fenceRow({ iri, row, term, server, gen, send: build => requests.any(build), reread: () => reads.rowOf(iri) })
+    const fenced = await fenceRow({ iri, row, term, server, gen, blobs, send: build => requests.any(build), reread: () => reads.rowOf(iri) })
     'higher' in fenced && others.seen(fenced.higher)
     return fenced
   }
@@ -176,7 +180,7 @@ export function createOwner(deps: OwnerDeps) {
       seed: () => texts.seed(target.html),
       html: y => savedOf(y, texts).html,
       newLineage,
-      write: (y, gen, lineage) => reads.writeRow(target, { y, gen, lineage, term, server, ops: counter.ops() }, texts.hash(target.html)),
+      write: (y, gen, lineage) => reads.writeRow(target, { y, gen, lineage, term, server, ops: counter.ops(), authors: noAuthors() }, texts.hash(target.html)),
       reread: () => reads.rowOf(target.iri),
     })
   }

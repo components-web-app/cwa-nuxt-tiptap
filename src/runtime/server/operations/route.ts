@@ -15,5 +15,9 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400 })
   }
   const closed = new Promise(resolve => event.node.res.once('close', resolve))
-  return (await collaborationServer()).operate({ site: siteHost(headers)!, cookie, closed, ...request })
+  const collaboration = await collaborationServer()
+  if (!collaboration) {
+    throw createError({ statusCode: 503 })
+  }
+  return collaboration.operate({ site: siteHost(headers)!, cookie, closed, ...request })
 })

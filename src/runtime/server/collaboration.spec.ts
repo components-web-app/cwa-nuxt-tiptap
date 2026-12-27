@@ -8,7 +8,7 @@ import { encodeMessage } from '../co-editing/protocol'
 import { createFakeCwaApi } from '../../../test/utils/fake-cwa-api'
 import { fakeApi, HOST, LIVE, roomOf, serve, texts, type, until } from '../../../test/utils/site-collaboration'
 import type { FakeCwaApi } from '../../../test/utils/fake-cwa-api'
-import { encodeStateBlob } from './text/state-blob'
+import { encodeBlob, TEST_SECRET } from '../../../test/utils/signed-blobs'
 
 const site = vi.hoisted(() => ({ fake: undefined as unknown as FakeCwaApi, settings: {} as Record<string, unknown>, linking: undefined as undefined | (() => Promise<never>) }))
 
@@ -26,7 +26,7 @@ afterEach(async () => {
 const DRAFT = `${LIVE}-draft-1`
 
 function rowOf(html: string, gen = 0) {
-  return { state: encodeStateBlob({ y: texts.seed(html), gen, lineage: 'lineage-1', term: 1, server: 'earlier', ops: 0 }), htmlHash: texts.hash(html), version: 1 }
+  return { state: encodeBlob({ y: texts.seed(html), gen, lineage: 'lineage-1', term: 1, server: 'earlier', ops: 0 }), htmlHash: texts.hash(html), version: 1 }
 }
 
 function drafted(gen = 0) {
@@ -39,7 +39,7 @@ function drafted(gen = 0) {
 async function start(html = '<p>Start</p>', fake = fakeApi(html)) {
   site.fake = fake
   const { createCollaboration } = await import('./collaboration')
-  const collaboration = await createCollaboration()
+  const collaboration = await createCollaboration(TEST_SECRET)
   const sockets = await serve(collaboration)
   running.push(async () => {
     await sockets.stop()
@@ -240,7 +240,7 @@ describe('the site\'s Hocuspocus, on the owner, relay and pipeline', { timeout: 
     const window = world.open('session=a')
     await world.synced(window)
     const row = site.fake.api.stateOf(LIVE)!
-    site.fake.api.state = { ...row, state: encodeStateBlob({ y: texts.seed('<p>Start</p>'), gen: 0, lineage: 'lineage-1', term: 9, server: 'other', ops: 0 }), version: row.version + 1 }
+    site.fake.api.state = { ...row, state: encodeBlob({ y: texts.seed('<p>Start</p>'), gen: 0, lineage: 'lineage-1', term: 9, server: 'other', ops: 0 }), version: row.version + 1 }
 
     type(window, '<p>Start typed</p>')
 

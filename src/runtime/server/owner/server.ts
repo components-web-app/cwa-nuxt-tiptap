@@ -6,6 +6,7 @@ import { createPipeline } from '../operations/pipeline'
 import { createOwner } from './owner'
 import type { Owner, OwnerHooks } from './owner'
 import type { OwnerTexts } from './core'
+import type { StateBlobs } from '../text/state-blob'
 import { createRelay } from '../relay/relay'
 import type { RelayHooks, WindowPorts } from '../relay/relay'
 import { namesOf } from './names'
@@ -22,6 +23,7 @@ export interface OwningServerDeps {
   fetch: ApiFetch
   openRoom: OpenRoom
   texts: OwnerTexts
+  blobs: StateBlobs
   origin: unknown
   lone: boolean
   connectionOf: (origin: unknown) => string | undefined
@@ -30,7 +32,7 @@ export interface OwningServerDeps {
   windows?: WindowPorts
 }
 
-export async function createOwningServer({ site, server, redis, subscriber, clock, apiUrl, fetch, openRoom, texts, origin, lone, connectionOf, ownerHooks = () => ({}), relayHooks, windows }: OwningServerDeps) {
+export async function createOwningServer({ site, server, redis, subscriber, clock, apiUrl, fetch, openRoom, texts, blobs, origin, lone, connectionOf, ownerHooks = () => ({}), relayHooks, windows }: OwningServerDeps) {
   const bus = createBus(redis, subscriber, clock)
   const owners = new Map<string, Owner>()
 
@@ -50,6 +52,7 @@ export async function createOwningServer({ site, server, redis, subscriber, cloc
       openRoom,
       proxy,
       texts,
+      blobs,
       origin,
       lone,
       saver: createSaver,

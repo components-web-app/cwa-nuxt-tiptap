@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { readRow } from './state-row'
-import { encodeStateBlob } from './state-blob'
+import { blobs, encodeBlob } from '../../../../test/utils/signed-blobs'
 import { createOwnerSite, typeInto } from '../../../../test/utils/owner-site'
 
 function yOf(word: string) {
@@ -13,17 +13,17 @@ function yOf(word: string) {
 const item = (state: unknown, more: Record<string, unknown> = {}) => ({ '@id': '/_api/_/collaboration_states/4', '@type': 'CollaborationState', 'component': '/_api/component/html_contents/1', 'field': 'html', state, 'htmlHash': 'abc', 'forVersion': 2, '_metadata': { version: 5 }, ...more })
 
 describe('a version\'s state row', () => {
-  test('the blob {y, gen, lineage, term, server, ops} round-trips beside htmlHash, version and forVersion', () => {
+  test('the blob {y, gen, lineage, term, server, ops, authors} round-trips beside htmlHash, version and forVersion', () => {
     const y = yOf('Hello')
-    const state = encodeStateBlob({ y, gen: 3, lineage: 'l-1', term: 9, server: 'a', ops: 4 })
+    const state = encodeBlob({ y, gen: 3, lineage: 'l-1', term: 9, server: 'a', ops: 4, authors: { users: ['/u/1'], ids: [[7, 0]] } })
 
-    expect(readRow(item(state))).toEqual({ iri: '/_api/_/collaboration_states/4', version: 5, forVersion: 2, htmlHash: 'abc', state, y, gen: 3, lineage: 'l-1', term: 9, server: 'a', ops: 4 })
+    expect(readRow(item(state), blobs)).toEqual({ iri: '/_api/_/collaboration_states/4', version: 5, forVersion: 2, htmlHash: 'abc', state, y, gen: 3, lineage: 'l-1', term: 9, server: 'a', ops: 4, authors: { users: ['/u/1'], ids: [[7, 0]] } })
   })
 
   test('the row holds no op, so nothing in it can lock a text', () => {
-    const state = JSON.stringify({ ...JSON.parse(encodeStateBlob({ y: yOf('A'), gen: 0, lineage: 'l-1', term: 1, server: 'a', ops: 0 })), op: { kind: 'publish', until: 9e15 } })
+    const state = JSON.stringify({ ...JSON.parse(encodeBlob({ y: yOf('A'), gen: 0, lineage: 'l-1', term: 1, server: 'a', ops: 0 })), op: { kind: 'publish', until: 9e15 } })
 
-    expect(Object.keys(readRow(item(state))!).sort()).toEqual(['forVersion', 'gen', 'htmlHash', 'iri', 'lineage', 'ops', 'server', 'state', 'term', 'version', 'y'])
+    expect(Object.keys(readRow(item(state), blobs)!).sort()).toEqual(['authors', 'forVersion', 'gen', 'htmlHash', 'iri', 'lineage', 'ops', 'server', 'state', 'term', 'version', 'y'])
   })
 
   test('the state holds no window ids, people or awareness', async () => {
@@ -34,7 +34,7 @@ describe('a version\'s state row', () => {
     const doc = new Y.Doc()
     Y.applyUpdate(doc, site.storedState()!.y)
 
-    expect([Object.keys(JSON.parse(site.api.state!.state)).sort(), [...doc.share.keys()], site.api.state!.state.includes('alice'), site.api.state!.state.includes(window.id)]).toEqual([['gen', 'lineage', 'ops', 'server', 'term', 'y'], ['default'], false, false])
+    expect([Object.keys(JSON.parse(site.api.state!.state)).sort(), [...doc.share.keys()], site.api.state!.state.includes('alice'), site.api.state!.state.includes(window.id)]).toEqual([['authors', 'gen', 'lineage', 'ops', 'server', 'signature', 'term', 'y'], ['default'], false, false])
   })
 
   test('typing on a draft writes the draft\'s own row, never the live version\'s', async () => {
@@ -58,7 +58,7 @@ describe('a version\'s state row', () => {
     ['state of the earlier form, an entry per version', JSON.stringify({ doc: 'AAA=', ledger: { at: {} } })],
     ['state that is not JSON', '{"y":'],
   ])('a row of %s reads as none', (_name, state) => {
-    expect(readRow(item(state))).toBeUndefined()
+    expect(readRow(item(state), blobs)).toBeUndefined()
   })
 
   test('a row is watched against 8 MB and reported before the API refuses it', async () => {

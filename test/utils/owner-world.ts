@@ -1,7 +1,7 @@
 // A seeded world of three servers, their windows, the fake API and the fake Redis co-editing one text in its one room through its owner: a chooser picks typing, erasing, splits, closes, refusals, restores, publishes, deletes of the draft, deletes of the component, Keep mine, Use theirs, outside writes that add, remove or change nothing, mid-op and at a takeover, refresh hints, message delivery and drops, time, pauses, crashes, Redis restarts and API faults; windows lock, unlock, end their joins and rejoin through the fence as the browser does, and the invariants are checked after every step.
 import { appendFileSync } from 'node:fs'
 import * as Y from 'yjs'
-import { decodeStateBlob } from '../../src/runtime/server/text/state-blob'
+import { decodeBlob } from './signed-blobs'
 import { afterOp } from '../../src/runtime/co-editing/after-op'
 import { HELLO_MS } from '../../src/runtime/co-editing/fence'
 import { COVER_MS, holds, LOCK_EXPIRES_MS } from '../../src/runtime/co-editing/lock'
@@ -874,14 +874,14 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     })
     for (const version of goneAt === undefined ? [site.api.live, site.api.draft] : []) {
       const state = version === site.api.live ? site.api.state : site.api.draftState
-      const projected = version && state?.forVersion === version.version && state.htmlHash === site.texts.hash(version.html) && decodeStateBlob(state.state)
+      const projected = version && state?.forVersion === version.version && state.htmlHash === site.texts.hash(version.html) && decodeBlob(state.state)
       if (projected) {
         const doc = new Y.Doc()
         Y.applyUpdate(doc, projected.y)
         site.texts.toHtml(doc) !== version.html && fail('I3', `${version === site.api.live ? 'live' : 'draft'} v${version.version} stored ${version.html} but its state projects ${site.texts.toHtml(doc)}`)
       }
     }
-    const blob = decodeStateBlob(site.api.state?.state)
+    const blob = decodeBlob(site.api.state?.state)
     if (blob) {
       blob.term < lastTerm && fail('I8', `the row's term fell from ${lastTerm} to ${blob.term}`)
       lastTerm = Math.max(lastTerm, blob.term)
@@ -929,7 +929,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   function traceWrites(from: number) {
     trace && site.calls.slice(from).filter(call => call.request.method === 'PATCH').forEach((call) => {
       const body = call.request.body as { html?: string, state?: string, collaborationStates?: { html: { state: string, version?: number } } }
-      const blob = decodeStateBlob(body.state ?? body.collaborationStates?.html.state)
+      const blob = decodeBlob(body.state ?? body.collaborationStates?.html.state)
       trace(`WRITE ${call.server} ${call.url.replace(/.*\/_api/, '')} ${call.request.headers.cookie} if=${call.request.headers['if-match'] ?? ''} sv=${body.collaborationStates?.html.version ?? ''} gen=${blob?.gen} term=${blob?.term} status=${call.response?.status} html=${body.html ?? '-'}`)
     })
   }

@@ -38,7 +38,7 @@ export class SiteServer {
 
   async start(env: Record<string, string> = {}) {
     this.log.push(`--- server starting ${new Date().toISOString()}`)
-    const child = spawn('node', ['.output/server/index.mjs'], { cwd: APP, env: { ...process.env, PORT: String(this.port), HOST: '127.0.0.1', NUXT_CWA_COLLABORATION_LOG: 'true', ...this.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn('node', ['.output/server/index.mjs'], { cwd: APP, env: { ...process.env, PORT: String(this.port), HOST: '127.0.0.1', NUXT_CWA_COLLABORATION_LOG: 'true', NUXT_CWA_COLLABORATION_SECRET: 'the secret every server of the e2e site shares', ...this.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
     const keep = (chunk: Buffer) => String(chunk).split('\n').filter(Boolean).forEach((line) => {
       this.times[this.log.push(line) - 1] = Date.now()
     })

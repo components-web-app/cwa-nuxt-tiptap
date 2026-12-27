@@ -1,7 +1,6 @@
 // Reads and writes what the API stores for a text's owner: a component as published or as its draft, its state row, both together, the row written for a version, the text a version leads to now, and a read of the room's target that no save or op moved on meanwhile.
 import type { Answer, OwnerRequest } from '../linking/relay-write'
-import { encodeStateBlob } from '../text/state-blob'
-import type { StateBlob } from '../text/state-blob'
+import type { StateBlob, StateBlobs } from '../text/state-blob'
 import { readRow } from '../text/state-row'
 import type { Row } from '../text/state-row'
 import type { Fresh, Html, Target, TextRoom } from './core'
@@ -14,13 +13,13 @@ export class ReadFailed extends Error {
 
 const ok = (answer: Answer) => answer.status >= 200 && answer.status < 300
 
-export function createReads({ field, live, request }: { field: string, live: string, request: (build: OwnerRequest, iri: string) => Promise<Answer> }) {
+export function createReads({ field, live, blobs, request }: { field: string, live: string, blobs: StateBlobs, request: (build: OwnerRequest, iri: string) => Promise<Answer> }) {
   async function rowOf(iri: string) {
     const answer = await request({ kind: 'rows', iri, background: true }, iri)
     if (!ok(answer)) {
       throw new ReadFailed(iri, answer.status)
     }
-    return readRow((((answer.body ?? {}) as { member?: unknown[] }).member ?? [])[0])
+    return readRow((((answer.body ?? {}) as { member?: unknown[] }).member ?? [])[0], blobs)
   }
 
   return {
@@ -37,11 +36,11 @@ export function createReads({ field, live, request }: { field: string, live: str
       return { gone: false, iri, draft: iri !== live, version: Number(item._metadata?.version), html: (item[field] ?? null) as Html, row, item }
     },
     async writeRow(target: Pick<Target, 'iri' | 'version'> & { row: Pick<Row, 'iri' | 'version'> | undefined }, blob: StateBlob, htmlHash: string): Promise<Row | undefined> {
-      const body = { state: encodeStateBlob(blob), htmlHash, forVersion: target.version }
+      const body = { state: blobs.encode(blob), htmlHash, forVersion: target.version }
       const answer = target.row
         ? await request({ kind: 'writeRow', iri: target.iri, row: target.row.iri, ifMatch: `"${target.row.version}"`, background: true, body }, target.iri)
         : await request({ kind: 'createRow', iri: target.iri, background: true, body }, target.iri)
-      return ok(answer) ? readRow(answer.body) : undefined
+      return ok(answer) ? readRow(answer.body, blobs) : undefined
     },
   }
 }

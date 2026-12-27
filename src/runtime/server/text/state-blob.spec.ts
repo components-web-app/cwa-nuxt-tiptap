@@ -1,6 +1,9 @@
+import { createHmac } from 'node:crypto'
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { decodeStateBlob, encodeStateBlob, STATE_LIMIT, StateTooLarge } from './state-blob'
+import { createStateBlobs, pruneAuthors, STATE_LIMIT, StateTooLarge } from './state-blob'
+import type { Authors, StateBlob } from './state-blob'
+import { blobs, TEST_SECRET } from '../../../../test/utils/signed-blobs'
 
 function update(text: string) {
   const doc = new Y.Doc()
@@ -8,42 +11,113 @@ function update(text: string) {
   return Y.encodeStateAsUpdate(doc)
 }
 
-const blobOf = (y: Uint8Array, more: Partial<Parameters<typeof encodeStateBlob>[0]> = {}) => ({ y, gen: 0, lineage: 'l-1', term: 9, server: 'server-a', ops: 4, ...more })
+const AUTHORS: Authors = { users: ['/_api/users/alice', '/_api/users/bob'], ids: [[7, 0], [4_294_967_295, 1], [0, 0]] }
+
+const blobOf = (y: Uint8Array, more: Partial<StateBlob> = {}): StateBlob => ({ y, gen: 0, lineage: 'l-1', term: 9, server: 'server-a', ops: 4, authors: { users: [], ids: [] }, ...more })
+
+const FIELDS = { y: 'AAA=', gen: 0, lineage: 'l', term: 1, server: 's', ops: 0, authors: { users: [], ids: [] } }
+
+function signed(fields: Record<string, unknown>, secret = TEST_SECRET) {
+  return JSON.stringify({ ...fields, signature: createHmac('sha256', secret).update(JSON.stringify(fields)).digest('base64url') })
+}
 
 describe('the blob a version\'s row holds in its state', () => {
-  test('holds the Yjs state, its generation and lineage, the term and the server that wrote it, and the op count, and reads back as them', () => {
-    const blob = blobOf(update('Hello'), { gen: 2 })
+  test('holds the Yjs state, its generation and lineage, the term and the server that wrote it, the op count and the editor IDs\' authors, and reads back as them', () => {
+    const blob = blobOf(update('Hello'), { gen: 2, authors: AUTHORS })
 
-    expect(decodeStateBlob(encodeStateBlob(blob))).toEqual(blob)
+    expect(blobs.decode(blobs.encode(blob))).toEqual(blob)
   })
 
-  test('holds nothing else, so nothing in it can lock a text', () => {
-    expect(Object.keys(JSON.parse(encodeStateBlob(blobOf(update('A'))))).sort()).toEqual(['gen', 'lineage', 'ops', 'server', 'term', 'y'])
+  test('holds nothing else beside its signature, so nothing in it can lock a text', () => {
+    expect(Object.keys(JSON.parse(blobs.encode(blobOf(update('A'))))).sort()).toEqual(['authors', 'gen', 'lineage', 'ops', 'server', 'signature', 'term', 'y'])
+  })
+
+  test('is signed with an HMAC-SHA256 of everything else in it, under the site\'s secret', () => {
+    const state = blobs.encode(blobOf(update('A'), { authors: AUTHORS }))
+    const { signature, ...rest } = JSON.parse(state)
+
+    expect(state).toBe(signed(rest))
+  })
+
+  test('signed under the same secret by another server, reads back', () => {
+    const blob = blobOf(update('Hello'), { authors: AUTHORS })
+
+    expect(createStateBlobs(TEST_SECRET).decode(blobs.encode(blob))).toEqual(blob)
+  })
+
+  test('signed under another secret, reads as no blob', () => {
+    const blob = blobOf(update('Hello'))
+
+    expect(createStateBlobs('another secret, of at least 32 characters').decode(blobs.encode(blob))).toBeUndefined()
+  })
+
+  test.each([
+    ['y', update('Changed')],
+    ['gen', 1],
+    ['lineage', 'l-2'],
+    ['term', 10],
+    ['server', 'server-b'],
+    ['ops', 5],
+    ['authors', { users: ['/_api/users/bob', '/_api/users/alice'], ids: AUTHORS.ids }],
+  ])('with its %s changed after it was signed, reads as no blob', (field, value) => {
+    const state = JSON.parse(blobs.encode(blobOf(update('Hello'), { authors: AUTHORS })))
+    const changed = JSON.parse(blobs.encode(blobOf(update('Hello'), { authors: AUTHORS, [field]: value })))
+
+    expect(blobs.decode(JSON.stringify({ ...state, [field]: changed[field] }))).toBeUndefined()
+  })
+
+  test.each([
+    ['no signature', JSON.stringify(FIELDS)],
+    ['a signature that is not text', JSON.stringify({ ...FIELDS, signature: 1 })],
+    ['a signature cut short', signed(FIELDS).replace(/.{2}"\}$/, '"}')],
+    ['a signature with more after it', signed(FIELDS).replace(/"\}$/, 'AA"}')],
+  ])('a blob with %s reads as no blob', (_reason, state) => {
+    expect(blobs.decode(state)).toBeUndefined()
+  })
+
+  test('a signed blob of the form these tests build reads back, so each refusal below is for its one fault', () => {
+    expect(blobs.decode(signed(FIELDS))).toEqual({ ...FIELDS, y: new Uint8Array([0, 0]) })
   })
 
   test.each([
     ['no state', undefined],
     ['an empty state', ''],
     ['text that is not JSON', 'AQID'],
-    ['a blob of a version\'s room, with an epoch and no lineage', JSON.stringify({ y: 'AAA=', epoch: 0, term: 1 })],
-    ['a state that is not base64', JSON.stringify({ y: 'not base64!', gen: 0, lineage: 'l', term: 1, server: 's', ops: 0 })],
-    ['a generation that is text', JSON.stringify({ y: 'AAA=', gen: '0', lineage: 'l', term: 1, server: 's', ops: 0 })],
-    ['an empty lineage', JSON.stringify({ y: 'AAA=', gen: 0, lineage: '', term: 1, server: 's', ops: 0 })],
-    ['no server', JSON.stringify({ y: 'AAA=', gen: 0, lineage: 'l', term: 1, ops: 0 })],
-    ['a negative term', JSON.stringify({ y: 'AAA=', gen: 0, lineage: 'l', term: -1, server: 's', ops: 0 })],
-    ['an op count that is not whole', JSON.stringify({ y: 'AAA=', gen: 0, lineage: 'l', term: 1, server: 's', ops: 1.5 })],
+    ['a blob of a version\'s room, with an epoch and no lineage', signed({ y: 'AAA=', epoch: 0, term: 1 })],
+    ['a state that is not base64', signed({ ...FIELDS, y: 'not base64!' })],
+    ['a generation that is text', signed({ ...FIELDS, gen: '0' })],
+    ['an empty lineage', signed({ ...FIELDS, lineage: '' })],
+    ['no server', signed({ ...FIELDS, server: undefined })],
+    ['a negative term', signed({ ...FIELDS, term: -1 })],
+    ['an op count that is not whole', signed({ ...FIELDS, ops: 1.5 })],
+    ['no authors', signed({ ...FIELDS, authors: undefined })],
+    ['authors with no users', signed({ ...FIELDS, authors: { ids: [] } })],
+    ['authors with no IDs', signed({ ...FIELDS, authors: { users: [] } })],
+    ['a user that is not text', signed({ ...FIELDS, authors: { users: [1], ids: [] } })],
+    ['an empty user', signed({ ...FIELDS, authors: { users: [''], ids: [] } })],
+    ['a user named twice', signed({ ...FIELDS, authors: { users: ['/u/1', '/u/1'], ids: [] } })],
+    ['an ID that is not a pair', signed({ ...FIELDS, authors: { users: ['/u/1'], ids: [[7]] } })],
+    ['an ID of three', signed({ ...FIELDS, authors: { users: ['/u/1'], ids: [[7, 0, 0]] } })],
+    ['an ID that is not a list', signed({ ...FIELDS, authors: { users: ['/u/1'], ids: [{ 0: 7, 1: 0 }] } })],
+    ['a negative client ID', signed({ ...FIELDS, authors: { users: ['/u/1'], ids: [[-1, 0]] } })],
+    ['a client ID past 32 bits', signed({ ...FIELDS, authors: { users: ['/u/1'], ids: [[4_294_967_296, 0]] } })],
+    ['a client ID that is not whole', signed({ ...FIELDS, authors: { users: ['/u/1'], ids: [[1.5, 0]] } })],
+    ['a client ID named twice', signed({ ...FIELDS, authors: { users: ['/u/1', '/u/2'], ids: [[7, 0], [7, 1]] } })],
+    ['a user index past the users', signed({ ...FIELDS, authors: { users: ['/u/1'], ids: [[7, 1]] } })],
+    ['a negative user index', signed({ ...FIELDS, authors: { users: ['/u/1'], ids: [[7, -1]] } })],
+    ['a user index that is not whole', signed({ ...FIELDS, authors: { users: ['/u/1', '/u/2'], ids: [[7, 0.5]] } })],
   ])('%s reads as no blob', (_reason, state) => {
-    expect(decodeStateBlob(state)).toBeUndefined()
+    expect(blobs.decode(state)).toBeUndefined()
   })
 
   test('a blob of exactly 8 MB is written, and one a character longer is refused before the API sees it, naming its size', () => {
     const y = new Uint8Array(6_291_000)
-    const short = encodeStateBlob(blobOf(y, { lineage: 'x', ops: 10 })).length
+    const short = blobs.encode(blobOf(y, { lineage: 'x', ops: 10 })).length
     const lineage = 'x'.repeat(1 + STATE_LIMIT - short)
-    const whole = encodeStateBlob(blobOf(y, { lineage, ops: 10 }))
+    const whole = blobs.encode(blobOf(y, { lineage, ops: 10 }))
     const refused = (() => {
       try {
-        return encodeStateBlob(blobOf(y, { lineage, ops: 100 }))
+        return blobs.encode(blobOf(y, { lineage, ops: 100 }))
       }
       catch (error) {
         return error
@@ -51,5 +125,17 @@ describe('the blob a version\'s row holds in its state', () => {
     })()
 
     expect([whole.length, refused instanceof StateTooLarge, (refused as StateTooLarge).size]).toEqual([STATE_LIMIT, true, STATE_LIMIT + 1])
+  })
+})
+
+describe('the authors a blob holds', () => {
+  test('pruned to a doc\'s state vector, keep only its clients, and each user still named once, in order', () => {
+    const authors: Authors = { users: ['/u/alice', '/u/bob', '/u/carol'], ids: [[1, 0], [2, 1], [3, 2], [4, 2]] }
+
+    expect(pruneAuthors(authors, new Map([[4, 9], [1, 3], [5, 1]]))).toEqual({ users: ['/u/alice', '/u/carol'], ids: [[1, 0], [4, 1]] })
+  })
+
+  test('pruned to an empty state vector, hold nobody', () => {
+    expect(pruneAuthors(AUTHORS, new Map())).toEqual({ users: [], ids: [] })
   })
 })

@@ -6,7 +6,7 @@ import { connectionOf, connectionOrigin } from '../../../../test/utils/fake-room
 import { createOwnerSite, LIVE, SITE, typeInto } from '../../../../test/utils/owner-site'
 import type { OwnerSite } from '../../../../test/utils/owner-site'
 import type { HeldMessage } from '../../../../test/utils/fake-redis'
-import { decodeStateBlob } from '../text/state-blob'
+import { decodeBlob } from '../../../../test/utils/signed-blobs'
 
 const OP = `${SITE}:op:${LIVE}#html`
 
@@ -81,7 +81,7 @@ describe('claims and saved', () => {
 
     expect([Y.equalSnapshots(Y.decodeSnapshot(saved.snapshot), Y.snapshot(stored)), saved.version, saved.room]).toEqual([false, version + 1, alice.room])
     const written = new Y.Doc()
-    Y.applyUpdate(written, decodeStateBlob((site.writes().at(-2)!.request.body as { collaborationStates: { html: { state: string } } }).collaborationStates.html.state)!.y)
+    Y.applyUpdate(written, decodeBlob((site.writes().at(-2)!.request.body as { collaborationStates: { html: { state: string } } }).collaborationStates.html.state)!.y)
     expect(Y.equalSnapshots(Y.decodeSnapshot(saved.snapshot), Y.snapshot(written))).toBe(true)
   })
 

@@ -3,6 +3,7 @@ import type * as Y from 'yjs'
 import type { Messages } from '../../co-editing/protocol'
 import type { Answer, OwnerRequest } from '../linking/relay-write'
 import type { Holder } from '../saving/proxy'
+import type { StateBlobs } from '../text/state-blob'
 import type { Row } from '../text/state-row'
 import type { Text } from './names'
 import type { Clock } from './ports'
@@ -61,6 +62,7 @@ export interface SaverDeps {
   text: Text
   server: string
   texts: OwnerTexts
+  blobs: StateBlobs
   origin: unknown
   room: () => TextRoom
   term: () => number

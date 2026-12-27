@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import type { onLoadDocumentPayload } from '@hocuspocus/server'
 import { parseRoom } from '../../co-editing/room-name'
+import type { StateBlobs } from '../text/state-blob'
 import { readRow } from '../text/state-row'
 import type { Row } from '../text/state-row'
 import { API_ORIGIN } from '../saving/api'
@@ -14,12 +15,12 @@ import { STATES, stateOf } from '../saving/states'
 const LOAD_TRIES = 50
 export const LOAD_RETRY_MS = 200
 
-async function rowOf(fetch: ApiFetch, person: Person, iri: string): Promise<Row | undefined> {
+async function rowOf(fetch: ApiFetch, blobs: StateBlobs, person: Person, iri: string): Promise<Row | undefined> {
   const answer = await fetch(`${API_ORIGIN}${STATES}`, { method: 'GET', headers: { 'cookie': person.cookie, 'x-cwa-background': '1' }, query: stateOf(iri, person.text.field) }).catch(() => undefined)
-  return answer?.status === 200 ? readRow(((answer.body ?? {}) as { member?: unknown[] }).member?.[0]) : undefined
+  return answer?.status === 200 ? readRow(((answer.body ?? {}) as { member?: unknown[] }).member?.[0], blobs) : undefined
 }
 
-export function createLoad({ server, clock, siteOf }: { server: string, clock: Clock, siteOf: (site: string) => Promise<{ relay: Relay, fetch: ApiFetch }> }) {
+export function createLoad({ server, clock, blobs, siteOf }: { server: string, clock: Clock, blobs: StateBlobs, siteOf: (site: string) => Promise<{ relay: Relay, fetch: ApiFetch }> }) {
   const pause = () => new Promise(resolve => clock.after(LOAD_RETRY_MS, () => resolve(undefined)))
 
   return async function onLoadDocument({ documentName, context }: Pick<onLoadDocumentPayload, 'documentName' | 'context'>) {
@@ -31,7 +32,7 @@ export function createLoad({ server, clock, siteOf }: { server: string, clock: C
     context.loader = `${server}:load:${randomUUID()}`
     await relay.join({ id: context.loader, text: context.text, iri: context.iri, room: documentName, cookie: context.cookie, canWrite: true })
     for (let tries = 1; ; tries++) {
-      const row = (context.target !== context.iri ? await rowOf(fetch, context, context.target) : undefined) ?? await rowOf(fetch, context, context.iri)
+      const row = (context.target !== context.iri ? await rowOf(fetch, blobs, context, context.target) : undefined) ?? await rowOf(fetch, blobs, context, context.iri)
       if (row && row.gen > gen) {
         relay.learn(context.text, row.gen)
         return undefined

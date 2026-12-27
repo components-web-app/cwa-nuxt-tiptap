@@ -1,6 +1,7 @@
 // Loads a text for a new term: reads what the API stores, takes a term above every row's, fences each row, seeds a row when none can be used or loads the row another created first, compacts a history over 1 MB, and opens the text's one room with that history.
 import * as Y from 'yjs'
 import { roomName } from '../../co-editing/room-name'
+import { noAuthors } from '../text/state-blob'
 import type { Row } from '../text/state-row'
 import type { Fresh, OwnerTexts, Saved, Target, TextRoom } from './core'
 import type { Fenced } from './fence'
@@ -67,7 +68,7 @@ export async function loadText(deps: LoadDeps, counted: number): Promise<Loaded 
   let { gen, lineage } = 'seed' in plan.history ? plan.history.seed : { gen: plan.history.gen, lineage: plan.history.load.lineage }
   let y = loading?.y ?? texts.seed(plan.target.html)
   if ('seed' in plan.history) {
-    const made = await reads.writeRow(plan.target, { y, gen, lineage, term, server, ops: deps.ops.ops() }, texts.hash(plan.target.html))
+    const made = await reads.writeRow(plan.target, { y, gen, lineage, term, server, ops: deps.ops.ops(), authors: noAuthors() }, texts.hash(plan.target.html))
     const winner = made ? undefined : await reads.rowOf(plan.target.iri)
     const fenced = winner && await deps.fence(plan.target.iri, winner)
     if (!made && !(fenced && 'row' in fenced)) {

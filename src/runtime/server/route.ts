@@ -15,6 +15,9 @@ export default defineWebSocketHandler({
       throw new Response('Forbidden', { status: 403 })
     }
     collaboration = await collaborationServer()
+    if (!collaboration) {
+      throw new Response('Service Unavailable', { status: 503 })
+    }
   },
   open(peer) {
     const request = peer.request as Request

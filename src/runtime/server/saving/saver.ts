@@ -1,6 +1,6 @@
 // Runs a text's saves one at a time, each with only the cookie it was given: sends its write while the owner holds the text, follows the API's answer to its one next step, and puts what the API stored into the room.
 import * as Y from 'yjs'
-import { decodeStateBlob, encodeStateBlob, StateTooLarge } from '../text/state-blob'
+import { noAuthors, StateTooLarge } from '../text/state-blob'
 import { readRow } from '../text/state-row'
 import type { Row } from '../text/state-row'
 import type { Html, SaveInput, SaveOptions, SaveOutcome, Saved, Saver, SaverDeps, Target } from '../owner/core'
@@ -29,7 +29,7 @@ export function createSaver(deps: SaverDeps): Saver {
 
   const blob = () => {
     const { gen, lineage } = deps.room()
-    return { gen, lineage, term: deps.term(), server: deps.server, ops: deps.ops() }
+    return { gen, lineage, term: deps.term(), server: deps.server, ops: deps.ops(), authors: noAuthors() }
   }
 
   function later(status: number, holder: Holder, alone: boolean): SaveOutcome {
@@ -40,17 +40,17 @@ export function createSaver(deps: SaverDeps): Saver {
 
   async function readRowOf(iri: string, holder: Holder) {
     const answer = await deps.request({ kind: 'rows', iri, background: true }, iri, holder)
-    return ok(answer.status) ? readRow(((answer.body as { member?: unknown[] } | undefined)?.member ?? [])[0]) : undefined
+    return ok(answer.status) ? readRow(((answer.body as { member?: unknown[] } | undefined)?.member ?? [])[0], deps.blobs) : undefined
   }
 
   function landedAt(write: Write, body: unknown, target: Target): Landed {
     if (write.request.kind !== 'write') {
-      return { ...target, row: readRow(body) ?? target.row }
+      return { ...target, row: readRow(body, deps.blobs) ?? target.row }
     }
     const item = (body ?? {}) as Record<string, any>
     const iri = typeof item['@id'] === 'string' ? item['@id'] : target.iri
     const version = Number(item._metadata?.version)
-    const row = target.row && target.iri === iri ? { ...decodeStateBlob(write.state)!, iri: target.row.iri, version: target.row.version + 1, forVersion: version, htmlHash: write.htmlHash, state: write.state } : 'read'
+    const row = target.row && target.iri === iri ? { ...deps.blobs.decode(write.state)!, iri: target.row.iri, version: target.row.version + 1, forVersion: version, htmlHash: write.htmlHash, state: write.state } : 'read'
     return { iri, draft: iri !== published, version, html: (field in item ? item[field] : write.input.html) ?? null, row }
   }
 
@@ -65,8 +65,8 @@ export function createSaver(deps: SaverDeps): Saver {
       Y.applyUpdate(deps.room().doc, clean.update, deps.origin)
       cleanedLogged || deps.log?.('cleaned', { name: deps.room().name })
       cleanedLogged = true
-      const rewrite = row && await sendWrite(deps, { kind: 'writeRow', iri: at.iri, row: row.iri, ifMatch: `"${row.version}"`, background, body: { state: encodeStateBlob({ ...blob(), y: clean.y }), htmlHash: deps.texts.hash(at.html) } }, holder)
-      const rewritten = rewrite && ok(rewrite.status) ? readRow(rewrite.body) : undefined
+      const rewrite = row && await sendWrite(deps, { kind: 'writeRow', iri: at.iri, row: row.iri, ifMatch: `"${row.version}"`, background, body: { state: deps.blobs.encode({ ...blob(), y: clean.y }), htmlHash: deps.texts.hash(at.html) } }, holder)
+      const rewritten = rewrite && ok(rewrite.status) ? readRow(rewrite.body, deps.blobs) : undefined
       if (rewritten) {
         row = rewritten
         saved = { y: clean.y, snapshot: clean.snapshot, html: at.html }
@@ -99,7 +99,7 @@ export function createSaver(deps: SaverDeps): Saver {
       const target = deps.room().target
       let write: Write
       try {
-        write = buildWrite({ input, target, field, blob: blob(), hash: deps.texts.hash, background })
+        write = buildWrite({ input, target, field, blob: blob(), blobs: deps.blobs, hash: deps.texts.hash, background })
       }
       catch (error) {
         if (!(error instanceof StateTooLarge)) {

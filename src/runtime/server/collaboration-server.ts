@@ -1,10 +1,22 @@
-// Makes the site's Hocuspocus when the first editor or action needs it, and stops it with the server only if it was made.
+// Makes the site's Hocuspocus when the first editor or action needs it, never without the secret co-editing needs, and stops it with the server only if it was made.
+import { useRuntimeConfig } from '#imports'
 import type { Collaboration } from './collaboration'
+import { collaborationSecret, NO_SECRET } from './collaboration-secret'
 
-let made: Promise<Collaboration> | undefined
+let made: Promise<Collaboration | undefined> | undefined
+
+async function make() {
+  const secret = collaborationSecret(useRuntimeConfig().cwa?.collaborationSecret)
+  if (!secret) {
+    console.error(`[@cwa/nuxt-tiptap] ${NO_SECRET}`)
+    return undefined
+  }
+  const { createCollaboration } = await import('./collaboration')
+  return createCollaboration(secret)
+}
 
 export function collaborationServer() {
-  made ??= import('./collaboration').then(({ createCollaboration }) => createCollaboration())
+  made ??= make()
   return made
 }
 
