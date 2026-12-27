@@ -11,7 +11,7 @@ import type { CollaborationLog } from '../collaboration-log'
 import { closeError, SESSION_CLOSES } from './closes'
 import type { Person } from './sessions'
 
-export const MAX_IDS = 1000
+export const MAX_IDS = 64
 const IDS = new RegExp(`^\\d{1,10}(?:,\\d{1,10}){0,${MAX_IDS - 1}}$`)
 
 export function idsIn(token: string) {

@@ -102,7 +102,7 @@ describe('a window\'s editor IDs, named in its join\'s token', () => {
     ['with an empty ID', '7,,8'],
     ['with a negative ID', '-1'],
     ['with an ID past 32 bits', '4294967296'],
-    ['of 1001 IDs', Array.from({ length: 1001 }, (_, at) => at).join(',')],
+    ['of 65 IDs', Array.from({ length: 65 }, (_, at) => at).join(',')],
   ])('a token %s is refused, claiming nothing', async (_, token) => {
     const { join, claims } = world()
 
@@ -110,9 +110,9 @@ describe('a window\'s editor IDs, named in its join\'s token', () => {
     expect(claims).toEqual([])
   })
 
-  test('a token of 1000 editor IDs is let in', async () => {
+  test('a token of 64 editor IDs is let in', async () => {
     const { join } = world()
 
-    await expect(join('session=a', Array.from({ length: 1000 }, (_, at) => at).join(','))).resolves.toBeDefined()
+    await expect(join('session=a', Array.from({ length: 64 }, (_, at) => at).join(','))).resolves.toBeDefined()
   })
 })
