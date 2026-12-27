@@ -7,12 +7,14 @@ import type { ApiResponse, Redis } from '../owner/ports'
 import { TAKEN_REASON } from '../../co-editing/shared-text'
 import { createFakeRedis } from '../../../../test/utils/fake-redis'
 import { createAuthors } from '../access/authors'
+import { SESSION_CLOSES } from './closes'
 import { createAuth } from './auth'
 import type { Person } from './sessions'
 
 function world() {
   const fake = fakeApi()
-  const redis = createFakeRedis().client('a') as unknown as Redis
+  const redisServer = createFakeRedis()
+  const redis = redisServer.client('a') as unknown as Redis
   const authors = createAuthors({ redis, key: 'authors' })
   const textAccess = createTextAccess(async () => createApiFetch(cookie => serverFetchOver(() => fake)({ cookie }) as never))
   const letIn: Person[] = []
@@ -29,7 +31,7 @@ function world() {
     },
   })
   const join = (cookie = 'session=a', token = '7') => auth({ requestHeaders: new Headers({ 'cookie': cookie, 'x-forwarded-host': HOST }), documentName: roomOf(), context: { address: '127.0.0.1' }, token })
-  return { fake, join, authors, letIn, claims }
+  return { fake, join, authors, letIn, claims, redis: redisServer }
 }
 
 describe('letting a window in', () => {
@@ -83,6 +85,14 @@ describe('a window\'s editor IDs, named in its join\'s token', () => {
 
     await expect(join('session=b', '8,7')).rejects.toMatchObject({ reason: TAKEN_REASON })
     expect(letIn).toHaveLength(1)
+  })
+
+  test('a claim Redis cannot answer refuses the join as Redis lost, never as forbidden, and lets nobody in', async () => {
+    const { join, letIn, redis } = world()
+    redis.down = true
+
+    await expect(join('session=a', '7')).rejects.toMatchObject({ reason: SESSION_CLOSES.redis.reason })
+    expect(letIn).toEqual([])
   })
 
   test.each([

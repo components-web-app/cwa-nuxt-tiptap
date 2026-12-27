@@ -5,7 +5,7 @@ import type { SessionServer } from '../../../test/utils/session-server'
 import { room, sessionWindow, stubPage, TEXT, typeInto } from '../../../test/utils/session-window'
 import type { SessionWindow } from '../../../test/utils/session-window'
 import { MISSED_AN_OP } from './protocol'
-import { TAKEN_REASON, UNAPPLIED_REASON } from './shared-text'
+import { REDIS_REASON, TAKEN_REASON, UNAPPLIED_REASON } from './shared-text'
 import { closeTabSocket, holdSynced } from './socket'
 import { COVER_MS, HELLO_MS, JOIN_MS, LOCK_EXPIRES_MS, REFUSED_MESSAGE, UNREACHABLE_MESSAGE } from './text-session'
 
@@ -424,6 +424,15 @@ describe('a server closing one session', () => {
     await window.settle()
 
     expect([refused, window.session.refused.value, server.open()]).toEqual([[true, { text: 'mine Hello', copyOnly: true }, [['failed', REFUSED_MESSAGE]], []], false, [room()]])
+  })
+
+  test('a join refused as Redis lost joins again, more slowly each time, and is never refused for good', async () => {
+    server.answer.deny.push(REDIS_REASON, REDIS_REASON)
+    const window = await sessionWindow()
+    const backingOff = [server.providers.length, server.open()]
+    await window.settle(1000)
+
+    expect([backingOff, server.providers.length, server.open(), window.session.refused.value, window.calls.filter(([call]) => call === 'failed')]).toEqual([[2, []], 3, [room()], false, []])
   })
 
   test('a refused window that typed nothing shows no message', async () => {
