@@ -72,7 +72,7 @@ export function keepEditingWithoutRedis(redis: RedisLike & Partial<Record<typeof
   let away = false
   const unlinked = new Map<string, Payload>()
   const lost = () => {
-    away || warn('Redis cannot be reached: typing on this server may not reach the other servers, or be saved, until Redis is back.')
+    away || warn('Redis cannot be reached: editing on this server pauses until Redis is back.')
     away = true
     told()
   }
