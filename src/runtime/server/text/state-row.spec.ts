@@ -13,17 +13,17 @@ function yOf(word: string) {
 const item = (state: unknown, more: Record<string, unknown> = {}) => ({ '@id': '/_api/_/collaboration_states/4', '@type': 'CollaborationState', 'component': '/_api/component/html_contents/1', 'field': 'html', state, 'htmlHash': 'abc', 'forVersion': 2, '_metadata': { version: 5 }, ...more })
 
 describe('a version\'s state row', () => {
-  test('the blob {y, epoch, term} round-trips beside htmlHash, version and forVersion', () => {
+  test('the blob {y, gen, lineage, term, server, ops} round-trips beside htmlHash, version and forVersion', () => {
     const y = yOf('Hello')
-    const state = encodeStateBlob({ y, epoch: 3, term: 9 })
+    const state = encodeStateBlob({ y, gen: 3, lineage: 'l-1', term: 9, server: 'a', ops: 4 })
 
-    expect(readRow(item(state))).toEqual({ iri: '/_api/_/collaboration_states/4', version: 5, forVersion: 2, htmlHash: 'abc', state, y, epoch: 3, term: 9 })
+    expect(readRow(item(state))).toEqual({ iri: '/_api/_/collaboration_states/4', version: 5, forVersion: 2, htmlHash: 'abc', state, y, gen: 3, lineage: 'l-1', term: 9, server: 'a', ops: 4 })
   })
 
   test('the row holds no op, so nothing in it can lock a text', () => {
-    const state = JSON.stringify({ ...JSON.parse(encodeStateBlob({ y: yOf('A'), epoch: 0, term: 1 })), op: { kind: 'publish', until: 9e15 } })
+    const state = JSON.stringify({ ...JSON.parse(encodeStateBlob({ y: yOf('A'), gen: 0, lineage: 'l-1', term: 1, server: 'a', ops: 0 })), op: { kind: 'publish', until: 9e15 } })
 
-    expect(Object.keys(readRow(item(state))!).sort()).toEqual(['epoch', 'forVersion', 'htmlHash', 'iri', 'state', 'term', 'version', 'y'])
+    expect(Object.keys(readRow(item(state))!).sort()).toEqual(['forVersion', 'gen', 'htmlHash', 'iri', 'lineage', 'ops', 'server', 'state', 'term', 'version', 'y'])
   })
 
   test('the state holds no window ids, people or awareness', async () => {
@@ -34,10 +34,10 @@ describe('a version\'s state row', () => {
     const doc = new Y.Doc()
     Y.applyUpdate(doc, site.storedState()!.y)
 
-    expect([Object.keys(JSON.parse(site.api.state!.state)).sort(), [...doc.share.keys()], site.api.state!.state.includes('alice'), site.api.state!.state.includes(window.id)]).toEqual([['epoch', 'term', 'y'], ['default'], false, false])
+    expect([Object.keys(JSON.parse(site.api.state!.state)).sort(), [...doc.share.keys()], site.api.state!.state.includes('alice'), site.api.state!.state.includes(window.id)]).toEqual([['gen', 'lineage', 'ops', 'server', 'term', 'y'], ['default'], false, false])
   })
 
-  test('the draft and the live version each have their own row', async () => {
+  test('typing on a draft writes the draft\'s own row, never the live version\'s', async () => {
     const draft = '/_api/component/html_contents/1-draft-1'
     const site = await createOwnerSite({ publishable: true, draft: { iri: draft, html: '<p>Draft</p>', version: 1 } })
     const onDraft = await site.open('a', 'alice', { iri: draft })
@@ -49,7 +49,7 @@ describe('a version\'s state row', () => {
       return site.texts.toHtml(made)
     }
 
-    expect([site.api.state?.iri !== site.api.draftState?.iri, doc(draft), doc('/_api/component/html_contents/1')]).toEqual([true, '<p>Draft typed</p>', '<p>Start</p>'])
+    expect([doc(draft), site.api.state]).toEqual(['<p>Draft typed</p>', undefined])
   })
 
   test.each([
@@ -63,14 +63,16 @@ describe('a version\'s state row', () => {
 
   test('a row is watched against 8 MB and reported before the API refuses it', async () => {
     const report = vi.fn()
-    const failed = vi.fn()
-    const site = await createOwnerSite({ hooks: () => ({ report, failed }) })
+    const log = vi.fn()
+    const site = await createOwnerSite({ hooks: () => ({ report, log }) })
     const window = await site.open('a')
     await site.advance(1000)
     const writes = site.writes().length
     window.type('x'.repeat(6_500_000))
     await site.advance(3000)
 
-    expect([site.writes().length - writes, report.mock.calls.map(([, message]) => JSON.parse(message)), failed.mock.calls]).toEqual([0, [{ failed: 413 }], [['/_api/component/html_contents/1', 413, expect.stringContaining('8388608')]]])
+    const tooLarge = log.mock.calls.filter(([event]) => event === 'tooLarge').map(([, fields]) => fields.size > 8_388_608)
+
+    expect([site.writes().length - writes, report.mock.calls.map(([, message]) => JSON.parse(message)).filter(message => !('saving' in message)), tooLarge]).toEqual([0, [{ failed: 413 }], [true]])
   })
 })

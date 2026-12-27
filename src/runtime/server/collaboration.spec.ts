@@ -201,9 +201,9 @@ describe('the site\'s Hocuspocus, on the owner, relay and pipeline', { timeout: 
       message.type === 'lock' && window.sendStateless(encodeMessage('fromWindow', { type: 'locked', opId: message.opId!, sv: Y.encodeStateVector(window.document) }))
     })
 
-    const started = await world.collaboration.operate({ site: 'site.test', cookie: 'session=admin', iri: LIVE, field: 'html', closed: new Promise(() => {}), body: { type: 'start', opId: 'op-1', op: { kind: 'publish', iri: LIVE, targetIri: LIVE }, epoch: 0 } })
+    const started = await world.collaboration.operate({ site: 'site.test', cookie: 'session=admin', iri: LIVE, field: 'html', closed: new Promise(() => {}), body: { type: 'start', opId: 'op-1', op: { kind: 'restore', iri: LIVE, targetIri: LIVE }, gen: 0 } })
     const typedFirst = world.stored()
-    const done = await world.collaboration.operate({ site: 'site.test', cookie: 'session=admin', iri: LIVE, field: 'html', closed: new Promise(() => {}), body: { type: 'done', opId: 'op-1', ok: true, epoch: 0 } })
+    const done = await world.collaboration.operate({ site: 'site.test', cookie: 'session=admin', iri: LIVE, field: 'html', closed: new Promise(() => {}), body: { type: 'done', opId: 'op-1', ok: true, gen: 0 } })
 
     expect([started, typedFirst, done]).toEqual([{ go: true }, '<p>Start typed</p>', { done: true }])
   })
