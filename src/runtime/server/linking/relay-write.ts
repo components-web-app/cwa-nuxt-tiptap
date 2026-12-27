@@ -6,9 +6,9 @@ import { SERVER_CLIENT_ID } from '../saving/api'
 import type { ApiFetch, ApiRequest } from '../owner/ports'
 import type { Bus } from '../owner/bus'
 import { relayChannel } from '../owner/names'
+import { STATES, stateOf } from '../saving/states'
 
 export const MISDIRECTED = 421
-const STATES = '/_/collaboration_states'
 const HISTORY = '/_/change_history_entries'
 const WRITES: RequestKind[] = ['write', 'writeRow', 'createRow']
 
@@ -33,7 +33,6 @@ type Write = Extract<Messages['relay'], { type: 'write' }>
 const misdirected: Answer = { status: MISDIRECTED, body: { reason: 'refused' } }
 const closed: Answer = { status: MISDIRECTED, body: { reason: 'closed' } }
 const isPath = (path: string) => path.startsWith('/') && !path.startsWith('//') && !path.includes('\\')
-const ownerOf = (iri: string) => iri.includes('/page_data/') ? 'pageData' : 'component'
 
 export function compressRelay(message: Messages['relay']) {
   return gzipSync(encodeMessage('relay', message)).toString('base64')
@@ -105,9 +104,9 @@ export function createRelayWrites({ apiUrl, fetch, connection, highestTerm }: { 
       case 'history':
         return [HISTORY, { method: 'GET', headers, query: { resource: request.iri, values: 'false' } }]
       case 'rows':
-        return [STATES, { method: 'GET', headers, query: { [ownerOf(request.iri)]: request.iri, field: held.field } }]
+        return [STATES, { method: 'GET', headers, query: stateOf(request.iri, held.field) }]
       case 'createRow':
-        return [STATES, { method: 'POST', headers: { ...headers, 'content-type': 'application/ld+json' }, body: { ...request.body, [ownerOf(request.iri)]: request.iri, field: held.field } }]
+        return [STATES, { method: 'POST', headers: { ...headers, 'content-type': 'application/ld+json' }, body: { ...request.body, ...stateOf(request.iri, held.field) } }]
       case 'writeRow':
         return request.row && named(held.text).has(request.row) ? [request.row, { method: 'PATCH', headers: { ...headers, 'content-type': 'application/merge-patch+json' }, body: request.body }] : undefined
     }

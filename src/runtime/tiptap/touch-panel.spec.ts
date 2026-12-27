@@ -17,7 +17,7 @@ import CwaTipTapEditor from './CwaTipTapEditor.vue'
 import TextPanel from './TextPanel.vue'
 import { editorSessions as sessions } from '../../../test/utils/editor-session'
 
-vi.mock('../co-editing/text-session', async () => ({ useTextSession: (await import('../../../test/utils/editor-session')).editorSessions.useTextSession }))
+vi.mock('../co-editing/text-session', async original => ({ ...await original<typeof import('../co-editing/text-session')>(), useTextSession: (await import('../../../test/utils/editor-session')).editorSessions.useTextSession }))
 
 const IRI = '/component/html_contents/1'
 const state = vi.hoisted(() => ({ cwa: undefined as any, touch: undefined as any }))

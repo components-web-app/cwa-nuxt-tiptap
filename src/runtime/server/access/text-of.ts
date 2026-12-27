@@ -2,9 +2,7 @@
 import type { Text } from '../owner/names'
 import type { ApiFetch } from '../owner/ports'
 import { API_ORIGIN } from '../saving/api'
-
-const STATES = '/_/collaboration_states'
-const ownerOf = (iri: string) => iri.includes('/page_data/') ? 'pageData' : 'component'
+import { STATES, stateOf } from '../saving/states'
 
 export class Refused extends Error {
   constructor(public status?: number) {
@@ -15,7 +13,7 @@ export class Refused extends Error {
 export function createTextAccess(fetchOf: (site: string) => Promise<ApiFetch>) {
   async function allowedStatus(site: string, cookie: string, iri: string, field: string) {
     const fetch = await fetchOf(site)
-    return (await fetch(`${API_ORIGIN}${STATES}`, { method: 'GET', headers: { cookie, 'x-cwa-background': '1' }, query: { [ownerOf(iri)]: iri, field } })).status
+    return (await fetch(`${API_ORIGIN}${STATES}`, { method: 'GET', headers: { cookie, 'x-cwa-background': '1' }, query: stateOf(iri, field) })).status
   }
 
   return {

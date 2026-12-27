@@ -9,14 +9,13 @@ import type { ApiFetch, Clock } from '../owner/ports'
 import type { Relay } from '../relay/relay'
 import { isPerson } from './sessions'
 import type { Person } from './sessions'
+import { STATES, stateOf } from '../saving/states'
 
 export const LOAD_TRIES = 50
 export const LOAD_RETRY_MS = 200
-const STATES = '/_/collaboration_states'
-const ownerOf = (iri: string) => iri.includes('/page_data/') ? 'pageData' : 'component'
 
 async function rowOf(fetch: ApiFetch, person: Person, iri: string): Promise<Row | undefined> {
-  const answer = await fetch(`${API_ORIGIN}${STATES}`, { method: 'GET', headers: { 'cookie': person.cookie, 'x-cwa-background': '1' }, query: { [ownerOf(iri)]: iri, field: person.text.field } }).catch(() => undefined)
+  const answer = await fetch(`${API_ORIGIN}${STATES}`, { method: 'GET', headers: { 'cookie': person.cookie, 'x-cwa-background': '1' }, query: stateOf(iri, person.text.field) }).catch(() => undefined)
   return answer?.status === 200 ? readRow(((answer.body ?? {}) as { member?: unknown[] }).member?.[0]) : undefined
 }
 

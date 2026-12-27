@@ -13,7 +13,7 @@ import { editorSessions as sessions } from '../../../test/utils/editor-session'
 import { editorOf, isShared, readOnly, wait } from '../../../test/utils/editor-field'
 
 vi.mock('#build/cwa-tiptap-config', () => ({ default: [] }))
-vi.mock('../co-editing/text-session', async () => ({ useTextSession: (await import('../../../test/utils/editor-session')).editorSessions.useTextSession }))
+vi.mock('../co-editing/text-session', async original => ({ ...await original<typeof import('../co-editing/text-session')>(), useTextSession: (await import('../../../test/utils/editor-session')).editorSessions.useTextSession }))
 mockNuxtImport<typeof useCwaRealtime>('useCwaRealtime', () => () => ({ peers: computed(() => []), send: () => true, on: () => () => {} }))
 
 const LIVE = '/component/html_contents/room-live'
