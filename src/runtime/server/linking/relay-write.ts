@@ -1,4 +1,4 @@
-// Runs one API request for a text's owner with the cookie of a connection this server holds, only for that connection's own text, building the URL from the site's own config, and answers with only the status, ETag and body.
+// Runs one API request for a text's owner with the cookie of a connection this server holds, only for that connection's own text and the draft and rows the API names for it read with that cookie, building the URL from the site's own config, and answers with only the status, ETag and body.
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
 import type { Messages, RequestKind } from '../../co-editing/protocol'
@@ -70,6 +70,30 @@ export function createRelayWrites({ apiUrl, fetch, connection, highestTerm }: { 
     }
   }
 
+  const rowKnown = (held: HeldConnection, request: OwnerRequest) => request.kind !== 'writeRow' || (!!request.row && named(held.text).has(request.row))
+
+  async function call(held: HeldConnection, request: OwnerRequest): Promise<Answer> {
+    const built = toApi(held, request)
+    const url = built && new URL(built[0], api)
+    if (!built || url!.origin !== api.origin) {
+      return misdirected
+    }
+    try {
+      const { status, headers, body } = await fetch(url!.href, built[1])
+      status < 300 && learn(held, request.kind, body)
+      return { status, ...(headers.etag && { etag: headers.etag }), ...(body !== undefined && { body }) }
+    }
+    catch {
+      return { status: 0 }
+    }
+  }
+
+  async function vouched(held: HeldConnection, request: OwnerRequest) {
+    allowed(held, request.iri) || await call(held, { kind: 'read', iri: held.published, background: true })
+    allowed(held, request.iri) && !rowKnown(held, request) && await call(held, { kind: 'rows', iri: request.iri, background: true })
+    return allowed(held, request.iri) && rowKnown(held, request)
+  }
+
   function toApi(held: HeldConnection, request: OwnerRequest): [string, ApiRequest] | undefined {
     const headers: Record<string, string> = { 'cookie': held.cookie, 'x-cwa-client-id': SERVER_CLIENT_ID, ...(request.background && { 'x-cwa-background': '1' }), ...(request.ifMatch && { 'if-match': request.ifMatch }) }
     const query: Record<string, string> = request.published ? { published: 'true' } : {}
@@ -95,29 +119,13 @@ export function createRelayWrites({ apiUrl, fetch, connection, highestTerm }: { 
       if (!held || (!held.open && (!held.leaving || !WRITES.includes(request.kind)))) {
         return closed
       }
-      if (!held.canWrite || !highestTerm(held.text, term) || !isPath(request.iri) || !allowed(held, request.iri)) {
+      if (!held.canWrite || !highestTerm(held.text, term) || !isPath(request.iri) || !await vouched(held, request)) {
         return misdirected
       }
       if (!held.open) {
         held.leaving = false
       }
-      const call = toApi(held, request)
-      if (!call) {
-        return misdirected
-      }
-      const [path, options] = call
-      const url = new URL(path, api)
-      if (url.origin !== api.origin) {
-        return misdirected
-      }
-      try {
-        const { status, headers, body } = await fetch(url.href, options)
-        status < 300 && learn(held, request.kind, body)
-        return { status, ...(headers.etag && { etag: headers.etag }), ...(body !== undefined && { body }) }
-      }
-      catch {
-        return { status: 0 }
-      }
+      return call(held, request)
     },
   }
 }

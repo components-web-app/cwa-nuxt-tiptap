@@ -90,14 +90,26 @@ describe('writes through another server', () => {
     expect([(await relay(held({ canWrite: false })).run({})).status, (await relay(undefined).run({})).status, (await relay(held()).run({})).status]).toEqual([MISDIRECTED, MISDIRECTED, 200])
   })
 
-  test('a relay refuses a write whose iri isn\'t the connection\'s open text', async () => {
-    const { fetch, run } = relay(held(), { status: 200, headers: {}, body: { '@id': LIVE, 'draftResource': DRAFT } })
+  test('a relay writes to an address it has not seen only once the API, read with that connection\'s cookie, names it as the text\'s draft, and refuses any other', async () => {
+    const fetch = vi.fn(async (url: string, _request: { method: string, headers: Record<string, string> }) => ({ status: 200, headers: {}, body: url.endsWith(LIVE) ? { '@id': LIVE, 'draftResource': DRAFT } : { '@id': DRAFT } }))
+    const writes = createRelayWrites({ apiUrl: API_URL, fetch, connection: () => held(), highestTerm: () => true })
+    const run = (iri: string) => writes.run('conn-1', { kind: 'write', iri, background: false, body: { html: '<p>A</p>' } }, 1)
 
-    const other = await run({ iri: '/_api/component/html_contents/2' })
-    const early = await run({ iri: DRAFT })
-    await run({ kind: 'read', published: true })
-    const learned = await run({ iri: DRAFT })
+    const other = await run('/_api/component/html_contents/2')
+    const draft = await run(DRAFT)
 
-    expect([other.status, early.status, learned.status, fetch.mock.calls.map(([url]) => url)]).toEqual([MISDIRECTED, MISDIRECTED, 200, [`${API_URL}${LIVE}`, `${API_URL}${DRAFT}`]])
+    expect([other.status, draft.status, fetch.mock.calls.map(([url, request]) => [request.method, url.slice(API_URL.length), request.headers.cookie])]).toEqual([MISDIRECTED, 200, [['GET', LIVE, 'session=bob'], ['PATCH', DRAFT, 'session=bob']]])
+  })
+
+  test('a relay writes a state row it has not seen only once the API, read with that connection\'s cookie, lists it for the text', async () => {
+    const ROW = '/_/collaboration_states/7'
+    const fetch = vi.fn(async (_url: string, request: { method: string }) => ({ status: 200, headers: {}, body: request.method === 'GET' ? { member: [{ '@id': ROW }] } : { '@id': ROW } }))
+    const writes = createRelayWrites({ apiUrl: API_URL, fetch, connection: () => held(), highestTerm: () => true })
+    const run = (row: string) => writes.run('conn-1', { kind: 'writeRow', iri: LIVE, row, background: false, body: { state: 's' } }, 1)
+
+    const other = await run('/_/collaboration_states/8')
+    const ours = await run(ROW)
+
+    expect([other.status, ours.status, fetch.mock.calls.filter(([, request]) => request.method !== 'GET').map(([url]) => url.slice(API_URL.length))]).toEqual([MISDIRECTED, 200, [ROW]])
   })
 })

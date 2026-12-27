@@ -261,7 +261,7 @@ function clientOf(port: number, site: string, named: string, iri = '/_api/compon
   }
   const websocketProvider = new HocuspocusProviderWebsocket({ url: `ws://127.0.0.1:${port}/_cwa/collaboration`, WebSocketPolyfill: Socket })
   let refused = false
-  const provider = new HocuspocusProvider({ websocketProvider, name: `${named}${iri}#html@0`, onAuthenticationFailed: () => refused = true })
+  const provider = new HocuspocusProvider({ websocketProvider, name: `${named}${iri}#html@0`, sessionAwareness: true, onAuthenticationFailed: () => refused = true })
   provider.attach()
   const fragment = provider.document.getXmlFragment('default')
   return {
