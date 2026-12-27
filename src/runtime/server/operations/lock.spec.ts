@@ -138,10 +138,11 @@ describe('an outside op that takes nothing in', () => {
   const theirs = { gone: false as const, iri: LIVE, draft: false, version: 2, html: '<p>Theirs</p>', row: undefined, item: {} }
   const kinds = (world: ReturnType<typeof ready>['world']) => [...new Set(world.of('lock').map(({ opId }) => opId))].map(opId => opId.split(' ')[0])
 
-  test('a server never answered is tried again, the text read afresh, until it takes the change in, with saves held until then', async () => {
+  test('a server never answered is tried again, the text read afresh, until it takes the change in, with saves held until then while the room\'s target is already its version, as after a load', async () => {
     const { world, pipeline } = ready({ servers: ['a', 'b'] })
     world.peers.get('b')!.silent = true
     world.api.set(LIVE, { draft: false, version: 2, html: '<p>Theirs</p>' })
+    world.room.target = { ...world.room.target, version: 2, html: '<p>Theirs</p>' }
     pipeline.outside(theirs)
     await world.advance(3000)
     const waiting = [world.html(), world.holds.at(-1)]
@@ -169,6 +170,7 @@ describe('an outside op that takes nothing in', () => {
     const { world, pipeline } = ready({ servers: ['a', 'b'] })
     world.peers.get('b')!.silent = true
     world.api.set(LIVE, { draft: false, version: 2, html: '<p>Theirs</p>' })
+    world.room.target = { ...world.room.target, version: 2, html: '<p>Theirs</p>' }
     pipeline.outside(theirs)
     await world.advance(76_900)
     const before = [kinds(world).length, world.state.stoodDown]
@@ -191,7 +193,7 @@ describe('an outside op that takes nothing in', () => {
     world.core.fresh = read
     await world.advance(5000)
 
-    expect([failed, world.html(), world.room.target.iri, world.holds.at(-1)]).toEqual([['<p>Start</p>', true], '<p>Theirs</p>', DRAFT, false])
+    expect([failed, world.html(), world.room.target.iri]).toEqual([['<p>Start</p>', false], '<p>Theirs</p>', DRAFT])
   })
 
   test('its edit\'s save failed is tried again, the text read once', async () => {
@@ -218,11 +220,38 @@ describe('an outside op that takes nothing in', () => {
     const { world, pipeline } = ready({ servers: ['a', 'b'] })
     world.peers.get('b')!.silent = true
     world.api.set(LIVE, { draft: false, version: 2, html: '<p>Theirs</p>' })
+    world.room.target = { ...world.room.target, version: 2, html: '<p>Theirs</p>' }
     pipeline.outside(theirs)
     await world.advance(3000)
     world.api.set(LIVE, { draft: false, version: 3, html: '<p>Start</p>' })
     await world.advance(5000)
 
     expect([world.html(), world.room.target.version, world.holds.at(-1), kinds(world)]).toEqual(['<p>Start</p>', 3, false, ['outside']])
+  })
+
+  test('a server never answered, while the room\'s target is an older version than its write, holds no saves while it waits, since they meet that write', async () => {
+    const { world, pipeline } = ready({ servers: ['a', 'b'] })
+    world.peers.get('b')!.silent = true
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>Theirs</p>' })
+    pipeline.outside(theirs)
+    await world.advance(3000)
+    const waiting = [world.html(), world.holds.at(-1)]
+    world.peers.get('b')!.silent = false
+    await world.advance(5000)
+
+    expect([waiting, world.html(), kinds(world)]).toEqual([['<p>Start</p>', false], '<p>Theirs</p>', ['outside', 'outside']])
+  })
+
+  test('a server never answered, whose owner stands down meanwhile, is not tried again', async () => {
+    const { world, pipeline } = ready({ servers: ['a', 'b'] })
+    world.peers.get('b')!.silent = true
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>Theirs</p>' })
+    world.room.target = { ...world.room.target, version: 2, html: '<p>Theirs</p>' }
+    pipeline.outside(theirs)
+    await world.advance(1000)
+    world.state.acting = false
+    await world.advance(10_000)
+
+    expect([world.holds, kinds(world)]).toEqual([[true, false], ['outside']])
   })
 })

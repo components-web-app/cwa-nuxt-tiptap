@@ -1,4 +1,4 @@
-// Runs a text's operations one at a time on its owner, each through the same steps: lock every window and server, cover their typing, save the cut, run the op's action, make its edit and save it, put it into the room only once saved unless it only takes typing out, and unlock with the edit itself, or with none and the target as it was when its save fails; an outside write of another version than the room's target is read again from the target first, and a Keep mine decided before the last op's edit reached its window fails at once; an outside op that takes nothing in goes first again after a wait, with saves held until one takes the change in, and its owner stands down after the last try.
+// Runs a text's operations one at a time on its owner, each through the same steps: lock every window and server, cover their typing, save the cut, run the op's action, make its edit and save it, put it into the room only once saved unless it only takes typing out, and unlock with the edit itself, or with none and the target as it was when its save fails; an outside write of another version than the room's target is read again from the target first, and a Keep mine decided before the last op's edit reached its window fails at once; an outside op that takes nothing in goes first again after a wait, with saves held meanwhile while the room's target is already that write's version, and its owner stands down after the last try.
 import * as Y from 'yjs'
 import { MISSED_AN_OP } from '../../co-editing/protocol'
 import type { Fresh, OwnerCore, Pipeline, Target } from '../owner/core'
@@ -45,7 +45,6 @@ export function createPipeline(core: OwnerCore): Pipeline {
   let last: Edited | undefined
   let notice: string | undefined
   let made = 0
-  let owed = false
 
   const acting = () => {
     if (!core.acting()) {
@@ -86,11 +85,11 @@ export function createPipeline(core: OwnerCore): Pipeline {
     if (started.outside) {
       const settled = await settle(started, started.outside)
       if (settled !== 'run') {
-        return settled === 'again' ? again(started) : owe(false)
+        return settled === 'again' ? again(started) : core.hold(false)
       }
     }
     const edited = await locked(started, desc)
-    started.kind === 'outside' && (edited ? owe(false) : again(started))
+    started.kind === 'outside' && !edited && again(started)
   }
 
   async function settle(started: Started, outside: Outside): Promise<'run' | 'none' | 'again'> {
@@ -111,13 +110,12 @@ export function createPipeline(core: OwnerCore): Pipeline {
     }
   }
 
-  function owe(on: boolean) {
-    owed = on
-    core.hold(on)
-  }
-
   function again(started: Started) {
-    owe(true)
+    if (!core.acting()) {
+      return
+    }
+    const { target } = core.room()
+    core.hold(started.outside!.iri === target.iri && started.outside!.version <= target.version)
     const tries = (started.tries ?? 0) + 1
     if (outsideWait(tries) === undefined) {
       core.log('given up', { op: started.opId, kind: started.kind })
@@ -186,7 +184,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
     }
     finally {
       stopLock?.()
-      core.hold(owed)
+      core.hold(false)
       running = undefined
     }
     reason && core.log('abort', { op: started.opId, kind: started.kind, reason })
