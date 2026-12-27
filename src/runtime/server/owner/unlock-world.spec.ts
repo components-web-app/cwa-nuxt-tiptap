@@ -1,0 +1,75 @@
+import { describe, expect, test } from 'vitest'
+import * as Y from 'yjs'
+import { afterOp } from '../../co-editing/after-op'
+import { ownChanges } from '../../co-editing/own-changes'
+import type { Messages } from '../../co-editing/protocol'
+import { createOwnerSite } from '../../../../test/utils/owner-site'
+import type { OwnerSite, Window } from '../../../../test/utils/owner-site'
+import { restore, runOp } from '../../../../test/utils/owner-ops'
+
+type Unlock = Extract<Messages['toWindow'], { type: 'unlock' }>
+
+function asTheBrowser(window: Window) {
+  const own = ownChanges(window.doc, () => false)
+  let copy: Y.Doc | undefined
+  const shown: (string | undefined)[] = []
+  window.heard = (message) => {
+    if (message.type === 'lock') {
+      copy = new Y.Doc({ gc: false })
+      Y.applyUpdate(copy, Y.encodeStateAsUpdate(window.doc))
+      queueMicrotask(() => window.send({ type: 'locked', opId: message.opId, sv: Y.encodeStateVector(window.doc) }))
+    }
+    if (message.type === 'unlock' && copy) {
+      const unlock = message as Unlock
+      const conflict = afterOp({ copy, own, base: unlock.base, prior: unlock.prior, ports: { heldText: () => 'held', unlockInput: () => {}, clearUndo: () => {} } as never, ...(unlock.notice && { notice: unlock.notice }) })
+      shown.push(conflict?.text)
+    }
+  }
+  return shown
+}
+
+async function opened(site: OwnerSite) {
+  const window = await site.open('b', 'bob')
+  await site.advance(1000)
+  return { window, shown: asTheBrowser(window) }
+}
+
+describe('what a window shows at an unlock, from the owner\'s base and prior', () => {
+  test('22: a window whose words were all saved shows nothing after a restore that took them out', async () => {
+    const site = await createOwnerSite()
+    const { window, shown } = await opened(site)
+    window.type('saved')
+    await site.advance(3000)
+    await runOp(site, 'a', restore(), () => {
+      site.api.live = { html: '<p>Start</p>', version: site.api.live.version + 1 }
+    })
+    await site.advance(3000)
+
+    expect([shown, window.html()]).toEqual([[undefined], '<p>Start</p>'])
+  })
+
+  test('22: a window whose typing the cut saved shows nothing after a restore', async () => {
+    const site = await createOwnerSite()
+    const { window, shown } = await opened(site)
+    window.type('cut')
+    await runOp(site, 'a', restore(), () => {
+      site.api.live = { html: '<p>Start</p>', version: site.api.live.version + 1 }
+    })
+    await site.advance(3000)
+
+    expect([shown, window.html()]).toEqual([[undefined], '<p>Start</p>'])
+  })
+
+  test('20: a window whose unsaved words an outside write removed shows the conflict message', async () => {
+    const site = await createOwnerSite()
+    const { window, shown } = await opened(site)
+    site.fault(call => call.request.method === 'PATCH' && !call.url.includes('collaboration_states'), 503)
+    window.type('unsaved')
+    await site.advance(1000)
+    site.api.live = { html: '<p>Outside</p>', version: site.api.live.version + 1 }
+    window.send({ type: 'refresh' })
+    await site.advance(5000)
+
+    expect([shown, site.stored(), window.html()]).toEqual([['held'], '<p>Outside</p>', '<p>Outside</p>'])
+  })
+})
