@@ -1,4 +1,4 @@
-// A window's hello asked of its text's owner as an ask naming it, and the owner's answer passed to that window alone with the owner's term, or the window told the owner's gen and closed when its room is on another.
+// A window's hello asked of its text's owner as an ask naming it, and the owner's answer passed to that window alone, or the window told the owner's gen and closed when its room is on another.
 import type { Messages } from '../../co-editing/protocol'
 import { genOf } from './lineage'
 
@@ -24,7 +24,7 @@ export function createHellos({ server, send, tell, conn, learn, end }: {
       asks.set(id, from.id)
       send({ type: 'ask', id, server, conn: from.id, room: from.room })
     },
-    heard({ id, term, gen, ops, base, notice }: Extract<Op, { type: 'hello' }>) {
+    heard({ id, gen, ops, base, notice }: Extract<Op, { type: 'hello' }>) {
       const asked = asks.get(id)
       asks.delete(id)
       const window = asked === undefined ? undefined : conn(asked)
@@ -35,7 +35,7 @@ export function createHellos({ server, send, tell, conn, learn, end }: {
         end(window.id, gen)
       }
       else {
-        tell(window.id, { type: 'hello', gen, term, ops, base, ...(notice && { notice }) })
+        tell(window.id, { type: 'hello', gen, ops, base, ...(notice && { notice }) })
       }
       learn(gen)
     },

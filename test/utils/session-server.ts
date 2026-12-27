@@ -71,7 +71,7 @@ export function createSessionServer() {
   const held = new Map<FakeProvider, (() => void)[]>()
   const state = { term: 1, ops: 0, gen: 0, notice: undefined as string | undefined, lost: 0, base: undefined as Uint8Array | undefined }
   const answer: { hello: (room: Room) => Hello | undefined, flush: (provider: FakeProvider, id: string) => object | undefined, holdJoins: boolean, dropJoins: number } = {
-    hello: room => ({ type: 'hello', gen: state.gen, term: state.term, ops: state.ops, base: state.base ?? saveOf(room.owner.doc), ...(state.notice && { notice: state.notice }) }),
+    hello: room => ({ type: 'hello', gen: state.gen, ops: state.ops, base: state.base ?? saveOf(room.owner.doc), ...(state.notice && { notice: state.notice }) }),
     flush: (_, id) => ({ flushed: id, saved: { '@id': '/component/1', '_metadata': { version: 2 } } }),
     holdJoins: false,
     dropJoins: 0,

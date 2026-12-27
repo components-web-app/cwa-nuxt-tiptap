@@ -18,7 +18,7 @@ export interface RejoinInput {
 const EMPTY = Y.encodeSnapshot(Y.emptySnapshot)
 
 function unchanged(seen: Seen | undefined, hello: Hello | undefined) {
-  return !!seen && !!hello && seen.gen === hello.gen && seen.term === hello.term && seen.ops === hello.ops
+  return !!seen && !!hello && seen.gen === hello.gen && seen.ops === hello.ops
 }
 
 function covers(fresh: Y.Doc, old: Y.Doc, own: OwnChanges) {

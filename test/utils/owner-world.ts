@@ -295,7 +295,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   }
 
   function ownerSaid(one: Seen, hello: Hello) {
-    one.owner = { gen: hello.gen, term: hello.term, ops: hello.ops }
+    one.owner = { gen: hello.gen, ops: hello.ops }
     one.base = hello.base
   }
 

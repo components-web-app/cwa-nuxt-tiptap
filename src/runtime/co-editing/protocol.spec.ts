@@ -20,8 +20,8 @@ const samples: { [H in Hop]: Messages[H][] } = {
     { type: 'lock', opId: 'op-1', until: 1_800_000_000_000 },
     { type: 'unlock', opId: 'op-1', ops: 3, sv: bytes(4), edit: bytes(5, 6), base: bytes(0, 255), prior: bytes(7) },
     { type: 'unlock', opId: 'op-1', ops: 4, sv: bytes(4), edit: bytes(), base: bytes(1), prior: bytes(2), notice: 'Restored by Ann' },
-    { type: 'hello', gen: 0, term: 7, ops: 3, base: bytes(9) },
-    { type: 'hello', gen: 1, term: 8, ops: 5, base: bytes(9), notice: 'Published by Ann' },
+    { type: 'hello', gen: 0, ops: 3, base: bytes(9) },
+    { type: 'hello', gen: 1, ops: 5, base: bytes(9), notice: 'Published by Ann' },
     { type: 'lineage', gen: 2 },
     { type: 'go', opId: 'op-1' },
     { type: 'fail', opId: 'op-1', reason: 'timeout' },
@@ -104,7 +104,7 @@ describe('the messages between window, relay and owner', () => {
     ['an unlock whose op count is text', 'toWindow', { type: 'unlock', opId: 'o', ops: 'one', sv: 'AA==', edit: 'AA==', base: 'AA==', prior: 'AA==' }],
     ['a lock answered with no state vector', 'fromWindow', { type: 'locked', opId: 'o' }],
     ['an ack with no state vector', 'op', { type: 'ack', term: 1, opId: 'o', server: 's', conns: [] }],
-    ['a hello with no base', 'toWindow', { type: 'hello', gen: 0, term: 1, ops: 0 }],
+    ['a hello with no base', 'toWindow', { type: 'hello', gen: 0, ops: 0 }],
     ['a lineage that is negative', 'toWindow', { type: 'lineage', gen: -1 }],
     ['the move of a room per version', 'toWindow', { type: 'moved', epoch: 1 }],
     ['the handoff of a room per version', 'fromWindow', { type: 'start', opId: 'o', op: { kind: 'handoff', room: ROOM } }],
@@ -115,7 +115,7 @@ describe('the messages between window, relay and owner', () => {
     ['a write with no server to answer', 'relay', { type: 'write', term: 1, id: 'w', conn: 'c', iri: '/a', kind: 'write', background: false }],
     ['a write whose body is not an object', 'relay', { type: 'write', term: 1, id: 'w', server: 's', conn: 'c', iri: '/a', kind: 'write', background: false, body: 'html' }],
     ['presence naming a connection\'s room by a number', 'op', { type: 'here', term: 1, server: 's', conns: { c: 2 } }],
-    ['an optional notice that is not text', 'toWindow', { type: 'hello', gen: 0, term: 1, ops: 0, base: 'AA==', notice: 5 }],
+    ['an optional notice that is not text', 'toWindow', { type: 'hello', gen: 0, ops: 0, base: 'AA==', notice: 5 }],
   ] as const)('%s is refused', (_reason, hop, input) => {
     expect(decodeMessage(hop as Hop, typeof input === 'string' ? input : JSON.stringify(input))).toBeUndefined()
   })

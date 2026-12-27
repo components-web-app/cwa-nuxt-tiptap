@@ -43,7 +43,7 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps }: Fence
       return decide()
     }
     built?.text === join.text && seen && (hello.ops !== seen.ops || hello.gen !== seen.gen) && notice(hello.notice)
-    seen = { gen: hello.gen, term: hello.term, ops: hello.ops }
+    seen = { gen: hello.gen, ops: hello.ops }
     base = hello.base
   }
 

@@ -8,7 +8,6 @@ export type CwaResource = NonNullable<Parameters<CwaFieldSaver['saved']>[0]>
 
 export interface Seen {
   gen: number
-  term: number
   ops: number
 }
 

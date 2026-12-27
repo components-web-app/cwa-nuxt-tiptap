@@ -8,7 +8,7 @@ import { D, P, peer, saveOf, sync } from '../../../test/utils/y-peers'
 import type { Peer } from '../../../test/utils/y-peers'
 
 const fromRoom = (origin: unknown) => origin === 'sync'
-const SEEN: Seen = { gen: 0, term: 3, ops: 7 }
+const SEEN: Seen = { gen: 0, ops: 7 }
 
 function world() {
   const room = peer(1)
@@ -129,11 +129,16 @@ describe('a window rejoining its text with a fresh doc', () => {
     expect(decide(room, window, own, { base: saved }).answer.kind).toBe('conflict')
   })
 
-  test('31: a new owner while the window was away counts as changed', () => {
+  test('31: after a crash two windows that both typed unsaved words, each holding the other\'s, both show the message in either order', () => {
     const { room, window, own, saved } = world()
-    window.set(D(P('alpha beta mine')))
+    const other = peer(12, Y.encodeStateAsUpdate(room.doc))
+    const theirs = ownChanges(other.doc, fromRoom)
+    window.set(D(P('mine alpha beta')))
+    sync(window, other)
+    other.set(D(P('mine alpha beta theirs')))
+    sync(other, window)
 
-    expect(decide(room, window, own, { term: 4, base: saved }).answer.kind).toBe('conflict')
+    expect([decide(room, window, own, { base: saved }).answer.kind, decide(room, other, theirs, { base: saved }).answer.kind]).toEqual(['conflict', 'conflict'])
   })
 
   test('32: no answer from the owner counts as changed, judged against the last base the window knew', () => {

@@ -17,7 +17,7 @@ export interface Messages {
   toWindow:
     | { type: 'lock', opId: string, until: number }
     | { type: 'unlock', opId: string, ops: number, sv: Uint8Array, edit: Uint8Array, base: Uint8Array, prior: Uint8Array, notice?: string }
-    | { type: 'hello', gen: number, term: number, ops: number, base: Uint8Array, notice?: string }
+    | { type: 'hello', gen: number, ops: number, base: Uint8Array, notice?: string }
     | { type: 'lineage', gen: number }
     | { type: 'go', opId: string }
     | { type: 'fail', opId: string, reason: string }
@@ -63,7 +63,7 @@ const shapes: { [H in Hop]: Record<string, Shape> } = {
   toWindow: {
     lock: { opId: 'text', until: 'count' },
     unlock: { opId: 'text', ops: 'count', sv: 'bytes', edit: 'bytes', base: 'bytes', prior: 'bytes', notice: 'text?' },
-    hello: { gen: 'count', term: 'count', ops: 'count', base: 'bytes', notice: 'text?' },
+    hello: { gen: 'count', ops: 'count', base: 'bytes', notice: 'text?' },
     lineage: { gen: 'count' },
     go: { opId: 'text' },
     fail: { opId: 'text', reason: 'text' },

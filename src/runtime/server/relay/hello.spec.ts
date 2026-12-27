@@ -15,7 +15,7 @@ describe('a window\'s hello', () => {
     expect(world.of('ask').map(({ server, conn, room }) => ({ server, conn, room }))).toEqual([{ server: 'a', conn: alice.id, room: alice.room }])
   })
 
-  test('the owner\'s answer goes to that window only, with the owner\'s term', async () => {
+  test('the owner\'s answer goes to that window only, as the hello it gave', async () => {
     const world = await createRelayWorld()
     const alice = await world.open()
     const bob = await world.open()
@@ -25,7 +25,7 @@ describe('a window\'s hello', () => {
 
     await world.say({ type: 'hello', id: ask!.id, gen: 0, ops: 4, base: BASE, notice: 'Published by Ann' }, 7)
 
-    expect([alice.told('hello').map(({ gen, term, ops, notice }) => ({ gen, term, ops, notice })), bob.told('hello')]).toEqual([[{ gen: 0, term: 7, ops: 4, notice: 'Published by Ann' }], []])
+    expect([alice.told('hello'), bob.told('hello')]).toEqual([[{ type: 'hello', gen: 0, ops: 4, base: BASE, notice: 'Published by Ann' }], []])
   })
 
   test('an answer to an ask from another server, or one already answered, is told to nobody', async () => {

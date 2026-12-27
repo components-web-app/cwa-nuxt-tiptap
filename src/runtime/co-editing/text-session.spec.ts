@@ -283,7 +283,7 @@ describe('a dropped socket', () => {
     expect([server.text(room()), window.session.conflict.value?.text]).toEqual(['Hello', 'mine cut Hello'])
   })
 
-  test('31: a new owner while the window was away counts as changed', async () => {
+  test('31: a new owner while the window was away, at the gen and op count it last saw, takes its unsaved words with no message', async () => {
     const window = await sessionWindow()
     server.socket().drop()
     window.type('mine ')
@@ -292,7 +292,7 @@ describe('a dropped socket', () => {
     server.socket().back()
     await window.settle()
 
-    expect([window.session.conflict.value?.text, server.text(room())]).toEqual(['mine Hello', 'Hello'])
+    expect([window.session.conflict.value, server.text(room())]).toEqual([undefined, 'mine Hello'])
   })
 
   test('32: with no answer from the owner in 2 s it counts as changed', async () => {
@@ -949,7 +949,7 @@ describe('the conflict message', () => {
     const window = await sessionWindow()
     server.socket().drop()
     window.type('mine ')
-    server.state.term++
+    server.state.ops++
     server.socket().back()
     await window.settle()
 
