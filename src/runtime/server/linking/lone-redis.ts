@@ -1,8 +1,17 @@
-// The Redis a lone server uses when none is set: its keys with their expiry, the two lease scripts and its channels, all in this process.
+// The Redis a lone server uses when none is set: its keys with their expiry, a scan of them by pattern, the two lease scripts and its channels, all in this process.
 import { DELETE, EXPIRE } from '../owner/lease'
 import type { Redis, Subscriber } from '../owner/ports'
 
 type Handler = (channel: string, message: string) => void
+
+export function matchOf(args: (string | number)[]) {
+  const at = args.findIndex(arg => String(arg).toUpperCase() === 'MATCH')
+  const glob = at >= 0 ? String(args[at + 1]) : '*'
+  const source = glob.replace(/\\(.)|(\*)|(\?)|([.+^${}()|[\]\\])/g, (_all, escaped?: string, star?: string, one?: string, special?: string) =>
+    escaped !== undefined ? escaped.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : star ? '.*' : one ? '.' : `\\${special}`)
+  const pattern = new RegExp(`^${source}$`, 's')
+  return (key: string) => pattern.test(key)
+}
 
 export function createLoneRedis(now = Date.now) {
   const keys = new Map<string, { value: string, expires?: number }>()
@@ -54,6 +63,10 @@ export function createLoneRedis(now = Date.now) {
       }
       queueMicrotask(() => handlers.forEach(handler => handler(channel, message)))
       return 1
+    },
+    async scan(_cursor, ...args) {
+      const matches = matchOf(args)
+      return ['0', [...keys.keys()].filter(key => live(key) && matches(key))]
     },
   }
 

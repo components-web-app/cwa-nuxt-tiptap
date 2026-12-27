@@ -102,6 +102,7 @@ export interface OwnerCore {
   send: (message: OpBody) => void
   room: () => TextRoom
   present: () => string[]
+  keyed: () => Promise<string[]>
   hold: (on: boolean) => void
   save: (input: SaveInput, holder?: Holder, alone?: boolean) => Promise<SaveOutcome>
   typist: () => Holder | undefined

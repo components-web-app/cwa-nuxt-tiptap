@@ -51,7 +51,7 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
   const retargets: Target[] = []
   const holds: boolean[] = []
   const logs: { event: string, fields?: Record<string, unknown> }[] = []
-  const state = { acting: true, ops: 0, typist: { server: 'a', conn: 'a1' } as Holder | undefined, history: 'Ann' as string | undefined, present: [...servers] }
+  const state = { acting: true, ops: 0, typist: { server: 'a', conn: 'a1' } as Holder | undefined, history: 'Ann' as string | undefined, present: [...servers], keyed: [] as string[] }
   let pipeline: Pipeline | undefined
   const snapshot = () => Y.snapshot(doc)
   const room: TextRoom = {
@@ -162,6 +162,7 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
     },
     room: () => room,
     present: () => state.present,
+    keyed: async () => state.keyed,
     hold: on => holds.push(on),
     save: async (input, holder) => {
       saves.push({ input, holder, html: input.html })

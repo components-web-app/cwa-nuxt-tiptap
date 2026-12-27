@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
-import { createOwnerSite, LIVE, rowFor } from '../../../../test/utils/owner-site'
+import { createOwnerSite, LIVE, rowFor, SITE } from '../../../../test/utils/owner-site'
 import type { Call, OwnerSite } from '../../../../test/utils/owner-site'
-import { answersLocks } from '../../../../test/utils/owner-ops'
+import { answersLocks, restore, startOp, untilGo } from '../../../../test/utils/owner-ops'
 
 const STATES = '/_/collaboration_states'
 
@@ -146,6 +146,19 @@ describe('taking a text', () => {
     await site.advance(3000)
 
     expect([writes.length, writes.every(([ifMatch, version]) => ifMatch === `"${version}"`)]).toEqual([5, true])
+  })
+
+  test.each([
+    ['naming windows waits for that server, and fails the op when it never acks', '{"z1":"room"}', 'fail'],
+    ['naming none waits for nobody', '{}', 'go'],
+  ])('a presence key for the text from a server the owner has not heard %s', async (_name, conns, answer) => {
+    const site = await createOwnerSite()
+    await site.redis.client('test').set(`${SITE}:here:${LIVE}#html:z`, conns, 'PX', 60_000)
+    await site.open('a', 'alice', { prepare: answersLocks })
+    await site.advance(1000)
+    const request = await startOp(site, 'a', restore())
+
+    expect(await untilGo(site, request)).toBe(answer)
   })
 
   test('a version with no row is built from its HTML, and its row is created', async () => {

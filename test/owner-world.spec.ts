@@ -3,7 +3,7 @@ import { runOwnerWorld } from './utils/owner-world'
 
 const KNOWN = new Set([
   2, // known: a second Keep mine while the first is pending forgets the first, whose words are then never shown again
-  3, // known: a new owner's first op runs before it has heard the other servers' presence, so their windows are never locked
+  3, // known: an owner loading on a server whose room still holds a stood-down owner's unsaved edit takes it as unsaved typing, and saves it back over an outside write that removed it
   29, // known: Keep mine's text is the owner's edit, so when its save does not land a later op removes it with no conflict message
 ])
 const RANGE = Array.from({ length: Number(process.env.OWNER_WORLD_SEEDS ?? 40) }, (_, at) => Number(process.env.OWNER_WORLD_FROM ?? 1) + at)

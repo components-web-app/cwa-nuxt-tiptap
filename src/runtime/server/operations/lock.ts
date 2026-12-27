@@ -1,4 +1,4 @@
-// Locks a text for one operation: sends the lock with its until, renews it every 5 s while the owner acts, and waits until every server with windows on the text has acked.
+// Locks a text for one operation: sends the lock with its until, renews it every 5 s while the owner acts, and waits until every server with windows on the text has acked: each one the owner has heard, and each one whose presence key names windows.
 import type { Clock } from '../owner/ports'
 import type { OwnerCore } from '../owner/core'
 import type { Run } from './pipeline'
@@ -39,6 +39,7 @@ export function sendLock(core: OwnerCore, run: Run) {
   return () => cancel()
 }
 
-export function acked(core: OwnerCore, run: Run) {
-  return waitUntil(core.clock, run, ACK_MS, () => core.present().every(server => run.acks.has(server)))
+export async function acked(core: OwnerCore, run: Run) {
+  const keyed = await core.keyed()
+  return waitUntil(core.clock, run, ACK_MS, () => [...keyed, ...core.present()].every(server => run.acks.has(server)))
 }

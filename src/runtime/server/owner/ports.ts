@@ -7,6 +7,7 @@ export interface Redis {
   incr: (key: string) => Promise<number>
   eval: (script: string, keys: number, ...args: (string | number)[]) => Promise<unknown>
   publish: (channel: string, message: string) => Promise<number>
+  scan: (cursor: string, ...args: (string | number)[]) => Promise<[string, string[]]>
 }
 
 export interface Subscriber {
