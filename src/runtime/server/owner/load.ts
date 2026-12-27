@@ -11,7 +11,7 @@ import type { Text } from './names'
 import type { DirectRoom, OpenRoom } from './ports'
 import type { Reads } from './reads'
 
-export interface Loaded { room: TextRoom, direct: DirectRoom, outside?: Extract<Fresh, { gone: false }> }
+export interface Loaded { room: TextRoom, direct: DirectRoom, outside?: Extract<Fresh, { gone: false }>, compactedFrom?: string }
 
 export type NotLoaded = 'gone' | 'higher' | 'failed' | 'stopped'
 
@@ -26,7 +26,7 @@ export interface LoadDeps {
   ops: { seen: (ops: number) => void, ops: () => number }
   termed: (term: number) => void
   fence: (iri: string, row: Row, gen?: number) => Promise<Fenced>
-  compact: (target: Target, history: { y: Uint8Array, gen: number, html: string | null }) => Promise<{ y: Uint8Array, gen: number, lineage: string, row: Row } | undefined>
+  compact: (target: Target, history: { y: Uint8Array, gen: number }) => Promise<{ y: Uint8Array, gen: number, lineage: string, row: Row } | 'failed' | undefined>
   still: () => boolean
 }
 
@@ -76,7 +76,11 @@ export async function loadText(deps: LoadDeps, counted: number): Promise<Loaded 
     plan.target.row = made ?? (fenced as { row: Row }).row
     made || ({ y, gen, lineage } = plan.target.row!)
   }
-  const compacted = loading && !plan.outside ? await deps.compact(plan.target, { y, gen, html: plan.target.html }) : undefined
+  const compacted = loading && !plan.outside ? await deps.compact(plan.target, { y, gen }) : undefined
+  if (compacted === 'failed') {
+    return 'failed'
+  }
+  const compactedFrom = compacted ? roomName({ site: text.site, iri: text.iri, field: text.field, gen }) : undefined
   if (compacted) {
     ({ y, gen, lineage } = compacted)
     plan.target.row = compacted.row
@@ -88,5 +92,5 @@ export async function loadText(deps: LoadDeps, counted: number): Promise<Loaded 
   const direct = await deps.openRoom(name)
   await direct.transact(doc => Y.applyUpdate(doc, y, deps.origin))
   const room: TextRoom = { text, name, gen, lineage, doc: direct.document!, target: plan.target, saved: savedOf(y, texts) }
-  return { room, direct, outside: plan.outside ? { ...(drafted ?? live), row: plan.target.row } : undefined }
+  return { room, direct, outside: plan.outside ? { ...(drafted ?? live), row: plan.target.row } : undefined, compactedFrom }
 }

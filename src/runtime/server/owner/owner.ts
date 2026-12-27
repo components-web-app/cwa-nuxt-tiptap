@@ -7,14 +7,14 @@ import { reportFailed, reportSaved, reportSaving } from '../saving/reported-save
 import { createStopping } from '../saving/stopping'
 import type { Row } from '../text/state-row'
 import { createAutosave } from './autosave'
-import { compact, COMPACTING_MS } from './compaction'
+import { compactOnLoad, markForCompaction } from './compaction'
 import type { Bus } from './bus'
 import type { Fresh, Html, Op, OpBody, OwnerCore, OwnerTexts, Pipeline, Saved, Saver, SaverDeps, Target, TextRoom } from './core'
 import { fenceRow } from './fence'
 import { createLease } from './lease'
 import { createNobodyHere } from './nobody-here'
 import { createHeard } from './messages'
-import { loadText } from './load'
+import { loadText, savedOf } from './load'
 import { namesOf } from './names'
 import type { Text } from './names'
 import { createOpsCounter } from './ops-counter'
@@ -51,8 +51,6 @@ export interface OwnerDeps {
   pipeline: (core: OwnerCore) => Pipeline
   newLineage?: () => string
 }
-
-const COMPACTING_WAIT_MS = 200
 
 export function createOwner(deps: OwnerDeps) {
   const { text, server, bus, redis, clock, openRoom, proxy, texts, origin, lone, here, local: toRelay = () => {}, hooks = {}, newLineage = randomUUID } = deps
@@ -167,13 +165,18 @@ export function createOwner(deps: OwnerDeps) {
     return fenced
   }
 
-  async function compactOnLoad(target: Target, history: { y: Uint8Array, gen: number, html: Html }) {
-    let row: Row | undefined
-    const made = await compact({ redis, key: names.compacting, holder: `${server}:${names.id}`, history, texts, newLineage, write: async (y, gen, lineage) => {
-      row = await reads.writeRow(target, { y, gen, lineage, term, server, ops: counter.ops() }, texts.hash(target.html))
-      return !!row
-    } })
-    return made && row && { ...made, row }
+  async function compactLoaded(target: Target, history: { y: Uint8Array, gen: number }) {
+    return compactOnLoad({
+      redis,
+      key: names.compact,
+      history,
+      fenced: target.row,
+      seed: () => texts.seed(target.html),
+      html: y => savedOf(y, texts).html,
+      newLineage,
+      write: (y, gen, lineage) => reads.writeRow(target, { y, gen, lineage, term, server, ops: counter.ops() }, texts.hash(target.html)),
+      reread: () => reads.rowOf(target.iri),
+    })
   }
 
   async function take() {
@@ -186,12 +189,11 @@ export function createOwner(deps: OwnerDeps) {
     }
     state = 'owning'
     term = counted
-    await compacted()
     stopListening = await bus.listen(names.op, (raw) => {
       const message = decodeMessage('op', raw)
       message && state === 'owning' && messages.heard(message)
     })
-    const loaded = await loadText({ text, server, texts, origin, reads, openRoom, newLineage, ops: counter, fence, compact: compactOnLoad, termed: (next) => {
+    const loaded = await loadText({ text, server, texts, origin, reads, openRoom, newLineage, ops: counter, fence, compact: compactLoaded, termed: (next) => {
       term = next
     }, still: () => state === 'owning' }, counted).catch((error) => {
       if (error instanceof ReadFailed) {
@@ -212,6 +214,7 @@ export function createOwner(deps: OwnerDeps) {
     unwatch = () => doc.off('update', changed)
     hooks.log?.('loaded', { room: room.name, term, outside: !!loaded.outside })
     sendOp({ type: 'owner', server })
+    loaded.compactedFrom && sendOp({ type: 'lineage', room: loaded.compactedFrom, gen: room.gen })
     nobodyHere.start()
     pipeline.open(loaded.outside)
     messages.loaded(room)
@@ -225,17 +228,13 @@ export function createOwner(deps: OwnerDeps) {
     busy: () => pipeline.running || state !== 'owning',
     dirty,
     save: () => save(undefined),
+    mark: async () => {
+      room && await markForCompaction({ redis, key: names.compact, y: room.saved.y })
+    },
     release,
     warn: () => hooks.warn?.(`Typing in ${text.iri} (${text.field}) could not be saved for 10 minutes with nobody editing it, and is lost.`),
     log: () => hooks.log?.('unsaved-with-nobody', { room: room?.name }),
   })
-
-  async function compacted() {
-    const until = clock.now() + COMPACTING_MS
-    while (state === 'owning' && clock.now() < until && await redis.get(names.compacting).catch(() => null) !== null) {
-      await new Promise(resolve => clock.after(COMPACTING_WAIT_MS, () => resolve(undefined)))
-    }
-  }
 
   function unload(reason: string) {
     nobodyHere.stop()

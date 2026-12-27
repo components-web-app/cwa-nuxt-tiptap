@@ -9,7 +9,7 @@ export function namesOf(text: Text) {
     lease: `${text.site}:owner:${idOf(text)}`,
     term: `${text.site}:term:${idOf(text)}`,
     ops: `${text.site}:ops:${idOf(text)}`,
-    compacting: `${text.site}:compacting:${idOf(text)}`,
+    compact: `${text.site}:compact:${idOf(text)}`,
     here: (server: string) => `${text.site}:here:${idOf(text)}:${server}`,
     op: `${text.site}:op:${idOf(text)}`,
     id,

@@ -56,7 +56,9 @@ describe('a text through its owner', () => {
     await site.advance(30_000)
     const released = site.owners()
     const bob = await site.open('b', 'bob')
-    await site.advance(6000)
+    await site.advance(1500)
+    const closedAtOnce = bob.closed
+    await site.advance(4500)
     const compacted = [site.storedState()?.gen, site.storedState()!.y.length < 1000]
     const again = await site.open('b', 'bob', { gen: 1 })
     await site.advance(2000)
@@ -65,6 +67,25 @@ describe('a text through its owner', () => {
     again.type('after')
     await site.advance(3000)
 
-    expect([whileOn, released, compacted, site.owner('b')?.room()?.name, bob.closed, again.room, heard.of('lock').length, site.calls.slice(from).filter(({ response }) => response?.status === 412).length, site.stored(), site.storedState()?.gen]).toEqual([[0, true], [], [1, true], roomAt(1), 'lineage', roomAt(1), 0, 0, '<p>Start after</p>', 1])
+    expect([whileOn, released, compacted, site.owner('b')?.room()?.name, closedAtOnce, again.room, heard.of('lock').length, site.calls.slice(from).filter(({ response }) => response?.status === 412).length, site.stored(), site.storedState()?.gen]).toEqual([[0, true], [], [1, true], roomAt(1), 'lineage', roomAt(1), 0, 0, '<p>Start after</p>', 1])
+  })
+
+  test('46: a takeover of a text over 1 MB while people are on it never compacts, so nobody is sent to rejoin', async () => {
+    const site = await createOwnerSite()
+    const alice = await site.open('a', 'alice')
+    const bob = await site.open('b', 'bob')
+    await site.advance(1000)
+    for (let at = 0; at < 6; at++) {
+      alice.type('x'.repeat(COMPACT_BYTES / 4))
+      await site.advance(100)
+      alice.erase(COMPACT_BYTES / 4 + 1)
+      await site.advance(3000)
+    }
+    await site.crash('a')
+    await site.advance(30_000)
+    bob.type('after')
+    await site.advance(3000)
+
+    expect([site.owners(), site.storedState()?.gen, bob.closed, site.stored()]).toEqual([['b'], 0, undefined, '<p>Start after</p>'])
   })
 })

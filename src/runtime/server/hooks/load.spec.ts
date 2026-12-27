@@ -3,10 +3,9 @@ import * as Y from 'yjs'
 import { createFakeRedis } from '../../../../test/utils/fake-redis'
 import { createFakeClock } from '../../../../test/utils/fake-clock'
 import { encodeStateBlob } from '../text/state-blob'
-import { namesOf } from '../owner/names'
 import type { ApiFetch } from '../owner/ports'
 import type { Relay } from '../relay/relay'
-import { COMPACTING_WAIT_MS, createLoad, LOAD_RETRY_MS } from './load'
+import { createLoad, LOAD_RETRY_MS } from './load'
 import type { Person } from './sessions'
 
 const SITE = 'site.test'
@@ -30,7 +29,7 @@ function loading() {
   const rows: unknown[] = []
   const fetch = vi.fn<ApiFetch>(async () => ({ status: 200, headers: {}, body: { member: rows } }))
   const relay = { join: vi.fn(async () => ({})), leave: vi.fn(), learn: vi.fn() } as unknown as Relay
-  const load = createLoad({ server: 'a', clock, redis: redis.client('a'), siteOf: async () => ({ relay, fetch }) })
+  const load = createLoad({ server: 'a', clock, siteOf: async () => ({ relay, fetch }) })
   const person: Person = { id: '', key: 'k', cookie: 'session=a', site: SITE, text, iri: LIVE, room: ROOM, target: LIVE }
   let loaded: Uint8Array | undefined | 'pending' = 'pending'
   const start = () => load({ documentName: ROOM, context: person }).then(y => loaded = y)
@@ -44,34 +43,6 @@ const text_ = (y: unknown) => {
 }
 
 describe('loading a room', () => {
-  test('S3: waits while its text is compacting, and loads the row compaction wrote once it ends', async () => {
-    const world = loading()
-    await world.redis.client('owner').set(namesOf(text).compacting, 'owner', 'PX', 10_000, 'NX')
-    world.rows.push(rowItem(0, 'old'))
-    world.start()
-    await world.clock.advance(LOAD_RETRY_MS * 3)
-    const early = [world.loaded(), world.fetch.mock.calls.length]
-
-    world.rows.splice(0, 1, rowItem(0, 'compacted'))
-    await world.redis.client('owner').set(namesOf(text).compacting, 'x', 'PX', 1)
-    await world.clock.advance(LOAD_RETRY_MS * 2)
-
-    expect([early, text_(world.loaded())]).toEqual([['pending', 0], 'compacted'])
-  })
-
-  test('S3: waits for compaction no more than 10 s', async () => {
-    const world = loading()
-    await world.redis.client('owner').set(namesOf(text).compacting, 'owner', 'NX')
-    world.rows.push(rowItem(0, 'row'))
-    world.start()
-
-    await world.clock.advance(COMPACTING_WAIT_MS - LOAD_RETRY_MS)
-    const early = world.loaded()
-    await world.clock.advance(LOAD_RETRY_MS * 2)
-
-    expect([early, text_(world.loaded())]).toEqual(['pending', 'row'])
-  })
-
   test('waits for the first row while the owner writes it', async () => {
     const world = loading()
     world.start()

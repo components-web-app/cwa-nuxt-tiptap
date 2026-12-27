@@ -1,23 +1,42 @@
-// Rebuilds a text's history from its stored HTML once it passes 1 MB, under a Redis key that holds joins back while it runs, and writes it as the next generation of a new lineage.
-import type { OwnerTexts } from './core'
+// Rebuilds a text's history from its HTML once it passes 1 MB, on a load after the text was let go with nobody on it: marked as it is let go, taken by the next load, and written as the next generation of a new lineage.
+import type { Row } from '../text/state-row'
 import { DELETE } from './lease'
 import type { Redis } from './ports'
 
 export const COMPACT_BYTES = 1_048_576
-export const COMPACTING_MS = 10_000
+const MARKED = 'compact'
+const MARK_MS = 30 * 24 * 60 * 60_000
 
-export async function compact({ redis, key, holder, history, texts, newLineage, write }: { redis: Pick<Redis, 'set' | 'eval'>, key: string, holder: string, history: { y: Uint8Array, gen: number, html: string | null }, texts: Pick<OwnerTexts, 'seed'>, newLineage: () => string, write: (y: Uint8Array, gen: number, lineage: string) => Promise<boolean> }) {
-  if (history.y.length <= COMPACT_BYTES) {
+export async function markForCompaction({ redis, key, y }: { redis: Pick<Redis, 'set'>, key: string, y: Uint8Array }) {
+  y.length > COMPACT_BYTES && await redis.set(key, MARKED, 'PX', MARK_MS).catch(() => null)
+}
+
+export async function compactOnLoad({ redis, key, history, fenced, seed, html, newLineage, write, reread }: {
+  redis: Pick<Redis, 'eval'>
+  key: string
+  history: { y: Uint8Array, gen: number }
+  fenced: Row | undefined
+  seed: () => Uint8Array
+  html: (y: Uint8Array) => string | null
+  newLineage: () => string
+  write: (y: Uint8Array, gen: number, lineage: string) => Promise<Row | undefined>
+  reread: () => Promise<Row | undefined>
+}): Promise<{ y: Uint8Array, gen: number, lineage: string, row: Row } | 'failed' | undefined> {
+  if (history.y.length <= COMPACT_BYTES || await redis.eval(DELETE, 1, key, MARKED).catch(() => 0) !== 1) {
     return undefined
   }
-  if (await redis.set(key, holder, 'PX', COMPACTING_MS, 'NX').catch(() => null) !== 'OK') {
+  const y = seed()
+  if (html(y) !== html(history.y)) {
     return undefined
   }
-  try {
-    const made = { y: texts.seed(history.html), gen: history.gen + 1, lineage: newLineage() }
-    return await write(made.y, made.gen, made.lineage) ? made : undefined
+  const made = { y, gen: history.gen + 1, lineage: newLineage() }
+  const row = await write(made.y, made.gen, made.lineage)
+  if (row) {
+    return { ...made, row }
   }
-  finally {
-    await redis.eval(DELETE, 1, key, holder).catch(() => {})
+  const now = await reread().catch(() => undefined)
+  if (now?.lineage === made.lineage) {
+    return { ...made, row: now }
   }
+  return now && now.version === fenced?.version ? undefined : 'failed'
 }

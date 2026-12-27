@@ -97,7 +97,7 @@ export async function createCollaboration() {
     extensions: [guard.extension, limitMessages(), access.extension, ...(extension ? [extension] : []), ...(import.meta.dev ? [new Logger() as Extension] : [])],
     ...storeNothing,
     onAuthenticate: createAuth({ textAccess, joins, letIn: person => access.letIn(person), known: key => sessions.people().some(person => person.key === key), log }),
-    onLoadDocument: createLoad({ server, clock, redis, siteOf: relayOf }),
+    onLoadDocument: createLoad({ server, clock, siteOf: relayOf }),
     connected: createJoin({ refusal: guard.refusal, sessions, siteOf: relayOf, log }),
     onDisconnect: createLeave({ sessions, siteOf: relayOf, forget: key => access.forget(key), log }),
     onStateless: createStateless({ siteOf: relayOf }),
