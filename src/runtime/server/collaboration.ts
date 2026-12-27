@@ -1,4 +1,4 @@
-// Sets up the site's own Hocuspocus for co-editing: linked to the other servers through Redis, each window's session let in once by the join guard and by its cookie with its editor IDs claimed for its user, each update taken only if it applies whole under IDs its user owns, loaded, joined, heard and let go by the hooks, its access checked again while it stays, and an admin's plain request to start or finish an action.
+// Sets up the site's own Hocuspocus for co-editing: linked to the other servers through Redis, each window's session let in once by the join guard and by its cookie with its editor IDs claimed for its user, each update taken only if it applies whole under IDs its user owns and its awareness only for those IDs, named as that user, loaded, joined, heard and let go by the hooks, its access checked again while it stays, and an admin's plain request to start or finish an action.
 import { randomUUID } from 'node:crypto'
 import type * as Y from 'yjs'
 import { hostname } from 'node:os'
@@ -18,6 +18,7 @@ import { createAccess, RECHECK_MS } from './access/access'
 import { createJoinThrottle } from './access/join-throttle'
 import { createTextAccess } from './access/text-of'
 import { createAuthors } from './access/authors'
+import { guardAwareness } from './access/awareness-guard'
 import { namesOf } from './owner/names'
 import { rowAuthors } from './owner/row-authors'
 import { genOf } from './relay/lineage'
@@ -110,7 +111,7 @@ export async function createCollaboration(secret: string) {
   const hocuspocus: Hocuspocus = new Hocuspocus({
     quiet: true,
     yDocOptions: { gc: false, gcFilter: () => true },
-    extensions: [guard.extension, limitMessages(), access.extension, guardUpdates({ authorsOf, seeded: doc => seeded.get(doc) }), ...(extension ? [extension] : []), ...(import.meta.dev ? [new Logger() as Extension] : [])],
+    extensions: [guard.extension, limitMessages(), access.extension, guardUpdates({ authorsOf, seeded: doc => seeded.get(doc) }), guardAwareness({ authorsOf }), ...(extension ? [extension] : []), ...(import.meta.dev ? [new Logger() as Extension] : [])],
     ...storeNothing,
     onAuthenticate: createAuth({ textAccess, joins, letIn: person => access.letIn(person), known: key => sessions.people().some(person => person.key === key), log, claim }),
     onLoadDocument: createLoad({ server, clock, blobs, owners: (text, gen) => rowAuthors({ redis, text })(gen), seeded: (doc, named) => seeded.set(doc, named), siteOf: relayOf }),

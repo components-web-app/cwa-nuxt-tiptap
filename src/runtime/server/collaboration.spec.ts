@@ -10,6 +10,7 @@ import { fakeApi, HOST, LIVE, roomOf, serve, texts, type, until } from '../../..
 import type { FakeCwaApi } from '../../../test/utils/fake-cwa-api'
 import { encodeBlob, TEST_SECRET } from '../../../test/utils/signed-blobs'
 import * as encoding from 'lib0/encoding'
+import { Awareness, encodeAwarenessUpdate } from 'y-protocols/awareness'
 import * as syncProtocol from 'y-protocols/sync'
 import type { HocuspocusProvider } from '@hocuspocus/provider'
 import { TAKEN_REASON, UNAPPLIED_REASON } from '../co-editing/shared-text'
@@ -485,6 +486,38 @@ describe('a window\'s update, on the site\'s Hocuspocus', { timeout: 20_000 }, (
     await until(() => world.stored() === '<p>kept Start</p>')
 
     expect([window.closedWith, html(window.document)]).toEqual([undefined, '<p>kept Start</p>'])
+  })
+})
+
+describe('a window\'s caret, on the site\'s Hocuspocus', { timeout: 20_000 }, () => {
+  function sendAwareness(window: HocuspocusProvider, client: number, state: Record<string, unknown>) {
+    const doc = new Y.Doc()
+    doc.clientID = client
+    const forged = new Awareness(doc)
+    Array.from({ length: 5 }, () => forged.setLocalState(state))
+    const encoder = encoding.createEncoder()
+    encoding.writeVarString(encoder, window.effectiveName)
+    encoding.writeVarUint(encoder, 1)
+    encoding.writeVarUint8Array(encoder, encodeAwarenessUpdate(forged, [client]))
+    forged.destroy()
+    window.configuration.websocketProvider.send(encoding.toUint8Array(encoder))
+  }
+
+  test('each window sees the other\'s caret as the user it is, never one it claims or sets for another\'s editor ID', async () => {
+    const world = await start()
+    const ann = world.open('session=a')
+    const ben = world.open('session=b')
+    await world.synced(ann)
+    await world.synced(ben)
+    const userOf = (window: HocuspocusProvider, client: number) => (window.awareness!.getStates().get(client)?.user as { userId?: string, color?: string } | undefined)
+
+    ann.awareness!.setLocalStateField('user', { userId: '/_api/_/users/session=a', color: '#111' })
+    ben.awareness!.setLocalStateField('user', { userId: '/_api/_/users/session=a', color: '#222' })
+    sendAwareness(ben, ann.document.clientID, { user: { userId: '/_api/_/users/session=b', color: '#333' } })
+    await until(() => !!userOf(ann, ben.document.clientID) && !!userOf(ben, ann.document.clientID))
+    await new Promise(resolve => setTimeout(resolve, 200))
+
+    expect([userOf(ann, ben.document.clientID), userOf(ben, ann.document.clientID)]).toEqual([{ userId: '/_api/_/users/session=b', color: '#222' }, { userId: '/_api/_/users/session=a', color: '#111' }])
   })
 })
 

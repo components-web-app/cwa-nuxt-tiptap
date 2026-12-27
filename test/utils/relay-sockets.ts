@@ -1,4 +1,4 @@
-// Servers of the site's Hocuspocus on fake sockets for the join and update guards' specs, each window signed in by its token: frames written as a session-aware provider writes them, the closes each session was sent, and each server's room read back.
+// Servers of the site's Hocuspocus on fake sockets for the join, update and awareness guards' specs, each window signed in by its token: frames written as a session-aware provider writes them, the closes each session was sent, and each server's room read back.
 import * as encoding from 'lib0/encoding'
 import * as decoding from 'lib0/decoding'
 import * as syncProtocol from 'y-protocols/sync'
@@ -13,6 +13,7 @@ export const ROOM = `${SITE}/_api/component/html_contents/1#html@0`
 
 const AUTH = 2
 const SYNC = 0
+const AWARENESS = 1
 const CLOSE = 7
 
 const addressOf = (session?: string) => session ? `${ROOM}\0${session}` : ROOM
@@ -36,6 +37,8 @@ export const stepTwoFrame = (session: string | undefined, update: Uint8Array) =>
   encoding.writeVarUint(encoder, syncProtocol.messageYjsSyncStep2)
   encoding.writeVarUint8Array(encoder, update)
 })
+
+export const awarenessFrame = (session: string | undefined, update: Uint8Array) => frame(session, AWARENESS, encoder => encoding.writeVarUint8Array(encoder, update))
 
 export function typed(words: string) {
   const doc = new Y.Doc()
