@@ -1,4 +1,4 @@
-// Outside: a write that landed elsewhere, already in the API, becomes the room's text and its target, with "Changed outside the editor"; one that left the text as the room holds it only moves the target and its row.
+// Outside: a write that landed elsewhere, already in the API, becomes the room's text and its target, with "Changed outside the editor"; one that left the text as the room holds it only moves the target and its row, and one whose row, written for that version and its HTML, holds only what the room holds, such as the room's own save whose answer hasn't come back, is no change: the target moves on to it, as its last save.
 import * as Y from 'yjs'
 import type { Fresh, OwnerCore } from '../../owner/core'
 import { lastSaved } from '../../saving/adopt'
@@ -18,6 +18,21 @@ export async function movedOnly(core: OwnerCore, fresh: Extract<Fresh, { gone: f
   core.log('moved', { kind: 'outside', version: fresh.version })
   const row = await core.writeRow(target, now.y, fresh.html)
   row && core.retarget({ ...target, row }, now)
+  return true
+}
+
+export function pastOfRoom(core: OwnerCore, fresh: Extract<Fresh, { gone: false }>) {
+  const { row, iri, version, html } = fresh
+  const { doc, target } = core.room()
+  if (!row || row.forVersion !== version || row.htmlHash !== core.texts.hash(html) || !Y.snapshotContainsUpdate(Y.snapshot(doc), row.y)) {
+    return false
+  }
+  if (iri !== target.iri || version > target.version) {
+    const saved = new Y.Doc({ gc: false })
+    Y.applyUpdate(saved, row.y)
+    core.retarget(targetOf(core, fresh), { y: row.y, snapshot: Y.snapshot(saved), html })
+    saved.destroy()
+  }
   return true
 }
 
