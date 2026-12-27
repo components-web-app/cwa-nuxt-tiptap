@@ -20,11 +20,10 @@ export function createPeople({ server, clock, here }: { server: string, clock: {
 
   return {
     here(at: string, conns: Record<string, string>) {
-      if (at === server) {
-        return
-      }
-      Object.keys(conns).length ? remote.set(at, conns) : remote.delete(at)
       Object.keys(conns).forEach(conn => closed.delete(conn))
+      if (at !== server) {
+        Object.keys(conns).length ? remote.set(at, conns) : remote.delete(at)
+      }
     },
     typed({ server: at, conn }: Holder) {
       closed.delete(conn)

@@ -4,6 +4,7 @@ import * as Y from 'yjs'
 import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
 import type { Holder, Proxy } from '../saving/proxy'
 import { reportFailed, reportSaved, reportSaving } from '../saving/reported-save'
+import { createHolding } from '../saving/holding'
 import { createStopping } from '../saving/stopping'
 import type { Row } from '../text/state-row'
 import { createAutosave } from './autosave'
@@ -28,6 +29,7 @@ export interface OwnerHooks {
   released?: () => void
   report?: (room: string, message: string, conn?: string) => void
   log?: (event: string, fields?: Record<string, unknown>) => void
+  warn?: (message: string) => void
 }
 
 export interface OwnerDeps {
@@ -67,9 +69,15 @@ export function createOwner(deps: OwnerDeps) {
   let unwatch = () => {}
 
   const lease = createLease({ redis, clock, key: names.lease, termKey: names.term, server, lost: () => standDown() })
+  const self = {}
+  const holding = createHolding<object>({ idle: () => !people.present().length, unload: () => {
+    hooks.warn?.(`Typing in ${text.iri} (${text.field}) could not be saved for 10 minutes with nobody editing it, and is lost.`)
+    release()
+  }, after: clock.after })
+  let kept = false
   const people = createPeople({ server, clock, here })
   const counter = createOpsCounter({ redis, key: names.ops })
-  const others = twoServers({ lone, server, warn: message => hooks.log?.('two-servers', { message }) })
+  const others = twoServers({ lone, server, warn: message => hooks.warn?.(message) })
   const acting = () => state === 'owning' && lease.acting()
   const dirty = () => !!room && !Y.equalSnapshots(Y.snapshot(room.doc), room.saved.snapshot)
   const autosave = createAutosave({ clock, dirty, save: (holder) => {
@@ -263,12 +271,18 @@ export function createOwner(deps: OwnerDeps) {
       }
       tick()
       await people.stillHere(at => redis.get(names.here(at)).then(value => value !== null, () => true))
+      if (people.present().length && kept) {
+        holding.forget(self)
+        kept = false
+      }
       if (people.present().length || pipeline.running || state !== 'owning') {
         return
       }
       const outcome = dirty() ? await save(undefined) : 'nothing'
       if (outcome !== 'nothing' && outcome !== 'saved') {
-        return hooks.log?.('unsaved-with-nobody', { room: room?.name })
+        kept || hooks.log?.('unsaved-with-nobody', { room: room?.name })
+        kept = kept || holding.holds(self)
+        return
       }
       room && await compact({ redis, key: names.compacting, server, room, texts, newLineage, write: async (y, gen, lineage) => !!room && !!await reads.writeRow(room.target, { y, gen, lineage, term, server, ops: counter.ops() }, texts.hash(room.saved.html)) })
       await release()
@@ -276,6 +290,8 @@ export function createOwner(deps: OwnerDeps) {
   }
 
   function unload(reason: string) {
+    holding.forget(self)
+    kept = false
     pipeline.stop(reason)
     autosave.stop()
     stopListening()

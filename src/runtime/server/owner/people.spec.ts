@@ -89,6 +89,15 @@ describe('the people an owner saves as', () => {
     expect(people.readers()).toEqual([{ server: 'c', conn: 'c1' }])
   })
 
+  test('a closed connection this server lists again, as a tab back on the text, is used again, and this server\'s list never counts as another server', () => {
+    const { people } = peopleOn(['a1'])
+    people.closed('a1')
+    const closed = people.readers()
+    people.here('a', { a1: 'room' })
+
+    expect([closed, people.readers(), people.present()]).toEqual([[], [{ server: 'a', conn: 'a1' }], ['a']])
+  })
+
   test('the servers present are those holding a connection, and a server whose presence key is gone counts as left', async () => {
     const { people } = peopleOn(['a1'])
     people.here('b', { b1: 'room' })

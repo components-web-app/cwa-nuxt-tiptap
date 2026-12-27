@@ -71,6 +71,7 @@ export function createSites({ server, redis, subscriber, lone, clock, texts, log
         return {
           report: (room, message, conn) => conn ? sessions.connection(conn)?.sendStateless(message) : hocuspocus().documents.get(room)?.broadcastStateless(message),
           log: (event, fields) => log(event, fields as Parameters<CollaborationLog>[1]),
+          warn: message => console.warn(`[@cwa/nuxt-tiptap] ${message}`),
           released: () => owned.delete(id),
           stoodDown: () => owned.delete(id),
         }
