@@ -262,7 +262,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     }
     window.send({ type: 'hello' })
     const pending = one.pending?.window === window ? one.pending : undefined
-    if (pending && one.built?.own.any()) {
+    if (pending && (one.built?.own.any() || one.keeping.size)) {
       pending.synced = true
       pending.deadline = site.clock.now() + HELLO_MS
       decide(one)
@@ -328,6 +328,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     lastAct += ` DECIDED ${one.label} ${decided.kind}`
     build(one, window)
     decided.kind === 'conflict' ? showConflict(one, old, held ? one.held.splice(0) : []) : lostSilently(one, old, window.doc, `rejoined by ${decided.kind}`)
+    ;[...one.keeping].forEach(([opId, keeping]) => htmlOf(window.doc) === htmlOf(keeping.doc) ? one.keeping.delete(opId) : keepFailed(one, opId))
     hello && ownerSaid(one, hello)
     release(one, decided.kind !== 'conflict')
   }
@@ -602,7 +603,8 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
 
   function notKept(keeping: Keeping) {
     const others = [...seen.values()].flatMap(other => [...other.keeping.values()]).filter(other => other !== keeping)
-    for (const word of keeping.removed.filter(word => !wordsOf(storedHtml()).includes(word))) {
+    const rooms = live().filter(name => site.owner(name)?.acting()).flatMap(name => wordsOf(htmlOf(site.owner(name)!.room()?.doc)))
+    for (const word of keeping.removed.filter(word => !wordsOf(storedHtml()).includes(word) && !rooms.includes(word))) {
       const other = others.find(other => other.words.includes(word))
       other ? other.removed.push(word) : removedByOp.add(word)
     }

@@ -1,4 +1,4 @@
-// The conflict message a session shows through the field saver: Keep mine starts a `keep` op with the window's words and shows them again, one message at a time, if it fails or leaves theirs, Use theirs drops them, and Copy copies them.
+// The conflict message a session shows through the field saver: Keep mine starts a `keep` op with the window's words and shows them again, one message at a time, if it fails or its unlock or a rejoin leaves theirs, Use theirs drops them, and Copy copies them.
 import { shallowRef } from 'vue'
 import * as Y from 'yjs'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
@@ -96,5 +96,7 @@ export function useConflict({ saver, room, copy, tookTheirs, started }: Conflict
     copy: () => Promise.resolve(conflict.value && copy(conflict.value.text)),
     failed,
     unlocked,
+    keeping: () => keeping.size > 0,
+    rejoined: (text: string) => [...keeping.keys()].forEach(opId => unlocked(opId, text)),
   }
 }

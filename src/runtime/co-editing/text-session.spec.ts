@@ -830,6 +830,63 @@ describe('the conflict message', () => {
     expect([shown, window.session.conflict.value]).toEqual(['late Again', undefined])
   })
 
+  async function keptThenLockExpired() {
+    const window = await conflicted()
+    await window.session.keepMine()
+    await window.settle()
+    const opId = (sent(window, 'start').at(-1) as { opId: string }).opId
+    server.lock(room(), opId)
+    await window.settle()
+    return { window, opId, first: window.join() }
+  }
+
+  test('a Keep mine pending when its join ends shows its words again on the rejoin', async () => {
+    const { window, first } = await keptThenLockExpired()
+
+    await window.settle(LOCK_EXPIRES_MS)
+
+    expect([first.ended, window.join() !== first, window.session.conflict.value?.text]).toEqual([true, true, 'mine Hello'])
+  })
+
+  test('a Keep mine pending when its join ends ends quietly on a rejoin whose fresh doc holds its words', async () => {
+    const { window, first } = await keptThenLockExpired()
+    server.hold(window.provider())
+    server.set(room(), 'mine Hello')
+
+    await window.settle(LOCK_EXPIRES_MS)
+
+    expect([first.ended, window.session.conflict.value]).toEqual([true, undefined])
+  })
+
+  test('a Keep mine pending when its join ends is settled by its unlock on the rejoin, which the op locked too', async () => {
+    const { window, opId, first } = await keptThenLockExpired()
+    server.answer.holdJoins = true
+    await window.settle(LOCK_EXPIRES_MS)
+    server.tell(room(), { type: 'lock', opId, until: Date.now() + 5000 })
+    server.answer.holdJoins = false
+    server.releaseJoins()
+    await window.settle()
+    const during = window.session.conflict.value
+
+    server.unlock(room(), { opId, saved: server.save(room()) })
+    await window.settle()
+
+    expect([first.ended, during, window.session.conflict.value?.text]).toEqual([true, undefined, 'mine Hello'])
+  })
+
+  test('a Keep mine pending when a join with nothing typed ends shows its words again on the rejoin', async () => {
+    const { window } = await keptThenLockExpired()
+    await window.settle(LOCK_EXPIRES_MS)
+    await window.session.keepMine()
+    await window.settle()
+    const second = window.join()
+
+    server.close(window.provider())
+    await window.settle(HELLO_MS)
+
+    expect([second.ended, window.session.conflict.value?.text]).toEqual([true, 'mine Hello'])
+  })
+
   test('Use theirs drops the message, changes nothing and sends nothing', async () => {
     const window = await conflicted()
 

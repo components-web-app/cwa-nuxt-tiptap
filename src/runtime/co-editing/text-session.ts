@@ -46,7 +46,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     tookTheirs: saves.tookTheirs,
     started: opId => ladder.begin(`start:${opId}`),
   })
-  const fence = useFence({ deps, show: conflicts.show, notice: text => notice.value = text, release, lockedOn: join => !!locks.get(join)?.current.value })
+  const fence = useFence({ deps, show: conflicts.show, notice: text => notice.value = text, release, lockedOn: join => !!locks.get(join)?.current.value, keeps: { any: conflicts.keeping, rejoined: doc => conflicts.rejoined(deps.textOf(doc)) } })
   let wanted = false
   let closes = 0
   let lastClose = 0
