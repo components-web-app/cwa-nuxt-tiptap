@@ -50,6 +50,7 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
   const saves: { input: SaveInput, holder?: Holder, html: Html }[] = []
   const retargets: Target[] = []
   const holds: boolean[] = []
+  const logs: { event: string, fields?: Record<string, unknown> }[] = []
   const state = { acting: true, ops: 0, typist: { server: 'a', conn: 'a1' } as Holder | undefined, history: 'Ann' as string | undefined, present: [...servers] }
   let pipeline: Pipeline | undefined
   const snapshot = () => Y.snapshot(doc)
@@ -102,6 +103,7 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
     saves,
     retargets,
     holds,
+    logs,
     state,
     peers,
     peer,
@@ -186,6 +188,7 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
       saved && (room.saved = saved)
     },
     reportSaved: () => {},
+    log: (event, fields) => void logs.push({ event, fields }),
   }
 
   return Object.assign(world, { core })

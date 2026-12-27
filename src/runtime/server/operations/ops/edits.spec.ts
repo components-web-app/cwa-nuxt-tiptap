@@ -123,6 +123,40 @@ describe('outside', () => {
   })
 })
 
+describe('an outside write leaving the text as the room holds it', () => {
+  test('only moves the target and writes its row for the new version: no lock, no cut, no notice', async () => {
+    const { world, pipeline } = ready()
+    pipeline.outside(theirs(true, 1, '<p>Start</p>'))
+    await world.advance(2000)
+
+    expect([world.sent, world.room.target, world.writes.map(({ iri, forVersion, hash }) => [iri, forVersion, hash]), world.html(), pipeline.notice]).toMatchObject([
+      [],
+      { iri: DRAFT, draft: true, version: 1, html: '<p>Start</p>', row: { forVersion: 1 } },
+      [[DRAFT, 1, texts.hash('<p>Start</p>')]],
+      '<p>Start</p>',
+      undefined,
+    ])
+  })
+
+  test('at a load whose row is stale only by version, moves the row on, quietly', async () => {
+    const { world, pipeline } = ready()
+    world.room.target = { ...world.room.target, version: 3, row: { iri: `${LIVE}/row`, version: 1, forVersion: 2, htmlHash: texts.hash('<p>Start</p>'), state: '', y: world.room.saved.y, gen: 0, lineage: 'lineage-1', term: 1, server: 'a', ops: 0 } }
+    pipeline.outside(theirs(false, 3, '<p>Start</p>'))
+    await world.advance(2000)
+
+    expect([world.of('lock').length, world.writes.map(({ forVersion }) => forVersion), world.room.target.row?.forVersion]).toEqual([0, [3], 3])
+  })
+
+  test('leaves unsaved typing alone when the write kept the HTML of the room\'s last save', async () => {
+    const { world, pipeline } = ready()
+    world.peers.get('a')!.type('<p>Start unsaved</p>')
+    pipeline.outside(theirs(false, 2, '<p>Start</p>'))
+    await world.advance(2000)
+
+    expect([world.of('lock').length, world.html(), world.room.target.version, texts.toHtml(docOf(world.writes[0]!.y))]).toEqual([0, '<p>Start unsaved</p>', 2, '<p>Start</p>'])
+  })
+})
+
 describe('gone', () => {
   test('locks, saves nothing, leaves the text, and notices everyone', async () => {
     const { world, pipeline, unlocked } = ready()

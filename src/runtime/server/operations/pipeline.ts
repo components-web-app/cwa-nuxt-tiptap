@@ -15,7 +15,7 @@ import { noticeOf } from './notice'
 import { publishOp } from './ops/publish'
 import { deleteDraftOp } from './ops/delete-draft'
 import { restoreOp } from './ops/restore'
-import { outsideOp } from './ops/outside'
+import { movedOnly, outsideOp } from './ops/outside'
 import { keepOp } from './ops/keep'
 import { refuseOp } from './ops/refuse'
 import { goneOp } from './ops/gone'
@@ -76,7 +76,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
     if ((started.kind === 'publish' || started.kind === 'delete') && !core.room().target.publishable) {
       return fail(started, 'not publishable')
     }
-    if (started.outside && held(started.outside)) {
+    if (started.outside && (held(started.outside) || await movedOnly(core, started.outside))) {
       return
     }
     const current: Run = { started, acks: new Map(), edited: false, poke: () => {} }
@@ -95,6 +95,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
       const atLock = Y.decodeStateVector(Y.encodeStateVector(core.room().doc))
       from = Y.encodeStateVector(atLock)
       stopLock = sendLock(core, current)
+      core.log('lock', { op: started.opId, kind: started.kind })
       if (!await acked(core, current)) {
         throw new Aborted('unanswered')
       }
@@ -126,6 +127,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
       core.hold(false)
       running = undefined
     }
+    reason && core.log('abort', { op: started.opId, kind: started.kind, reason })
     if (!core.acting()) {
       return
     }
@@ -139,6 +141,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
       notice = said
     }
     unlock(core, { opId: started.opId, ops, edited: edited ?? applyEdit(core, undefined, from), base, notice: edited && said, actor: started.person })
+    core.log('unlock', { op: started.opId, kind: started.kind })
   }
 
   function add(started: Started, key?: string) {

@@ -23,5 +23,8 @@ export async function cover(core: OwnerCore, run: Run) {
     doc.off('update', poke)
   }
   const conns = missing().flatMap(ack => [...ack.conns])
-  conns.length && core.send({ type: 'cut', opId: run.started.opId, conns })
+  if (conns.length) {
+    core.send({ type: 'cut', opId: run.started.opId, conns })
+    core.log('cut', { op: run.started.opId, kind: run.started.kind, cut: conns.length })
+  }
 }
