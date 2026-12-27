@@ -1,4 +1,4 @@
-// Plans a text's load from what the API stores and the gens the servers know, a window's counted only once a gen is known: the version its saves go to, with its stored row that can't be used, the history its room loads, and whether that history needs an outside op to match the stored HTML.
+// Plans a text's load from what the API stores and the gens the servers know, a window's counted only once a gen is known and only up to one above the newest known: the version its saves go to, with its stored row that can't be used, the history its room loads, and whether that history needs an outside op to match the stored HTML.
 import type { Row, Unread } from '../text/state-row'
 import type { Html, Target } from './core'
 import { lineageFor } from './lineage'
@@ -27,7 +27,7 @@ export function planLoad({ found, field, hash, newLineage, remembered = -1, pres
     ? { iri: draft.iri, draft: true, publishable: true, version: versionOf(draft.item), html: htmlOf(draft.item, field), row: draftRow, unread: draftUnread }
     : { iri: live.iri, draft: false, publishable: live.item._metadata?.publishable !== undefined, version: versionOf(live.item), html: htmlOf(live.item, field), row: liveRow, unread: liveUnread }
   const known = [...remembered >= 0 ? [remembered] : [], ...[liveRow, draftRow, liveUnread, draftUnread].flatMap(row => row ? [row.gen] : [])]
-  const history = lineageFor({ target: target.row, unread: !!target.unread, other: draft ? liveRow : undefined, gens: known.length ? [...known, ...present] : [], newLineage })
+  const history = lineageFor({ target: target.row, unread: !!target.unread, other: draft ? liveRow : undefined, gens: known.length ? [...known, ...present.filter(gen => gen <= Math.max(...known) + 1)] : [], newLineage })
   const outside = 'load' in history && (history.load === target.row ? staleRow(history.load, target, hash) : history.load.htmlHash !== hash(target.html))
   return { target, history, outside }
 }

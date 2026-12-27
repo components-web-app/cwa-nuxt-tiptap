@@ -5,7 +5,6 @@ import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
 import type { Holder, Proxy } from '../saving/proxy'
 import { reportFailed, reportSaved, reportSaving } from '../saving/reported-save'
 import { createStopping } from '../saving/stopping'
-import { AUTHORS_MS } from '../access/authors'
 import type { StateBlobs } from '../text/state-blob'
 import type { Row } from '../text/state-row'
 import { createAutosave } from './autosave'
@@ -217,7 +216,7 @@ export function createOwner(deps: OwnerDeps) {
       const message = decodeMessage('op', raw)
       message && state === 'owning' && messages.heard(message)
     })
-    const loaded = await loadText({ text, server, texts, origin, reads, openRoom, newLineage, ops: counter, owners: ownersAt, gens: { remembered: () => rememberedGen(redis, text), present: () => presentGens(redis, names.present), remember: gen => redis.set(names.gen, String(gen), 'PX', AUTHORS_MS) }, fence, compact: compactLoaded, termed: (next) => {
+    const loaded = await loadText({ text, server, texts, origin, reads, openRoom, newLineage, ops: counter, owners: ownersAt, gens: { remembered: () => rememberedGen(redis, text), present: () => presentGens(redis, names.present), remember: gen => redis.set(names.gen, String(gen)) }, fence, compact: compactLoaded, termed: (next) => {
       term = next
     }, still: () => state === 'owning' }, counted).catch((error) => {
       if (error instanceof ReadFailed) {

@@ -13,7 +13,7 @@ import * as encoding from 'lib0/encoding'
 import { Awareness, encodeAwarenessUpdate } from 'y-protocols/awareness'
 import * as syncProtocol from 'y-protocols/sync'
 import type { HocuspocusProvider } from '@hocuspocus/provider'
-import { TAKEN_REASON, UNAPPLIED_REASON } from '../co-editing/shared-text'
+import { REDIS_REASON, TAKEN_REASON, UNAPPLIED_REASON } from '../co-editing/shared-text'
 import { seedClientId } from './text/y-document'
 import { namesOf } from './owner/names'
 
@@ -133,33 +133,63 @@ describe('joining a text\'s one room', { timeout: 20_000 }, () => {
     expect([owners.refusedWith, seeds.refusedWith]).toEqual([TAKEN_REASON, TAKEN_REASON])
   })
 
-  test('a window joining a gen above its text\'s row is told the row\'s gen and closed', async () => {
+  test('a window joining the gen above its text\'s row is told the row\'s gen and closed', async () => {
     const world = await start('', drafted(2))
-    const window = world.open('session=a', { name: roomOf(LIVE, 5) })
+    const window = world.open('session=a', { name: roomOf(LIVE, 3) })
 
     await until(() => window.told.some(message => message.type === 'lineage'))
 
     expect([window.told, window.closedWith]).toEqual([[{ type: 'lineage', gen: 2 }], 'cwa:lineage'])
   })
 
-  test('a window joining a gen above the one Redis remembers for its text is told that gen and closed', async () => {
+  test('a window joining the gen above the one Redis remembers for its text is told that gen and closed', async () => {
     const world = await start('', drafted(2))
     await site.lone!.redis.set(namesOf(TEXT).gen, '7')
-    const window = world.open('session=a', { name: roomOf(LIVE, 9) })
+    const window = world.open('session=a', { name: roomOf(LIVE, 8) })
 
     await until(() => window.told.some(message => message.type === 'lineage'))
 
     expect(window.told[0]).toEqual({ type: 'lineage', gen: 7 })
   })
 
-  test('windows joining a gen above its text\'s row together are each told the row\'s gen and closed', async () => {
+  test('windows joining the gen above its text\'s row together are each told the row\'s gen and closed', async () => {
     const world = await start('', drafted(2))
-    const first = world.open('session=a', { name: roomOf(LIVE, 5) })
-    const second = world.open('session=b', { name: roomOf(LIVE, 5) })
+    const first = world.open('session=a', { name: roomOf(LIVE, 3) })
+    const second = world.open('session=b', { name: roomOf(LIVE, 3) })
 
     await until(() => !!first.closedWith && !!second.closedWith)
 
     expect([first.told, first.closedWith, second.told, second.closedWith]).toEqual([[{ type: 'lineage', gen: 2 }], 'cwa:lineage', [{ type: 'lineage', gen: 2 }], 'cwa:lineage'])
+  })
+
+  test('a window joining a gen two above the newest its text is known at is refused, names no editor ID and loads no room', async () => {
+    const world = await start('', drafted(2))
+    await site.lone!.redis.set(namesOf(TEXT).gen, '3')
+    const window = world.open('session=a', { name: roomOf(LIVE, 5) })
+
+    await until(() => window.refused)
+
+    expect([window.refusedWith === REDIS_REASON, window.told, world.collaboration.hocuspocus.documents.has(roomOf(LIVE, 5)), await site.lone!.redis.hget(namesOf(TEXT).authors(5), String(window.document.clientID))]).toEqual([false, [], false, null])
+  })
+
+  test.each([
+    ['as it joins', 1],
+    ['as its room loads', 2],
+  ])('a window whose text\'s gen Redis cannot read %s is refused as Redis lost, and joins when it tries again', async (_, failing) => {
+    const world = await start()
+    const redis = site.lone!.redis
+    const get = redis.get.bind(redis)
+    let reads = 0
+    let down = true
+    redis.get = key => key === namesOf(TEXT).gen && down && ++reads === failing ? Promise.reject(new Error('Connection is closed.')) : get(key)
+    const first = world.open('session=a')
+    await until(() => first.refused)
+    down = false
+
+    const again = world.open('session=a')
+    await world.synced(again)
+
+    expect([first.refusedWith, texts.toHtml(again.document)]).toEqual([REDIS_REASON, '<p>Start</p>'])
   })
 
   test('37: a window joining a gen older than its text\'s row is told the row\'s gen and closed', async () => {

@@ -50,4 +50,21 @@ describe('the history a text\'s room is loaded from', () => {
       lineageFor({ target, other: rowOf({ gen: 0, lineage: 'l-1' }), newLineage: fresh }),
     ]).toEqual([{ load: target, gen: 3 }, { load: target, gen: 4 }, { load: target, gen: 2 }])
   })
+
+  test.each([
+    ['seeded above a gen of 2^31 - 1', { target: undefined, other: undefined, gens: [2 ** 31 - 1] }],
+    ['loaded above the other version\'s row on 2^31 - 1', { target: rowOf({ gen: 5, lineage: 'l-2' }), other: rowOf({ gen: 2 ** 31 - 1 }) }],
+    ['loaded from a row on 2^31', { target: rowOf({ gen: 2 ** 31 }), other: undefined }],
+  ])('%s, is never chosen', (_, given) => {
+    expect(() => lineageFor({ ...given, newLineage: fresh })).toThrow()
+  })
+
+  test('on 2^31 - 1, is chosen', () => {
+    const target = rowOf({ gen: 2 ** 31 - 1 })
+
+    expect([
+      lineageFor({ target: undefined, other: undefined, gens: [2 ** 31 - 2], newLineage: fresh }),
+      lineageFor({ target, other: undefined, newLineage: fresh }),
+    ]).toEqual([{ seed: { gen: 2 ** 31 - 1, lineage: 'l-new' } }, { load: target, gen: 2 ** 31 - 1 }])
+  })
 })

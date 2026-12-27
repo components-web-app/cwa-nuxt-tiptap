@@ -9,7 +9,8 @@ import { namesOf } from '../owner/names'
 import { rowAuthors } from '../owner/row-authors'
 import { rememberedGen } from '../owner/present'
 import type { Relay } from '../relay/relay'
-import { createLoad, LOAD_RETRY_MS } from './load'
+import { SESSION_CLOSES } from './closes'
+import { createLoad, LOAD_RETRY_MS, newestGen } from './load'
 import type { Person } from './sessions'
 
 const SITE = 'site.test'
@@ -119,5 +120,43 @@ describe('loading a room', () => {
     await world.start(`${SITE}${LIVE}#html@1`)
 
     expect([world.loaded(), world.relay.learn.mock.calls]).toEqual([undefined, [[text, 3]]])
+  })
+})
+
+describe('a room whose remembered gen Redis cannot read', () => {
+  test('is refused as Redis lost, so the window tries again, and its loader leaves the relay', async () => {
+    const world = loading()
+    world.rows.push(rowItem(0, 'first'))
+    world.redis.down = true
+
+    const refused = await world.start().then(() => undefined, (error: { reason?: string }) => error.reason)
+
+    expect([refused, world.relay.leave.mock.calls.length, world.loaded()]).toEqual([SESSION_CLOSES.redis.reason, 1, 'pending'])
+  })
+})
+
+describe('the newest gen a window\'s text is known at', () => {
+  const DRAFT = `${LIVE}-draft-1`
+
+  async function newestOf({ remembered, live, draft }: { remembered?: number, live?: number, draft?: number }) {
+    const redis = createFakeRedis()
+    remembered === undefined || await redis.client('t').set(namesOf(text).gen, String(remembered))
+    const gens: Record<string, number | undefined> = { [LIVE]: live, [DRAFT]: draft }
+    const fetch: ApiFetch = async (_, request) => {
+      const gen = gens[String(request.query?.component)]
+      return { status: 200, headers: {}, body: { member: gen === undefined ? [] : [rowItem(gen, 'words')] } }
+    }
+    const person: Person = { id: '', key: 'k', user: '/_api/_/users/a', cookie: 'session=a', site: SITE, text, iri: LIVE, room: ROOM, target: DRAFT }
+    return newestGen(person, { fetch, blobs: siteBlobs, remembered: of => rememberedGen(redis.client('a') as unknown as Redis, of) })
+  }
+
+  test('is the newest of the one Redis remembers and each version\'s row', async () => {
+    expect([
+      await newestOf({ remembered: 3, live: 2, draft: 5 }),
+      await newestOf({ remembered: 3, live: 6, draft: 1 }),
+      await newestOf({ remembered: 7, live: 6, draft: 5 }),
+      await newestOf({ live: 2 }),
+      await newestOf({}),
+    ]).toEqual([5, 6, 7, 2, -1])
   })
 })

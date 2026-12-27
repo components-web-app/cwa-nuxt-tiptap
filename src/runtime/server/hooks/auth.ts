@@ -1,4 +1,4 @@
-// Lets a window in by its cookie: a room named for the site it reached and by its text's published IRI, a text the API lets that person edit, the user the API names them, the editor IDs its token names claimed for that user or the join refused as Redis lost when they cannot be, and an address that failed to join too often refused first.
+// Lets a window in by its cookie: a room named for the site it reached and by its text's published IRI, on a gen at most one above the newest its text is known at, a text the API lets that person edit, the user the API names them, the editor IDs its token names claimed for that user or the join refused as Redis lost when they cannot be, and an address that failed to join too often refused first.
 import type { onAuthenticatePayload } from '@hocuspocus/server'
 import { parseRoom } from '../../co-editing/room-name'
 import { MAX_EDITOR_IDS, TAKEN_REASON } from '../../co-editing/shared-text'
@@ -18,13 +18,23 @@ function idsIn(token: string) {
   return ids.length && ids.every(id => id <= 0xFFFFFFFF) ? ids : undefined
 }
 
-export function createAuth({ textAccess, joins, letIn, known, log, claim }: {
+async function withinGens(gen: number, newest: () => Promise<number>) {
+  const known = await newest().catch(() => {
+    throw closeError(SESSION_CLOSES.redis)
+  })
+  if (gen > Math.max(known, 0) + 1) {
+    throw new Refused()
+  }
+}
+
+export function createAuth({ textAccess, joins, letIn, known, log, claim, newestGen }: {
   textAccess: TextAccess
   joins: ReturnType<typeof createJoinThrottle>
   letIn: (person: Person) => void
   known: (key: string) => boolean
   log: CollaborationLog
   claim: (person: Person, ids: number[]) => Promise<boolean>
+  newestGen: (person: Person) => Promise<number>
 }) {
   return async function onAuthenticate({ requestHeaders, documentName, context, token }: Pick<onAuthenticatePayload, 'requestHeaders' | 'documentName' | 'context' | 'token'>): Promise<Person> {
     const room = parseRoom(documentName)
@@ -43,6 +53,7 @@ export function createAuth({ textAccess, joins, letIn, known, log, claim }: {
         }
         return { id: '', key, user, cookie, site, text, iri: room.iri, room: documentName, target }
       }, known(key))
+      await withinGens(room!.gen, () => newestGen(person))
       const owns = await claim(person, ids ?? []).catch(() => {
         throw closeError(SESSION_CLOSES.redis)
       })

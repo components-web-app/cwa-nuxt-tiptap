@@ -1,4 +1,4 @@
-// Sets up the site's own Hocuspocus for co-editing: linked to the other servers through Redis, each window's session let in once by the join guard and by its cookie with its editor IDs claimed for its user, each update taken only if it applies whole under IDs its user owns and its awareness only for those IDs, named as that user, loaded, joined, heard and let go by the hooks, its access checked again while it stays, and an admin's plain request to start or finish an action.
+// Sets up the site's own Hocuspocus for co-editing: linked to the other servers through Redis, each window's session let in once by the join guard and by its cookie on a gen its text may be at, with its editor IDs claimed for its user, each update taken only if it applies whole under IDs its user owns and its awareness only for those IDs, named as that user, loaded, joined, heard and let go by the hooks, its access checked again while it stays, and an admin's plain request to start or finish an action.
 import { randomUUID } from 'node:crypto'
 import type * as Y from 'yjs'
 import { hostname } from 'node:os'
@@ -31,7 +31,7 @@ import { createSessions } from './hooks/sessions'
 import type { Person } from './hooks/sessions'
 import { createJoinGuard } from './hooks/join-guard'
 import { createAuth } from './hooks/auth'
-import { createLoad } from './hooks/load'
+import { createLoad, newestGen } from './hooks/load'
 import { createJoin } from './hooks/join'
 import { createLeave } from './hooks/leave'
 import { createStateless } from './hooks/stateless'
@@ -114,8 +114,8 @@ export async function createCollaboration(secret: string) {
     yDocOptions: { gc: false, gcFilter: () => true },
     extensions: [guard.extension, limitMessages(), access.extension, guardUpdates({ authorsOf, seeded: doc => seeded.get(doc) }), guardAwareness({ authorsOf }), ...(extension ? [extension] : []), ...(import.meta.dev ? [new Logger() as Extension] : [])],
     ...storeNothing,
-    onAuthenticate: createAuth({ textAccess, joins, letIn: person => access.letIn(person), known: key => sessions.people().some(person => person.key === key), log, claim }),
-    onLoadDocument: createLoad({ server, clock, blobs, owners: (text, gen) => rowAuthors({ redis, text })(gen), remembered: text => rememberedGen(redis, text).catch(() => -1), seeded: (doc, named) => seeded.set(doc, named), siteOf: relayOf }),
+    onAuthenticate: createAuth({ textAccess, joins, letIn: person => access.letIn(person), known: key => sessions.people().some(person => person.key === key), log, claim, newestGen: async person => newestGen(person, { fetch: (await sites.of(person.site)).fetch, blobs, remembered: text => rememberedGen(redis, text) }) }),
+    onLoadDocument: createLoad({ server, clock, blobs, owners: (text, gen) => rowAuthors({ redis, text })(gen), remembered: text => rememberedGen(redis, text), seeded: (doc, named) => seeded.set(doc, named), siteOf: relayOf }),
     connected: createJoin({ refusal: guard.refusal, sessions, siteOf: relayOf, log }),
     onDisconnect: createLeave({ sessions, siteOf: relayOf, forget: key => access.forget(key), log }),
     onStateless: createStateless({ siteOf: relayOf }),

@@ -67,6 +67,19 @@ describe('the load rule', () => {
     ])
   })
 
+  test('a gen a window is on counts only up to one above the newest gen Redis remembers or a row names', () => {
+    const live = { iri: LIVE, item: item('<p>Live</p>', 4) }
+    const unread = { iri: '/_/collaboration_states/2', version: 5, gen: 2 }
+    const seeded = (remembered: number, present: number[]) => planLoad({ found: { live, liveUnread: unread }, field: 'html', hash, newLineage: () => 'l-new', remembered, present }).history
+
+    expect([seeded(-1, [3]), seeded(-1, [4, 9]), seeded(5, [6]), seeded(5, [7, 2 ** 31 - 1])]).toEqual([
+      { seed: { gen: 4, lineage: 'l-new' } },
+      { seed: { gen: 3, lineage: 'l-new' } },
+      { seed: { gen: 7, lineage: 'l-new' } },
+      { seed: { gen: 6, lineage: 'l-new' } },
+    ])
+  })
+
   test('a field with no HTML is stored as none', () => {
     expect(plan({ live: { iri: LIVE, item: { _metadata: { version: 1 } } } }).target.html).toBeNull()
   })
