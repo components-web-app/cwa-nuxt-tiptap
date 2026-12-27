@@ -380,6 +380,27 @@ describe('a window\'s update, on the site\'s Hocuspocus', { timeout: 20_000 }, (
     expect([again.closedWith, again.refused, html(room(world)), world.stored()]).toEqual([UNAPPLIED_REASON, false, '<p>Start typed</p>', '<p>Start typed</p>'])
   })
 
+  test('after the server restarts, an editor ID its saved text names as one user\'s takes no words from another user\'s window, and still merges that user\'s', async () => {
+    const before = await start()
+    const first = await typed(before)
+    await until(() => before.stored() === '<p>Start typed</p>')
+    await before.close(first)
+    words(first.document).insert(0, 'offline ')
+    await Promise.all(running.splice(0).map(stop => stop()))
+    const world = await start('<p>Start</p>', site.fake)
+
+    const other = world.open('session=b', { ids: [first.document.clientID] })
+    await world.synced(other)
+    sendUpdate(other, Y.encodeStateAsUpdate(first.document, Y.encodeStateVector(other.document)))
+    await until(() => other.closedWith !== undefined)
+    const again = world.open('session=a', { ids: [first.document.clientID] })
+    await world.synced(again)
+    Y.applyUpdate(again.document, Y.encodeStateAsUpdate(first.document, Y.encodeStateVector(again.document)), 'merged')
+    await until(() => world.stored() === '<p>offline Start typed</p>')
+
+    expect([other.closedWith, again.closedWith]).toEqual([UNAPPLIED_REASON, undefined])
+  })
+
   test('Keep mine puts back words typed under IDs nobody owns, as the server\'s edit', async () => {
     const world = await start()
     const window = world.open('session=a')

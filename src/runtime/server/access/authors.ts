@@ -1,4 +1,4 @@
-// Keeps, in Redis, which user owns each editor ID of one text's history: an ID is claimed once, by the first user to name it, and the owners last a week past the last claim or seed.
+// Keeps, in Redis, which user owns each editor ID of one text's history: an ID is claimed once, by the first user to name it, and the owners last a week past the last claim, seed or read for a save.
 import type { Redis } from '../owner/ports'
 
 export const AUTHORS_MS = 7 * 24 * 3_600_000
@@ -25,6 +25,7 @@ export function createAuthors({ redis, key }: { redis: Pick<Redis, 'hsetnx' | 'h
         return []
       }
       const users = await redis.hmget(key, ...clients.map(String))
+      await redis.pexpire(key, AUTHORS_MS)
       return clients.flatMap((id, at): AuthorEntry[] => users[at] ? [[id, users[at]!]] : [])
     },
   }

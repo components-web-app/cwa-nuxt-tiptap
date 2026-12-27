@@ -1,4 +1,4 @@
-// Loads a window's room on this server from its text's row, read as that window's person: the row of the version an admin's read resolves to, else the published one's, waited for while the owner writes the first, with a newer gen than the room's learned rather than loaded.
+// Loads a window's room on this server from its text's row, read as that window's person: the row of the version an admin's read resolves to, else the published one's, waited for while the owner writes the first, with the owners of its editor IDs put back in Redis, and with a newer gen than the room's learned rather than loaded.
 import { randomUUID } from 'node:crypto'
 import type { onLoadDocumentPayload } from '@hocuspocus/server'
 import { parseRoom } from '../../co-editing/room-name'
@@ -8,6 +8,8 @@ import type { Row } from '../text/state-row'
 import { API_ORIGIN } from '../saving/api'
 import type { ApiFetch, Clock } from '../owner/ports'
 import type { Relay } from '../relay/relay'
+import type { Text } from '../owner/names'
+import type { RowAuthors } from '../owner/row-authors'
 import { isPerson } from './sessions'
 import type { Person } from './sessions'
 import { STATES, stateOf } from '../saving/states'
@@ -20,7 +22,7 @@ async function rowOf(fetch: ApiFetch, blobs: StateBlobs, person: Person, iri: st
   return answer?.status === 200 ? readRow(((answer.body ?? {}) as { member?: unknown[] }).member?.[0], blobs.of(person.text)) : undefined
 }
 
-export function createLoad({ server, clock, blobs, siteOf }: { server: string, clock: Clock, blobs: StateBlobs, siteOf: (site: string) => Promise<{ relay: Relay, fetch: ApiFetch }> }) {
+export function createLoad({ server, clock, blobs, owners, siteOf }: { server: string, clock: Clock, blobs: StateBlobs, owners: (text: Text, gen: number) => RowAuthors, siteOf: (site: string) => Promise<{ relay: Relay, fetch: ApiFetch }> }) {
   const pause = () => new Promise(resolve => clock.after(LOAD_RETRY_MS, () => resolve(undefined)))
 
   return async function onLoadDocument({ documentName, context }: Pick<onLoadDocumentPayload, 'documentName' | 'context'>) {
@@ -38,6 +40,7 @@ export function createLoad({ server, clock, blobs, siteOf }: { server: string, c
         return undefined
       }
       if (row?.gen === gen) {
+        await owners(context.text, gen).restore(row.authors, row.y)
         return row.y
       }
       if (tries >= LOAD_TRIES) {

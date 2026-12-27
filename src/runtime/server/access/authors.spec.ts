@@ -69,6 +69,17 @@ describe.each([['a linked Redis', linked], ['a lone server\'s Redis', lone]])('t
     expect([kept, await claimed.owner(11), await seeded.owner(12)]).toEqual([[ANN, BEN], null, null])
   })
 
+  test('reading the owners for a save keeps them a week past that read', async () => {
+    const { redis, advance } = made()
+    const authors = createAuthors({ redis, key: KEY })
+    await authors.claim([11], ANN)
+    advance(AUTHORS_MS - 1)
+    await authors.entries([11])
+    advance(AUTHORS_MS - 1)
+
+    expect(await authors.owner(11)).toBe(ANN)
+  })
+
   test('a claim of nothing, or a seed of nothing, changes nothing', async () => {
     const { redis } = made()
     const authors = createAuthors({ redis, key: KEY })

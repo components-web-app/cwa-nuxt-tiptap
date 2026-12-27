@@ -18,6 +18,7 @@ import { createJoinThrottle } from './access/join-throttle'
 import { createTextAccess } from './access/text-of'
 import { createAuthors } from './access/authors'
 import { namesOf } from './owner/names'
+import { rowAuthors } from './owner/row-authors'
 import { genOf } from './relay/lineage'
 import { linkServers } from './linking/linked-servers'
 import { createLoneRedis } from './linking/lone-redis'
@@ -104,7 +105,7 @@ export async function createCollaboration(secret: string) {
     extensions: [guard.extension, limitMessages(), access.extension, guardUpdates({ authorsOf }), ...(extension ? [extension] : []), ...(import.meta.dev ? [new Logger() as Extension] : [])],
     ...storeNothing,
     onAuthenticate: createAuth({ textAccess, joins, letIn: person => access.letIn(person), known: key => sessions.people().some(person => person.key === key), log, claim: (person, ids) => authorsOf(person).claim(ids, person.user) }),
-    onLoadDocument: createLoad({ server, clock, blobs, siteOf: relayOf }),
+    onLoadDocument: createLoad({ server, clock, blobs, owners: (text, gen) => rowAuthors({ redis, text })(gen), siteOf: relayOf }),
     connected: createJoin({ refusal: guard.refusal, sessions, siteOf: relayOf, log }),
     onDisconnect: createLeave({ sessions, siteOf: relayOf, forget: key => access.forget(key), log }),
     onStateless: createStateless({ siteOf: relayOf }),

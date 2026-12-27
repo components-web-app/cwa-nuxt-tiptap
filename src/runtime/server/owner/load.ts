@@ -1,7 +1,6 @@
-// Loads a text for a new term: reads what the API stores, takes a term above every row's, fences each row, seeds a row when none can be used or loads the row another created first, compacts a history over 1 MB, and opens the text's one room with that history.
+// Loads a text for a new term: reads what the API stores, takes a term above every row's, fences each row, seeds a row when none can be used or loads the row another created first, compacts a history over 1 MB, puts the owners of that history's editor IDs back in Redis, and opens the text's one room with it.
 import * as Y from 'yjs'
 import { roomName } from '../../co-editing/room-name'
-import { noAuthors } from '../text/state-blob'
 import type { Row } from '../text/state-row'
 import type { Fresh, OwnerTexts, Saved, Target, TextRoom } from './core'
 import type { Fenced } from './fence'
@@ -11,6 +10,7 @@ import type { Found } from './load-rule'
 import type { Text } from './names'
 import type { DirectRoom, OpenRoom } from './ports'
 import type { Reads } from './reads'
+import type { RowAuthors } from './row-authors'
 
 export interface Loaded { room: TextRoom, direct: DirectRoom, outside?: Extract<Fresh, { gone: false }>, compactedFrom?: string }
 
@@ -25,6 +25,7 @@ export interface LoadDeps {
   openRoom: OpenRoom
   newLineage: () => string
   ops: { seen: (ops: number) => void, ops: () => number }
+  owners: (gen: number) => RowAuthors
   termed: (term: number) => void
   fence: (iri: string, row: Row, gen?: number) => Promise<Fenced>
   compact: (target: Target, history: { y: Uint8Array, gen: number }) => Promise<{ y: Uint8Array, gen: number, lineage: string, row: Row } | 'failed' | undefined>
@@ -67,8 +68,9 @@ export async function loadText(deps: LoadDeps, counted: number): Promise<Loaded 
   }
   let { gen, lineage } = 'seed' in plan.history ? plan.history.seed : { gen: plan.history.gen, lineage: plan.history.load.lineage }
   let y = loading?.y ?? texts.seed(plan.target.html)
+  let owners = loading?.authors
   if ('seed' in plan.history) {
-    const made = await reads.writeRow(plan.target, { y, gen, lineage, term, server, ops: deps.ops.ops(), authors: noAuthors() }, texts.hash(plan.target.html))
+    const made = await reads.writeRow(plan.target, { y, gen, lineage, term, server, ops: deps.ops.ops(), authors: await deps.owners(gen).of(y) }, texts.hash(plan.target.html))
     const winner = made ? undefined : await reads.rowOf(plan.target.iri)
     const fenced = winner && await deps.fence(plan.target.iri, winner)
     if (!made && !(fenced && 'row' in fenced)) {
@@ -85,10 +87,12 @@ export async function loadText(deps: LoadDeps, counted: number): Promise<Loaded 
   if (compacted) {
     ({ y, gen, lineage } = compacted)
     plan.target.row = compacted.row
+    owners = compacted.row.authors
   }
   if (!deps.still()) {
     return 'stopped'
   }
+  owners && await deps.owners(gen).restore(owners, y)
   const name = roomName({ site: text.site, iri: text.iri, field: text.field, gen })
   const direct = await deps.openRoom(name)
   await direct.transact(doc => Y.applyUpdate(doc, y, deps.origin))

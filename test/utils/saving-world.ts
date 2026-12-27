@@ -2,6 +2,7 @@
 import * as Y from 'yjs'
 import { createTexts } from '../../src/runtime/server/text/text'
 import { blobs, encodeBlob } from './signed-blobs'
+import { noAuthors } from '../../src/runtime/server/text/state-blob'
 import { readRow } from '../../src/runtime/server/text/state-row'
 import type { Row } from '../../src/runtime/server/text/state-row'
 import { createRelayWrites } from '../../src/runtime/server/linking/relay-write'
@@ -173,6 +174,7 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
     room: () => room,
     term: () => world.term,
     ops: () => 0,
+    authors: async () => noAuthors(),
     acting: () => world.acting,
     request,
     fresh,

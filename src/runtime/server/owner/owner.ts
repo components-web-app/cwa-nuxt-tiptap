@@ -5,7 +5,6 @@ import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
 import type { Holder, Proxy } from '../saving/proxy'
 import { reportFailed, reportSaved, reportSaving } from '../saving/reported-save'
 import { createStopping } from '../saving/stopping'
-import { noAuthors } from '../text/state-blob'
 import type { StateBlobs } from '../text/state-blob'
 import type { Row } from '../text/state-row'
 import { createAutosave } from './autosave'
@@ -24,6 +23,7 @@ import { createPeople } from './people'
 import { keyedServers } from './present'
 import type { Clock, DirectRoom, OpenRoom, Redis } from './ports'
 import { createReads, ReadFailed } from './reads'
+import { rowAuthors } from './row-authors'
 import { createRequests } from './requests'
 import { createSaveQueue } from './save-queue'
 import { twoServers } from './two-servers'
@@ -70,6 +70,7 @@ export function createOwner(deps: OwnerDeps) {
   const lease = createLease({ redis, clock, key: names.lease, termKey: names.term, server, lost: () => standDown() })
   const people = createPeople({ server, clock, here })
   const counter = createOpsCounter({ redis, key: names.ops })
+  const ownersAt = rowAuthors({ redis, text })
   const others = twoServers({ lone, server, warn: message => hooks.warn?.(message) })
   const acting = () => state === 'owning' && lease.acting()
   const dirty = () => !!room && !Y.equalSnapshots(Y.snapshot(room.doc), room.saved.snapshot)
@@ -93,7 +94,9 @@ export function createOwner(deps: OwnerDeps) {
     if (!room || !acting()) {
       return undefined
     }
-    const row = await reads.writeRow(target, { y, gen: room.gen, lineage: room.lineage, term, server, ops: counter.ops(), authors: noAuthors() }, texts.hash(html))
+    const { gen, lineage } = room
+    const authors = await ownersAt(gen).of(y)
+    const row = await reads.writeRow(target, { y, gen, lineage, term, server, ops: counter.ops(), authors }, texts.hash(html))
     row && room.target.iri === target.iri && (room.target = { ...room.target, row })
     return row
   }
@@ -115,6 +118,7 @@ export function createOwner(deps: OwnerDeps) {
     room: () => room!,
     term: () => term,
     ops: counter.ops,
+    authors: y => ownersAt(room!.gen).of(y),
     acting,
     request: (build, _iri, holder) => requests.as(build, holder),
     fresh: (iri, holder) => (people.answering(holder) ? readsAs(holder) : reads).fresh(iri),
@@ -181,7 +185,7 @@ export function createOwner(deps: OwnerDeps) {
       seed: () => texts.seed(target.html),
       html: y => savedOf(y, texts).html,
       newLineage,
-      write: (y, gen, lineage) => reads.writeRow(target, { y, gen, lineage, term, server, ops: counter.ops(), authors: noAuthors() }, texts.hash(target.html)),
+      write: async (y, gen, lineage) => reads.writeRow(target, { y, gen, lineage, term, server, ops: counter.ops(), authors: await ownersAt(gen).of(y) }, texts.hash(target.html)),
       reread: () => reads.rowOf(target.iri),
     })
   }
@@ -202,7 +206,7 @@ export function createOwner(deps: OwnerDeps) {
       const message = decodeMessage('op', raw)
       message && state === 'owning' && messages.heard(message)
     })
-    const loaded = await loadText({ text, server, texts, origin, reads, openRoom, newLineage, ops: counter, fence, compact: compactLoaded, termed: (next) => {
+    const loaded = await loadText({ text, server, texts, origin, reads, openRoom, newLineage, ops: counter, owners: ownersAt, fence, compact: compactLoaded, termed: (next) => {
       term = next
     }, still: () => state === 'owning' }, counted).catch((error) => {
       if (error instanceof ReadFailed) {

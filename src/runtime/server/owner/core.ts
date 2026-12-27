@@ -3,7 +3,7 @@ import type * as Y from 'yjs'
 import type { Messages } from '../../co-editing/protocol'
 import type { Answer, OwnerRequest } from '../linking/relay-write'
 import type { Holder } from '../saving/proxy'
-import type { TextBlobs } from '../text/state-blob'
+import type { Authors, TextBlobs } from '../text/state-blob'
 import type { Row, Unread } from '../text/state-row'
 import type { Text } from './names'
 import type { Clock } from './ports'
@@ -68,6 +68,7 @@ export interface SaverDeps {
   room: () => TextRoom
   term: () => number
   ops: () => number
+  authors: (y: Uint8Array) => Promise<Authors>
   acting: () => boolean
   request: (build: OwnerRequest, iri: string, holder: Holder) => Promise<Answer>
   fresh: (iri: string, holder: Holder) => Promise<Fresh>

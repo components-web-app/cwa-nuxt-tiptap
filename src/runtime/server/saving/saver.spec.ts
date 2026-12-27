@@ -571,3 +571,23 @@ describe('the API cleaning what it stores (tests 56 and 60)', () => {
     expect(world.heard.logs.filter(({ event }) => event === 'cleaned').length).toBe(1)
   })
 })
+
+describe('the owners a save writes', () => {
+  test('a save writes, with its state, the owners of that state\'s editor IDs', async () => {
+    const world = await createSavingWorld()
+    const owners = { users: ['/u/alice'], ids: [[1, 0]] as [number, number][] }
+    world.deps.authors = async () => owners
+    world.write('<p>Start more</p>')
+    await world.save()
+
+    expect(decodeBlob(stateOf(world.writes()[0]!).state, stateOf(world.writes()[0]!).htmlHash)?.authors).toEqual(owners)
+  })
+
+  test('a save whose owners can\'t be read sends nothing and is tried again later', async () => {
+    const world = await createSavingWorld()
+    world.deps.authors = async () => Promise.reject(new Error('Redis is away'))
+    world.write('<p>Start more</p>')
+
+    expect([await world.save(), world.writes(), world.heard.later]).toEqual(['failed', [], [world.alice]])
+  })
+})
