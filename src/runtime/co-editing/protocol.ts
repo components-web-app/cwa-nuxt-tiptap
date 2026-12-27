@@ -28,6 +28,7 @@ export interface Messages {
     | { type: 'lock', term: number, opId: string, room: string, until: number }
     | { type: 'ack', term: number, opId: string, server: string, conns: string[], sv: Uint8Array }
     | { type: 'cut', term: number, opId: string, conns: string[] }
+    | { type: 'gone', term: number, room: string }
     | { type: 'unlock', term: number, opId: string, room: string, ops: number, sv: Uint8Array, edit: Uint8Array, base: Uint8Array, prior: Uint8Array, notice?: string, actor?: string }
     | { type: 'start', term: number, server: string, conn: string, person: string, opId: string, op: Operation }
     | { type: 'go', term: number, opId: string }
@@ -73,6 +74,7 @@ const shapes: { [H in Hop]: Record<string, Shape> } = {
     lock: { term: 'count', opId: 'text', room: 'text', until: 'count' },
     ack: { term: 'count', opId: 'text', server: 'text', conns: 'texts', sv: 'bytes' },
     cut: { term: 'count', opId: 'text', conns: 'texts' },
+    gone: { term: 'count', room: 'text' },
     unlock: { term: 'count', opId: 'text', room: 'text', ops: 'count', sv: 'bytes', edit: 'bytes', base: 'bytes', prior: 'bytes', notice: 'text?', actor: 'text?' },
     start: { term: 'count', server: 'text', conn: 'text', person: 'text', opId: 'text', op: 'op' },
     go: { term: 'count', opId: 'text' },

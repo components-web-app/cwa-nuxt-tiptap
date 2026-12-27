@@ -166,4 +166,25 @@ describe('gone', () => {
 
     expect([world.of('lock').length, world.saves, world.writes, Y.encodeStateVector(world.doc), unlocked()?.notice]).toEqual([1, [], [], before, 'Deleted'])
   })
+
+  test('after its unlock, tells every server to close the text\'s windows as gone, so none stays editable', async () => {
+    const { world, pipeline } = ready()
+    pipeline.gone()
+    await world.advance(2000)
+    const sent = world.sent.map(({ type }) => type)
+
+    expect([sent.slice(sent.indexOf('unlock')), world.of('gone')]).toEqual([['unlock', 'gone'], [{ type: 'gone', room: world.core.room().name }]])
+  })
+
+  test('no other op closes the windows as gone', async () => {
+    const { world } = onDraft()
+    world.onGo = (opId, person) => {
+      world.api.delete(DRAFT)
+      world.done(opId, true, person)
+    }
+    world.start(deleteDraft())
+    await world.advance(2000)
+
+    expect([world.of('unlock').length, world.of('gone')]).toEqual([1, []])
+  })
 })

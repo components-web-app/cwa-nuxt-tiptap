@@ -12,7 +12,7 @@ type Op = Messages['op']
 type OpOf<T extends Op['type']> = Extract<Op, { type: T }>
 type OpBody = Op extends infer M ? M extends Op ? Omit<M, 'term'> : never : never
 
-export type CloseWhy = 'refused' | 'cut' | 'expired' | 'lineage' | 'redis'
+export type CloseWhy = 'refused' | 'cut' | 'gone' | 'expired' | 'lineage' | 'redis'
 
 export interface OpConnection { id: string, room: string, open: boolean, person: string, doc?: Y.Doc }
 
@@ -102,6 +102,8 @@ export function createRelayOps({ server, clock, conns, docOf, send, tell, close,
           return unlock(message)
         case 'cut':
           return conns().filter(conn => conn.open && message.conns.includes(conn.id)).forEach(conn => close(conn.id, 'cut'))
+        case 'gone':
+          return conns().filter(conn => conn.open && conn.room === message.room).forEach(conn => close(conn.id, 'gone'))
         case 'go': {
           const started = starts.get(message.opId)
           if (started && !started.went) {

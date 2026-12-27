@@ -20,6 +20,19 @@ const unlockOf = (opId: string, { sv, edit }: { sv: Uint8Array, edit: Uint8Array
 const covers = (doc: Y.Doc, sv: Uint8Array) => [...Y.decodeStateVector(sv)].every(([client, clock]) => (Y.decodeStateVector(Y.encodeStateVector(doc)).get(client) ?? 0) >= clock)
 const holdsAll = (sv: Uint8Array, doc: Y.Doc) => [...Y.decodeStateVector(Y.encodeStateVector(doc))].every(([client, clock]) => (Y.decodeStateVector(sv).get(client) ?? 0) >= clock)
 
+describe('a text gone', () => {
+  test('closes every window this relay holds in its room as gone, and none in another room', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    const bob = await world.open()
+    const other = await world.open({ gen: 1 })
+
+    await world.say({ type: 'gone', room: alice.room })
+
+    expect([alice.closed, bob.closed, other.closed]).toEqual(['gone', 'gone', undefined])
+  })
+})
+
 describe('a relay\'s part in a lock', () => {
   test('passes the lock to its windows in that room, and acks once each answer is covered by its doc, with its doc\'s state vector', async () => {
     const world = await createRelayWorld()

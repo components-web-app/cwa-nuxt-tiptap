@@ -4,6 +4,7 @@ export const SESSION_CLOSES = {
   plain: { code: 4403, reason: 'cwa:no-session' },
   closed: { code: 4403, reason: 'cwa:closed' },
   cut: { code: 4408, reason: 'cwa:cut' },
+  gone: { code: 4410, reason: 'cwa:gone' },
   expired: { code: 4408, reason: 'cwa:expired' },
   lineage: { code: 4409, reason: 'cwa:lineage' },
   redis: { code: 1013, reason: 'cwa:redis' },
