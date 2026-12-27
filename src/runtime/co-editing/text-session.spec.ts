@@ -4,6 +4,7 @@ import { freshServer } from '../../../test/utils/session-server'
 import type { SessionServer } from '../../../test/utils/session-server'
 import { room, sessionWindow, stubPage, TEXT, typeInto } from '../../../test/utils/session-window'
 import type { SessionWindow } from '../../../test/utils/session-window'
+import { MISSED_AN_OP } from './protocol'
 import { closeTabSocket, holdSynced } from './socket'
 import { COVER_MS, HELLO_MS, JOIN_MS, LOCK_EXPIRES_MS, REFUSED_MESSAGE, UNREACHABLE_MESSAGE } from './text-session'
 
@@ -733,6 +734,36 @@ describe('the conflict message', () => {
     start.op.kind === 'keep' && Y.applyUpdate(kept, start.op.update)
 
     expect([start.op.kind, start.op.kind === 'keep' && start.op.room, (await import('../../../test/utils/session-window')).textOf(kept), window.session.conflict.value, window.calls.at(-1)]).toEqual(['keep', room(), 'mine Hello', undefined, ['resolved']])
+  })
+
+  test('Keep mine sends what its join had of the room when it was decided, so a later op is never overwritten', async () => {
+    const window = await conflicted()
+    const seen = Y.encodeSnapshot(Y.snapshot(window.join().doc))
+
+    await window.session.keepMine()
+    server.set(room(), 'Later')
+    await window.settle()
+    const start = sent(window, 'start')[0] as Extract<ReturnType<typeof server.heard>[number], { type: 'start' }>
+
+    expect(start.op.kind === 'keep' && start.op.seen).toEqual(seen)
+  })
+
+  test.each([[MISSED_AN_OP, 'Restored by Bob'], ['unsaved', 'Restored by Ann']])('a keep that fails as %s after another op shows its words again with the notice %s', async (reason, shownNotice) => {
+    const window = await conflicted()
+    await window.session.keepMine()
+    await window.settle()
+    const opId = (sent(window, 'start')[0] as { opId: string }).opId
+    const prior = server.save(room())
+    server.lock(room(), 'op-2')
+    await window.settle()
+    server.set(room(), 'Restored again')
+    server.unlock(room(), { opId: 'op-2', saved: prior, notice: 'Restored by Bob' })
+    await window.settle()
+
+    server.tell(room(), { type: 'fail', opId, reason })
+    await window.settle()
+
+    expect(window.session.conflict.value).toEqual({ text: 'mine Hello', notice: shownNotice })
   })
 
   test('Keep mine through the module\'s popover does the same', async () => {

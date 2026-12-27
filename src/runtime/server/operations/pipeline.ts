@@ -1,5 +1,6 @@
-// Runs a text's operations one at a time on its owner, each through the same steps: lock every window and server, cover their typing, save the cut, run the op's action and its edit, save that, and unlock with the edit itself; an outside write of another version than the room's target is read again from the target first.
+// Runs a text's operations one at a time on its owner, each through the same steps: lock every window and server, cover their typing, save the cut, run the op's action and its edit, save that, and unlock with the edit itself; an outside write of another version than the room's target is read again from the target first, and a Keep mine decided before the last op's edit reached its window fails at once.
 import * as Y from 'yjs'
+import { MISSED_AN_OP } from '../../co-editing/protocol'
 import type { Fresh, OwnerCore, Pipeline, Target } from '../owner/core'
 import { latest, ReadFailed, settledRead } from '../owner/reads'
 import type { Holder } from '../saving/proxy'
@@ -16,7 +17,7 @@ import { publishOp } from './ops/publish'
 import { deleteDraftOp } from './ops/delete-draft'
 import { restoreOp } from './ops/restore'
 import { movedOnly, outsideOp } from './ops/outside'
-import { keepOp } from './ops/keep'
+import { keepOp, missed } from './ops/keep'
 import { refuseOp } from './ops/refuse'
 import { goneOp } from './ops/gone'
 
@@ -40,6 +41,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
   const seen = new Set<string>()
   const waiting = new Map<string, Started>()
   let running: Run | undefined
+  let last: Edited | undefined
   let notice: string | undefined
   let made = 0
 
@@ -75,6 +77,9 @@ export function createPipeline(core: OwnerCore): Pipeline {
     }
     if ((started.kind === 'publish' || started.kind === 'delete') && !core.room().target.publishable) {
       return fail(started, 'not publishable')
+    }
+    if (started.op?.kind === 'keep' && missed(started.op.seen, last)) {
+      return fail(started, MISSED_AN_OP)
     }
     if (started.outside && started.outside.iri !== core.room().target.iri) {
       const fresh = await settledRead(core.room, iri => latest(core.fresh, iri, core.text.iri).then(read => read.fresh))
@@ -122,6 +127,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
       acting()
       current.edited = true
       edited = applyEdit(core, own ?? (folded && { html: folded.html }), from)
+      last = edited
       if (edited.changed || core.room().target !== settled || current.folded) {
         landed = ['saved', 'nothing'].includes(await saveEdit(core, edited, holderFor(started)))
       }

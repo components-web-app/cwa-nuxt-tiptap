@@ -1,12 +1,32 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { applyUnlock, docOf, ROOM, texts } from '../../../../../test/utils/ops-core'
+import { applyUnlock, docOf, LIVE, restore, ROOM, texts } from '../../../../../test/utils/ops-core'
 import { ready } from '../../../../../test/utils/ops-run'
+import { MISSED_AN_OP } from '../../../co-editing/protocol'
 
-const keepOf = (html: string, from: Uint8Array) => {
+const keepOf = (html: string, from: Uint8Array, seen = Y.encodeSnapshot(Y.snapshot(docOf(from)))) => {
   const copy = docOf(from)
   copy.transact(() => texts.replace(copy, html))
-  return { kind: 'keep' as const, room: ROOM, update: Y.encodeStateAsUpdate(copy) }
+  return { kind: 'keep' as const, room: ROOM, update: Y.encodeStateAsUpdate(copy), seen }
+}
+
+function onlyIn(after: Y.Snapshot, before: Y.Snapshot) {
+  const ds = Y.createDeleteSet()
+  after.ds.clients.forEach((ranges, client) => {
+    const clocks = ranges.flatMap(({ clock, len }) => Array.from({ length: len }, (_, at) => clock + at)).filter(clock => !Y.isDeleted(before.ds, Y.createID(client, clock)))
+    clocks.length && ds.clients.set(client, clocks.map(clock => ({ clock, len: 1 })) as typeof ranges)
+  })
+  return ds
+}
+
+function restoredFirst() {
+  const made = ready({ servers: ['a', 'b'] })
+  const { world } = made
+  world.onGo = (opId, person) => {
+    world.api.set(LIVE, { ...world.api.get(LIVE)!, version: world.api.get(LIVE)!.version + 1, html: '<p>Earlier</p>' })
+    world.done(opId, true, person)
+  }
+  return made
 }
 
 describe('keep mine', () => {
@@ -40,6 +60,76 @@ describe('keep mine', () => {
     await world.advance(2000)
 
     expect(world.sent.flatMap(message => message.type === 'fail' || message.type === 'unlock' ? [message.type] : [])).toEqual(['unlock'])
+  })
+
+  test('a keep decided before another op\'s edit reached its window fails with no lock, and leaves that op\'s text', async () => {
+    const { world } = restoredFirst()
+    world.start(restore(), { opId: 'restore-1', person: 'Ann' })
+    world.start(keepOf('<p>Mine</p>', world.room.saved.y), { opId: 'keep-1', server: 'b', conn: 'b-keeper' })
+    await world.advance(4000)
+
+    expect([world.html(), world.of('lock').map(({ opId }) => opId), world.of('fail').map(({ opId, reason }) => [opId, reason])]).toEqual(['<p>Earlier</p>', ['restore-1'], [['keep-1', MISSED_AN_OP]]])
+  })
+
+  test('a keep whose window holds the last op\'s edit replaces what others typed since', async () => {
+    const { world } = restoredFirst()
+    world.start(restore(), { opId: 'restore-1', person: 'Ann' })
+    await world.advance(2000)
+    const seen = Y.encodeSnapshot(Y.snapshot(world.doc))
+    world.peers.get('a')!.type('<p>Earlier, typed</p>')
+    world.start(keepOf('<p>Mine</p>', world.room.saved.y, seen), { opId: 'keep-1', server: 'b', conn: 'b-keeper' })
+    await world.advance(2000)
+
+    expect([world.html(), world.of('fail')]).toEqual(['<p>Mine</p>', []])
+  })
+
+  test('a keep whose window holds the last op\'s new words but not what it removed missed it too', async () => {
+    const { world } = restoredFirst()
+    const before = Y.snapshot(world.doc)
+    world.start(restore(), { opId: 'restore-1', person: 'Ann' })
+    await world.advance(2000)
+    const seen = Y.encodeSnapshot(Y.createSnapshot(before.ds, Y.snapshot(world.doc).sv))
+    world.start(keepOf('<p>Mine</p>', world.room.saved.y, seen), { opId: 'keep-1', server: 'b', conn: 'b-keeper' })
+    await world.advance(2000)
+
+    expect([world.html(), world.of('fail').map(({ opId }) => opId)]).toEqual(['<p>Earlier</p>', ['keep-1']])
+  })
+
+  test('a keep whose window lacks only others\' changes from before the last op still replaces them', async () => {
+    const { world } = restoredFirst()
+    const typist = world.peers.get('a')!
+    typist.type('<p>Stax</p>')
+    const before = Y.snapshot(world.doc)
+    world.start(restore(), { opId: 'restore-1', person: 'Ann' })
+    await world.advance(2000)
+    const after = Y.snapshot(world.doc)
+    const seen = Y.encodeSnapshot(Y.createSnapshot(onlyIn(after, before), new Map([...after.sv].filter(([client]) => client !== typist.doc.clientID))))
+    world.start(keepOf('<p>Mine</p>', world.room.saved.y, seen), { opId: 'keep-1', server: 'b', conn: 'b-keeper' })
+    await world.advance(2000)
+
+    expect([world.html(), world.of('fail')]).toEqual(['<p>Mine</p>', []])
+  })
+
+  test('a keep whose window lacks the last character of the last op\'s edit missed it', async () => {
+    const { world } = restoredFirst()
+    world.start(restore(), { opId: 'restore-1', person: 'Ann' })
+    await world.advance(2000)
+    const after = Y.snapshot(world.doc)
+    const seen = Y.encodeSnapshot(Y.createSnapshot(after.ds, new Map([...after.sv].map(([client, clock]) => [client, client === world.doc.clientID ? clock - 1 : clock]))))
+    world.start(keepOf('<p>Mine</p>', world.room.saved.y, seen), { opId: 'keep-1', server: 'b', conn: 'b-keeper' })
+    await world.advance(2000)
+
+    expect([world.html(), world.of('fail').map(({ opId }) => opId)]).toEqual(['<p>Earlier</p>', ['keep-1']])
+  })
+
+  test('a keep whose window\'s view cannot be read fails once any op has run', async () => {
+    const { world } = restoredFirst()
+    world.start(restore(), { opId: 'restore-1', person: 'Ann' })
+    await world.advance(2000)
+    world.start({ ...keepOf('<p>Mine</p>', world.room.saved.y), seen: new Uint8Array([255, 255]) }, { opId: 'keep-1', server: 'b', conn: 'b-keeper' })
+    await world.advance(2000)
+
+    expect([world.html(), world.of('fail').map(({ opId }) => opId)]).toEqual(['<p>Earlier</p>', ['keep-1']])
   })
 
   test('use theirs changes nothing: a window keeping the text the room already holds edits nothing and notices nobody (26)', async () => {
