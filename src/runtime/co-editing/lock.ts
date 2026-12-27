@@ -1,4 +1,4 @@
-// A join's part in an operation: at `lock` it locks input at once, keeps a lock-time copy and answers `locked` with its state vector after its typing; at `unlock` it waits until its doc holds the edit, for up to 2 s; a lock 20 s without a renewal expires.
+// A join's part in an operation: at `lock` it locks input at once, keeps a lock-time copy and answers `locked` with its state vector after its typing; at `unlock` it waits until its doc holds the edit, for up to 2 s; a lock 20 s without a renewal expires; a lock for another op while one is held ends the join, as that op's missed edit or expiry would.
 import { shallowRef } from 'vue'
 import * as Y from 'yjs'
 import type { LockPorts } from './contracts'
@@ -38,6 +38,7 @@ export function holds(doc: Y.Doc, sv: Uint8Array, edit: Uint8Array) {
 export function windowLock({ doc, ports, send, expired, uncovered, unlocked }: WindowLockDeps) {
   const current = shallowRef<{ opId: string, copy: Y.Doc }>()
   let expiry: ReturnType<typeof setTimeout> | undefined
+  let waiting: Unlock | undefined
   let stopWaiting = () => {}
 
   function renew() {
@@ -63,11 +64,16 @@ export function windowLock({ doc, ports, send, expired, uncovered, unlocked }: W
   return {
     current,
     heard(opId: string) {
+      const held = current.value
+      if (held && held.opId !== opId) {
+        const missed = waiting
+        end()
+        return missed ? uncovered(missed) : expired()
+      }
       renew()
-      if (current.value?.opId === opId) {
+      if (held) {
         return
       }
-      stopWaiting()
       ports.lockInput()
       const copy = new Y.Doc()
       Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc))
@@ -89,9 +95,11 @@ export function windowLock({ doc, ports, send, expired, uncovered, unlocked }: W
         uncovered(unlock)
       }, COVER_MS)
       doc.on('update', check)
+      waiting = unlock
       stopWaiting = () => {
         clearTimeout(giveUp)
         doc.off('update', check)
+        waiting = undefined
         stopWaiting = () => {}
       }
     },
