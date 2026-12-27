@@ -110,6 +110,7 @@ export interface OwnerCore {
   writeRow: (target: Target, y: Uint8Array, html: Html) => Promise<Row | undefined>
   retarget: (target: Target, saved?: Saved) => void
   reportSaved: (item: unknown) => void
+  log: (event: string, fields?: Record<string, string | number | boolean | undefined>) => void
 }
 
 export interface Pipeline {

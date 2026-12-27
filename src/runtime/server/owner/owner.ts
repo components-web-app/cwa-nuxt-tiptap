@@ -196,6 +196,7 @@ export function createOwner(deps: OwnerDeps) {
     writeRow,
     retarget,
     reportSaved: item => reportSaved(windows(), item),
+    log: (event, fields) => hooks.log?.(event, fields),
   }
   const pipeline = deps.pipeline(core)
   const messages = createHeard({ room: () => room, term: () => term, ops: counter.ops, origin, people, pipeline, reads, changed: () => autosave.changed(), save: holder => save(undefined, holder), send: sendOp, standDown: () => standDown() })
