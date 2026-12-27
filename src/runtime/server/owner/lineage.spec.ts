@@ -6,7 +6,7 @@ import { lineageFor } from './lineage'
 function rowOf(more: Partial<Row> = {}): Row {
   const doc = new Y.Doc()
   doc.getText('default').insert(0, 'Hello')
-  return { iri: '/_api/_/collaboration_states/1', version: 3, forVersion: 2, htmlHash: 'h', state: '', y: Y.encodeStateAsUpdate(doc), gen: 0, lineage: 'l-1', term: 4, server: 'server-a', ops: 2, authors: { users: [], ids: [] }, ...more }
+  return { iri: '/_api/_/collaboration_states/1', version: 3, forVersion: 2, htmlHash: 'h', state: '', y: Y.encodeStateAsUpdate(doc), gen: 0, lineage: 'l-1', term: 4, server: 'server-a', ops: 2, ...more }
 }
 
 const fresh = () => 'l-new'

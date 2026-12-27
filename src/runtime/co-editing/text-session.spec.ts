@@ -5,7 +5,7 @@ import type { SessionServer } from '../../../test/utils/session-server'
 import { room, sessionWindow, stubPage, TEXT, typeInto } from '../../../test/utils/session-window'
 import type { SessionWindow } from '../../../test/utils/session-window'
 import { MISSED_AN_OP } from './protocol'
-import { REDIS_REASON, TAKEN_REASON, UNAPPLIED_REASON } from './shared-text'
+import { REDIS_REASON, UNAPPLIED_REASON } from './shared-text'
 import { closeTabSocket, holdSynced } from './socket'
 import { COVER_MS, HELLO_MS, JOIN_MS, LOCK_EXPIRES_MS, REFUSED_MESSAGE, UNREACHABLE_MESSAGE } from './text-session'
 
@@ -146,9 +146,10 @@ describe('the join deadline', () => {
   })
 
   test('a join while the tab\'s socket is down never counts toward the deadline', async () => {
+    await sessionWindow({ text: '/component/2#html' })
+    server.socket().drop()
     const window = await sessionWindow({ connect: false })
     window.session.connect()
-    server.socket().drop()
     await window.settle(3 * JOIN_MS)
 
     expect([window.session.unreachable.value, window.session.ladder.value, window.builds.length]).toEqual([false, undefined, 0])
@@ -458,15 +459,17 @@ describe('a server closing one session', () => {
 })
 
 describe('the editor IDs a join names', () => {
-  const named = (window: SessionWindow) => window.provider().tokens.at(-1)!.split(',').map(Number).sort()
+  const FIRST = 2 ** 53 - 10_000
+  const pairFor = (id: number) => `${id}.1800000000000.g${id}`
+  const named = (window: SessionWindow) => window.provider().tokens.at(-1)!.split(',').map(pair => Number(pair.split('.')[0])).sort()
 
-  test('a first join names its fresh doc\'s editor ID alone', async () => {
+  test('a join first asks the server for its editor ID, for its text and gen, and its fresh doc and caret write under that ID, the one its token names', async () => {
     const window = await sessionWindow()
 
-    expect(window.provider().tokens).toEqual([String(window.doc().clientID)])
+    expect([server.asks, window.doc().clientID, window.join().provider.awareness?.clientID, window.provider().tokens]).toEqual([[{ text: TEXT, gen: '0', credentials: 'same-origin' }], FIRST, FIRST, [pairFor(FIRST)]])
   })
 
-  test('a rejoin names its fresh doc\'s ID and every ID its unsaved words were typed under, and merges those words', async () => {
+  test('a rejoin asks for a new ID, and names it and the pair of every ID its unsaved words were typed under, and merges those words', async () => {
     const window = await sessionWindow()
     const first = window.doc().clientID
     server.socket().drop()
@@ -478,7 +481,7 @@ describe('the editor IDs a join names', () => {
     server.socket().back()
     await window.settle()
 
-    expect([second !== first, named(window), window.text()]).toEqual([true, [first, window.doc().clientID].sort(), 'one Hello'])
+    expect([[first, second], window.provider().tokens.at(-1), window.text(), server.asks.length]).toEqual([[FIRST, FIRST + 1], [pairFor(FIRST + 2), pairFor(FIRST)].join(','), 'one Hello', 3])
   })
 
   test('a rejoin names no ID whose words a save already holds', async () => {
@@ -510,7 +513,7 @@ describe('the editor IDs a join names', () => {
     expect([server.providers.length, longest <= 64, window.session.refused.value]).toEqual([71, true, false])
   })
 
-  test('a window with unsaved words under more than 63 IDs names the 63 newest and its fresh doc\'s', async () => {
+  test('a window with unsaved words under more than 63 IDs names the pairs of the 63 newest after its fresh doc\'s', async () => {
     server.state.base = server.save(room())
     const window = await sessionWindow()
     const ids: number[] = []
@@ -523,29 +526,114 @@ describe('the editor IDs a join names', () => {
       await window.settle()
     }
 
-    expect(window.provider().tokens.at(-1)).toBe([window.doc().clientID, ...ids.slice(-63)].join(','))
+    expect(window.provider().tokens.at(-1)).toBe([window.doc().clientID, ...ids.slice(-63)].map(pairFor).join(','))
   })
 
-  test('a join refused because an ID it named is taken joins again at once on a fresh doc naming that alone, with its unsaved words in the message, never read-only', async () => {
+  test('a join the server issues no editor ID for, as the API refuses it, goes read-only with the refused message and its unsaved words to copy, and opens nothing', async () => {
     const window = await sessionWindow()
-    const first = window.doc()
     server.socket().drop()
     window.type('offline ')
-    server.answer.deny.push(TAKEN_REASON)
+    server.issuing.answers.push(403)
     server.socket().back()
-    await window.settle()
+    await window.settle(60_000)
 
-    expect([window.session.refused.value, window.session.conflict.value, window.doc() !== first, named(window), window.text(), server.text(room())]).toEqual([false, { text: 'offline Hello' }, true, [window.doc().clientID], 'Hello', 'Hello'])
+    expect([window.session.refused.value, window.session.conflict.value, window.calls.filter(([call]) => call === 'failed'), server.providers.length, server.asks.length]).toEqual([true, { text: 'offline Hello', copyOnly: true }, [['failed', REFUSED_MESSAGE]], 1, 2])
   })
 
-  test('a rejoin refused as taken with nothing unsaved joins again at once, with no message', async () => {
+  test('a join whose ID can\'t be had asks again, more slowly each time, and joins once it is had', async () => {
+    server.issuing.answers.push('unreachable', 503, 'unreachable')
+    const window = await sessionWindow()
+    const first = server.asks.length
+    await window.settle(999)
+    const before = server.asks.length
+    await window.settle(1)
+    await window.settle(2000)
+
+    expect([first, before, server.asks.length, window.builds.length, window.session.refused.value]).toEqual([2, 2, 4, 1, false])
+  })
+
+  test('an ID that can\'t be had for 8 s shows the waiting notice, and for 20 s says the server can\'t be reached, until one is had', async () => {
+    server.issuing.answers.push(...Array(6).fill(503))
+    const window = await sessionWindow()
+    await window.settle(8000)
+    const waiting = [window.session.ladder.value, window.session.unreachable.value]
+    await window.settle(2 * JOIN_MS - 8000)
+    const unreachable = [window.session.ladder.value, window.session.unreachable.value, window.calls.filter(([call]) => call === 'failed')]
+
+    await window.settle(60_000)
+
+    expect([waiting, unreachable, [window.session.ladder.value, window.session.unreachable.value, window.calls.at(-1), window.builds.length]]).toEqual([['waiting', false], ['waiting', true, [['failed', UNREACHABLE_MESSAGE]]], [undefined, false, ['resolved'], 1]])
+  })
+
+  test('a rejoin whose ID can\'t be had for 20 s says the server can\'t be reached, though the first ID came at once', async () => {
+    const window = await sessionWindow()
+    server.issuing.answers.push(...Array(6).fill(503))
+    server.socket().drop()
+    server.socket().back()
+    await window.settle(2 * JOIN_MS)
+
+    expect(window.session.unreachable.value).toBe(true)
+  })
+
+  test('IDs that come at once tell the saver nothing', async () => {
     const window = await sessionWindow()
     server.socket().drop()
-    server.answer.deny.push(TAKEN_REASON)
     server.socket().back()
     await window.settle()
 
-    expect([window.session.conflict.value, window.builds.length, window.text()]).toEqual([undefined, 2, 'Hello'])
+    expect([window.builds.length, window.calls]).toEqual([2, []])
+  })
+
+  test('a session that disconnects while its ID can\'t be had never says the server can\'t be reached', async () => {
+    server.issuing.answers.push(...Array(8).fill(503))
+    const window = await sessionWindow()
+    await window.settle(1000)
+    window.session.disconnect()
+    await window.settle(60_000)
+
+    expect([window.session.unreachable.value, window.session.ladder.value, server.asks.length]).toEqual([false, undefined, 3])
+  })
+
+  test('an ID that takes over 2 s shows the loader, and over 8 s the waiting notice, until it comes', async () => {
+    server.issuing.hold = true
+    const window = await sessionWindow()
+    await window.settle(2000)
+    const loading = window.session.ladder.value
+    await window.settle(6000)
+    const waiting = window.session.ladder.value
+
+    server.releaseIds()
+    await window.settle()
+
+    expect([loading, waiting, window.session.ladder.value, window.builds.length]).toEqual(['loading', 'waiting', undefined, 1])
+  })
+
+  test.each([
+    ['disconnects', (window: SessionWindow) => window.session.disconnect()],
+    ['turns alone', (window: SessionWindow) => {
+      window.alone.value = true
+    }],
+  ])('a session that %s while its ID is asked for opens nothing once it comes, and shows no loader', async (_, away) => {
+    server.issuing.hold = true
+    const window = await sessionWindow()
+    away(window)
+    await window.settle(3000)
+
+    server.releaseIds()
+    await window.settle()
+
+    expect([server.providers.length, window.session.joined.value, window.session.ladder.value]).toEqual([0, undefined, undefined])
+  })
+
+  test('connect while its ID is asked for asks once', async () => {
+    server.issuing.hold = true
+    const window = await sessionWindow()
+
+    window.session.connect()
+    server.releaseIds()
+    await window.settle()
+
+    expect([server.asks.length, server.providers.length]).toEqual([1, 1])
   })
 
   test('a join closed because the room would not take its typing shows its unsaved words in the message and joins again on a fresh doc naming that alone, never read-only', async () => {
@@ -583,13 +671,6 @@ describe('the editor IDs a join names', () => {
     await window.settle(500)
 
     expect([once, joins()]).toEqual([2, 2])
-  })
-
-  test('a first join refused as taken joins again at once, with no message', async () => {
-    server.answer.deny.push(TAKEN_REASON)
-    const window = await sessionWindow()
-
-    expect([window.session.refused.value, window.session.conflict.value, window.builds.length, server.providers.length]).toEqual([false, undefined, 1, 2])
   })
 })
 
@@ -773,6 +854,7 @@ describe('a lock', () => {
     server.state.ops++
     const prior = server.save(room())
     window.session.connect()
+    await vi.advanceTimersByTimeAsync(0)
     server.tell(room(), { type: 'lock', opId: 'op-1', until: Date.now() + 5000 })
     await window.settle()
     const during = [window.session.locked.value, sent(window, 'locked').length]

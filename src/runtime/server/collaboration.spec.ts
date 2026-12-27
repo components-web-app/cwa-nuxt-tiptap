@@ -13,10 +13,13 @@ import * as encoding from 'lib0/encoding'
 import { Awareness, encodeAwarenessUpdate } from 'y-protocols/awareness'
 import * as syncProtocol from 'y-protocols/sync'
 import type { HocuspocusProvider } from '@hocuspocus/provider'
-import { REDIS_REASON, TAKEN_REASON, UNAPPLIED_REASON } from '../co-editing/shared-text'
+import { REDIS_REASON, UNAPPLIED_REASON } from '../co-editing/shared-text'
+import { createGrants, GRANT_MS } from './access/grants'
+import type { GrantScope } from './access/grants'
 import { seedClientId } from './text/y-document'
 import { namesOf } from './owner/names'
 
+const issuing = vi.hoisted(() => ({ next: [] as number[] }))
 const site = vi.hoisted(() => ({ fake: undefined as unknown as FakeCwaApi, settings: {} as Record<string, unknown>, linking: undefined as undefined | (() => Promise<never>), lone: undefined as undefined | { redis: import('./owner/ports').Redis } }))
 
 vi.mock('#imports', () => ({ useNitroApp: () => ({ hooks: { callHook: async () => {} } }), useRuntimeConfig: () => ({ cwa: site.settings }) }))
@@ -25,6 +28,10 @@ vi.mock('./linking/lone-redis', async (original) => {
   const real = await original<typeof import('./linking/lone-redis')>()
   return { ...real, createLoneRedis: (...given: Parameters<typeof real.createLoneRedis>) => site.lone = real.createLoneRedis(...given) }
 })
+vi.mock('./access/grants', async (original) => {
+  const real = await original<typeof import('./access/grants')>()
+  return { ...real, newClientId: () => issuing.next.shift() ?? real.newClientId() }
+})
 vi.mock('./linking/linked-servers', async original => ({ ...await original<object>(), linkServers: (...given: unknown[]) => site.linking?.() ?? original<{ linkServers: (...given: unknown[]) => unknown }>().then(({ linkServers }) => linkServers(...given)) }))
 
 const running: (() => Promise<void>)[] = []
@@ -32,6 +39,7 @@ afterEach(async () => {
   await Promise.all(running.splice(0).map(stop => stop()))
   site.settings = {}
   site.linking = undefined
+  issuing.next = []
 })
 
 const DRAFT = `${LIVE}-draft-1`
@@ -63,7 +71,7 @@ async function start(html = '<p>Start</p>', fake = fakeApi(html)) {
 }
 
 async function typed(world: Awaited<ReturnType<typeof start>>, cookie = 'session=a', html = '<p>Start typed</p>') {
-  const window = world.open(cookie)
+  const window = await world.open(cookie)
   await world.synced(window)
   type(window, html)
   return window
@@ -72,8 +80,8 @@ async function typed(world: Awaited<ReturnType<typeof start>>, cookie = 'session
 describe('joining a text\'s one room', { timeout: 20_000 }, () => {
   test('3: a window on the published text and one on its draft join the one room named by the published IRI, loaded from the draft\'s row, and see each other\'s typing', async () => {
     const world = await start('', drafted())
-    const live = world.open('session=a')
-    const draft = world.open('session=b')
+    const live = await world.open('session=a')
+    const draft = await world.open('session=b')
     await world.synced(live)
     await world.synced(draft)
     const loaded = texts.toHtml(live.document)
@@ -86,16 +94,16 @@ describe('joining a text\'s one room', { timeout: 20_000 }, () => {
 
   test('a room named by the draft\'s IRI is refused, since a text is named by its published IRI', async () => {
     const world = await start('', drafted())
-    const window = world.open('session=a', { name: `${HOST}${DRAFT}#html@0` })
+    const window = await world.open('session=a', { name: `${HOST}${DRAFT}#html@0` })
 
     await until(() => window.refused)
   })
 
   test('two sessions of one room on one socket are two windows: closing one leaves the other\'s still joined to the relay', async () => {
     const world = await start('', drafted())
-    const one = world.open('session=a')
+    const one = await world.open('session=a')
     await world.synced(one)
-    const two = world.open('session=a', { socket: one })
+    const two = await world.open('session=a', { socket: one })
     await world.synced(two)
 
     one.destroy()
@@ -106,36 +114,9 @@ describe('joining a text\'s one room', { timeout: 20_000 }, () => {
     expect(JSON.parse(two.heard.find(payload => payload.includes('"flushed"'))!).saved?.html).toBe('<p>Draft</p>')
   })
 
-  test('a window naming an editor ID another user\'s window joined with is refused as taken, while that user\'s next window may name it, signed in again or not', async () => {
-    const world = await start()
-    site.fake.api.users['session=a2'] = '/_api/_/users/session=a'
-    const first = world.open('session=a')
-    await world.synced(first)
-
-    const other = world.open('session=b', { ids: [first.document.clientID] })
-    const again = world.open('session=a2', { ids: [first.document.clientID] })
-    await until(() => other.refused)
-    await world.synced(again)
-
-    expect([other.refusedWith, other.synced]).toEqual([TAKEN_REASON, false])
-  })
-
-  test('a window naming an editor ID the servers write the text with, the owner\'s or its seed\'s, is refused as taken', async () => {
-    const world = await start()
-    const first = world.open('session=a')
-    await world.synced(first)
-    const room = world.collaboration.hocuspocus.documents.get(roomOf(LIVE))!
-
-    const owners = world.open('session=b', { ids: [room.clientID] })
-    const seeds = world.open('session=b', { ids: [seedClientId('<p>Start</p>')] })
-    await until(() => owners.refused && seeds.refused)
-
-    expect([owners.refusedWith, seeds.refusedWith]).toEqual([TAKEN_REASON, TAKEN_REASON])
-  })
-
   test('a window joining a gen above its text\'s row is told the row\'s gen and closed', async () => {
     const world = await start('', drafted(2))
-    const window = world.open('session=a', { name: roomOf(LIVE, 5) })
+    const window = await world.open('session=a', { name: roomOf(LIVE, 5) })
 
     await until(() => window.told.some(message => message.type === 'lineage'))
 
@@ -145,7 +126,7 @@ describe('joining a text\'s one room', { timeout: 20_000 }, () => {
   test('a window joining a gen above the one Redis remembers for its text is told that gen and closed', async () => {
     const world = await start('', drafted(2))
     await site.lone!.redis.set(namesOf(TEXT).gen, '7')
-    const window = world.open('session=a', { name: roomOf(LIVE, 9) })
+    const window = await world.open('session=a', { name: roomOf(LIVE, 9) })
 
     await until(() => window.told.some(message => message.type === 'lineage'))
 
@@ -154,8 +135,8 @@ describe('joining a text\'s one room', { timeout: 20_000 }, () => {
 
   test('windows joining a gen above its text\'s row together are each told the row\'s gen and closed', async () => {
     const world = await start('', drafted(2))
-    const first = world.open('session=a', { name: roomOf(LIVE, 5) })
-    const second = world.open('session=b', { name: roomOf(LIVE, 5) })
+    const first = await world.open('session=a', { name: roomOf(LIVE, 5) })
+    const second = await world.open('session=b', { name: roomOf(LIVE, 5) })
 
     await until(() => !!first.closedWith && !!second.closedWith)
 
@@ -167,10 +148,10 @@ describe('joining a text\'s one room', { timeout: 20_000 }, () => {
     ['2^31 - 1, far above', 2 ** 31 - 1],
   ])('a window joining a gen %s the newest its text is known at joins, is told that gen and closed, and the text stays on it', async (_, gen) => {
     const world = await start('', drafted(2))
-    const window = world.open('session=a', { name: roomOf(LIVE, gen) })
+    const window = await world.open('session=a', { name: roomOf(LIVE, gen) })
 
     await until(() => !!window.closedWith)
-    const again = world.open('session=a', { name: roomOf(LIVE, 2) })
+    const again = await world.open('session=a', { name: roomOf(LIVE, 2) })
     await world.synced(again)
 
     expect([window.refused, window.told, window.closedWith, await site.lone!.redis.get(namesOf(TEXT).gen), texts.toHtml(again.document)]).toEqual([false, [{ type: 'lineage', gen: 2 }], 'cwa:lineage', '2', '<p>Draft</p>'])
@@ -188,10 +169,10 @@ describe('joining a text\'s one room', { timeout: 20_000 }, () => {
       down = false
       return Promise.reject(new Error('Connection is closed.'))
     }
-    const first = world.open('session=a')
+    const first = await world.open('session=a')
     await until(() => first.refused)
 
-    const again = world.open('session=a')
+    const again = await world.open('session=a')
     await world.synced(again)
 
     expect([first.refusedWith, texts.toHtml(again.document)]).toEqual([REDIS_REASON, '<p>Start</p>'])
@@ -199,7 +180,7 @@ describe('joining a text\'s one room', { timeout: 20_000 }, () => {
 
   test('37: a window joining a gen older than its text\'s row is told the row\'s gen and closed', async () => {
     const world = await start('', drafted(2))
-    const window = world.open('session=a', { name: roomOf(LIVE, 1) })
+    const window = await world.open('session=a', { name: roomOf(LIVE, 1) })
 
     await until(() => window.told.some(message => message.type === 'lineage'))
 
@@ -235,7 +216,7 @@ describe('the site\'s Hocuspocus, on the owner, relay and pipeline', { timeout: 
   test('a window\'s flush is answered, to that window, with the stored item once the save holding its typing lands', async () => {
     const world = await start()
     const window = await typed(world)
-    const other = world.open('session=b')
+    const other = await world.open('session=b')
     await world.synced(other)
 
     window.sendStateless(JSON.stringify({ flush: 'f-1' }))
@@ -247,7 +228,7 @@ describe('the site\'s Hocuspocus, on the owner, relay and pipeline', { timeout: 
 
   test('leaving with typing unsaved saves it at once, as the one who leaves, never as who stays', async () => {
     const world = await start()
-    const stays = world.open('session=b')
+    const stays = await world.open('session=b')
     await world.synced(stays)
     const leaves = await typed(world, 'session=a', '<p>Start left</p>')
     await new Promise(resolve => setTimeout(resolve, 50))
@@ -261,17 +242,17 @@ describe('the site\'s Hocuspocus, on the owner, relay and pipeline', { timeout: 
   test('a window the API does not let edit the text, or one that names another site\'s room, is refused', async () => {
     const world = await start()
     site.fake.api.roles['session=visitor'] = 'anonymous'
-    const visitor = world.open('session=visitor')
-    const elsewhere = world.open('session=a', { name: `other.test${LIVE}#html@0` })
+    const visitor = await world.open('session=visitor')
+    const elsewhere = await world.open('session=a', { name: `other.test${LIVE}#html@0` })
 
     await until(() => visitor.refused && elsewhere.refused)
 
-    expect([visitor.synced, elsewhere.synced]).toEqual([false, false])
+    expect([visitor.synced, elsewhere.synced, visitor.pair]).toEqual([false, false, undefined])
   })
 
   test('a window whose typing the API refuses to save is told it is refused, so it goes read-only at once', async () => {
     const world = await start()
-    const window = world.open('session=a')
+    const window = await world.open('session=a')
     await world.synced(window)
     site.fake.api.roles['session=a'] = 'anonymous'
     type(window, '<p>Start refused</p>')
@@ -281,7 +262,7 @@ describe('the site\'s Hocuspocus, on the owner, relay and pipeline', { timeout: 
 
   test('a restore started over a window\'s room locks the text, goes ahead, and unlocks it once done', async () => {
     const world = await start()
-    const window = world.open('session=a')
+    const window = await world.open('session=a')
     await world.synced(window)
     window.on('stateless', ({ payload }: { payload: string }) => {
       const message = JSON.parse(payload) as { type?: string, opId?: string }
@@ -313,7 +294,7 @@ describe('the site\'s Hocuspocus, on the owner, relay and pipeline', { timeout: 
 
   test('a cwa:* key in the shared text changes nothing anyone reads', async () => {
     const world = await start()
-    const window = world.open('session=a')
+    const window = await world.open('session=a')
     await world.synced(window)
     const heard = window.heard.length
 
@@ -340,7 +321,7 @@ describe('the site\'s Hocuspocus, on the owner, relay and pipeline', { timeout: 
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     site.linking = () => Promise.reject(new Error('ECONNREFUSED'))
     const world = await start()
-    const window = world.open('session=a')
+    const window = await world.open('session=a')
     await world.synced(window)
     const row = site.fake.api.stateOf(LIVE)!
     site.fake.api.state = { ...row, state: encodeBlob({ y: texts.seed('<p>Start</p>'), gen: 0, lineage: 'lineage-1', term: 9, server: 'other', ops: 0 }, row.htmlHash, TEXT), version: row.version + 1 }
@@ -396,8 +377,8 @@ describe('a window\'s update, on the site\'s Hocuspocus', { timeout: 20_000 }, (
 
   async function twoWindows() {
     const world = await start()
-    const typist = world.open('session=a')
-    const other = world.open('session=b')
+    const typist = await world.open('session=a')
+    const other = await world.open('session=b')
     await world.synced(typist)
     await world.synced(other)
     words(typist.document).insert(5, ' abc')
@@ -434,14 +415,14 @@ describe('a window\'s update, on the site\'s Hocuspocus', { timeout: 20_000 }, (
     expect([other.closedWith, html(room(world)), room(world).store.pendingDs]).toEqual([UNAPPLIED_REASON, '<p>Start abc hello!</p>', null])
   })
 
-  test('a rejoin naming its old doc\'s ID merges the words that doc typed offline, saved as its person', async () => {
+  test('a rejoin naming its old doc\'s editor ID and grant merges the words that doc typed offline, saved as its person', async () => {
     const world = await start()
     const first = await typed(world)
     await until(() => world.stored() === '<p>Start typed</p>')
     await world.close(first)
     words(first.document).insert(0, 'offline ')
 
-    const again = world.open('session=a', { ids: [first.document.clientID] })
+    const again = await world.open('session=a', { pairs: [first.pair!] })
     await world.synced(again)
     Y.applyUpdate(again.document, Y.encodeStateAsUpdate(first.document, Y.encodeStateVector(again.document)), 'merged')
     await until(() => world.stored() === '<p>offline Start typed</p>')
@@ -456,7 +437,7 @@ describe('a window\'s update, on the site\'s Hocuspocus', { timeout: 20_000 }, (
     await world.close(first)
     words(first.document).insert(0, 'offline ')
 
-    const again = world.open('session=b')
+    const again = await world.open('session=b')
     await world.synced(again)
     Y.applyUpdate(again.document, Y.encodeStateAsUpdate(first.document, Y.encodeStateVector(again.document)), 'merged')
     await until(() => again.closedWith !== undefined)
@@ -464,39 +445,46 @@ describe('a window\'s update, on the site\'s Hocuspocus', { timeout: 20_000 }, (
     expect([again.closedWith, again.refused, html(room(world)), world.stored()]).toEqual([UNAPPLIED_REASON, false, '<p>Start typed</p>', '<p>Start typed</p>'])
   })
 
-  test('an editor ID the room holds whose owner Redis lost is never claimed anew: another user\'s window naming it joins, and its words under it are refused', async () => {
+  test('an editor ID the server issued to one user takes no words from another user\'s window naming it, while that user\'s next window, signed in again or not, merges under it', async () => {
     const world = await start()
-    const first = await typed(world)
-    await until(() => world.stored() === '<p>Start typed</p>')
-    await site.lone!.redis.hdel(namesOf(TEXT).authors(0), String(first.document.clientID))
+    site.fake.api.users['session=a2'] = '/_api/_/users/session=a'
+    const first = await world.open('session=a')
+    await world.synced(first)
+    await world.close(first)
+    words(first.document).insert(0, 'offline ')
 
-    const other = world.open('session=b', { ids: [first.document.clientID] })
+    const other = await world.open('session=b', { pairs: [first.pair!] })
     await world.synced(other)
-    const ahead = Object.assign(copyAs(0, other.document), { clientID: first.document.clientID })
-    words(ahead).insert(0, 'X')
-    sendUpdate(other, Y.encodeStateAsUpdate(ahead, Y.encodeStateVector(other.document)))
+    sendUpdate(other, Y.encodeStateAsUpdate(first.document, Y.encodeStateVector(other.document)))
     await until(() => other.closedWith !== undefined)
+    const again = await world.open('session=a2', { pairs: [first.pair!] })
+    await world.synced(again)
+    Y.applyUpdate(again.document, Y.encodeStateAsUpdate(first.document, Y.encodeStateVector(again.document)), 'merged')
+    await until(() => world.stored() === '<p>offline Start</p>')
 
-    expect([other.refused, other.closedWith, html(room(world))]).toEqual([false, UNAPPLIED_REASON, '<p>Start typed</p>'])
+    expect([other.closedWith, other.refused, again.closedWith]).toEqual([UNAPPLIED_REASON, false, undefined])
   })
 
-  test('an editor ID a window names before its room loads, which the room\'s row holds but names as nobody\'s, takes no words from it', async () => {
+  test('the servers\' own editor IDs, the owner\'s and its seed\'s, are never issued, so a window\'s words under them are refused', async () => {
     const fake = fakeApi()
     fake.api.state = rowOf('<p>Start</p>')
     const world = await start('<p>Start</p>', fake)
-    const seed = seedClientId('<p>Start</p>')
+    const owners = await world.open('session=b')
+    const seeds = await world.open('session=b')
+    await world.synced(owners)
+    await world.synced(seeds)
 
-    const other = world.open('session=b', { ids: [seed] })
-    await world.synced(other)
-    const ahead = Object.assign(copyAs(0, other.document), { clientID: seed })
-    words(ahead).insert(0, 'X')
-    sendUpdate(other, Y.encodeStateAsUpdate(ahead, Y.encodeStateVector(other.document)))
-    await until(() => other.closedWith !== undefined)
+    for (const [window, client] of [[owners, room(world).clientID], [seeds, seedClientId('<p>Start</p>')]] as const) {
+      const ahead = Object.assign(copyAs(0, window.document), { clientID: client })
+      words(ahead).insert(0, 'X')
+      sendUpdate(window, Y.encodeStateAsUpdate(ahead, Y.encodeStateVector(window.document)))
+    }
+    await until(() => !!owners.closedWith && !!seeds.closedWith)
 
-    expect([other.closedWith, html(room(world))]).toEqual([UNAPPLIED_REASON, '<p>Start</p>'])
+    expect([owners.closedWith, seeds.closedWith, html(room(world))]).toEqual([UNAPPLIED_REASON, UNAPPLIED_REASON, '<p>Start</p>'])
   })
 
-  test('after the server restarts, an editor ID its saved text names as one user\'s takes no words from another user\'s window, and still merges that user\'s', async () => {
+  test('after the server restarts, a grant still names its editor ID for the user it was issued to, and for no one else', async () => {
     const before = await start()
     const first = await typed(before)
     await until(() => before.stored() === '<p>Start typed</p>')
@@ -505,11 +493,11 @@ describe('a window\'s update, on the site\'s Hocuspocus', { timeout: 20_000 }, (
     await Promise.all(running.splice(0).map(stop => stop()))
     const world = await start('<p>Start</p>', site.fake)
 
-    const other = world.open('session=b', { ids: [first.document.clientID] })
+    const other = await world.open('session=b', { pairs: [first.pair!] })
     await world.synced(other)
     sendUpdate(other, Y.encodeStateAsUpdate(first.document, Y.encodeStateVector(other.document)))
     await until(() => other.closedWith !== undefined)
-    const again = world.open('session=a', { ids: [first.document.clientID] })
+    const again = await world.open('session=a', { pairs: [first.pair!] })
     await world.synced(again)
     Y.applyUpdate(again.document, Y.encodeStateAsUpdate(first.document, Y.encodeStateVector(again.document)), 'merged')
     await until(() => world.stored() === '<p>offline Start typed</p>')
@@ -517,26 +505,76 @@ describe('a window\'s update, on the site\'s Hocuspocus', { timeout: 20_000 }, (
     expect([other.closedWith, again.closedWith]).toEqual([UNAPPLIED_REASON, undefined])
   })
 
-  test('after the server restarts, a user\'s rejoin naming first the editor ID its saved text names as theirs merges its words', async () => {
-    const before = await start()
-    const first = await typed(before)
-    await until(() => before.stored() === '<p>Start typed</p>')
-    await before.close(first)
+  test('a rejoin whose kept grant is more than a week old still joins, and the merge of the words under it is refused with its own close', async () => {
+    const world = await start()
+    const first = await typed(world)
+    await until(() => world.stored() === '<p>Start typed</p>')
+    await world.close(first)
     words(first.document).insert(0, 'offline ')
-    await Promise.all(running.splice(0).map(stop => stop()))
-    const world = await start('<p>Start</p>', site.fake)
+    const client = first.document.clientID
+    const scope = { site: HOST, iri: LIVE, field: 'html', gen: 0, user: '/_api/_/users/session=a' }
+    const old = `${client}.${createGrants(TEST_SECRET).issue(scope, Date.now() - GRANT_MS - 1000, client).grant}`
 
-    const again = world.open('session=a', { ids: [first.document.clientID] })
+    const again = await world.open('session=a', { pairs: [old] })
     await world.synced(again)
     Y.applyUpdate(again.document, Y.encodeStateAsUpdate(first.document, Y.encodeStateVector(again.document)), 'merged')
-    await until(() => world.stored() === '<p>offline Start typed</p>')
+    await until(() => again.closedWith !== undefined)
 
-    expect(again.closedWith).toBeUndefined()
+    expect([again.closedWith, again.refused, html(room(world))]).toEqual([UNAPPLIED_REASON, false, '<p>Start typed</p>'])
   })
 
-  test('Keep mine puts back words typed under IDs nobody owns, as the server\'s edit', async () => {
+  test('an editor ID is issued with a grant for the text, field and gen it was asked for, named for the user its cookie names', async () => {
     const world = await start()
-    const window = world.open('session=a')
+    issuing.next = [9]
+
+    const issued = await world.collaboration.issue({ site: HOST, cookie: 'session=a', iri: LIVE, field: 'title', gen: 2, address: '127.0.0.1' })
+    const [, at, signature] = `9.${issued!.grant}`.split('.')
+    const verified = (scope: Partial<GrantScope>) => [...createGrants(TEST_SECRET).verified([{ clientId: 9, issuedAt: Number(at), signature: signature! }], { site: HOST, iri: LIVE, field: 'title', gen: 2, user: '/_api/_/users/session=a', ...scope }, Date.now())]
+
+    expect([issued!.clientId, verified({}), verified({ gen: 0 }), verified({ field: 'html' }), verified({ user: '/_api/_/users/session=b' })]).toEqual([9, [9], [], [], []])
+  })
+
+  test('two windows of one user are each issued their own editor ID, and both windows\' typing reaches the room and is saved as that user', async () => {
+    const world = await start()
+    const one = await world.open('session=a')
+    const two = await world.open('session=a')
+    await world.synced(one)
+    await world.synced(two)
+
+    words(one.document).insert(5, ' one')
+    await until(() => html(two.document) === '<p>Start one</p>')
+    words(two.document).insert(9, ' two')
+    await until(() => world.stored() === '<p>Start one two</p>')
+
+    expect([one.document.clientID !== two.document.clientID, one.closedWith, two.closedWith, [...new Set(world.writes().filter(({ request }) => !request.includes('collaboration_states')).map(({ cookie }) => cookie))]]).toEqual([true, undefined, undefined, ['session=a']])
+  })
+
+  test('a window issued a 53-bit editor ID types, undoes, and is seen and saved, with its caret and relative positions read back whole', async () => {
+    const wide = Number.MAX_SAFE_INTEGER
+    const world = await start()
+    issuing.next = [wide]
+    const mine = await world.open('session=a')
+    const other = await world.open('session=b')
+    await world.synced(mine)
+    await world.synced(other)
+
+    const undo = new Y.UndoManager(words(mine.document), { captureTimeout: 0 })
+    words(mine.document).insert(5, ' wide')
+    words(mine.document).insert(10, ' gone')
+    undo.undo()
+    const at = Y.createRelativePositionFromTypeIndex(words(mine.document), 8)
+    mine.awareness!.setLocalState({ user: { userId: '/_api/_/users/session=a', color: '#111' }, cursor: { anchor: Y.relativePositionToJSON(at), head: Y.relativePositionToJSON(at) } })
+    await until(() => html(other.document) === '<p>Start wide</p>' && !!other.awareness!.getStates().get(wide)?.cursor)
+    await until(() => world.stored() === '<p>Start wide</p>')
+    const seen = other.awareness!.getStates().get(wide)!.cursor.anchor
+    const index = Y.createAbsolutePositionFromRelativePosition(Y.createRelativePositionFromJSON(seen), other.document)?.index
+
+    expect([mine.document.clientID, room(world).store.clients.has(wide), at.item?.client, Y.decodeRelativePosition(Y.encodeRelativePosition(at)).item?.client, index, mine.closedWith]).toEqual([wide, true, wide, wide, 8, undefined])
+  })
+
+  test('Keep mine puts back words typed under editor IDs the server never issued, as the server\'s own edit', async () => {
+    const world = await start()
+    const window = await world.open('session=a')
     await world.synced(window)
     window.on('stateless', ({ payload }: { payload: string }) => {
       const message = JSON.parse(payload) as { type?: string, opId?: string }
@@ -569,8 +607,8 @@ describe('a window\'s caret, on the site\'s Hocuspocus', { timeout: 20_000 }, ()
 
   test('each window sees the other\'s caret as the user it is, never one it claims or sets for another\'s editor ID', async () => {
     const world = await start()
-    const ann = world.open('session=a')
-    const ben = world.open('session=b')
+    const ann = await world.open('session=a')
+    const ben = await world.open('session=b')
     await world.synced(ann)
     await world.synced(ben)
     const userOf = (window: HocuspocusProvider, client: number) => (window.awareness!.getStates().get(client)?.user as { userId?: string, color?: string } | undefined)

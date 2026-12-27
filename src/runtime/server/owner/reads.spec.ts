@@ -9,7 +9,7 @@ const LIVE = '/_api/component/html_contents/1'
 const DRAFT = '/_api/component/html_contents/2'
 const ROW = '/_/collaboration_states/9'
 const y = Y.encodeStateAsUpdate(new Y.Doc())
-const blob = { y, gen: 1, lineage: 'l-1', term: 3, server: 's', ops: 2, authors: { users: [], ids: [] } }
+const blob = { y, gen: 1, lineage: 'l-1', term: 3, server: 's', ops: 2 }
 const stored = (version = 4) => ({ '@id': ROW, 'state': blobs.encode(blob, 'h'), 'htmlHash': 'h', 'forVersion': 1, '_metadata': { version } })
 
 function api(answer: (request: OwnerRequest) => Answer) {

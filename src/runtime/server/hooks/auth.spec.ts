@@ -1,37 +1,38 @@
 import { describe, expect, test } from 'vitest'
-import { fakeApi, HOST, roomOf, serverFetchOver } from '../../../../test/utils/site-collaboration'
+import { fakeApi, HOST, LIVE, roomOf, serverFetchOver } from '../../../../test/utils/site-collaboration'
+import { TEST_SECRET } from '../../../../test/utils/signed-blobs'
 import { createApiFetch } from '../saving/api'
 import { createJoinThrottle } from '../access/join-throttle'
 import { createTextAccess } from '../access/text-of'
-import type { ApiResponse, Redis } from '../owner/ports'
-import { TAKEN_REASON } from '../../co-editing/shared-text'
-import { createFakeRedis } from '../../../../test/utils/fake-redis'
-import { createAuthors } from '../access/authors'
-import { SESSION_CLOSES } from './closes'
+import type { ApiResponse } from '../owner/ports'
+import { createGrants, GRANT_MS } from '../access/grants'
 import { createAuth } from './auth'
 import type { Person } from './sessions'
 
+const NOW = 1_800_000_000_000
+const USER = '/_api/_/users/session=a'
+const SCOPE = { site: HOST, iri: LIVE, field: 'html', gen: 0, user: USER }
+const grants = createGrants(TEST_SECRET)
+const pairOf = (scope = SCOPE, clientId = 7, at = NOW) => {
+  const { grant } = grants.issue(scope, at, clientId)
+  return `${clientId}.${grant}`
+}
+
 function world() {
   const fake = fakeApi()
-  const redisServer = createFakeRedis()
-  const redis = redisServer.client('a') as unknown as Redis
-  const authors = createAuthors({ redis, key: 'authors' })
   const textAccess = createTextAccess(async () => createApiFetch(cookie => serverFetchOver(() => fake)({ cookie }) as never))
   const letIn: Person[] = []
-  const claims: [Person, number[]][] = []
   const auth = createAuth({
     textAccess,
     joins: createJoinThrottle({ limit: 300, windowMs: 60_000 }),
     letIn: person => letIn.push(person),
     known: () => false,
     log: () => {},
-    claim: (person, ids) => {
-      claims.push([person, ids])
-      return authors.claim(ids, person.user)
-    },
+    grants,
+    now: () => NOW,
   })
-  const join = (cookie = 'session=a', token = '7') => auth({ requestHeaders: new Headers({ 'cookie': cookie, 'x-forwarded-host': HOST }), documentName: roomOf(), context: { address: '127.0.0.1' }, token })
-  return { fake, join, authors, letIn, claims, redis: redisServer }
+  const join = (cookie = 'session=a', token = pairOf(), documentName = roomOf()) => auth({ requestHeaders: new Headers({ 'cookie': cookie, 'x-forwarded-host': HOST }), documentName, context: { address: '127.0.0.1' }, token })
+  return { fake, join, letIn }
 }
 
 describe('letting a window in', () => {
@@ -62,57 +63,75 @@ describe('letting a window in', () => {
   })
 })
 
-describe('a window\'s editor IDs, named in its join\'s token', () => {
-  test('are claimed for its user before it is let in', async () => {
-    const { join, authors, letIn, claims } = world()
+describe('a window\'s editor IDs, named in its join\'s token with their grants', () => {
+  test('are those the server issued to its user for its text and gen, the whole 53 bits of each', async () => {
+    const { join, letIn } = world()
 
-    const person = await join('session=a', '7,4294967295')
+    const person = await join('session=a', [pairOf(SCOPE, 7), pairOf(SCOPE, Number.MAX_SAFE_INTEGER)].join(','))
 
-    expect([claims.map(([who, ids]) => [who === person, ids]), letIn, await authors.owner(7), await authors.owner(4294967295)]).toEqual([[[true, [7, 4294967295]]], [person], '/_api/_/users/session=a', '/_api/_/users/session=a'])
+    expect([[...person.ids], letIn]).toEqual([[7, Number.MAX_SAFE_INTEGER], [person]])
+  })
+
+  test.each([
+    ['gen', { ...SCOPE, gen: 2 }, roomOf(LIVE, 2)],
+    ['field', { ...SCOPE, field: 'title' }, `${HOST}${LIVE}#title@0`],
+  ])('are named for the room\'s own %s', async (_, scope, room) => {
+    const { join } = world()
+
+    expect([...(await join('session=a', pairOf(scope, 9), room)).ids]).toEqual([9])
   })
 
   test('the same user, through another cookie, may name them again', async () => {
     const { fake, join } = world()
-    fake.api.users['session=a2'] = '/_api/_/users/session=a'
-    await join('session=a', '7')
+    fake.api.users['session=a2'] = USER
 
-    await expect(join('session=a2', '7')).resolves.toMatchObject({ user: '/_api/_/users/session=a' })
-  })
-
-  test('one another user owns refuses the join as taken, never as forbidden, and lets nobody in', async () => {
-    const { join, letIn } = world()
-    await join('session=a', '7')
-
-    await expect(join('session=b', '8,7')).rejects.toMatchObject({ reason: TAKEN_REASON })
-    expect(letIn).toHaveLength(1)
-  })
-
-  test('a claim Redis cannot answer refuses the join as Redis lost, never as forbidden, and lets nobody in', async () => {
-    const { join, letIn, redis } = world()
-    redis.down = true
-
-    await expect(join('session=a', '7')).rejects.toMatchObject({ reason: SESSION_CLOSES.redis.reason })
-    expect(letIn).toEqual([])
+    expect([...(await join('session=a2', pairOf())).ids]).toEqual([7])
   })
 
   test.each([
-    ['empty', ''],
-    ['of words', 'abc'],
-    ['ending in a comma', '7,'],
-    ['with an empty ID', '7,,8'],
-    ['with a negative ID', '-1'],
-    ['with an ID past 32 bits', '4294967296'],
-    ['of 65 IDs', Array.from({ length: 65 }, (_, at) => at).join(',')],
-  ])('a token %s is refused, claiming nothing', async (_, token) => {
-    const { join, claims } = world()
+    ['another user', { ...SCOPE, user: '/_api/_/users/session=b' }, NOW],
+    ['another text', { ...SCOPE, iri: '/_api/component/html_contents/2' }, NOW],
+    ['another field', { ...SCOPE, field: 'title' }, NOW],
+    ['another gen', { ...SCOPE, gen: 1 }, NOW],
+    ['another site', { ...SCOPE, site: 'other.test' }, NOW],
+    ['more than a week ago', SCOPE, NOW - GRANT_MS - 1],
+  ])('one issued for %s is not the window\'s, though the window is let in', async (_, scope, at) => {
+    const { join, letIn } = world()
 
-    await expect(join('session=a', token)).rejects.toThrow()
-    expect(claims).toEqual([])
+    const person = await join('session=a', [pairOf(scope, 8, at), pairOf(SCOPE, 7)].join(','))
+
+    expect([[...person.ids], letIn]).toEqual([[7], [person]])
   })
 
-  test('a token of 64 editor IDs is let in', async () => {
+  test('one whose grant was signed under another secret is not the window\'s', async () => {
+    const { join } = world()
+    const { grant } = createGrants(`${TEST_SECRET} and more`).issue(SCOPE, NOW, 8)
+
+    expect([...(await join('session=a', `8.${grant}`)).ids]).toEqual([])
+  })
+
+  test('a token naming none lets the window in with no editor ID of its own', async () => {
     const { join } = world()
 
-    await expect(join('session=a', Array.from({ length: 64 }, (_, at) => at).join(','))).resolves.toBeDefined()
+    expect([...(await join('session=a', '')).ids]).toEqual([])
+  })
+
+  test.each([
+    ['of words', 'abc'],
+    ['of editor IDs alone', '7,8'],
+    ['ending in a comma', `${pairOf()},`],
+    ['with an empty pair', `${pairOf()},,${pairOf()}`],
+    ['of 65 pairs', Array.from({ length: 65 }, (_, at) => pairOf(SCOPE, at + 1)).join(',')],
+  ])('a token %s is refused without asking the API, and nobody is let in', async (_, token) => {
+    const { fake, join, letIn } = world()
+
+    await expect(join('session=a', token)).rejects.toThrow()
+    expect([letIn, fake.api.requests]).toEqual([[], []])
+  })
+
+  test('a token of 64 pairs is let in', async () => {
+    const { join } = world()
+
+    expect((await join('session=a', Array.from({ length: 64 }, (_, at) => pairOf(SCOPE, at + 1)).join(','))).ids.size).toBe(64)
   })
 })

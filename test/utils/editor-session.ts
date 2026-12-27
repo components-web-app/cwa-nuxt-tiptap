@@ -1,4 +1,4 @@
-// A stand-in for co-editing's useTextSession, as contracts.ts gives it to the editor: rooms by name, joins on fresh copies that sync with their room, and the lock, conflict and notices driven by the test.
+// A stand-in for co-editing's useTextSession, as contracts.ts gives it to the editor: rooms by name, joins on fresh copies that sync with their room, each under the editor ID the test gives or a random one, and the lock, conflict and notices driven by the test.
 import { ref, shallowRef, watch } from 'vue'
 import { vi } from 'vitest'
 import * as Y from 'yjs'
@@ -41,6 +41,7 @@ const seeds: Record<string, string | null | undefined> = {}
 const sessions: FakeSession[] = []
 const timing = { joinMs: 0, beforeBuild: undefined as undefined | (() => void) }
 const ELSEWHERE = Symbol('elsewhere')
+const clientIds: number[] = []
 
 function roomOf(name: string) {
   let room = rooms.get(name)
@@ -81,6 +82,7 @@ function startSession(deps: TextSessionDeps): TextSession {
     const doc = new Y.Doc()
     const remote = Symbol('room')
     Y.applyUpdate(doc, Y.encodeStateAsUpdate(room), remote)
+    clientIds.length && (doc.clientID = clientIds.shift()!)
     const toRoom = (update: Uint8Array, origin: unknown) => origin !== remote && Y.applyUpdate(room, update, doc)
     const fromRoom = (update: Uint8Array, origin: unknown) => origin !== doc && Y.applyUpdate(doc, update, remote)
     doc.on('update', toRoom)
@@ -191,6 +193,7 @@ export const editorSessions = {
   useTextSession: startSession,
   seeds,
   timing,
+  clientIds,
   all: () => sessions,
   last: () => sessions.at(-1)!,
   open: () => sessions.flatMap(fake => fake.joins.filter(made => !made.ended).map(made => made.name)),
@@ -205,5 +208,6 @@ export const editorSessions = {
     Object.keys(seeds).forEach(name => delete seeds[name])
     timing.joinMs = 0
     timing.beforeBuild = undefined
+    clientIds.splice(0)
   },
 }

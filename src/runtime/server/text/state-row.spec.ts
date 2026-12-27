@@ -14,17 +14,17 @@ function yOf(word: string) {
 const item = (state: unknown, more: Record<string, unknown> = {}) => ({ '@id': '/_api/_/collaboration_states/4', '@type': 'CollaborationState', 'component': '/_api/component/html_contents/1', 'field': 'html', state, 'htmlHash': 'abc', 'forVersion': 2, '_metadata': { version: 5 }, ...more })
 
 describe('a version\'s state row', () => {
-  test('the blob {y, gen, lineage, term, server, ops, authors} round-trips beside htmlHash, version and forVersion', () => {
+  test('the blob {y, gen, lineage, term, server, ops} round-trips beside htmlHash, version and forVersion', () => {
     const y = yOf('Hello')
-    const state = encodeBlob({ y, gen: 3, lineage: 'l-1', term: 9, server: 'a', ops: 4, authors: { users: ['/u/1'], ids: [[7, 0]] } }, 'abc')
+    const state = encodeBlob({ y, gen: 3, lineage: 'l-1', term: 9, server: 'a', ops: 4 }, 'abc')
 
-    expect(readRow(item(state), blobs)).toEqual({ iri: '/_api/_/collaboration_states/4', version: 5, forVersion: 2, htmlHash: 'abc', state, y, gen: 3, lineage: 'l-1', term: 9, server: 'a', ops: 4, authors: { users: ['/u/1'], ids: [[7, 0]] } })
+    expect(readRow(item(state), blobs)).toEqual({ iri: '/_api/_/collaboration_states/4', version: 5, forVersion: 2, htmlHash: 'abc', state, y, gen: 3, lineage: 'l-1', term: 9, server: 'a', ops: 4 })
   })
 
   test('the row holds no op, so nothing in it can lock a text', () => {
     const state = JSON.stringify({ ...JSON.parse(encodeBlob({ y: yOf('A'), gen: 0, lineage: 'l-1', term: 1, server: 'a', ops: 0 }, 'abc')), op: { kind: 'publish', until: 9e15 } })
 
-    expect(Object.keys(readRow(item(state), blobs)!).sort()).toEqual(['authors', 'forVersion', 'gen', 'htmlHash', 'iri', 'lineage', 'ops', 'server', 'state', 'term', 'version', 'y'])
+    expect(Object.keys(readRow(item(state), blobs)!).sort()).toEqual(['forVersion', 'gen', 'htmlHash', 'iri', 'lineage', 'ops', 'server', 'state', 'term', 'version', 'y'])
   })
 
   test('the state holds no window ids, people or awareness', async () => {
@@ -35,7 +35,7 @@ describe('a version\'s state row', () => {
     const doc = new Y.Doc()
     Y.applyUpdate(doc, site.storedState()!.y)
 
-    expect([Object.keys(JSON.parse(site.api.state!.state)).sort(), [...doc.share.keys()], site.api.state!.state.includes('alice'), site.api.state!.state.includes(window.id)]).toEqual([['authors', 'gen', 'lineage', 'ops', 'server', 'signature', 'term', 'y'], ['default'], false, false])
+    expect([Object.keys(JSON.parse(site.api.state!.state)).sort(), [...doc.share.keys()], site.api.state!.state.includes('alice'), site.api.state!.state.includes(window.id)]).toEqual([['gen', 'lineage', 'ops', 'server', 'signature', 'term', 'y'], ['default'], false, false])
   })
 
   test('typing on a draft writes the draft\'s own row, never the live version\'s', async () => {
@@ -63,7 +63,7 @@ describe('a version\'s state row', () => {
   })
 
   test.each([
-    ['signed under another secret', createStateBlobs('another secret, of at least 32 characters').of(TEST_TEXT).encode({ y: yOf('A'), gen: 3, lineage: 'l-1', term: 1, server: 'a', ops: 0, authors: { users: [], ids: [] } }, 'abc'), 3],
+    ['signed under another secret', createStateBlobs('another secret, of at least 32 characters').of(TEST_TEXT).encode({ y: yOf('A'), gen: 3, lineage: 'l-1', term: 1, server: 'a', ops: 0 }, 'abc'), 3],
     ['of the earlier form', JSON.stringify({ doc: 'AAA=', ledger: { at: {} } }), 0],
     ['that is not JSON', '{"y":', 0],
     ['naming a generation that is text', JSON.stringify({ gen: '3' }), 0],

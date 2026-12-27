@@ -49,7 +49,6 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
   const writes: Written[] = []
   const saves: { input: SaveInput, holder?: Holder, html: Html }[] = []
   const retargets: Target[] = []
-  const reserved: Uint8Array[] = []
   const holds: boolean[] = []
   const logs: { event: string, fields?: Record<string, unknown> }[] = []
   const state = { acting: true, ops: 0, typist: { server: 'a', conn: 'a1' } as Holder | undefined, history: 'Ann' as string | undefined, present: [...servers], keyed: [] as string[] }
@@ -103,7 +102,6 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
     writes,
     saves,
     retargets,
-    reserved,
     holds,
     logs,
     state,
@@ -180,13 +178,10 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
       : { status: 403 },
     writeRow: async (target, y, written) => {
       writes.push({ iri: target.iri, forVersion: target.version, y, html: written, hash: texts.hash(written), created: !target.row })
-      const row: Row = { iri: `${target.iri}/row`, version: writes.length, forVersion: target.version, htmlHash: texts.hash(written), state: '', y, gen: 0, lineage: room.lineage, term: 1, server: 'a', ops: state.ops, authors: { users: [], ids: [] } }
+      const row: Row = { iri: `${target.iri}/row`, version: writes.length, forVersion: target.version, htmlHash: texts.hash(written), state: '', y, gen: 0, lineage: room.lineage, term: 1, server: 'a', ops: state.ops }
       const known = api.get(target.iri)
       known && api.set(target.iri, { ...known, row })
       return row
-    },
-    reserve: async (update) => {
-      reserved.push(update)
     },
     retarget: (target, saved?: Saved) => {
       retargets.push(target)

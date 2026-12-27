@@ -17,6 +17,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 - Each field has one shared text across its draft and published versions, so the first save that makes a draft, and a Publish, no longer move or rebuild anyone's editor; the live version shown beside a draft is edited alone [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - Needs the API Components Bundle 2.0.0-beta.3 or later [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A site run on several Nuxt servers must link them with a Redis that never evicts keys (`maxmemory-policy noeviction`), and a server that sees another saving the same text warns, naming `NUXT_CWA_REDIS_URL` [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- Each editor asks the site's server at `/_cwa/collaboration/id` for the ID it types under before it joins a text, so a proxy must pass that route through too [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A text whose history passes 1 MB is rebuilt from its saved HTML the next time it is opened after nobody had it open [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 
 ## [0.1.0-alpha.14] - 2026-12-25

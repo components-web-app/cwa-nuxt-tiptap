@@ -223,6 +223,7 @@ The text stays read-only in your window until you choose. Anyone who had nothing
 - On a site run on several servers, editing pauses on a server that can't reach Redis until Redis is back: its editors join again and again, and after 20 seconds are read-only with *The server for this text can't be reached.* What they typed stays on screen. The server warns when Redis goes and when it is back.
 - Changing `NUXT_CWA_COLLABORATION_SECRET` starts each shared text again from its saved HTML the next time it is opened. During a rolling deploy that changes it, servers on the old and new value can't read each other's records, so a text open across both can be rebuilt more than once, and anyone with unsaved words then is shown them. Change it only with every server stopped, or keep it.
 - A single change over 1 MB, such as a very large paste, is refused.
+- Words typed in a window that stays offline for more than a week can't go back in by themselves when it reconnects: the editor shows them, and you can keep them.
 - A text keeps its whole history while it is edited. Once that passes 1 MB, it is rebuilt from the saved HTML the next time someone opens the text after nobody had it open; anyone with the page still open then joins the rebuilt text. A text someone always has open keeps growing, and at 8 MB its saves fail and the server logs it.
 - With WebSocket support on, Nitro's Node server accepts a WebSocket upgrade on any path. Only `/_cwa/collaboration` does anything with it.
 
@@ -232,16 +233,16 @@ The Nuxt server holds each shared text and each admin's WebSocket, so co-editing
 
 | Environment variable | What it does |
 |---|---|
-| `NUXT_CWA_COLLABORATION_SECRET` | Required for co-editing: at least 32 characters, for example the output of `openssl rand -base64 48`. The server signs the records it keeps for each shared text with it, so every server of one site needs the same value. Without it, or with a shorter one, co-editing doesn't start: the server logs an error naming this setting, and editors see *The server for this text can't be reached.* Changing it starts each shared text again from its saved HTML the next time it is opened |
+| `NUXT_CWA_COLLABORATION_SECRET` | Required for co-editing: at least 32 characters, for example the output of `openssl rand -base64 48`. The server signs the records it keeps for each shared text, and the editor IDs it gives each window, with it, so every server of one site needs the same value. Without it, or with a shorter one, co-editing doesn't start: the server logs an error naming this setting, and editors see *The server for this text can't be reached.* Changing it starts each shared text again from its saved HTML the next time it is opened |
 | `NUXT_CWA_REDIS_URL` | Needed for a site run on several Nuxt servers (the template's scaled mode): links them through Redis, so typing crosses between them at once. Use `rediss://` for TLS. The database is the path, such as `redis://redis:6379/1`. Run it with `maxmemory-policy noeviction`, so it never drops the keys the servers keep there. Leave it unset for one server |
 | `NUXT_CWA_REDIS_PASSWORD` | The Redis password, when it isn't in the URL |
 | `NUXT_CWA_COLLABORATION_LOG` | `true` or `1` logs one line per connection, save and Redis change on each server, with no cookies or text |
 
 ### Your proxy
 
-The module adds a WebSocket route at `/_cwa/collaboration`, and a plain `POST` route at `/_cwa/collaboration/op` that a Publish, Delete or Restore uses when no editor is open on the text. A proxy in front of the Nuxt server must:
+The module adds a WebSocket route at `/_cwa/collaboration`, a plain `GET` route at `/_cwa/collaboration/id` that each editor asks before it joins a text, and a plain `POST` route at `/_cwa/collaboration/op` that a Publish, Delete or Restore uses when no editor is open on the text. A proxy in front of the Nuxt server must:
 
-- pass both through, and WebSocket upgrades with long idle timeouts and no buffering;
+- pass all three through, and WebSocket upgrades with long idle timeouts and no buffering;
 - set `X-Forwarded-For` to the visitor's address, and `X-Forwarded-Host` to the host they reached, overwriting whatever the visitor sent, never adding to it.
 
 The server checks a connection's `Origin` against `X-Forwarded-Host`. It counts failed joins by the last `X-Forwarded-For` address, or by the connection's own address when there is no such header, and once an address has failed 300 times in a minute, refuses its new joins without asking the API until the minute has room again; a signed-in admin already connected to this server still gets in. Behind a proxy that passes the visitor's own headers through, neither check holds, so don't run co-editing behind one. The CWA template's Caddy does both.

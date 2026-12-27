@@ -1,6 +1,5 @@
-// Sets up the site's own Hocuspocus for co-editing: linked to the other servers through Redis, each window's session let in once by the join guard and by its cookie with its editor IDs claimed for its user, each update taken only if it applies whole under IDs its user owns and its awareness only for those IDs, named as that user, loaded, joined, heard and let go by the hooks, its access checked again while it stays, and an admin's plain request to start or finish an action.
+// Sets up the site's own Hocuspocus for co-editing: linked to the other servers through Redis, an editor ID and its grant issued to whoever may edit a text, each window's session let in once by the join guard and by its cookie with the IDs its grants name, each update taken only if it applies whole under those IDs and its awareness only for them, named as its user, loaded, joined, heard and let go by the hooks, its access checked again while it stays, and an admin's plain request to start or finish an action.
 import { randomUUID } from 'node:crypto'
-import type * as Y from 'yjs'
 import { hostname } from 'node:os'
 import { Hocuspocus } from '@hocuspocus/server'
 import type { Extension } from '@hocuspocus/server'
@@ -14,15 +13,12 @@ import { guardUpdates } from './text/update-guard'
 import { storeNothing } from './owner/hocuspocus'
 import type { Clock } from './owner/ports'
 import type { EntryAnswer, OpRequest } from './operations/entry'
-import { createAccess, RECHECK_MS } from './access/access'
+import { createAccess, RECHECK_MS, personKey } from './access/access'
 import { createJoinThrottle } from './access/join-throttle'
 import { createTextAccess } from './access/text-of'
-import { createAuthors } from './access/authors'
 import { guardAwareness } from './access/awareness-guard'
-import { namesOf } from './owner/names'
-import { rowAuthors } from './owner/row-authors'
+import { createGrants, newClientId } from './access/grants'
 import { rememberedGen } from './owner/present'
-import { genOf } from './relay/lineage'
 import { linkServers } from './linking/linked-servers'
 import { createLoneRedis } from './linking/lone-redis'
 import { collaborationLogOn, createCollaborationLog } from './collaboration-log'
@@ -50,6 +46,7 @@ export type Collaboration = Awaited<ReturnType<typeof createCollaboration>>
 export async function createCollaboration(secret: string) {
   const texts = createTexts(configs)
   const blobs = createStateBlobs(secret)
+  const grants = createGrants(secret)
   const server = randomUUID()
   const settings = useRuntimeConfig().cwa
   const log = createCollaborationLog({ enabled: collaborationLogOn(settings?.collaborationLog), host: hostname() })
@@ -58,9 +55,7 @@ export async function createCollaboration(secret: string) {
   const linked = await linkServers(settings ?? {}, {
     warn: (message) => {
       console.warn(`[@cwa/nuxt-tiptap] ${message}`)
-      const back = message.startsWith('Redis is back')
-      log(back ? 'redis-back' : 'redis-lost')
-      back && sites.owned().forEach(async ({ site, text }) => (await sites.of(site)).owning.owner(text)?.reseed().catch(() => {}))
+      log(message.startsWith('Redis is back') ? 'redis-back' : 'redis-lost')
     },
     lost: () => sites.all().forEach(site => site.then(({ owning }) => owning.relay.lost(), () => {})),
     isLoaded: (name, document) => hocuspocus.documents.get(name) === document,
@@ -102,20 +97,15 @@ export async function createCollaboration(secret: string) {
   // out needs room: 300 failed joins a minute is about ten of them reloading a thirty-field page each minute.
   const joins = createJoinThrottle({ limit: 300, windowMs: 60_000 })
   const guard = createJoinGuard({ redis })
-  const authorsOf = (person: Person) => createAuthors({ redis, key: namesOf(person.text).authors(genOf(person.room)) })
-  const seeded = new WeakMap<Y.Doc, Map<number, string>>()
-  async function claim(person: Person, ids: number[]) {
-    person.won = await authorsOf(person).take(ids, person.user)
-    return !!person.won
-  }
+  const known = (key: string) => sessions.people().some(person => person.key === key)
 
   const hocuspocus: Hocuspocus = new Hocuspocus({
     quiet: true,
     yDocOptions: { gc: false, gcFilter: () => true },
-    extensions: [guard.extension, limitMessages(), access.extension, guardUpdates({ authorsOf, seeded: doc => seeded.get(doc) }), guardAwareness({ authorsOf }), ...(extension ? [extension] : []), ...(import.meta.dev ? [new Logger() as Extension] : [])],
+    extensions: [guard.extension, limitMessages(), access.extension, guardUpdates(), guardAwareness(), ...(extension ? [extension] : []), ...(import.meta.dev ? [new Logger() as Extension] : [])],
     ...storeNothing,
-    onAuthenticate: createAuth({ textAccess, joins, letIn: person => access.letIn(person), known: key => sessions.people().some(person => person.key === key), log, claim }),
-    onLoadDocument: createLoad({ server, clock, blobs, owners: (text, gen) => rowAuthors({ redis, text })(gen), remembered: text => rememberedGen(redis, text), seeded: (doc, named) => seeded.set(doc, named), siteOf: relayOf }),
+    onAuthenticate: createAuth({ textAccess, joins, letIn: person => access.letIn(person), known, log, grants }),
+    onLoadDocument: createLoad({ server, clock, blobs, remembered: text => rememberedGen(redis, text), siteOf: relayOf }),
     connected: createJoin({ refusal: guard.refusal, sessions, siteOf: relayOf, log }),
     onDisconnect: createLeave({ sessions, siteOf: relayOf, forget: key => access.forget(key), log }),
     onStateless: createStateless({ siteOf: relayOf }),
@@ -131,6 +121,10 @@ export async function createCollaboration(secret: string) {
 
   return {
     hocuspocus,
+    async issue({ site, cookie, iri, field, gen, address }: { site: string, cookie: string, iri: string, field: string, gen: number, address: string }) {
+      const editor = await joins.join(address, () => textAccess.editorOf(site, cookie, iri, field), known(personKey(site, cookie))).catch(() => undefined)
+      return editor && grants.issue({ site, iri, field, gen, user: editor.user }, clock.now(), newClientId())
+    },
     async operate({ site, cookie, iri, field, body, closed }: OpRequest & { site: string, cookie: string, closed: Promise<unknown> }): Promise<EntryAnswer> {
       const known = await textAccess.textOf(site, cookie, iri, field).catch(() => undefined)
       if (!known) {

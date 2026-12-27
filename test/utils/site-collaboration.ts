@@ -1,13 +1,14 @@
-// The site's own Hocuspocus over real sockets, with windows that sign in by cookie and name their editor IDs as the browser does, over the one fake API through the module's server fetch.
+// The site's own Hocuspocus over real sockets, with windows that sign in by cookie, each asking the server for its editor ID first and naming it and any pairs it kept as the browser does, over the one fake API through the module's server fetch.
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { WebSocket, WebSocketServer } from 'ws'
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider'
-import type * as Y from 'yjs'
+import * as Y from 'yjs'
 import type { Collaboration } from '../../src/runtime/server/collaboration'
 import { decodeMessage } from '../../src/runtime/co-editing/protocol'
 import type { Messages } from '../../src/runtime/co-editing/protocol'
 import { createTexts } from '../../src/runtime/server/text/text'
+import { parseRoom } from '../../src/runtime/co-editing/room-name'
 import { createFakeCwaApi } from './fake-cwa-api'
 import type { FakeCwaApi } from './fake-cwa-api'
 
@@ -54,16 +55,20 @@ export async function serve(collaboration: Collaboration) {
   const url = `ws://127.0.0.1:${(http.address() as AddressInfo).port}`
   const windows: HocuspocusProvider[] = []
 
-  function open(cookie: string, { name = roomOf(), host = HOST, document, socket: shared, ids = [] }: { name?: string, host?: string, document?: Y.Doc, socket?: HocuspocusProvider, ids?: number[] } = {}) {
+  async function open(cookie: string, { name = roomOf(), host = HOST, document = new Y.Doc(), socket: shared, pairs = [] }: { name?: string, host?: string, document?: Y.Doc, socket?: HocuspocusProvider, pairs?: string[] } = {}) {
+    const room = parseRoom(name)!
+    const issued = await collaboration.issue({ site: host, cookie, iri: room.iri, field: room.field, gen: room.gen, address: '127.0.0.1' })
+    const pair = issued && `${issued.clientId}.${issued.grant}`
+    issued && (document.clientID = issued.clientId)
     const Signed = class extends WebSocket {
       constructor(address: string) {
         super(address, { headers: { 'cookie': cookie, 'x-forwarded-host': host } })
       }
     }
     const socket = shared?.configuration.websocketProvider ?? new HocuspocusProviderWebsocket({ url, WebSocketPolyfill: Signed, maxAttempts: 1 })
-    const provider: HocuspocusProvider = new HocuspocusProvider({ websocketProvider: socket, name, sessionAwareness: true, token: () => [provider.document.clientID, ...ids].join(','), ...document && { document } })
+    const provider: HocuspocusProvider = new HocuspocusProvider({ websocketProvider: socket, name, sessionAwareness: true, token: [...pair ? [pair] : [], ...pairs].join(','), document })
     provider.attach()
-    const window = Object.assign(provider, { heard: [] as string[], told: [] as Messages['toWindow'][], refused: false, refusedWith: undefined as string | undefined, closedWith: undefined as string | undefined })
+    const window = Object.assign(provider, { pair, heard: [] as string[], told: [] as Messages['toWindow'][], refused: false, refusedWith: undefined as string | undefined, closedWith: undefined as string | undefined })
     provider.on('close', ({ event }: { event?: { reason?: string } }) => window.closedWith ??= event?.reason)
     provider.on('stateless', ({ payload }: { payload: string }) => {
       const message = decodeMessage('toWindow', payload)

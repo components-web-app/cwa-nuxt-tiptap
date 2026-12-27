@@ -225,16 +225,14 @@ describe('taking a text', () => {
 
   describe('a version whose stored row can\'t be used', () => {
     const other = createStateBlobs('another secret, of at least 32 characters').of(TEST_TEXT)
-    const tampered = (field: 'y' | 'authors') => {
+    const tampered = () => {
       const stored = rowFor(['Old'])
-      const changed = { y: JSON.parse(rowFor(['Other']).state).y, authors: { users: ['/u/1'], ids: [[7, 0]] } }
-      return { ...stored, state: JSON.stringify({ ...JSON.parse(stored.state), [field]: changed[field] }) }
+      return { ...stored, state: JSON.stringify({ ...JSON.parse(stored.state), y: JSON.parse(rowFor(['Other']).state).y }) }
     }
 
     test.each([
       ['signed under another secret', rowFor(['Old'], { signedWith: other })],
-      ['with its state changed after it was signed', tampered('y')],
-      ['with its authors changed after it was signed', tampered('authors')],
+      ['with its state changed after it was signed', tampered()],
       ['of the earlier form', { ...rowFor(['Old']), state: JSON.stringify({ doc: 'AAA=', ledger: { at: {} } }) }],
       ['copied from another text', rowFor(['Old'], { signedWith: siteBlobs.of({ ...TEST_TEXT, iri: '/_api/component/html_contents/2' }) })],
       ['put back beside the hash of newer HTML', { ...rowFor(['Old']), htmlHash: createTexts([]).hash('<p>From the HTML</p>') }],
