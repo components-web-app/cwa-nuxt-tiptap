@@ -189,6 +189,7 @@ export function createOwner(deps: OwnerDeps) {
     }
     state = 'owning'
     term = counted
+    hooks.log?.('lease', { term, server })
     stopListening = await bus.listen(names.op, (raw) => {
       const message = decodeMessage('op', raw)
       message && state === 'owning' && messages.heard(message)

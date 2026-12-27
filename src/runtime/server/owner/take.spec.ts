@@ -22,6 +22,15 @@ describe('taking a text', () => {
     expect([site.storedState()?.term, site.api.state?.version]).toEqual([5, 4])
   })
 
+  test('the server that takes a text logs its lease with the lease's count, then the term it loaded the text at', async () => {
+    const logged: { server: string, event: string, fields?: Record<string, unknown> }[] = []
+    const site = await createOwnerSite({ state: row(4), hooks: server => ({ log: (event, fields) => logged.push({ server, event, fields }) }) })
+    await site.open('a')
+    await site.advance(1000)
+
+    expect(logged.filter(({ event }) => ['lease', 'loaded'].includes(event)).map(({ server, event, fields }) => [server, event, fields?.term])).toEqual([['a', 'lease', 1], ['a', 'loaded', 5]])
+  })
+
   test('the fence, GETs, load rule and re-reads go through the proxy with an open connection\'s cookie', async () => {
     const site = await createOwnerSite({ state: row(1) })
     const alice = await site.open('a', 'alice')
