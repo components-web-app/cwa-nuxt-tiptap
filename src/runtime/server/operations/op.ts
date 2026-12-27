@@ -13,6 +13,7 @@ export interface Started {
   person?: string
   outside?: Extract<Fresh, { gone: false }>
   refused?: { conn: string, clientIds: number[], undo: Uint8Array }
+  tries?: number
 }
 
 export interface OpContext {

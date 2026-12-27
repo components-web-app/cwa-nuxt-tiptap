@@ -209,6 +209,7 @@ The text stays read-only in your window until you choose. Anyone who had nothing
 - Two people editing the same spot in the same instant can garble a word: one erasing a word while the other types right beside it, or one turning a paragraph into a heading while the other types in it. Nothing is lost or doubled. This is a limit of TipTap's co-editing.
 - Leaving the page before your words show as saved can lose the ones that hadn't reached the server yet, and during a Publish or Restore any not saved yet. Wait for *saved*.
 - A server that crashes can lose up to the last moments of typing on it. A normal stop or deploy saves first, and anyone who typed while it was away has their words put back with no message when nothing else changed. If two people both had unsaved words when it crashed, each is shown theirs in the conflict message. On a site run on several servers, typing pauses for up to 15 seconds while another server takes over the text.
+- A server that crashes during a Restore leaves the restore to the next server to take the text. If another server can't be reached meanwhile, what is typed isn't saved for up to about a minute while the restore is tried again, and nothing shows the wait.
 - **Keep mine** replaces what others typed since the change, and they are told who kept their version. History keeps both.
 - History records who saved each change. In co-edited text, a save can include other people's typing.
 - Closing the page, or moving away, before you answer **Keep mine** or **Use theirs** loses your unsaved words.

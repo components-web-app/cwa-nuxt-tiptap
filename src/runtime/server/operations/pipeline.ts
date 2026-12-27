@@ -1,4 +1,4 @@
-// Runs a text's operations one at a time on its owner, each through the same steps: lock every window and server, cover their typing, save the cut, run the op's action, make its edit and save it, put it into the room only once saved unless it only takes typing out, and unlock with the edit itself, or with none and the target as it was when its save fails; an outside write of another version than the room's target is read again from the target first, and a Keep mine decided before the last op's edit reached its window fails at once.
+// Runs a text's operations one at a time on its owner, each through the same steps: lock every window and server, cover their typing, save the cut, run the op's action, make its edit and save it, put it into the room only once saved unless it only takes typing out, and unlock with the edit itself, or with none and the target as it was when its save fails; an outside write of another version than the room's target is read again from the target first, and a Keep mine decided before the last op's edit reached its window fails at once; an outside op that takes nothing in goes first again after a wait, with saves held meanwhile while the room's target is already that write's version, and its owner stands down after the last try.
 import * as Y from 'yjs'
 import { MISSED_AN_OP } from '../../co-editing/protocol'
 import type { Fresh, OwnerCore, Pipeline, Target } from '../owner/core'
@@ -12,7 +12,7 @@ import { applyEdit, forkEdit, putEdit, saveEdit, since } from './edit'
 import { Aborted, cutSave } from './cut'
 import type { Change, Edited } from './edit'
 import { unlock } from './unlock'
-import { readAgain } from './again'
+import { outsideWait, readAgain } from './again'
 import { noticeOf } from './notice'
 import { publishOp } from './ops/publish'
 import { deleteDraftOp } from './ops/delete-draft'
@@ -82,17 +82,50 @@ export function createPipeline(core: OwnerCore): Pipeline {
     if (started.op?.kind === 'keep' && missed(started.op.seen, last)) {
       return fail(started, MISSED_AN_OP)
     }
-    if (started.outside && started.outside.iri !== core.room().target.iri) {
-      const fresh = await settledRead(core.room, iri => latest(core.fresh, iri, core.text.iri).then(read => read.fresh))
-      if (!fresh || fresh.gone) {
-        fresh && addGone()
-        return
+    if (started.outside) {
+      const settled = await settle(started, started.outside)
+      if (settled !== 'run') {
+        return settled === 'again' ? again(started) : core.hold(false)
       }
-      started.outside = fresh
     }
-    if (started.outside && (held(started.outside) || pastOfRoom(core, started.outside) || await movedOnly(core, started.outside))) {
+    const edited = await locked(started, desc)
+    started.kind === 'outside' && !edited && again(started)
+  }
+
+  async function settle(started: Started, outside: Outside): Promise<'run' | 'none' | 'again'> {
+    try {
+      started.tries && await new Promise(resolve => core.clock.after(outsideWait(started.tries!)!, () => resolve(undefined)))
+      if (started.tries || outside.iri !== core.room().target.iri) {
+        const fresh = await settledRead(core.room, iri => latest(core.fresh, iri, core.text.iri).then(read => read.fresh))
+        if (!fresh || fresh.gone) {
+          fresh && addGone()
+          return 'none'
+        }
+        started.outside = outside = fresh
+      }
+      return held(outside) || pastOfRoom(core, outside) || await movedOnly(core, outside) ? 'none' : 'run'
+    }
+    catch {
+      return 'again'
+    }
+  }
+
+  function again(started: Started) {
+    if (!core.acting()) {
       return
     }
+    const { target } = core.room()
+    core.hold(started.outside!.iri === target.iri && started.outside!.version <= target.version)
+    const tries = (started.tries ?? 0) + 1
+    if (outsideWait(tries) === undefined) {
+      core.log('given up', { op: started.opId, kind: started.kind })
+      core.standDown()
+      return
+    }
+    add({ opId: nextId('outside'), kind: 'outside', outside: started.outside, tries }, 'outside', true)
+  }
+
+  async function locked(started: Started, desc: OpDescription): Promise<boolean> {
     const current: Run = { started, acks: new Map(), edited: false, poke: () => {} }
     running = current
     core.hold(true)
@@ -156,11 +189,12 @@ export function createPipeline(core: OwnerCore): Pipeline {
     }
     reason && core.log('abort', { op: started.opId, kind: started.kind, reason })
     if (!core.acting()) {
-      return
+      return false
     }
-    reason === 'unsaved' && readAgain(core, addOutside, addGone)
+    reason === 'unsaved' && started.kind !== 'outside' && readAgain(core, addOutside, addGone)
     if (!stopLock || !from) {
-      return fail(started, reason ?? 'failed')
+      fail(started, reason ?? 'failed')
+      return false
     }
     if (!edited) {
       fail(started, reason ?? 'failed')
@@ -172,6 +206,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
     unlock(core, { opId: started.opId, ops, edited: edited ?? applyEdit(core, undefined, from), base, notice: edited && said, actor: started.person })
     core.log('unlock', { op: started.opId, kind: started.kind })
     edited && desc.readOnly && core.send({ type: 'gone' })
+    return !!edited
   }
 
   function add(started: Started, key?: string, first = false) {
