@@ -230,6 +230,7 @@ async function routeSockets(page: Page) {
     mute: () => muted = true,
     on() {
       off = false
+      muted = false
       held.splice(0).forEach(send => send())
     },
   })

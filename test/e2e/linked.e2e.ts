@@ -49,7 +49,7 @@ test('template: a Publish on one server while someone on the other types crosses
   expect(errors).toEqual([])
 })
 
-test('template: a restore from History on one server, while everything a window on the other sends is lost, restores the draft for both, tells that window "Restored by admin" and shows it its unsaved word', async ({ linked, open }) => {
+test('template: a restore from History on one server, while everything a window on the other sends is lost until it is cut, restores the draft for both, keeps that window\'s word on screen, and once its sends arrive again tells it "Restored by admin", where Keep mine stores its own text with its unsaved word', async ({ linked, open }) => {
   test.setTimeout(120_000)
   const [a, b] = [await open(linked[0]), await open(linked[1], { user: 'other', cuttable: true })]
   await typeAtEnd(a, ' two words')
@@ -63,10 +63,13 @@ test('template: a restore from History on one server, while everything a window 
 
   await expect(outcome(a)).toHaveText('restore done', { timeout: 20_000 })
   await expect.poll(() => text(a), { timeout: 20_000 }).toBe('An earlier version')
+  await expect(editor(b)).toContainText('unsent')
+  networkOf(b).on()
   await expect(conflict(b)).toBeVisible({ timeout: 20_000 })
   await expect(conflict(b)).toContainText('Restored by admin')
-  await expect(editor(b)).toContainText('unsent')
   await expect.poll(() => stored(), { timeout: 10_000 }).toBe(restored)
+  await b.getByRole('button', { name: 'Keep mine' }).click()
+  await expect.poll(() => stored(), { timeout: 20_000 }).toBe('<p>First</p><p>Last two words unsent</p>')
 })
 
 test('a server killed while both type loses no word that reached the other server, and saving goes on there within 15 s', async ({ linked, open }) => {
