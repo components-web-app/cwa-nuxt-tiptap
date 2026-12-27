@@ -10,6 +10,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 - After a deploy or a server restart, what someone typed while it was away goes in with no message when nothing else changed meanwhile [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A **Keep mine** chosen before another change reached that window shows its words again, naming that change, rather than undoing it [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A window opening a text on a server where nobody else had it open, while a Publish, Restore or other change is running, waits for that change like everyone else, so the change can never take out what it typed unseen [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- A change from outside the editor that is undone again can no longer come back when the server handling the text loses it mid-change, as on a slow API or a Redis restart [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 
 ### Changed
 

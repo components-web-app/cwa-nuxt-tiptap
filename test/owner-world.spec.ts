@@ -1,9 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { runOwnerWorld } from './utils/owner-world'
 
-const KNOWN = new Set([
-  3, // known: an owner loading on a server whose room still holds a stood-down owner's unsaved edit takes it as unsaved typing, and saves it back over an outside write that removed it
-])
+const KNOWN = new Set<number>()
 const RANGE = Array.from({ length: Number(process.env.OWNER_WORLD_SEEDS ?? 40) }, (_, at) => Number(process.env.OWNER_WORLD_FROM ?? 1) + at)
 const SEEDS = process.env.OWNER_WORLD_SEEDS ? RANGE : RANGE.filter(seed => !KNOWN.has(seed))
 
