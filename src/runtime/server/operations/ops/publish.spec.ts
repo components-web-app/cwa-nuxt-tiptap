@@ -80,6 +80,7 @@ describe('publish', () => {
       DRAFT,
       undefined,
     ])
+    expect(world.reserved).toEqual([])
   })
 
   test.each([
@@ -94,7 +95,7 @@ describe('publish', () => {
     world.start(publish())
     await world.advance(2000)
 
-    expect([world.writes[1]!.forVersion, world.writes[1]!.hash, wordsIn(world.writes[1]!.y)]).toEqual([4, texts.hash('<p>Live more</p>'), '<p>Live more</p>'])
+    expect([world.writes[1]!.forVersion, world.writes[1]!.hash, wordsIn(world.writes[1]!.y), world.reserved]).toEqual([4, texts.hash('<p>Live more</p>'), '<p>Live more</p>', [world.writes[1]!.y]])
   })
 
   test('a failed publish of a live version that had no row writes it back holding the live version\'s own text, in the room\'s history (40)', async () => {

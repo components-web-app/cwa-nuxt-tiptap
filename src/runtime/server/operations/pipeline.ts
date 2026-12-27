@@ -123,6 +123,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
       acting()
       ok || await desc.failed?.(ctx)
       const own: Change = ok ? await desc.edit(ctx) : undefined
+      own && 'update' in own && await core.reserve(own.update)
       const folded = !own && current.folded && core.room().target === current.folded.target ? current.folded.fresh : undefined
       acting()
       current.edited = true

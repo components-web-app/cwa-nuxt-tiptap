@@ -10,14 +10,21 @@ import { fakeApi, HOST, LIVE, roomOf, serve, texts, type, until } from '../../..
 import type { FakeCwaApi } from '../../../test/utils/fake-cwa-api'
 import { encodeBlob, TEST_SECRET } from '../../../test/utils/signed-blobs'
 import * as encoding from 'lib0/encoding'
+import { Awareness, encodeAwarenessUpdate } from 'y-protocols/awareness'
 import * as syncProtocol from 'y-protocols/sync'
 import type { HocuspocusProvider } from '@hocuspocus/provider'
 import { TAKEN_REASON, UNAPPLIED_REASON } from '../co-editing/shared-text'
+import { seedClientId } from './text/y-document'
+import { namesOf } from './owner/names'
 
-const site = vi.hoisted(() => ({ fake: undefined as unknown as FakeCwaApi, settings: {} as Record<string, unknown>, linking: undefined as undefined | (() => Promise<never>) }))
+const site = vi.hoisted(() => ({ fake: undefined as unknown as FakeCwaApi, settings: {} as Record<string, unknown>, linking: undefined as undefined | (() => Promise<never>), lone: undefined as undefined | { redis: import('./owner/ports').Redis } }))
 
 vi.mock('#imports', () => ({ useNitroApp: () => ({ hooks: { callHook: async () => {} } }), useRuntimeConfig: () => ({ cwa: site.settings }) }))
 vi.mock('@cwa/nuxt/server', async () => ({ createCwaServerFetch: (await import('../../../test/utils/site-collaboration')).serverFetchOver(() => site.fake) }))
+vi.mock('./linking/lone-redis', async (original) => {
+  const real = await original<typeof import('./linking/lone-redis')>()
+  return { ...real, createLoneRedis: (...given: Parameters<typeof real.createLoneRedis>) => site.lone = real.createLoneRedis(...given) }
+})
 vi.mock('./linking/linked-servers', async original => ({ ...await original<object>(), linkServers: (...given: unknown[]) => site.linking?.() ?? original<{ linkServers: (...given: unknown[]) => unknown }>().then(({ linkServers }) => linkServers(...given)) }))
 
 const running: (() => Promise<void>)[] = []
@@ -111,6 +118,48 @@ describe('joining a text\'s one room', { timeout: 20_000 }, () => {
     await world.synced(again)
 
     expect([other.refusedWith, other.synced]).toEqual([TAKEN_REASON, false])
+  })
+
+  test('a window naming an editor ID the servers write the text with, the owner\'s or its seed\'s, is refused as taken', async () => {
+    const world = await start()
+    const first = world.open('session=a')
+    await world.synced(first)
+    const room = world.collaboration.hocuspocus.documents.get(roomOf(LIVE))!
+
+    const owners = world.open('session=b', { ids: [room.clientID] })
+    const seeds = world.open('session=b', { ids: [seedClientId('<p>Start</p>')] })
+    await until(() => owners.refused && seeds.refused)
+
+    expect([owners.refusedWith, seeds.refusedWith]).toEqual([TAKEN_REASON, TAKEN_REASON])
+  })
+
+  test('a window joining a gen above its text\'s row is told the row\'s gen and closed', async () => {
+    const world = await start('', drafted(2))
+    const window = world.open('session=a', { name: roomOf(LIVE, 5) })
+
+    await until(() => window.told.some(message => message.type === 'lineage'))
+
+    expect([window.told, window.closedWith]).toEqual([[{ type: 'lineage', gen: 2 }], 'cwa:lineage'])
+  })
+
+  test('a window joining a gen above the one Redis remembers for its text is told that gen and closed', async () => {
+    const world = await start('', drafted(2))
+    await site.lone!.redis.set(namesOf(TEXT).gen, '7')
+    const window = world.open('session=a', { name: roomOf(LIVE, 9) })
+
+    await until(() => window.told.some(message => message.type === 'lineage'))
+
+    expect(window.told[0]).toEqual({ type: 'lineage', gen: 7 })
+  })
+
+  test('windows joining a gen above its text\'s row together are each told the row\'s gen and closed', async () => {
+    const world = await start('', drafted(2))
+    const first = world.open('session=a', { name: roomOf(LIVE, 5) })
+    const second = world.open('session=b', { name: roomOf(LIVE, 5) })
+
+    await until(() => !!first.closedWith && !!second.closedWith)
+
+    expect([first.told, first.closedWith, second.told, second.closedWith]).toEqual([[{ type: 'lineage', gen: 2 }], 'cwa:lineage', [{ type: 'lineage', gen: 2 }], 'cwa:lineage'])
   })
 
   test('37: a window joining a gen older than its text\'s row is told the row\'s gen and closed', async () => {
@@ -380,6 +429,76 @@ describe('a window\'s update, on the site\'s Hocuspocus', { timeout: 20_000 }, (
     expect([again.closedWith, again.refused, html(room(world)), world.stored()]).toEqual([UNAPPLIED_REASON, false, '<p>Start typed</p>', '<p>Start typed</p>'])
   })
 
+  test('an editor ID the room holds whose owner Redis lost is never claimed anew: another user\'s window naming it joins, and its words under it are refused', async () => {
+    const world = await start()
+    const first = await typed(world)
+    await until(() => world.stored() === '<p>Start typed</p>')
+    await site.lone!.redis.hdel(namesOf(TEXT).authors(0), String(first.document.clientID))
+
+    const other = world.open('session=b', { ids: [first.document.clientID] })
+    await world.synced(other)
+    const ahead = Object.assign(copyAs(0, other.document), { clientID: first.document.clientID })
+    words(ahead).insert(0, 'X')
+    sendUpdate(other, Y.encodeStateAsUpdate(ahead, Y.encodeStateVector(other.document)))
+    await until(() => other.closedWith !== undefined)
+
+    expect([other.refused, other.closedWith, html(room(world))]).toEqual([false, UNAPPLIED_REASON, '<p>Start typed</p>'])
+  })
+
+  test('an editor ID a window names before its room loads, which the room\'s row holds but names as nobody\'s, takes no words from it', async () => {
+    const fake = fakeApi()
+    fake.api.state = rowOf('<p>Start</p>')
+    const world = await start('<p>Start</p>', fake)
+    const seed = seedClientId('<p>Start</p>')
+
+    const other = world.open('session=b', { ids: [seed] })
+    await world.synced(other)
+    const ahead = Object.assign(copyAs(0, other.document), { clientID: seed })
+    words(ahead).insert(0, 'X')
+    sendUpdate(other, Y.encodeStateAsUpdate(ahead, Y.encodeStateVector(other.document)))
+    await until(() => other.closedWith !== undefined)
+
+    expect([other.closedWith, html(room(world))]).toEqual([UNAPPLIED_REASON, '<p>Start</p>'])
+  })
+
+  test('after the server restarts, an editor ID its saved text names as one user\'s takes no words from another user\'s window, and still merges that user\'s', async () => {
+    const before = await start()
+    const first = await typed(before)
+    await until(() => before.stored() === '<p>Start typed</p>')
+    await before.close(first)
+    words(first.document).insert(0, 'offline ')
+    await Promise.all(running.splice(0).map(stop => stop()))
+    const world = await start('<p>Start</p>', site.fake)
+
+    const other = world.open('session=b', { ids: [first.document.clientID] })
+    await world.synced(other)
+    sendUpdate(other, Y.encodeStateAsUpdate(first.document, Y.encodeStateVector(other.document)))
+    await until(() => other.closedWith !== undefined)
+    const again = world.open('session=a', { ids: [first.document.clientID] })
+    await world.synced(again)
+    Y.applyUpdate(again.document, Y.encodeStateAsUpdate(first.document, Y.encodeStateVector(again.document)), 'merged')
+    await until(() => world.stored() === '<p>offline Start typed</p>')
+
+    expect([other.closedWith, again.closedWith]).toEqual([UNAPPLIED_REASON, undefined])
+  })
+
+  test('after the server restarts, a user\'s rejoin naming first the editor ID its saved text names as theirs merges its words', async () => {
+    const before = await start()
+    const first = await typed(before)
+    await until(() => before.stored() === '<p>Start typed</p>')
+    await before.close(first)
+    words(first.document).insert(0, 'offline ')
+    await Promise.all(running.splice(0).map(stop => stop()))
+    const world = await start('<p>Start</p>', site.fake)
+
+    const again = world.open('session=a', { ids: [first.document.clientID] })
+    await world.synced(again)
+    Y.applyUpdate(again.document, Y.encodeStateAsUpdate(first.document, Y.encodeStateVector(again.document)), 'merged')
+    await until(() => world.stored() === '<p>offline Start typed</p>')
+
+    expect(again.closedWith).toBeUndefined()
+  })
+
   test('Keep mine puts back words typed under IDs nobody owns, as the server\'s edit', async () => {
     const world = await start()
     const window = world.open('session=a')
@@ -396,6 +515,38 @@ describe('a window\'s update, on the site\'s Hocuspocus', { timeout: 20_000 }, (
     await until(() => world.stored() === '<p>kept Start</p>')
 
     expect([window.closedWith, html(window.document)]).toEqual([undefined, '<p>kept Start</p>'])
+  })
+})
+
+describe('a window\'s caret, on the site\'s Hocuspocus', { timeout: 20_000 }, () => {
+  function sendAwareness(window: HocuspocusProvider, client: number, state: Record<string, unknown>) {
+    const doc = new Y.Doc()
+    doc.clientID = client
+    const forged = new Awareness(doc)
+    Array.from({ length: 5 }, () => forged.setLocalState(state))
+    const encoder = encoding.createEncoder()
+    encoding.writeVarString(encoder, window.effectiveName)
+    encoding.writeVarUint(encoder, 1)
+    encoding.writeVarUint8Array(encoder, encodeAwarenessUpdate(forged, [client]))
+    forged.destroy()
+    window.configuration.websocketProvider.send(encoding.toUint8Array(encoder))
+  }
+
+  test('each window sees the other\'s caret as the user it is, never one it claims or sets for another\'s editor ID', async () => {
+    const world = await start()
+    const ann = world.open('session=a')
+    const ben = world.open('session=b')
+    await world.synced(ann)
+    await world.synced(ben)
+    const userOf = (window: HocuspocusProvider, client: number) => (window.awareness!.getStates().get(client)?.user as { userId?: string, color?: string } | undefined)
+
+    ann.awareness!.setLocalStateField('user', { userId: '/_api/_/users/session=a', color: '#111' })
+    ben.awareness!.setLocalStateField('user', { userId: '/_api/_/users/session=a', color: '#222' })
+    sendAwareness(ben, ann.document.clientID, { user: { userId: '/_api/_/users/session=b', color: '#333' } })
+    await until(() => !!userOf(ann, ben.document.clientID) && !!userOf(ben, ann.document.clientID))
+    await new Promise(resolve => setTimeout(resolve, 200))
+
+    expect([userOf(ann, ben.document.clientID), userOf(ben, ann.document.clientID)]).toEqual([{ userId: '/_api/_/users/session=b', color: '#222' }, { userId: '/_api/_/users/session=a', color: '#111' }])
   })
 })
 

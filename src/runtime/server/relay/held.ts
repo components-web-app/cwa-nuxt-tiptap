@@ -9,7 +9,7 @@ import type { Clock, Redis } from '../owner/ports'
 import { createRelayOps } from './ops'
 import type { CloseWhy, OpConnection } from './ops'
 import { createHellos } from './hello'
-import { createLineage } from './lineage'
+import { createLineage, genOf } from './lineage'
 import { createPresence } from './presence'
 import { createRefusals } from './refusals'
 
@@ -80,7 +80,7 @@ export async function holdText(text: Text, deps: HeldDeps) {
       case 'hello':
         return hellos.heard(message)
       case 'lineage':
-        return lineage.learn(message.gen)
+        return genOf(message.room) > message.gen ? lineage.moved(message.room, message.gen) : lineage.learn(message.gen)
     }
   }
 

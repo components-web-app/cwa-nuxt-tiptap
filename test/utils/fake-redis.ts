@@ -134,6 +134,12 @@ export function createFakeRedis() {
           return added
         }),
         hget: (key: string, field: string) => command(() => live(key)?.fields?.get(field) ?? null),
+        hdel: (key: string, ...fields: string[]) => command(() => {
+          const found = live(key)?.fields
+          const removed = wholeArguments(fields, 1).filter(field => found?.delete(field)).length
+          found && !found.size && keys.delete(key)
+          return removed
+        }),
         hmget: (key: string, ...fields: string[]) => command(() => wholeArguments(fields, 1).map(field => live(key)?.fields?.get(field) ?? null)),
         pttl: (key: string) => command(() => {
           const found = live(key)

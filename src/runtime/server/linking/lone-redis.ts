@@ -109,6 +109,12 @@ export function createLoneRedis(now = Date.now) {
       return added
     },
     hget: async (key, field) => live(key)?.fields?.get(field) ?? null,
+    async hdel(key, ...fields) {
+      const found = live(key)?.fields
+      const removed = wholeArguments(fields, 1).filter(field => found?.delete(field)).length
+      found && !found.size && keys.delete(key)
+      return removed
+    },
     hmget: async (key, ...fields) => wholeArguments(fields, 1).map(field => live(key)?.fields?.get(field) ?? null),
     async pexpire(key, ms) {
       const found = live(key)

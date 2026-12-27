@@ -68,6 +68,8 @@ describe('a version\'s state row', () => {
     ['that is not JSON', '{"y":', 0],
     ['naming a generation that is text', JSON.stringify({ gen: '3' }), 0],
     ['naming the last safe generation', JSON.stringify({ gen: Number.MAX_SAFE_INTEGER }), 0],
+    ['naming a generation of 2^31', JSON.stringify({ gen: 2 ** 31 }), 0],
+    ['naming the generation just below 2^31', JSON.stringify({ gen: 2 ** 31 - 1 }), 2 ** 31 - 1],
   ])('a row whose state can\'t be used, %s, is read as where it is and the generation it names, if any', (_name, state, gen) => {
     expect([readRow(item(state), blobs), readUnread(item(state))]).toEqual([undefined, { iri: '/_api/_/collaboration_states/4', version: 5, gen }])
   })

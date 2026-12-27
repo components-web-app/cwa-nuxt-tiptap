@@ -227,3 +227,15 @@ describe('a window\'s other messages', () => {
     expect([world.of('start').length, world.of('done').map(({ opId, ok }) => [opId, ok])]).toEqual([2, [['op-1', false]]])
   })
 })
+
+describe('a room the text moved down from', () => {
+  test('a window joining it is told the gen the text moved to', async () => {
+    const world = await createRelayWorld()
+    await world.open({ gen: 2 })
+    world.relay().moved(world.text, roomAt(5), 2)
+
+    const late = await world.open({ gen: 5 })
+
+    expect(late.told('lineage')).toEqual([{ type: 'lineage', gen: 2 }])
+  })
+})

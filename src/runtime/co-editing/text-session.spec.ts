@@ -399,6 +399,18 @@ describe('a server closing one session', () => {
     expect(window.session.conflict.value?.text).toBe('more mine Hello')
   })
 
+  test('a `lineage` naming a lower gen moves the window down to it', async () => {
+    const window = await sessionWindow()
+    server.state.gen = 3
+    server.tell(room(), { type: 'lineage', gen: 3 })
+    await window.settle()
+    server.state.gen = 1
+    server.tell(room(3), { type: 'lineage', gen: 1 })
+    await window.settle()
+
+    expect(window.join().name).toBe(room(1))
+  })
+
   test('37: a window that later joins the text again joins the newest gen', async () => {
     const window = await sessionWindow()
     server.state.gen = 2

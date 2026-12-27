@@ -1,4 +1,4 @@
-// Takes a window's update only if it applies whole in its own transaction: items only under editor IDs its user owns, none waiting for items the room lacks, for a later item of its own ID or in a ring across IDs, and deletes only of items the room holds or the update brings, with what it took kept on the connection for the typing it credits.
+// Takes a window's update only if it applies whole in its own transaction: items only under editor IDs its user owns, none waiting for items the room lacks, for a later item of its own ID or in a ring across IDs, and deletes only of items the room holds or the update brings, with what it took kept on the connection for the typing it credits; and at its first message, takes back the IDs its join newly claimed that the room already holds, unless the row the room was loaded from names them as its user's.
 import * as Y from 'yjs'
 import type { Extension } from '@hocuspocus/server'
 import type { Authors } from '../access/authors'
@@ -36,7 +36,9 @@ function inRing(waits: Map<number, Set<number>>) {
   return [...waits.keys()].some(visit)
 }
 
-export function acceptedIfWhole(doc: Y.Doc, update: Uint8Array) {
+export interface Accepted { clients: number[], deletes: ReturnType<typeof Y.decodeUpdate>['ds'] }
+
+export function acceptedIfWhole(doc: Y.Doc, update: Uint8Array): Accepted | undefined {
   let decoded: ReturnType<typeof Y.decodeUpdate>
   try {
     decoded = Y.decodeUpdate(update)
@@ -77,11 +79,19 @@ export function acceptedIfWhole(doc: Y.Doc, update: Uint8Array) {
   return missing || inRing(waits) || deletesAhead ? undefined : { clients: [...new Set(structs.map(struct => struct.id.client))], deletes: ds }
 }
 
-export type Accepted = NonNullable<ReturnType<typeof acceptedIfWhole>>
+export function guardUpdates({ authorsOf, seeded = () => undefined }: { authorsOf: (person: Person) => Pick<Authors, 'owner' | 'forget'>, seeded?: (doc: Y.Doc) => Map<number, string> | undefined }): Extension {
+  async function settle(person: Person, doc: Y.Doc) {
+    const won = person.won ?? []
+    person.won = undefined
+    const named = seeded(doc)
+    await Promise.all(won.filter(id => Y.getState(doc.store, id) > 0 && named?.get(id) !== person.user).map(id => authorsOf(person).forget(id, person.user))).catch(() => {
+      throw closeError(SESSION_CLOSES.redis)
+    })
+  }
 
-export function guardUpdates({ authorsOf }: { authorsOf: (person: Person) => Pick<Authors, 'owner'> }): Extension {
   return {
     async beforeSync({ type, payload, document, context }) {
+      isPerson(context) && context.won && await settle(context, document)
       if (type !== SYNC_STEP_2 && type !== UPDATE) {
         return
       }

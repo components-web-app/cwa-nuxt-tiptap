@@ -1,5 +1,6 @@
-// Loads a window's room on this server from its text's row, read as that window's person: the row of the version an admin's read resolves to, else the published one's, waited for while the owner writes the first, with a newer gen than the room's learned rather than loaded.
+// Loads a window's room on this server from its text's row, read as that window's person: the row of the version an admin's read resolves to, else the published one's, waited for while the owner writes the first, with the owners of its editor IDs put back in Redis, and a row on a gen below the one Redis remembers waited past: a room below the newer of the two learns it, and a room above both is moved down to it.
 import { randomUUID } from 'node:crypto'
+import type * as Y from 'yjs'
 import type { onLoadDocumentPayload } from '@hocuspocus/server'
 import { parseRoom } from '../../co-editing/room-name'
 import type { StateBlobs } from '../text/state-blob'
@@ -8,6 +9,8 @@ import type { Row } from '../text/state-row'
 import { API_ORIGIN } from '../saving/api'
 import type { ApiFetch, Clock } from '../owner/ports'
 import type { Relay } from '../relay/relay'
+import type { Text } from '../owner/names'
+import type { RowAuthors } from '../owner/row-authors'
 import { isPerson } from './sessions'
 import type { Person } from './sessions'
 import { STATES, stateOf } from '../saving/states'
@@ -20,10 +23,10 @@ async function rowOf(fetch: ApiFetch, blobs: StateBlobs, person: Person, iri: st
   return answer?.status === 200 ? readRow(((answer.body ?? {}) as { member?: unknown[] }).member?.[0], blobs.of(person.text)) : undefined
 }
 
-export function createLoad({ server, clock, blobs, siteOf }: { server: string, clock: Clock, blobs: StateBlobs, siteOf: (site: string) => Promise<{ relay: Relay, fetch: ApiFetch }> }) {
+export function createLoad({ server, clock, blobs, owners, remembered, seeded = () => {}, siteOf }: { server: string, clock: Clock, blobs: StateBlobs, owners: (text: Text, gen: number) => RowAuthors, remembered: (text: Text) => Promise<number>, seeded?: (doc: Y.Doc, owners: Map<number, string>) => void, siteOf: (site: string) => Promise<{ relay: Relay, fetch: ApiFetch }> }) {
   const pause = () => new Promise(resolve => clock.after(LOAD_RETRY_MS, () => resolve(undefined)))
 
-  return async function onLoadDocument({ documentName, context }: Pick<onLoadDocumentPayload, 'documentName' | 'context'>) {
+  return async function onLoadDocument({ documentName, context, document }: Pick<onLoadDocumentPayload, 'documentName' | 'context'> & { document?: Y.Doc }) {
     if (!isPerson(context)) {
       return undefined
     }
@@ -32,12 +35,20 @@ export function createLoad({ server, clock, blobs, siteOf }: { server: string, c
     context.loader = `${server}:load:${randomUUID()}`
     await relay.join({ id: context.loader, text: context.text, iri: context.iri, room: documentName, cookie: context.cookie, canWrite: true })
     for (let tries = 1; ; tries++) {
+      const floor = await remembered(context.text)
       const row = (context.target !== context.iri ? await rowOf(fetch, blobs, context, context.target) : undefined) ?? await rowOf(fetch, blobs, context, context.iri)
-      if (row && row.gen > gen) {
-        relay.learn(context.text, row.gen)
+      const known = Math.max(floor, row?.gen ?? -1)
+      if (known > gen) {
+        relay.learn(context.text, known)
+        return undefined
+      }
+      if (known >= 0 && gen > known) {
+        relay.moved(context.text, documentName, known)
         return undefined
       }
       if (row?.gen === gen) {
+        const named = await owners(context.text, gen).restore(row.authors, row.y)
+        document && seeded(document, named)
         return row.y
       }
       if (tries >= LOAD_TRIES) {

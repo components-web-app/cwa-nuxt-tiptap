@@ -115,12 +115,13 @@ describe('the providers a tab opens', () => {
 })
 
 describe('the gens a tab knows', () => {
-  test('start at 0, only go up, and name the texts the tab has co-edited', () => {
+  test('start at 0, are the last one the server named, and name the texts the tab has co-edited', () => {
     const start = genOf('/_api/a#html')
     noteGen('/_api/a#html', 3)
+    const raised = genOf('/_api/a#html')
     noteGen('/_api/a#html', 1)
     open('/_api/b#html', 'site.test/_api/b#html@0', '/')
 
-    expect([start, genOf('/_api/a#html'), knownTexts().sort()]).toEqual([0, 3, ['/_api/a#html', '/_api/b#html']])
+    expect([start, raised, genOf('/_api/a#html'), knownTexts().sort()]).toEqual([0, 3, 1, ['/_api/a#html', '/_api/b#html']])
   })
 })
