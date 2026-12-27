@@ -1,7 +1,7 @@
 // Runs a publish, delete or restore through the owner of each text of its component this tab has co-edited: starts it over the text's room when the tab holds it synced, or as a plain request when it doesn't, goes on only at `go`, says once the action is done whether it worked, and holds a room the action locked until the owner unlocks it.
 import { decodeMessage, encodeMessage } from './protocol'
 import type { Messages, Operation } from './protocol'
-import { OP_ROUTE } from './shared-text'
+import { OP_ROUTE, routeUnder } from './shared-text'
 import { genOf, holdSynced, knownTexts } from './socket'
 
 export const GO_MS = 15_000
@@ -152,7 +152,7 @@ export function tabTargets(published: (iri: string) => string | undefined) {
 }
 
 export function opUrl(baseURL: string) {
-  return `/${baseURL}/${OP_ROUTE}`.replace(/\/{2,}/g, '/')
+  return routeUnder(baseURL, OP_ROUTE)
 }
 
 export function postOver(baseURL: string) {

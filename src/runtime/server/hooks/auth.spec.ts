@@ -31,7 +31,7 @@ function world() {
     grants,
     now: () => NOW,
   })
-  const join = (cookie = 'session=a', token = pairOf()) => auth({ requestHeaders: new Headers({ 'cookie': cookie, 'x-forwarded-host': HOST }), documentName: roomOf(), context: { address: '127.0.0.1' }, token })
+  const join = (cookie = 'session=a', token = pairOf(), documentName = roomOf()) => auth({ requestHeaders: new Headers({ 'cookie': cookie, 'x-forwarded-host': HOST }), documentName, context: { address: '127.0.0.1' }, token })
   return { fake, join, letIn }
 }
 
@@ -70,6 +70,15 @@ describe('a window\'s editor IDs, named in its join\'s token with their grants',
     const person = await join('session=a', [pairOf(SCOPE, 7), pairOf(SCOPE, Number.MAX_SAFE_INTEGER)].join(','))
 
     expect([[...person.ids], letIn]).toEqual([[7, Number.MAX_SAFE_INTEGER], [person]])
+  })
+
+  test.each([
+    ['gen', { ...SCOPE, gen: 2 }, roomOf(LIVE, 2)],
+    ['field', { ...SCOPE, field: 'title' }, `${HOST}${LIVE}#title@0`],
+  ])('are named for the room\'s own %s', async (_, scope, room) => {
+    const { join } = world()
+
+    expect([...(await join('session=a', pairOf(scope, 9), room)).ids]).toEqual([9])
   })
 
   test('the same user, through another cookie, may name them again', async () => {
@@ -113,11 +122,11 @@ describe('a window\'s editor IDs, named in its join\'s token with their grants',
     ['ending in a comma', `${pairOf()},`],
     ['with an empty pair', `${pairOf()},,${pairOf()}`],
     ['of 65 pairs', Array.from({ length: 65 }, (_, at) => pairOf(SCOPE, at + 1)).join(',')],
-  ])('a token %s is refused, and nobody is let in', async (_, token) => {
-    const { join, letIn } = world()
+  ])('a token %s is refused without asking the API, and nobody is let in', async (_, token) => {
+    const { fake, join, letIn } = world()
 
     await expect(join('session=a', token)).rejects.toThrow()
-    expect(letIn).toEqual([])
+    expect([letIn, fake.api.requests]).toEqual([[], []])
   })
 
   test('a token of 64 pairs is let in', async () => {

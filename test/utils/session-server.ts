@@ -1,4 +1,4 @@
-// A stand-in for the site's server as a text's session sees it: Hocuspocus 4's tab socket and session-aware providers, emitting their events in the real order, and rooms with real Yjs documents that refuse a join with a reason when told, relay typing, drop a gone session's messages, answer `hello` and flushes, and speak the window messages.
+// A stand-in for the site's server as a text's session sees it: the editor IDs it issues, 53 bits wide, or refuses or fails to, Hocuspocus 4's tab socket and session-aware providers, emitting their events in the real order, and rooms with real Yjs documents that refuse a join with a reason when told, relay typing, drop a gone session's messages, answer `hello` and flushes, and speak the window messages.
 import * as Y from 'yjs'
 import { Awareness } from 'y-protocols/awareness'
 import { decodeMessage, encodeMessage } from '../../src/runtime/co-editing/protocol'
@@ -82,6 +82,20 @@ export function createSessionServer() {
   }
   const waitingJoins: (() => void)[] = []
   let clients = 7000
+  const asks: { text: string | null, gen: string | null, credentials?: string }[] = []
+  const issuing = { answers: [] as (number | 'unreachable')[], next: 2 ** 53 - 10_000, hold: false, held: [] as (() => void)[] }
+
+  async function fetch(url: string, init?: { credentials?: string }) {
+    const asked = new URL(url, 'https://site.test')
+    asks.push({ text: asked.searchParams.get('text'), gen: asked.searchParams.get('gen'), credentials: init?.credentials })
+    issuing.hold && await new Promise<void>(resolve => issuing.held.push(resolve))
+    const status = issuing.answers.shift() ?? 200
+    if (status === 'unreachable') {
+      throw new TypeError('Failed to fetch')
+    }
+    const clientId = issuing.next++
+    return { ok: status === 200, status, json: async () => status === 200 ? { clientId, grant: `1800000000000.g${clientId}` } : {} }
+  }
 
   function room(name: string) {
     let found = rooms.get(name)
@@ -257,6 +271,9 @@ export function createSessionServer() {
   }
 
   return {
+    fetch,
+    asks,
+    issuing,
     hocuspocus: {
       WebSocketStatus: { Connected: 'connected', Disconnected: 'disconnected', Connecting: 'connecting' },
       HocuspocusProviderWebsocket: function ({ url }: { url: string }) {
@@ -314,6 +331,10 @@ export function createSessionServer() {
       session.emit('close', { event: { code: 1000, reason: 'Forbidden' } })
     },
     releaseJoins: () => waitingJoins.splice(0).forEach(join => join()),
+    releaseIds() {
+      issuing.hold = false
+      issuing.held.splice(0).forEach(release => release())
+    },
     raw: (session: FakeProvider, payload: string) => session.emit('stateless', { payload }),
   }
 }
@@ -326,6 +347,8 @@ export function freshServer() {
   current = createSessionServer()
   return current
 }
+
+export const issuingFetch = (url: string, init?: { credentials?: string }) => current.fetch(url, init)
 
 export const hocuspocusDouble = {
   WebSocketStatus: { Connected: 'connected', Disconnected: 'disconnected', Connecting: 'connecting' },

@@ -15,6 +15,7 @@ import * as syncProtocol from 'y-protocols/sync'
 import type { HocuspocusProvider } from '@hocuspocus/provider'
 import { UNAPPLIED_REASON } from '../co-editing/shared-text'
 import { createGrants, GRANT_MS } from './access/grants'
+import type { GrantScope } from './access/grants'
 import { seedClientId } from './text/y-document'
 import { namesOf } from './owner/names'
 
@@ -485,6 +486,17 @@ describe('a window\'s update, on the site\'s Hocuspocus', { timeout: 20_000 }, (
     await until(() => again.closedWith !== undefined)
 
     expect([again.closedWith, again.refused, html(room(world))]).toEqual([UNAPPLIED_REASON, false, '<p>Start typed</p>'])
+  })
+
+  test('an editor ID is issued with a grant for the text, field and gen it was asked for, named for the user its cookie names', async () => {
+    const world = await start()
+    issuing.next = [9]
+
+    const issued = await world.collaboration.issue({ site: HOST, cookie: 'session=a', iri: LIVE, field: 'title', gen: 2, address: '127.0.0.1' })
+    const [, at, signature] = `9.${issued!.grant}`.split('.')
+    const verified = (scope: Partial<GrantScope>) => [...createGrants(TEST_SECRET).verified([{ clientId: 9, issuedAt: Number(at), signature: signature! }], { site: HOST, iri: LIVE, field: 'title', gen: 2, user: '/_api/_/users/session=a', ...scope }, Date.now())]
+
+    expect([issued!.clientId, verified({}), verified({ gen: 0 }), verified({ field: 'html' }), verified({ user: '/_api/_/users/session=b' })]).toEqual([9, [9], [], [], []])
   })
 
   test('two windows of one user are each issued their own editor ID, and both windows\' typing reaches the room and is saved as that user', async () => {

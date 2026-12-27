@@ -1,14 +1,15 @@
-// Names a field's shared text, the address its editors share it at, the one a window asks for its editor ID at, the one an action is started at, the reasons a server closes or refuses one session with, the most editor IDs one join may name, the same in the browser and on the server.
+// Names a field's shared text, the address its editors share it at, the one a window asks for its editor ID at, the one an action is started at, each under a site's base URL, the reasons a server closes or refuses one session with, the most editor IDs one join may name, the same in the browser and on the server.
 export const COLLABORATION_ROUTE = '/_cwa/collaboration'
 export const ID_ROUTE = `${COLLABORATION_ROUTE}/id`
 export const OP_ROUTE = `${COLLABORATION_ROUTE}/op`
 export const FORBIDDEN = 4403
 export const CUT_REASON = 'cwa:cut'
 export const GONE_REASON = 'cwa:gone'
-export const TAKEN_REASON = 'cwa:taken'
 export const UNAPPLIED_REASON = 'cwa:unapplied'
 export const REDIS_REASON = 'cwa:redis'
 export const MAX_EDITOR_IDS = 64
+
+export const routeUnder = (baseURL: string, route: string) => `/${baseURL}/${route}`.replace(/\/{2,}/g, '/')
 
 const NAME = /^((?:[\w-]+\.)*[\w-]+(?::\d{1,5})?|\[[\da-f:.]+\](?::\d{1,5})?)(\/[\w/-]+)#(\w+)$/i
 

@@ -253,8 +253,10 @@ interface WorkerFixtures {
   linkedBrowsers: [Browser, Browser]
 }
 
-function clientOf(port: number, site: string, named: string, iri = '/_api/component/html_contents/1') {
+async function clientOf(port: number, site: string, named: string, iri = '/_api/component/html_contents/1') {
   const headers = { 'origin': `http://${site}`, 'x-forwarded-host': site, 'cookie': 'user=admin' }
+  const answer = await fetch(`http://127.0.0.1:${port}/_cwa/collaboration/id?${new URLSearchParams({ text: `${iri}#html`, gen: '0' })}`, { headers })
+  const issued = answer.ok ? await answer.json() as { clientId: number, grant: string } : undefined
   const Socket = class extends WebSocket {
     constructor(url: string) {
       super(url, { headers } as never)
@@ -263,7 +265,8 @@ function clientOf(port: number, site: string, named: string, iri = '/_api/compon
   const websocketProvider = new HocuspocusProviderWebsocket({ url: `ws://127.0.0.1:${port}/_cwa/collaboration`, WebSocketPolyfill: Socket })
   let refused = false
   const document = new Y.Doc()
-  const provider = new HocuspocusProvider({ websocketProvider, name: `${named}${iri}#html@0`, document, sessionAwareness: true, token: () => String(document.clientID), onAuthenticationFailed: () => refused = true })
+  issued && (document.clientID = issued.clientId)
+  const provider = new HocuspocusProvider({ websocketProvider, name: `${named}${iri}#html@0`, document, sessionAwareness: true, token: issued ? `${issued.clientId}.${issued.grant}` : '', onAuthenticationFailed: () => refused = true })
   provider.attach()
   const fragment = provider.document.getXmlFragment('default')
   return {
@@ -384,7 +387,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
       clients.push(client)
       return client
     })
-    clients.forEach(client => client.close())
+    await Promise.all(clients.map(async client => (await client).close()))
   },
 })
 /* eslint-enable no-empty-pattern */
