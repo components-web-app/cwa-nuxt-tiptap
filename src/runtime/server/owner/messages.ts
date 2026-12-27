@@ -1,4 +1,4 @@
-// Handles what a text's owner hears from the relays, once each though this server's relay also passes it on directly: operations, claims of typing, presence, leavers, refusals, refresh hints, hellos asked, and a newer owner.
+// Handles what a text's owner hears from the relays, once each though this server's relay also passes it on directly: operations, claims of typing, presence, leavers, refusals, refresh hints that find the text changed or gone, hellos asked, and a newer owner.
 import * as Y from 'yjs'
 import { encodeMessage } from '../../co-editing/protocol'
 import type { Holder } from '../saving/proxy'
@@ -86,9 +86,16 @@ export function createHeard(deps: HeardDeps) {
         people.closed(message.conn)
         return room && message.room === room.name && pipeline.refuse(message.conn, message.clientIds, message.undo)
       case 'refresh':
-        return room && settledRead(deps.room, deps.reads.fresh).then((fresh) => {
+        return room && settledRead(deps.room, deps.reads.fresh).then(async (fresh) => {
           const now = deps.room()
-          fresh && !fresh.gone && now && fresh.html !== now.saved.html && pipeline.outside(fresh)
+          if (!fresh || !now) {
+            return
+          }
+          const live = fresh.gone && now.target.iri !== now.text.iri ? await deps.reads.fresh(now.text.iri) : fresh
+          if (live.gone) {
+            return pipeline.gone()
+          }
+          live.html !== now.saved.html && pipeline.outside(live)
         }, () => {})
       case 'owner':
         message.term > deps.term() && deps.standDown()

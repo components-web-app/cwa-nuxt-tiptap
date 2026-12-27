@@ -79,6 +79,19 @@ describe('what a text\'s owner hears', () => {
     expect([room()!.doc.getText('t').toString(), saves, people.readers()]).toEqual(['Saved and more', ['c1 usable:true'], []])
   })
 
+  test('a refresh that finds the text\'s draft and live version gone runs the gone op, and one that finds only the draft gone takes the live text in from outside', async () => {
+    const gone: Fresh = { gone: true }
+    const live: Fresh = { gone: false, iri: '/c/1', draft: false, version: 4, html: '<p>Live</p>', row: undefined, item: {} }
+    const deleted = world({ fresh: gone })
+    const drafted = world()
+    drafted.deps.reads.fresh.mockImplementation(async (iri: string) => (iri === '/c/1' ? live : gone))
+    ;[deleted, drafted].forEach(({ heard }) => heard.heard(op({ type: 'refresh', iri: '/c/1' })))
+    await new Promise(resolve => setImmediate(resolve))
+    await new Promise(resolve => setImmediate(resolve))
+
+    expect([deleted.pipeline.gone.mock.calls.length, deleted.pipeline.outside.mock.calls.length, drafted.pipeline.gone.mock.calls.length, drafted.pipeline.outside.mock.calls]).toEqual([1, 0, 0, [[live]]])
+  })
+
   test('a refresh runs an outside op only when the stored HTML isn\'t the room\'s last saved HTML', async () => {
     const same = world()
     const other = world({ fresh: { gone: false, iri: '/c/2', draft: true, version: 3, html: '<p>Elsewhere</p>', row: undefined, item: {} } })
