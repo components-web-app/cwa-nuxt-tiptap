@@ -154,6 +154,28 @@ describe('a window rejoining its text with a fresh doc', () => {
     expect(decide(room, window, own, { gen: 1, base: saved }).answer.kind).toBe('conflict')
   })
 
+  test('37: a window whose typing was all saved builds on a new gen of another lineage, judged against its own last base', () => {
+    const { room, window, own } = world()
+    window.set(D(P('alpha beta saved')))
+    sync(window, room)
+    const seeded = peer(5)
+    seeded.set(D(P('alpha beta saved')), 'owner')
+
+    expect(decide(room, window, own, { gen: 1, base: saveOf(seeded.doc) }, { base: saveOf(room.doc) }).answer).toEqual({ kind: 'build' })
+  })
+
+  test('37: a window with unsaved typing on a new gen of another lineage still shows its words', () => {
+    const { room, window, own } = world()
+    window.set(D(P('alpha beta saved')))
+    sync(window, room)
+    const base = saveOf(room.doc)
+    window.set(D(P('alpha beta saved mine')))
+    const seeded = peer(5)
+    seeded.set(D(P('alpha beta saved')), 'owner')
+
+    expect(decide(room, window, own, { gen: 1, base: saveOf(seeded.doc) }, { base }).answer.kind).toBe('conflict')
+  })
+
   test('a window that never saw a hello or an unlock counts as changed', () => {
     const { room, window, own, saved } = world()
     window.set(D(P('alpha beta mine')))

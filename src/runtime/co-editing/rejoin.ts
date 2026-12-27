@@ -1,4 +1,4 @@
-// Decides what a window does with its old doc once a fresh join has synced: build on the fresh doc, merge only its own changes into it, or show its words in the conflict message.
+// Decides what a window does with its old doc once a fresh join has synced: build on the fresh doc, merge only its own changes into it, or show its words in the conflict message, judging a new gen only against the window's own last base.
 import * as Y from 'yjs'
 import type { Hello, Rejoined, Seen } from './contracts'
 import { anyDeleted } from './own-changes'
@@ -28,7 +28,8 @@ function covers(fresh: Y.Doc, old: Y.Doc, own: OwnChanges) {
 }
 
 export function rejoin({ old, own, seen, base, fresh, hello, changed = false, textOf }: RejoinInput): Rejoined {
-  if (!own.pastBase(hello?.base ?? base ?? EMPTY, base ?? EMPTY, old)) {
+  const lineageKept = !seen || !hello || seen.gen === hello.gen
+  if (!own.pastBase((lineageKept && hello?.base) || base || EMPTY, base ?? EMPTY, old)) {
     return { kind: 'build' }
   }
   if (!changed && unchanged(seen, hello) && covers(fresh, old, own) && !own.removedIn(fresh, old)) {
