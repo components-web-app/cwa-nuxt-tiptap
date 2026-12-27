@@ -111,3 +111,15 @@ export interface OwnerCore {
   retarget: (target: Target, saved?: Saved) => void
   reportSaved: (item: unknown) => void
 }
+
+export interface Pipeline {
+  start: (message: Extract<Op, { type: 'start' }>) => void
+  heard: (message: Extract<Op, { type: 'ack' | 'done' }>) => void
+  outside: (fresh: Extract<Fresh, { gone: false }>) => void
+  gone: () => void
+  refuse: (conn: string, clientIds: number[], undo: Uint8Array) => void
+  open: () => void
+  stop: (reason: string) => void
+  readonly running: boolean
+  readonly notice: string | undefined
+}
