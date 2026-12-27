@@ -385,7 +385,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     }
     one.inputLocked = false
     one.lockedAt = undefined
-    const shown = afterOp({ copy, own: owns.get(window)!, base: unlock.base, prior: unlock.prior, ports: PORTS })
+    const shown = afterOp({ copy, own: owns.get(window)!, sv: unlock.sv, edit: unlock.edit, base: unlock.base, ports: PORTS })
     const held = one.held.splice(0)
     if (shown) {
       showConflict(one, copy, held)
