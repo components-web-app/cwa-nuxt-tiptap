@@ -39,7 +39,7 @@ export interface FakeSession {
 const rooms = new Map<string, Y.Doc>()
 const seeds: Record<string, string | null | undefined> = {}
 const sessions: FakeSession[] = []
-const timing = { joinMs: 0 }
+const timing = { joinMs: 0, beforeBuild: undefined as undefined | (() => void) }
 const ELSEWHERE = Symbol('elsewhere')
 
 function roomOf(name: string) {
@@ -109,6 +109,7 @@ function startSession(deps: TextSessionDeps): TextSession {
       if (made.ended || !connected) {
         return
       }
+      timing.beforeBuild?.()
       const focus = deps.ports.focused()
       fake.builds.push({ join: made, focus })
       joined.value = made
@@ -203,5 +204,6 @@ export const editorSessions = {
     rooms.clear()
     Object.keys(seeds).forEach(name => delete seeds[name])
     timing.joinMs = 0
+    timing.beforeBuild = undefined
   },
 }

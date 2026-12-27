@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
 import { computed, nextTick } from 'vue'
+import { BubbleMenu } from '@tiptap/vue-3/menus'
+import { CwaUiLinkPopover } from '#components'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 import type { useCwaRealtime } from '#imports'
 import { CwaEvents } from '#cwa/events/cwa-events'
@@ -39,7 +41,7 @@ async function locked(html = '<p>Hello</p>', at = 4) {
     await nextTick()
   }
   const buttons = () => wrapper.findAll('.cwa-tiptap-conflict-button').map(button => button.text())
-  return { wrapper, editor, fake, session: fake.session, press, lock, buttons }
+  return { wrapper, editor, model, fake, session: fake.session, press, lock, buttons }
 }
 
 afterEach(() => {
@@ -235,6 +237,52 @@ describe('CwaTipTapEditor: undo across an operation', () => {
     editor().commands.undo()
 
     expect([editor().getText(), sessions.text(TEXT)]).toEqual(['Hello mine', 'Hello mine'])
+  })
+})
+
+describe('CwaTipTapEditor rebuilt on a new join', () => {
+  const settled = async () => {
+    await wait(5)
+    await flushPromises()
+  }
+
+  test('a rejoin never shows the stored HTML, nor an empty text, on the way', async () => {
+    const { editor, fake, model } = await locked('<p>Hello</p>')
+    model.stored.value = '<p>Stored long ago</p>'
+    await nextTick()
+    const before = editor()
+    const seen = new Set<string>()
+    const look = () => document.querySelectorAll('.ProseMirror').forEach(text => seen.add(text.textContent ?? ''))
+    const watcher = new MutationObserver(look)
+    watcher.observe(document.body, { subtree: true, childList: true, characterData: true })
+    look()
+    sessions.timing.joinMs = 50
+
+    sessions.typeElsewhere(TEXT, ' there', 5)
+    fake.drop()
+    await vi.waitFor(() => expect(editor()).not.toBe(before))
+    await settled()
+    watcher.disconnect()
+
+    expect([...seen].sort()).toEqual(['Hello', 'Hello there'])
+  })
+
+  test('a link popover open over the selection stays open across a rebuild, and applies to the same words', async () => {
+    const { editor, wrapper, fake } = await locked('<p>Hello there</p>')
+    editor().commands.setTextSelection({ from: 7, to: 12 })
+    editor().view.focus()
+    await wrapper.getComponent(BubbleMenu).findAll('button').find(button => button.text() === 'Link')!.trigger('click')
+    await settled()
+    const before = editor()
+
+    fake.drop()
+    await vi.waitFor(() => expect(editor()).not.toBe(before))
+    await settled()
+    const open = wrapper.findComponent(CwaUiLinkPopover).exists() && wrapper.getComponent(CwaUiLinkPopover).props('open')
+    wrapper.getComponent(CwaUiLinkPopover).vm.$emit('apply', { href: '/b', newTab: false })
+    await settled()
+
+    expect([open, editor().getHTML()]).toEqual([true, '<p>Hello <a href="/b">there</a></p>'])
   })
 })
 

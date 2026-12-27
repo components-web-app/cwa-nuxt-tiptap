@@ -60,19 +60,23 @@ export function useEditor({ html, site, classes, editable, locked, shownLocked, 
     ]
   }
 
-  function takeFocus(made: Editor, caret: Caret) {
-    if (made.isDestroyed || focusTaken(made.view.dom)) {
+  function place(made: Editor, caret: Caret) {
+    const size = made.state.doc.content.size
+    made.isDestroyed || !caret || made.commands.setTextSelection({ from: Math.min(caret.from, size), to: Math.min(caret.to, size) })
+  }
+
+  function settle(made: Editor, caret: Caret, focus: boolean) {
+    if (made.isDestroyed || (focus && focusTaken(made.view.dom))) {
       return
     }
-    const size = made.state.doc.content.size
-    caret && made.commands.setTextSelection({ from: Math.min(caret.from, size), to: Math.min(caret.to, size) })
-    made.view.focus()
+    place(made, caret)
+    focus && made.view.focus()
   }
 
   function build(join?: Join, wantsFocus = false, keys?: HeldKeys) {
     const previous = live()
     const focus = (wantsFocus || !!previous?.view.hasFocus()) && !focusTaken(element()) && !besideClicked(element())
-    const caret = focus ? caretIn(previous) ?? (previous && { from: previous.state.selection.from, to: previous.state.selection.to }) : undefined
+    const caret = (focus ? caretIn(previous) : undefined) ?? (previous && { from: previous.state.selection.from, to: previous.state.selection.to })
     let rendered = !join
     builtOn.value = join
     const made = new Editor({
@@ -83,7 +87,7 @@ export function useEditor({ html, site, classes, editable, locked, shownLocked, 
       editable: editable(),
       onCreate: ({ editor: created }) => {
         rendered = true
-        focus && takeFocus(created as Editor, caret)
+        settle(created as Editor, caret, focus)
         created.view.hasFocus() ? keys?.typeInto(created.view) : keys?.stop()
       },
       onDestroy: () => keys?.stop(),
@@ -98,7 +102,7 @@ export function useEditor({ html, site, classes, editable, locked, shownLocked, 
     editorKey.value++
     previous && nextTick(() => nextTick(() => {
       previous.destroy()
-      focus && editor.value === made && takeFocus(made, caret)
+      editor.value === made && settle(made, caret, focus)
     }))
   }
 

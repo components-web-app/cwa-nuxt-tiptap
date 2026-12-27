@@ -308,6 +308,19 @@ describe('CwaTipTapEditor: selecting and the caret', () => {
     expect(editor().isFocused).toBe(false)
   })
 
+  test('focus moved just as the shared editor is built is not taken back when it is ready', async () => {
+    const { wrapper, editor } = await mountEditor('<p>Hello there</p>', { disabled: true })
+    const bar = document.body.appendChild(document.createElement('button'))
+    sessions.timing.joinMs = 40
+    sessions.timing.beforeBuild = () => bar.focus()
+
+    await wrapper.setProps({ disabled: false })
+    await vi.waitFor(() => expect(isShared(editor())).toBe(true))
+    await wait(50)
+
+    expect(document.activeElement).toBe(bar)
+  })
+
   test('a menu opened after selecting keeps focus when the editor becomes editable, so it stays open', async () => {
     const { wrapper, editor } = await mountEditor('<p>Hello there</p>', { disabled: true })
     document.getSelection()!.collapse(editor().view.dom.querySelector('p')!.firstChild!, 5)
@@ -516,6 +529,23 @@ describe('CwaTipTapEditor: another window\'s caret', () => {
     presence.value = [{ clientId: 'sam', user: { id: '/users/sam' }, name: 'Sam', state: 'editing', expiresAt: Date.now() + 60_000, colour: '#c084fc', isSelf: false, idle: false }]
 
     await vi.waitFor(() => expect(labels()).toEqual(['Sam']))
+  })
+
+  test('other people\'s carets show again after a rebuild on a new join, and this window\'s caret is offered there as before', async () => {
+    const { mine, join, labels } = await withCaretOf('/users/sam')
+    await vi.waitFor(() => expect(labels()).toEqual(['Someone']))
+    const offered = join.provider.awareness.getLocalState()?.user
+    const before = mine.editor()
+
+    mine.session.drop()
+    await vi.waitFor(() => expect(mine.editor()).not.toBe(before))
+    const rejoined = mine.session.current()!
+    const theirs = new Awareness(new Y.Doc())
+    const at = Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(rejoined.doc.getXmlFragment(FRAGMENT), 0))
+    theirs.setLocalState({ user: { userId: '/users/sam', color: '#a8a29e' }, cursor: { anchor: at, head: at } })
+    applyAwarenessUpdate(rejoined.provider.awareness, encodeAwarenessUpdate(theirs, [theirs.clientID]), 'test')
+
+    await vi.waitFor(() => expect([labels(), rejoined.provider.awareness.getLocalState()?.user]).toEqual([['Someone'], offered]))
   })
 
   test('the same person\'s other window is named as yours', async () => {
