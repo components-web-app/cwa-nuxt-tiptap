@@ -36,7 +36,9 @@ function inRing(waits: Map<number, Set<number>>) {
   return [...waits.keys()].some(visit)
 }
 
-export function acceptedIfWhole(doc: Y.Doc, update: Uint8Array) {
+export interface Accepted { clients: number[], deletes: ReturnType<typeof Y.decodeUpdate>['ds'] }
+
+export function acceptedIfWhole(doc: Y.Doc, update: Uint8Array): Accepted | undefined {
   let decoded: ReturnType<typeof Y.decodeUpdate>
   try {
     decoded = Y.decodeUpdate(update)
@@ -76,8 +78,6 @@ export function acceptedIfWhole(doc: Y.Doc, update: Uint8Array) {
   const deletesAhead = [...ds.clients].some(([client, ranges]) => ranges.some(({ clock, len }) => clock + len > reachOf(client)))
   return missing || inRing(waits) || deletesAhead ? undefined : { clients: [...new Set(structs.map(struct => struct.id.client))], deletes: ds }
 }
-
-export type Accepted = NonNullable<ReturnType<typeof acceptedIfWhole>>
 
 export function guardUpdates({ authorsOf, seeded = () => undefined }: { authorsOf: (person: Person) => Pick<Authors, 'owner' | 'forget'>, seeded?: (doc: Y.Doc) => Map<number, string> | undefined }): Extension {
   async function settle(person: Person, doc: Y.Doc) {
