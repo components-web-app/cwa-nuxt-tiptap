@@ -15,6 +15,16 @@ describe('a window\'s hello', () => {
     expect(world.of('ask').map(({ server, conn, room }) => ({ server, conn, room }))).toEqual([{ server: 'a', conn: alice.id, room: alice.room }])
   })
 
+  test('sent while its join is still being let in, as once it has synced before the relay holds it, is asked once it is in', async () => {
+    const world = await createRelayWorld()
+    await world.open()
+
+    const bob = await world.open({ joining: window => window.send({ type: 'hello' }) })
+    await world.advance(0)
+
+    expect(world.of('ask').map(({ conn }) => conn)).toEqual([bob.id])
+  })
+
   test('the owner\'s answer goes to that window only, as the hello it gave', async () => {
     const world = await createRelayWorld()
     const alice = await world.open()

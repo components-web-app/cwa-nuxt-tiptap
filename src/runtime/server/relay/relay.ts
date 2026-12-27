@@ -1,4 +1,4 @@
-// One server's side of every shared text it holds windows on: each window's session and its messages, the typing claims and cookies kept for the owner's writes, a refused typist's undo sent to each new owner until an op after it unlocks, each window's flush answered once a save holds its typing, and every session closed when Redis is lost.
+// One server's side of every shared text it holds windows on: each window's session and its messages, those sent while it is still joining heard once it is in, the typing claims and cookies kept for the owner's writes, a refused typist's undo sent to each new owner until an op after it unlocks, each window's flush answered once a save holds its typing, and every session closed when Redis is lost.
 import type * as Y from 'yjs'
 import { encodeMessage } from '../../co-editing/protocol'
 import type { Messages } from '../../co-editing/protocol'
@@ -47,6 +47,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
   const entering = new Map<string, Promise<Held>>()
   const conns = new Map<string, Connection>()
   const joining = new Set<string>()
+  const early = new Map<string, Messages['fromWindow'][]>()
   const closing = new Set<string>()
   const learned = new Map<string, number>()
 
@@ -173,6 +174,8 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
       const entered = await hold(text)
       const held = texts.get(key) === entered ? entered : await hold(text)
       doc && await held.recheckLock()
+      const sent = early.get(id) ?? []
+      early.delete(id)
       if (!joining.delete(id)) {
         return {}
       }
@@ -186,10 +189,15 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
       held.conns.add(id)
       doc && typists.watch(id, room, doc)
       held.ops.joined(conn)
+      sent.forEach(message => relay.heard(id, message))
       await held.presence.renew()
       return {}
     },
     heard(id: string, message: Messages['fromWindow']) {
+      if (joining.has(id)) {
+        early.set(id, [...early.get(id) ?? [], message])
+        return
+      }
       const conn = conns.get(id)
       const held = heldOf(id)
       if (conn?.open && held && !closing.has(id)) {
