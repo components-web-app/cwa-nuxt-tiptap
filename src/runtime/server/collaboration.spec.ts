@@ -14,6 +14,7 @@ import { Awareness, encodeAwarenessUpdate } from 'y-protocols/awareness'
 import * as syncProtocol from 'y-protocols/sync'
 import type { HocuspocusProvider } from '@hocuspocus/provider'
 import { REDIS_REASON, UNAPPLIED_REASON } from '../co-editing/shared-text'
+import type { Issued } from '../co-editing/shared-text'
 import { createGrants, GRANT_MS } from './access/grants'
 import type { GrantScope } from './access/grants'
 import { seedClientId } from './text/y-document'
@@ -527,11 +528,11 @@ describe('a window\'s update, on the site\'s Hocuspocus', { timeout: 20_000 }, (
     const world = await start()
     issuing.next = [9]
 
-    const issued = await world.collaboration.issue({ site: HOST, cookie: 'session=a', iri: LIVE, field: 'title', gen: 2, address: '127.0.0.1' })
-    const [, at, signature] = `9.${issued!.grant}`.split('.')
+    const issued = await world.collaboration.issue({ site: HOST, cookie: 'session=a', iri: LIVE, field: 'title', gen: 2, address: '127.0.0.1' }) as Issued
+    const [, at, signature] = `9.${issued.grant}`.split('.')
     const verified = (scope: Partial<GrantScope>) => [...createGrants(TEST_SECRET).verified([{ clientId: 9, issuedAt: Number(at), signature: signature! }], { site: HOST, iri: LIVE, field: 'title', gen: 2, user: '/_api/_/users/session=a', ...scope }, Date.now())]
 
-    expect([issued!.clientId, verified({}), verified({ gen: 0 }), verified({ field: 'html' }), verified({ user: '/_api/_/users/session=b' })]).toEqual([9, [9], [], [], []])
+    expect([issued.clientId, verified({}), verified({ gen: 0 }), verified({ field: 'html' }), verified({ user: '/_api/_/users/session=b' })]).toEqual([9, [9], [], [], []])
   })
 
   test('two windows of one user are each issued their own editor ID, and both windows\' typing reaches the room and is saved as that user', async () => {
@@ -547,6 +548,111 @@ describe('a window\'s update, on the site\'s Hocuspocus', { timeout: 20_000 }, (
     await until(() => world.stored() === '<p>Start one two</p>')
 
     expect([one.document.clientID !== two.document.clientID, one.closedWith, two.closedWith, [...new Set(world.writes().filter(({ request }) => !request.includes('collaboration_states')).map(({ cookie }) => cookie))]]).toEqual([true, undefined, undefined, ['session=a']])
+  })
+
+  test('an editor ID is issued after asking the API one thing, who the cookie names', async () => {
+    const world = await start()
+    const before = site.fake.api.requests.length
+
+    const issued = await world.collaboration.issue({ site: HOST, cookie: 'session=a', iri: LIVE, field: 'html', gen: 0, address: '127.0.0.1' })
+
+    expect([typeof issued, site.fake.api.requests.slice(before).map(({ request }) => request)]).toEqual(['object', ['/me']])
+  })
+
+  test.each([
+    ['signed out', () => site.fake.api.users['session=a'] = null, 'refused'],
+    ['the API refuses', () => site.fake.api.refuse['session=a'] = { all: 403 }, 'refused'],
+    ['while the API answers with a server error', () => site.fake.api.down = true, 'unreachable'],
+  ])('no editor ID is issued to someone %s', async (_, given, answer) => {
+    const world = await start()
+    given()
+
+    expect(await world.collaboration.issue({ site: HOST, cookie: 'session=a', iri: LIVE, field: 'html', gen: 0, address: '127.0.0.1' })).toBe(answer)
+  })
+
+  test('no editor ID is issued to an address that failed 300 times in the last minute, without asking the API', async () => {
+    const world = await start()
+    site.fake.api.users['session=x'] = null
+    const ask = (cookie: string) => world.collaboration.issue({ site: HOST, cookie, iri: LIVE, field: 'html', gen: 0, address: '192.0.2.9' })
+    for (let failed = 0; failed < 300; failed++) {
+      await ask('session=x')
+    }
+    const before = site.fake.api.requests.length
+
+    expect([await ask('session=a'), site.fake.api.requests.length - before]).toEqual(['refused', 0])
+  })
+
+  test('a second window given the editor ID a window on the server already writes under is refused as an update the room would not take, and the first types on', async () => {
+    const world = await start()
+    issuing.next = [9, 9]
+    const first = await world.open('session=a')
+    await world.synced(first)
+
+    const second = await world.open('session=a')
+    await until(() => second.refused)
+    words(first.document).insert(5, ' one')
+    await until(() => world.stored() === '<p>Start one</p>')
+
+    expect([second.refusedWith, second.synced, first.closedWith]).toEqual([UNAPPLIED_REASON, false, undefined])
+  })
+
+  test('a window given an editor ID another window on the server kept from an earlier join is refused as an update the room would not take', async () => {
+    const world = await start()
+    issuing.next = [9]
+    const first = await typed(world)
+    await until(() => world.stored() === '<p>Start typed</p>')
+    await world.close(first)
+    await until(() => world.collaboration.hocuspocus.getConnectionsCount() === 0)
+    const keeping = await world.open('session=a', { pairs: [first.pair!] })
+    await world.synced(keeping)
+    issuing.next = [9]
+
+    const other = await world.open('session=a')
+    await until(() => other.refused)
+
+    expect([other.refusedWith, keeping.closedWith]).toEqual([UNAPPLIED_REASON, undefined])
+  })
+
+  test('of two windows joining at once with one editor ID, one alone is let in', async () => {
+    const world = await start()
+    issuing.next = [9, 9]
+
+    const windows = await Promise.all([world.open('session=a'), world.open('session=a')])
+    await until(() => windows.every(window => window.synced || window.refused))
+
+    expect(windows.map(window => window.refused).sort()).toEqual([false, true])
+  })
+
+  test('after the server restarts, a window with a new doc given the editor ID another typed under is closed before it syncs, and the room keeps its words', async () => {
+    const before = await start()
+    issuing.next = [9]
+    await typed(before)
+    await until(() => before.stored() === '<p>Start typed</p>')
+    await Promise.all(running.splice(0).map(stop => stop()))
+    const world = await start('<p>Start</p>', site.fake)
+    issuing.next = [9]
+
+    const again = await world.open('session=a')
+    await until(() => again.closedWith !== undefined)
+
+    expect([again.closedWith, again.synced, html(room(world))]).toEqual([UNAPPLIED_REASON, false, '<p>Start typed</p>'])
+  })
+
+  test('a window\'s own doc, joining again under its editor ID once it has left, syncs and types on', async () => {
+    const world = await start()
+    issuing.next = [9]
+    const first = await typed(world)
+    await until(() => world.stored() === '<p>Start typed</p>')
+    await world.close(first)
+    await until(() => world.collaboration.hocuspocus.getConnectionsCount() === 0)
+    issuing.next = [9]
+
+    const again = await world.open('session=a', { document: first.document })
+    await world.synced(again)
+    words(again.document).insert(0, 'more ')
+    await until(() => world.stored() === '<p>more Start typed</p>')
+
+    expect([again.refused, again.closedWith]).toEqual([false, undefined])
   })
 
   test('a window issued a 53-bit editor ID types, undoes, and is seen and saved, with its caret and relative positions read back whole', async () => {

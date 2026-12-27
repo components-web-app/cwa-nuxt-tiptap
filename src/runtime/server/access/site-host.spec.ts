@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { siteHost, textFor } from './site-host'
+import { sameSite, siteHost, textFor } from './site-host'
 
 const headers = (values: Record<string, string>) => new Headers(values)
 
@@ -24,5 +24,23 @@ describe('the site a connection reached', () => {
     ['any text, with no host to compare', 'site.test/_api/component/html_contents/1#html', {}],
   ])('%s is refused', (_, name, values) => {
     expect(textFor(name, headers(values))).toBeUndefined()
+  })
+})
+
+describe('a browser request from the site\'s own pages', () => {
+  test.each([
+    ['by an origin on the host the proxy names', { 'origin': 'https://site.test', 'x-forwarded-host': 'site.test' }],
+  ])('is known %s', (_, values) => {
+    expect(sameSite(headers(values))).toBe(true)
+  })
+
+  test.each([
+    ['an origin on another host', { 'origin': 'https://other.test', 'x-forwarded-host': 'site.test' }],
+    ['an origin that is no address', { 'origin': 'null', 'x-forwarded-host': 'site.test' }],
+    ['the browser\'s same-origin mark and no origin', { 'sec-fetch-site': 'same-origin', 'x-forwarded-host': 'site.test' }],
+    ['the browser\'s same-site mark and no origin', { 'sec-fetch-site': 'same-site', 'x-forwarded-host': 'site.test' }],
+    ['neither an origin nor a mark', { 'x-forwarded-host': 'site.test' }],
+  ])('is not one with %s', (_, values) => {
+    expect(sameSite(headers(values))).toBe(false)
   })
 })

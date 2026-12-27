@@ -448,6 +448,13 @@ describe('a server closing one session', () => {
     expect([backingOff, server.providers.length, server.open(), window.session.refused.value, window.calls.filter(([call]) => call === 'failed')]).toEqual([[2, []], 3, [room()], false, []])
   })
 
+  test('a join refused as an update the room would not take joins again at once with a new editor ID, and is never refused for good', async () => {
+    server.answer.deny.push(UNAPPLIED_REASON)
+    const window = await sessionWindow()
+
+    expect([server.providers.length, server.asks.length, server.open(), window.session.refused.value, window.calls.filter(([call]) => call === 'failed')]).toEqual([2, 2, [room()], false, []])
+  })
+
   test('a refused window that typed nothing shows no message', async () => {
     const window = await sessionWindow()
 
@@ -466,7 +473,7 @@ describe('the editor IDs a join names', () => {
   test('a join first asks the server for its editor ID, for its text and gen, and its fresh doc and caret write under that ID, the one its token names', async () => {
     const window = await sessionWindow()
 
-    expect([server.asks, window.doc().clientID, window.join().provider.awareness?.clientID, window.provider().tokens]).toEqual([[{ text: TEXT, gen: '0', credentials: 'same-origin' }], FIRST, FIRST, [pairFor(FIRST)]])
+    expect([server.asks, window.doc().clientID, window.join().provider.awareness?.clientID, window.provider().tokens]).toEqual([[{ text: TEXT, gen: 0, credentials: 'same-origin' }], FIRST, FIRST, [pairFor(FIRST)]])
   })
 
   test('a rejoin asks for a new ID, and names it and the pair of every ID its unsaved words were typed under, and merges those words', async () => {

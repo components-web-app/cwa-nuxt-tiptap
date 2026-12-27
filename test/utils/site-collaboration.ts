@@ -9,6 +9,8 @@ import { decodeMessage } from '../../src/runtime/co-editing/protocol'
 import type { Messages } from '../../src/runtime/co-editing/protocol'
 import { createTexts } from '../../src/runtime/server/text/text'
 import { parseRoom } from '../../src/runtime/co-editing/room-name'
+import { pairOf } from '../../src/runtime/co-editing/shared-text'
+import type { Issued } from '../../src/runtime/co-editing/shared-text'
 import { createFakeCwaApi } from './fake-cwa-api'
 import type { FakeCwaApi } from './fake-cwa-api'
 
@@ -58,8 +60,8 @@ export async function serve(collaboration: Collaboration) {
   async function open(cookie: string, { name = roomOf(), host = HOST, document = new Y.Doc(), socket: shared, pairs = [] }: { name?: string, host?: string, document?: Y.Doc, socket?: HocuspocusProvider, pairs?: string[] } = {}) {
     const room = parseRoom(name)!
     const issued = await collaboration.issue({ site: host, cookie, iri: room.iri, field: room.field, gen: room.gen, address: '127.0.0.1' })
-    const pair = issued && `${issued.clientId}.${issued.grant}`
-    issued && (document.clientID = issued.clientId)
+    const pair = typeof issued === 'object' ? pairOf(issued) : undefined
+    pair && (document.clientID = (issued as Issued).clientId)
     const Signed = class extends WebSocket {
       constructor(address: string) {
         super(address, { headers: { 'cookie': cookie, 'x-forwarded-host': host } })

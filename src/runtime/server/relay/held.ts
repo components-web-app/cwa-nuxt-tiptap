@@ -1,4 +1,4 @@
-// One text as one relay holds it: its windows, the highest owner term it has heard, its op channel and the lock of an operation already running when it began to listen, and its part in the text's locks, hellos, saves, lineage, presence and refusals.
+// One text as one relay holds it: its windows, the highest owner term it has heard, its op channel and the lock of an operation already running, read when it began to listen and again as each window joins, and its part in the text's locks, hellos, saves, lineage, presence and refusals.
 import type * as Y from 'yjs'
 import { decodeMessage } from '../../co-editing/protocol'
 import type { Messages } from '../../co-editing/protocol'
@@ -84,6 +84,11 @@ export async function holdText(text: Text, deps: HeldDeps) {
     }
   }
 
+  async function recheckLock() {
+    const running = decodeMessage('op', await deps.redis.get(names.lock).catch(() => null) ?? '')
+    running?.type === 'lock' && heard(running)
+  }
+
   let stopListening = () => {}
   const held = {
     text,
@@ -96,6 +101,7 @@ export async function holdText(text: Text, deps: HeldDeps) {
     presence,
     refusals,
     heard,
+    recheckLock,
     send,
     stop() {
       ops.stop()
@@ -107,8 +113,7 @@ export async function holdText(text: Text, deps: HeldDeps) {
     const message = decodeMessage('op', raw)
     message && heard(message)
   })
-  const running = decodeMessage('op', await deps.redis.get(names.lock).catch(() => null) ?? '')
-  running?.type === 'lock' && heard(running)
+  await recheckLock()
   return held
 }
 

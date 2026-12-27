@@ -5,7 +5,6 @@ const made = vi.hoisted(() => ({ collaboration: undefined as undefined | { opera
 vi.mock('#imports', () => ({
   defineEventHandler: (handler: unknown) => handler,
   createError: ({ statusCode }: { statusCode: number }) => Object.assign(new Error(`${statusCode}`), { statusCode }),
-  getRequestHeaders: (event: { headers: Record<string, string> }) => event.headers,
   readBody: async (event: { body: unknown }) => event.body,
 }))
 vi.mock('../collaboration-server', () => ({ collaborationServer: async () => made.collaboration }))
@@ -13,7 +12,7 @@ vi.mock('../collaboration-server', () => ({ collaborationServer: async () => mad
 type Handler = (event: unknown) => Promise<unknown>
 
 const start = { iri: '/_api/component/html_contents/1', field: 'html', body: { type: 'start', opId: 'op-1', op: { kind: 'publish', iri: '/_api/component/html_contents/1', targetIri: '/_api/component/html_contents/1-draft-1' } } }
-const event = () => ({ headers: { 'origin': 'https://site.test', 'x-forwarded-host': 'site.test', 'cookie': 'session=a' }, body: start, node: { res: { once: () => {} } } })
+const event = () => ({ headers: new Headers({ 'origin': 'https://site.test', 'x-forwarded-host': 'site.test', 'cookie': 'session=a' }), body: start, node: { res: { once: () => {} } } })
 
 beforeEach(() => {
   made.collaboration = undefined

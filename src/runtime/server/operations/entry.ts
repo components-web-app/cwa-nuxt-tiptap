@@ -1,6 +1,6 @@
 // Answers the plain request a socketless admin sends to start or finish an operation: only a publish, delete or restore is read from it, the open request is a connection of its own on the relay, a start is answered at go or fail, and a done once the operation unlocks.
 import { roomName } from '../../co-editing/room-name'
-import { decodeMessage } from '../../co-editing/protocol'
+import { decodeMessage, isCount } from '../../co-editing/protocol'
 import type { Messages, Operation } from '../../co-editing/protocol'
 import type { Text } from '../owner/names'
 import type { Clock } from '../owner/ports'
@@ -25,7 +25,6 @@ export type EntryAnswer = { go: true } | { done: true } | { fail: string }
 export interface OpRequest { iri: string, field: string, body: EntryBody }
 
 const ACTIONS: Operation['kind'][] = ['publish', 'delete', 'restore']
-const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0
 
 export function readOpRequest(request: unknown): OpRequest | undefined {
   const { iri, field, gen, body } = (request ?? {}) as Record<string, unknown>

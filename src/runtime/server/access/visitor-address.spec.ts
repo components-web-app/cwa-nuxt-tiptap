@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { visitorAddress } from './visitor-address'
 
-const request = (headers: Record<string, string>) => new Request('http://site.test/_cwa/collaboration', { headers })
+const request = (headers: Record<string, string>) => new Headers(headers)
 
 describe('the address a connection is counted under', () => {
   test.each([

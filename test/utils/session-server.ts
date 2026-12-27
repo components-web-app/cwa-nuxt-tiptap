@@ -82,12 +82,12 @@ export function createSessionServer() {
   }
   const waitingJoins: (() => void)[] = []
   let clients = 7000
-  const asks: { text: string | null, gen: string | null, credentials?: string }[] = []
+  const asks: { text?: string, gen?: number, credentials?: string }[] = []
   const issuing = { answers: [] as (number | 'unreachable')[], next: 2 ** 53 - 10_000, hold: false, held: [] as (() => void)[] }
 
-  async function fetch(url: string, init?: { credentials?: string }) {
-    const asked = new URL(url, 'https://site.test')
-    asks.push({ text: asked.searchParams.get('text'), gen: asked.searchParams.get('gen'), credentials: init?.credentials })
+  async function fetch(_url: string, init?: { body?: string, credentials?: string }) {
+    const { text, gen } = JSON.parse(init?.body ?? '{}') as { text?: string, gen?: number }
+    asks.push({ text, gen, credentials: init?.credentials })
     issuing.hold && await new Promise<void>(resolve => issuing.held.push(resolve))
     const status = issuing.answers.shift() ?? 200
     if (status === 'unreachable') {

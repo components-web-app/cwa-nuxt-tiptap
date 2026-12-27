@@ -1,4 +1,4 @@
-// One relay's part in a text's operations: each lock passed to its windows in the room, a window joining during it locked too, the ack sent once every answer is covered or cut, the unlock's edit applied to its doc before the unlock is passed on, an expired lock ending its windows' joins, and go and fail passed to the starter.
+// One relay's part in a text's operations: each lock passed to its windows in the room unless its unlock was already heard, a window joining during it locked too, the ack sent once every answer is covered or cut, the unlock's edit applied to its doc before the unlock is passed on, an expired lock ending its windows' joins, and go and fail passed to the starter.
 import * as Y from 'yjs'
 import type { Messages, Operation } from '../../co-editing/protocol'
 import type { Clock } from '../owner/ports'
@@ -58,7 +58,7 @@ export function createRelayOps({ server, clock, conns, docOf, send, tell, close,
   }
 
   function lock(message: OpOf<'lock'>) {
-    if (!once(`lock ${message.opId} ${message.until}`)) {
+    if (seen.has(`unlock ${message.opId}`) || !once(`lock ${message.opId} ${message.until}`)) {
       return
     }
     const known = locks.get(message.opId)

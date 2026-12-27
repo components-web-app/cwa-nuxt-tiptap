@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { createRelayWorld, roomAt, textIn, typeInto } from '../../../../test/utils/relay-world'
+import { createRelayWorld, LIVE, roomAt, SITE, textIn, typeInto } from '../../../../test/utils/relay-world'
 import type { RelayWorld } from '../../../../test/utils/relay-world'
+import { encodeMessage } from '../../co-editing/protocol'
+import { namesOf } from '../owner/names'
 import { ANSWER_MS, RELAY_LOCK_MS } from './ops'
 
 const ROOM = roomAt()
@@ -202,6 +204,28 @@ describe('a relay\'s part in an unlock', () => {
     const [mine] = actor.told('unlock')
     const [theirs] = other.told('unlock')
     expect([mine?.notice, theirs?.notice, theirs?.ops, theirs && [...theirs.edit], theirs && [...theirs.sv]]).toEqual([undefined, 'Restored by Ann', 1, [...op.edit], [...op.sv]])
+  })
+
+  test('a lock heard again after its unlock locks nobody', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    await lock(world, 'op-1', 60_000)
+    alice.locked('op-1')
+    await world.say(unlockOf('op-1', editOf(world.roomDoc(), 'Done')))
+
+    await lock(world, 'op-1', 65_000)
+
+    expect(alice.told('lock').map(({ until }) => until)).toEqual([60_000])
+  })
+
+  test('a window joining a text whose lock this relay never heard, though the owner stored it, is locked, and so is every window already in the room', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    await world.redis.client('owner:store').set(namesOf({ site: SITE, iri: LIVE, field: 'html' }).lock, encodeMessage('op', { type: 'lock', opId: 'op-1', room: ROOM, until: 60_000, term: 1 }))
+
+    const bob = await world.open()
+
+    expect([alice.told('lock').map(({ opId }) => opId), bob.told('lock').map(({ opId }) => opId)]).toEqual([['op-1'], ['op-1']])
   })
 
   test('passes each unlock on once', async () => {

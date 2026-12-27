@@ -255,7 +255,7 @@ interface WorkerFixtures {
 
 async function clientOf(port: number, site: string, named: string, iri = '/_api/component/html_contents/1') {
   const headers = { 'origin': `http://${site}`, 'x-forwarded-host': site, 'cookie': 'user=admin' }
-  const answer = await fetch(`http://127.0.0.1:${port}/_cwa/collaboration/id?${new URLSearchParams({ text: `${iri}#html`, gen: '0' })}`, { headers })
+  const answer = await fetch(`http://127.0.0.1:${port}/_cwa/collaboration/id`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ text: `${iri}#html`, gen: 0 }) })
   const issued = answer.ok ? await answer.json() as { clientId: number, grant: string } : undefined
   const Socket = class extends WebSocket {
     constructor(url: string) {

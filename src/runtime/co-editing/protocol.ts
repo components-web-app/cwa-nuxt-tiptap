@@ -1,4 +1,4 @@
-// The typed messages between a window, its relay and a text's owner, the reason a Keep mine that missed an op fails with, and their encoding as text with Yjs bytes in base64.
+// The typed messages between a window, its relay and a text's owner, the reason a Keep mine that missed an op fails with, their encoding as text with Yjs bytes in base64, and what a count in one is.
 export type Operation
   = | { kind: 'publish', iri: string, targetIri: string, at?: string }
     | { kind: 'delete', iri: string, targetIri: string }
@@ -127,7 +127,7 @@ const refuse = (): never => {
   throw new Malformed('A co-editing message is malformed')
 }
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
-const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0
+export const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0
 const textOf = (value: unknown) => typeof value === 'string' && value !== '' ? value : refuse()
 const countOf = (value: unknown) => isCount(value) ? value : refuse()
 

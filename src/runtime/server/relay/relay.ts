@@ -172,6 +172,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
       joining.add(id)
       const entered = await hold(text)
       const held = texts.get(key) === entered ? entered : await hold(text)
+      doc && await held.recheckLock()
       if (!joining.delete(id)) {
         return {}
       }

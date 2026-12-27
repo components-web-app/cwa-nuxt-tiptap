@@ -6,6 +6,7 @@ import { createJoinThrottle } from '../access/join-throttle'
 import { createTextAccess } from '../access/text-of'
 import type { ApiResponse } from '../owner/ports'
 import { createGrants, GRANT_MS } from '../access/grants'
+import { pairOf as pairFor, REDIS_REASON, UNAPPLIED_REASON } from '../../co-editing/shared-text'
 import { createAuth } from './auth'
 import type { Person } from './sessions'
 
@@ -13,18 +14,18 @@ const NOW = 1_800_000_000_000
 const USER = '/_api/_/users/session=a'
 const SCOPE = { site: HOST, iri: LIVE, field: 'html', gen: 0, user: USER }
 const grants = createGrants(TEST_SECRET)
-const pairOf = (scope = SCOPE, clientId = 7, at = NOW) => {
-  const { grant } = grants.issue(scope, at, clientId)
-  return `${clientId}.${grant}`
-}
+const pairOf = (scope = SCOPE, clientId = 7, at = NOW) => pairFor(grants.issue(scope, at, clientId))
 
-function world() {
+function world({ limit = 300, claim = (_: number) => true, status }: { limit?: number, claim?: (id: number) => boolean, status?: number | Error } = {}) {
   const fake = fakeApi()
-  const textAccess = createTextAccess(async () => createApiFetch(cookie => serverFetchOver(() => fake)({ cookie }) as never))
+  const real = createApiFetch(cookie => serverFetchOver(() => fake)({ cookie }) as never)
+  const textAccess = createTextAccess(async () => status === undefined ? real : async () => status instanceof Error ? Promise.reject(status) : { status, headers: {} })
   const letIn: Person[] = []
+  const claimed: number[] = []
   const auth = createAuth({
     textAccess,
-    joins: createJoinThrottle({ limit: 300, windowMs: 60_000 }),
+    joins: createJoinThrottle({ limit, windowMs: 60_000 }),
+    claim: id => (claimed.push(id), claim(id)),
     letIn: person => letIn.push(person),
     known: () => false,
     log: () => {},
@@ -32,7 +33,7 @@ function world() {
     now: () => NOW,
   })
   const join = (cookie = 'session=a', token = pairOf(), documentName = roomOf()) => auth({ requestHeaders: new Headers({ 'cookie': cookie, 'x-forwarded-host': HOST }), documentName, context: { address: '127.0.0.1' }, token })
-  return { fake, join, letIn }
+  return { fake, join, letIn, claimed }
 }
 
 describe('letting a window in', () => {
@@ -125,7 +126,7 @@ describe('a window\'s editor IDs, named in its join\'s token with their grants',
   ])('a token %s is refused without asking the API, and nobody is let in', async (_, token) => {
     const { fake, join, letIn } = world()
 
-    await expect(join('session=a', token)).rejects.toThrow()
+    await expect(join('session=a', token)).rejects.not.toMatchObject({ reason: expect.anything() })
     expect([letIn, fake.api.requests]).toEqual([[], []])
   })
 
@@ -133,5 +134,63 @@ describe('a window\'s editor IDs, named in its join\'s token with their grants',
     const { join } = world()
 
     expect((await join('session=a', Array.from({ length: 64 }, (_, at) => pairOf(SCOPE, at + 1)).join(','))).ids.size).toBe(64)
+  })
+})
+
+describe('a join the API can\'t answer for', () => {
+  test.each([
+    ['a server error', 502],
+    ['no answer in time, or no network', 0],
+    ['an error on the way', new Error('down')],
+  ])('with %s is closed to be tried again, and nobody is let in', async (_, status) => {
+    const { join, letIn } = world({ status })
+
+    await expect(join()).rejects.toMatchObject({ reason: REDIS_REASON })
+    expect(letIn).toEqual([])
+  })
+
+  test.each([
+    ['who signed out', (fake: ReturnType<typeof fakeApi>) => fake.api.users['session=a'] = null],
+    ['the API refuses', (fake: ReturnType<typeof fakeApi>) => fake.api.refuse['session=a'] = { all: 403 }],
+    ['whose text is not there', (fake: ReturnType<typeof fakeApi>) => fake.api.refuse['session=a'] = { all: 404 }],
+  ])('from someone %s is refused', async (_, given) => {
+    const { fake, join } = world()
+    given(fake)
+
+    await expect(join()).rejects.not.toMatchObject({ reason: expect.anything() })
+  })
+
+  test('from an address that failed too often is refused', async () => {
+    const { fake, join } = world({ limit: 1 })
+    fake.api.users['session=a'] = null
+    await join().catch(() => {})
+    fake.api.users['session=a'] = USER
+
+    await expect(join()).rejects.not.toMatchObject({ reason: expect.anything() })
+  })
+})
+
+describe('a join\'s fresh editor ID, the first its token names', () => {
+  test('is claimed for the window, and the others it names are not', async () => {
+    const { join, claimed } = world()
+
+    const person = await join('session=a', [pairOf(SCOPE, 7), pairOf(SCOPE, 8)].join(','))
+
+    expect([person.fresh, claimed]).toEqual([7, [7]])
+  })
+
+  test('one already claimed is refused as an update the room would not take, so the window joins again with another, and nobody is let in', async () => {
+    const { join, letIn } = world({ claim: () => false })
+
+    await expect(join()).rejects.toMatchObject({ reason: UNAPPLIED_REASON })
+    expect(letIn).toEqual([])
+  })
+
+  test('one whose grant does not verify is claimed for nobody', async () => {
+    const { join, claimed } = world()
+
+    const person = await join('session=a', [pairOf({ ...SCOPE, user: '/_api/_/users/session=b' }, 8), pairOf(SCOPE, 7)].join(','))
+
+    expect([person.fresh, claimed]).toEqual([undefined, []])
   })
 })
