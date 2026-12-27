@@ -8,6 +8,7 @@ export function refuseOp(): OpDescription {
     kind: 'refuse',
     saveFirst: false,
     action: 'none',
+    takesOutTyping: true,
     async edit({ started }) {
       const undo = started.refused?.undo
       removed = !!undo?.length

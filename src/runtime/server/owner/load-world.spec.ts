@@ -88,4 +88,23 @@ describe('the load rule', () => {
 
     expect([site.api.state?.version, heard.of('lock').length, bob.inbox.filter(({ type }) => type !== 'hello')]).toEqual([42, 0, []])
   })
+
+  test('an owner that stands down before its op\'s edit is saved leaves its room without that edit, so the next owner never saves it over a later write', async () => {
+    const site = await createOwnerSite()
+    const alice = await site.open('a', 'alice', { prepare: answersLocks })
+    await site.advance(1000)
+    site.fault(call => isState(call) && call.request.method === 'PATCH', 'hang')
+    site.api.live = { html: '<p>Start</p><p>outside</p>', version: site.api.live.version + 1 }
+    alice.send({ type: 'refresh' })
+    await site.advance(2000)
+    site.api.live = { html: '<p>Start</p>', version: site.api.live.version + 1 }
+    site.redis.restart()
+    await site.advance(30_000)
+    const bob = await site.open('a', 'bob', { prepare: answersLocks })
+    await site.advance(1000)
+    bob.type('more')
+    await site.advance(5000)
+
+    expect([site.owners(), site.writes().filter(({ request }) => JSON.stringify(request.body).includes('outside')), site.stored()]).toEqual([['a'], [], '<p>Start more</p>'])
+  })
 })

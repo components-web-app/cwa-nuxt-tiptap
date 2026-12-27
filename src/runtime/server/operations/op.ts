@@ -1,4 +1,4 @@
-// The contract every operation is written to: whether it saves first, the module request it runs, the text it puts into the room, the rows it writes, and the notice it leaves.
+// The contract every operation is written to: whether it saves first, the module request it runs, the text it puts into the room, whether that only takes typing out and so goes in before it is saved, the rows it writes, and the notice it leaves.
 import type { Operation } from '../../co-editing/protocol'
 import type { Fresh, Html, OwnerCore } from '../owner/core'
 
@@ -32,4 +32,5 @@ export interface OpDescription {
   failed?: (ctx: OpContext) => Promise<void>
   notice: (ctx: OpContext) => string | undefined
   readOnly?: true
+  takesOutTyping?: true
 }

@@ -578,7 +578,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     connected(one) || unsavedOf(one, htmlOf(docOf(one))).forEach(word => excused.add(word))
     const noOwnerToSave = !live().some(name => !paused.has(name) && site.owner(name)?.acting() && site.owner(name)?.room()?.name === one.window.room)
     const onOlderGen = goneAt === undefined && (parseRoom(one.window.room)?.gen ?? 0) < site.gen()
-    ;(heldSince !== undefined || noOwnerToSave || onOlderGen) && wordsNotShownSavedGoWhenTheyLeave(one)
+    ;(heldSince !== undefined || noOwnerToSave || onOlderGen || goneAt !== undefined) && wordsNotShownSavedGoWhenTheyLeave(one)
     if (refuse) {
       one.refused = true
       wordsNotShownSavedGoWhenTheyLeave(one)

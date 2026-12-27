@@ -571,3 +571,54 @@ describe('the API cleaning what it stores (tests 56 and 60)', () => {
     expect(world.heard.logs.filter(({ event }) => event === 'cleaned').length).toBe(1)
   })
 })
+
+describe('a save carrying an op\'s edit the room doesn\'t hold yet', () => {
+  function edited(world: SavingWorld, html: string) {
+    const fork = new Y.Doc({ gc: false })
+    Y.applyUpdate(fork, Y.encodeStateAsUpdate(world.doc))
+    const from = Y.encodeStateVector(fork)
+    fork.transact(() => texts.replace(fork, html))
+    return { ...world.input(fork), edit: Y.encodeStateAsUpdate(fork, from) }
+  }
+
+  test('puts it into the room once it lands, with the API\'s cleaning, in one change', async () => {
+    const world = await createSavingWorld({ stores: html => html.replace(' evil', '') })
+    const given = edited(world, '<p>Start evil edit</p>')
+    const changes: string[] = []
+    world.doc.on('afterTransaction', (transaction: Y.Transaction) => transaction.changed.size && changes.push(texts.toHtml(world.doc) ?? ''))
+
+    const outcome = await world.saveInput(given)
+
+    expect([outcome, changes, world.room.saved.html]).toEqual(['saved', ['<p>Start edit</p>'], '<p>Start edit</p>'])
+  })
+
+  test('leaves the room as it was when it fails', async () => {
+    const world = await createSavingWorld()
+    world.fault(isWrite, 500)
+
+    const outcome = await world.saveInput(edited(world, '<p>Start edit</p>'))
+
+    expect([outcome, texts.toHtml(world.doc)]).toEqual(['failed', '<p>Start</p>'])
+  })
+
+  test('puts it into the room when a re-read shows it landed with no answer', async () => {
+    const world = await createSavingWorld()
+    world.fault(isWrite, 'lands-lost')
+
+    const outcome = await world.saveInput(edited(world, '<p>Start edit</p>'))
+
+    expect([outcome, texts.toHtml(world.doc), world.room.saved.html]).toEqual(['saved', '<p>Start edit</p>', '<p>Start edit</p>'])
+  })
+
+  test('leaves the room as it was when the owner stands down before it lands there', async () => {
+    const world = await createSavingWorld()
+    const release = world.hold(call => call.method === 'GET' && call.path.includes('/_/collaboration_states'))
+    const saving = world.saveInput(edited(world, '<p>Start edit</p>'))
+    await new Promise(resolve => setTimeout(resolve, 20))
+    world.world.acting = false
+    release()
+    await saving
+
+    expect(texts.toHtml(world.doc)).toBe('<p>Start</p>')
+  })
+})
