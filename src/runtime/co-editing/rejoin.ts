@@ -1,0 +1,38 @@
+// Decides what a window does with its old doc once a fresh join has synced: build on the fresh doc, merge only its own changes into it, or show its words in the conflict message.
+import * as Y from 'yjs'
+import type { Hello, Rejoined, Seen } from './contracts'
+import { anyDeleted } from './own-changes'
+import type { OwnChanges } from './own-changes'
+
+export interface RejoinInput {
+  old: Y.Doc
+  own: OwnChanges
+  seen: Seen | undefined
+  base: Uint8Array | undefined
+  fresh: Y.Doc
+  hello: Hello | undefined
+  changed?: boolean
+  textOf: (doc: Y.Doc) => string
+}
+
+const EMPTY = Y.encodeSnapshot(Y.emptySnapshot)
+
+function unchanged(seen: Seen | undefined, hello: Hello | undefined) {
+  return !!seen && !!hello && seen.gen === hello.gen && seen.term === hello.term && seen.ops === hello.ops
+}
+
+function covers(fresh: Y.Doc, old: Y.Doc, own: OwnChanges) {
+  const items = [...Y.decodeStateVector(Y.encodeStateVector(old))].every(([client, clock]) => own.clients.has(client) || Y.getState(fresh.store, client) >= clock)
+  const freshDeletes = Y.snapshot(fresh).ds
+  return items && !anyDeleted(Y.snapshot(old).ds, id => !own.isOwnDelete(id) && !Y.isDeleted(freshDeletes, id))
+}
+
+export function rejoin({ old, own, seen, base, fresh, hello, changed = false, textOf }: RejoinInput): Rejoined {
+  if (!own.pastBase(hello?.base ?? base ?? EMPTY, undefined, old)) {
+    return { kind: 'build' }
+  }
+  if (!changed && unchanged(seen, hello) && covers(fresh, old, own) && !own.removedIn(fresh, old)) {
+    return { kind: 'merge', update: Y.encodeStateAsUpdate(old, Y.encodeStateVector(fresh)) }
+  }
+  return { kind: 'conflict', text: textOf(old), ...(hello?.notice && { notice: hello.notice }) }
+}
