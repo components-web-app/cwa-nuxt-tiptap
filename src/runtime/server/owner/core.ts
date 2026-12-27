@@ -73,6 +73,7 @@ export interface SaverDeps {
   gone: () => void
   refuse: (holder: Holder) => void
   higher: (row: Row) => void
+  later: (holder: Holder) => void
   reportSaving: () => void
   reportSaved: (item: unknown) => void
   reportFailed: (status: number, holder: Holder) => void
