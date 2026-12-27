@@ -51,6 +51,9 @@ export function createNobodyHere({ clock, present, stillHere, busy, dirty, save,
         return
       }
       await mark()
+      if (present() || busy()) {
+        return
+      }
       await release()
     })
   }

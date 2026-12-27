@@ -52,4 +52,23 @@ describe('nobody here', () => {
 
     expect([deps.mark.mock.calls.length, deps.release.mock.calls.length]).toEqual([1, 1])
   })
+
+  test.each([
+    ['a window joins', (state: { present: boolean, busy: boolean }) => state.present = true],
+    ['an op starts', (state: { present: boolean, busy: boolean }) => state.busy = true],
+  ])('never lets the text go when %s while it is marked for compaction', async (_name, meanwhile) => {
+    const { nobody, deps, state, settle, renew, saved } = world()
+    let marked = () => {}
+    deps.mark.mockImplementation(() => new Promise<void>(resolve => marked = resolve))
+    nobody.start()
+    renew()
+    await settle()
+    saved()
+    await settle()
+    meanwhile(state)
+    marked()
+    await settle()
+
+    expect([deps.mark.mock.calls.length, deps.release.mock.calls.length]).toEqual([1, 0])
+  })
 })
