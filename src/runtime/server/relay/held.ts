@@ -84,11 +84,7 @@ export async function holdText(text: Text, deps: HeldDeps) {
     }
   }
 
-  const stopListening = await deps.bus.listen(names.op, (raw) => {
-    const message = decodeMessage('op', raw)
-    message && heard(message)
-  })
-
+  let stopListening = () => {}
   const held = {
     text,
     names,
@@ -107,6 +103,10 @@ export async function holdText(text: Text, deps: HeldDeps) {
       stopListening()
     },
   }
+  stopListening = await deps.bus.listen(names.op, (raw) => {
+    const message = decodeMessage('op', raw)
+    message && heard(message)
+  })
   return held
 }
 
