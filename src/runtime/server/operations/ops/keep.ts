@@ -1,6 +1,6 @@
 // Keep mine: puts the text a window held at the lock back into the room as an edit for everyone, saved as that person, with "X kept their version", unless the window decided it before the last op's edit reached it.
 import * as Y from 'yjs'
-import { anyDeleted } from '../../../co-editing/own-changes'
+import { anyDeleted } from '../../../co-editing/delete-sets'
 import type { Edited } from '../edit'
 import type { OpDescription } from '../op'
 import { nameFor, noticeOf } from '../notice'
