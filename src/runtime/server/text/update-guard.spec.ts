@@ -1,28 +1,21 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { authFrame, createGuardedServers, SITE, stepTwoFrame, updateFrame } from '../../../../test/utils/relay-sockets'
-import { createAuthors } from '../access/authors'
-import type { Authors } from '../access/authors'
-import type { Redis } from '../owner/ports'
 import { SESSION_CLOSES } from '../hooks/closes'
 import { guardUpdates } from './update-guard'
 
 const ANN = 11
 const BEN = 21
 const MANY = Array.from({ length: 130 }, (_, at) => 1000 + at)
+const ISSUED: Record<string, { user: string, ids: number[] }> = { 'ann': { user: 'ann', ids: [ANN, ANN + 1, ANN + 2, ...MANY] }, 'ann-2': { user: 'ann', ids: [ANN + 5] }, 'ben': { user: 'ben', ids: [BEN] } }
+const personOf = (token: string): object => ({ site: SITE, key: token, user: ISSUED[token]?.user ?? token, ids: new Set(ISSUED[token]?.ids) })
 
 beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
-async function world(contextOf = (token: string): object => ({ site: SITE, key: token, user: token }), seeded = new Map<number, string>()) {
-  let authors: Authors | undefined
-  const servers = await createGuardedServers((redis) => {
-    authors ??= createAuthors({ redis: redis as unknown as Redis, key: 'authors' })
-    return guardUpdates({ authorsOf: () => authors!, seeded: () => seeded })
-  }, ['a'], contextOf)
-  await authors!.claim([ANN, ANN + 1, ANN + 2, ...MANY], 'ann')
-  await authors!.claim([BEN], 'ben')
+async function world(contextOf = personOf) {
+  const servers = await createGuardedServers(() => guardUpdates(), ['a'], contextOf)
   const windows = new Map<string, ReturnType<typeof servers.connect>>()
   async function window(user: string, session = user) {
     const made = servers.connect('a')
@@ -32,7 +25,7 @@ async function world(contextOf = (token: string): object => ({ site: SITE, key: 
   }
   const send = (session: string, ...updates: Uint8Array[]) => windows.get(session)!.send(...updates.map(update => updateFrame(session, update)))
   const room = () => servers.doc('a')!
-  return { ...servers, window, send, room, authors: authors!, closes: (session: string) => windows.get(session)!.closes(session) }
+  return { ...servers, window, send, room, closes: (session: string) => windows.get(session)!.closes(session) }
 }
 
 function docOf(client: number, from?: Y.Doc) {
@@ -60,7 +53,7 @@ async function benTyped(text = 'abc') {
 }
 
 describe('a window\'s update, before it is applied', () => {
-  test('typing under an ID its user owns reaches the room, as an update or a sync step 2', async () => {
+  test('typing under an editor ID the server issued to its person reaches the room, as an update or a sync step 2', async () => {
     const made = await world()
     const ann = await made.window('ann')
     const doc = docOf(ANN)
@@ -94,15 +87,28 @@ describe('a window\'s update, before it is applied', () => {
   })
 
   test.each([
-    ['nobody owns', 99],
-    ['another user owns', BEN],
-  ])('one adding items under an ID %s is refused with its own close, never as forbidden, and changes nothing', async (_, client) => {
+    ['the server issued to nobody', 99],
+    ['the server issued to another user', BEN],
+    ['the server issued to the same user\'s other window', ANN + 5],
+  ])('one adding items under an editor ID %s is refused with its own close, never as forbidden, and changes nothing', async (_, client) => {
     const made = await world()
     await made.window('ann')
+    await made.window('ann-2')
 
     await made.send('ann', since(docOf(client), doc => doc.getText('t').insert(0, 'not mine')))
 
-    expect([made.text('a'), made.closes('ann'), SESSION_CLOSES.unapplied.reason]).toEqual(['', [SESSION_CLOSES.unapplied.reason], 'cwa:unapplied'])
+    expect([made.text('a'), made.closes('ann'), made.closes('ann-2'), SESSION_CLOSES.unapplied.reason]).toEqual(['', [SESSION_CLOSES.unapplied.reason], [], 'cwa:unapplied'])
+  })
+
+  test('two windows of one user each type under their own editor ID, and both reach the room', async () => {
+    const made = await world()
+    await made.window('ann')
+    await made.window('ann-2')
+
+    await made.send('ann', since(docOf(ANN), doc => doc.getText('t').insert(0, 'one ')))
+    await made.send('ann-2', since(docOf(ANN + 5, made.room()), doc => doc.getText('t').insert(4, 'two')))
+
+    expect([made.text('a'), made.closes('ann'), made.closes('ann-2')]).toEqual(['one two', [], []])
   })
 
   test('a sync step 2 is held to the same rule', async () => {
@@ -115,7 +121,7 @@ describe('a window\'s update, before it is applied', () => {
   })
 
   test('typing from a connection that is nobody\'s is refused, whatever user it names', async () => {
-    const made = await world(() => ({ site: SITE, user: 'ann' }))
+    const made = await world(() => ({ site: SITE, user: 'ann', ids: new Set([ANN]) }))
     await made.window('ann')
 
     await made.send('ann', since(docOf(ANN), doc => doc.getText('t').insert(0, 'mine')))
@@ -305,46 +311,5 @@ describe('a window\'s update, before it is applied', () => {
     await made.send('ann', new Uint8Array([1, 1, 200]))
 
     expect(made.closes('ann')).toEqual([SESSION_CLOSES.unapplied.reason])
-  })
-
-  test('an update the owners cannot be asked about, with Redis down, closes as Redis lost', async () => {
-    const made = await world()
-    await made.window('ann')
-    made.redis.down = true
-
-    await made.send('ann', since(docOf(ANN), doc => doc.getText('t').insert(0, 'mine')))
-
-    expect([made.text('a'), made.closes('ann')]).toEqual(['', [SESSION_CLOSES.redis.reason]])
-  })
-})
-
-describe('the editor IDs a window\'s join newly claimed, at its first message', () => {
-  const EVE = 50
-
-  async function eveJoins(seeded = new Map<number, string>()) {
-    const made = await world(token => ({ site: SITE, key: token, user: token, ...(token === 'eve' && { won: [EVE, EVE + 1] }) }), seeded)
-    await made.window('ann')
-    await made.authors.seed([[EVE, 'ann']])
-    await made.send('ann', since(docOf(EVE), doc => doc.getText('t').insert(0, 'held ')))
-    await made.authors.seed([[EVE, 'eve'], [EVE + 1, 'eve']])
-    await made.window('eve')
-    return made
-  }
-
-  test('an ID the room already holds is taken back, so words under it are refused, while one it lacks stays the user\'s', async () => {
-    const made = await eveJoins()
-    const typed = made.room().getText('t').toString()
-
-    await made.send('eve', since(Object.assign(docOf(0, made.room()), { clientID: EVE }), doc => doc.getText('t').insert(0, 'more ')))
-
-    expect([made.text('a'), made.closes('eve'), await made.authors.owner(EVE), await made.authors.owner(EVE + 1)]).toEqual([typed, [SESSION_CLOSES.unapplied.reason], null, 'eve'])
-  })
-
-  test('an ID the room holds that its loaded row names as the user\'s stays theirs', async () => {
-    const made = await eveJoins(new Map([[EVE, 'eve']]))
-
-    await made.send('eve', since(Object.assign(docOf(0, made.room()), { clientID: EVE }), doc => doc.getText('t').insert(0, 'more ')))
-
-    expect([made.text('a'), made.closes('eve'), await made.authors.owner(EVE)]).toEqual(['more held ', [], 'eve'])
   })
 })

@@ -148,7 +148,7 @@ describe('an outside write leaving the text as the room holds it', () => {
 
   test('at a load whose row is stale only by version, moves the row on, quietly', async () => {
     const { world, pipeline } = ready()
-    world.room.target = { ...world.room.target, version: 3, row: { iri: `${LIVE}/row`, version: 1, forVersion: 2, htmlHash: texts.hash('<p>Start</p>'), state: '', y: world.room.saved.y, gen: 0, lineage: 'lineage-1', term: 1, server: 'a', ops: 0, authors: { users: [], ids: [] } } }
+    world.room.target = { ...world.room.target, version: 3, row: { iri: `${LIVE}/row`, version: 1, forVersion: 2, htmlHash: texts.hash('<p>Start</p>'), state: '', y: world.room.saved.y, gen: 0, lineage: 'lineage-1', term: 1, server: 'a', ops: 0 } }
     pipeline.outside(theirs(false, 3, '<p>Start</p>'))
     await world.advance(2000)
 

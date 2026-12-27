@@ -1,4 +1,4 @@
-// The windows' sessions this server holds, each by the person it is, the user the API names them, the editor IDs its join newly claimed and the update the check last took from it, closed as the relay or the guard asks with its close code and reason, or sent away as refused.
+// The windows' sessions this server holds, each by the person it is, the user the API names them, the editor IDs its join's grants name as its own and the update the check last took from it, closed as the relay or the guard asks with its close code and reason, or sent away as refused.
 import type { Connection } from '@hocuspocus/server'
 import type { Text } from '../owner/names'
 import type { CloseWhy } from '../relay/relay'
@@ -6,7 +6,7 @@ import { refuse } from '../access/refuse'
 import type { Accepted } from '../text/update-guard'
 import { SESSION_CLOSES } from './closes'
 
-export interface Person { id: string, key: string, user: string, cookie: string, site: string, text: Text, iri: string, room: string, target: string, loader?: string, won?: number[], accepted?: Accepted }
+export interface Person { id: string, key: string, user: string, cookie: string, site: string, text: Text, iri: string, room: string, target: string, loader?: string, ids: ReadonlySet<number>, accepted?: Accepted }
 
 export const isPerson = (context: unknown): context is Person => typeof (context as Person | undefined)?.key === 'string' && typeof (context as Person).site === 'string'
 

@@ -1,11 +1,11 @@
 // The plain request an admin's tab sends to start or finish an action on a text it holds no synced room for: from the site's own pages, with the admin's cookie, and answered once the text's owner says go, fail or done.
 import { createError, defineEventHandler, getRequestHeaders, readBody } from '#imports'
 import { collaborationServer } from '../collaboration-server'
-import { sameSite, siteHost } from '../access/site-host'
+import { headersOf, sameSite, siteHost } from '../access/site-host'
 import { readOpRequest } from './entry'
 
 export default defineEventHandler(async (event) => {
-  const headers = new Headers(Object.entries(getRequestHeaders(event)).flatMap(([name, value]): [string, string][] => value === undefined ? [] : [[name, String(value)]]))
+  const headers = headersOf(getRequestHeaders(event))
   const cookie = headers.get('cookie')
   if (!sameSite(headers) || !cookie) {
     throw createError({ statusCode: 403 })

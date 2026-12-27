@@ -126,13 +126,11 @@ export function createPipeline(core: OwnerCore): Pipeline {
       const untouched = core.room().target
       const own: Change = ok ? await desc.edit(ctx) : undefined
       const moved = core.room().target
-      own && 'update' in own && await core.reserve(own.update)
       const folded = !own && current.folded && core.room().target === current.folded.target ? current.folded.fresh : undefined
       acting()
       current.edited = true
       const planned = (desc.takesOutTyping ? applyEdit : forkEdit)(core, own ?? (folded && { html: folded.html }), from)
       const forked = planned.changed && !desc.takesOutTyping
-      forked && await core.reserve(planned.edit)
       if (planned.changed || core.room().target !== settled || current.folded) {
         landed = ['saved', 'nothing'].includes(await saveEdit(core, planned, holderFor(started), forked))
       }

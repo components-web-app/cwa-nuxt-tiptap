@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { freshServer } from '../../../test/utils/session-server'
 import type { FakeProvider, SessionServer } from '../../../test/utils/session-server'
 import { stubPage } from '../../../test/utils/session-window'
-import { closeTabSocket, collaborationUrl, genOf, holdSynced, knownTexts, noteGen, open } from './socket'
+import { askEditorId, closeTabSocket, collaborationUrl, genOf, holdSynced, knownTexts, noteGen, open } from './socket'
 
 vi.mock('@hocuspocus/provider', async () => (await import('../../../test/utils/session-server')).hocuspocusDouble)
 
@@ -46,15 +46,28 @@ describe('the providers a tab opens', () => {
     expect([one.provider === two.provider, one.provider.document === two.provider.document, fake(one.provider).sessionAwareness, fake(one.provider).attached, fake(one.provider).socket === fake(two.provider).socket, server.sockets.length, server.socket().url]).toEqual([false, false, true, true, true, 1, 'wss://site.test/_cwa/collaboration'])
   })
 
-  test('each provider\'s token names its doc\'s editor ID and the IDs it is given, each once, as they are when it signs in', async () => {
-    const ids = [7]
-    const opened = open('/_api/a#html', ROOM, '/', () => ids)
+  test('each provider\'s doc and caret write under the editor ID it was issued, whole at 53 bits, and its token names that ID\'s pair first, then each pair it is given, once each', () => {
+    const issued = { clientId: Number.MAX_SAFE_INTEGER, grant: 'g' }
+    const opened = open('/_api/a#html', ROOM, '/', issued, () => ['7.h', `${issued.clientId}.g`, '7.h'])
+
+    expect([opened.provider.document.clientID, fake(opened.provider).awareness.clientID, fake(opened.provider).tokens]).toEqual([Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, [`${Number.MAX_SAFE_INTEGER}.g,7.h`]])
+  })
+
+  test('a provider that signs in again sends the same pairs, though the pairs it is given have changed', async () => {
+    const pairs = ['7.h']
+    const opened = open('/_api/a#html', ROOM, '/', { clientId: 9, grant: 'g' }, () => pairs)
     await vi.advanceTimersByTimeAsync(0)
-    ids.push(opened.provider.document.clientID, 8)
+    pairs.push('8.i')
     server.socket().drop()
     server.socket().back()
 
-    expect(fake(opened.provider).tokens).toEqual([`${opened.provider.document.clientID},7`, `${opened.provider.document.clientID},7,8`])
+    expect(fake(opened.provider).tokens).toEqual(['9.g,7.h', '9.g,7.h'])
+  })
+
+  test('a provider opened with no editor ID names none', () => {
+    const opened = open('/_api/a#html', ROOM, '/')
+
+    expect(fake(opened.provider).tokens).toEqual([''])
   })
 
   test('a provider let go is destroyed, and one an action holds stays until both let it go', async () => {
@@ -111,6 +124,37 @@ describe('the providers a tab opens', () => {
     open('/_api/a#html', ROOM, '/')
 
     expect([fake(opened.provider).destroyed, first.destroyed, server.sockets.length]).toEqual([true, true, 2])
+  })
+})
+
+describe('the editor ID a tab asks for before each join', () => {
+  const answering = (status: number, body: unknown = {}) => vi.fn(async (_url: string, _init?: RequestInit) => ({ ok: status === 200, status, json: async () => body }))
+
+  test('is asked of the site\'s server under its base URL, for the text and gen, with the page\'s cookie, and is the ID and grant it answers', async () => {
+    const asked = answering(200, { clientId: Number.MAX_SAFE_INTEGER, grant: 'g' })
+    vi.stubGlobal('fetch', asked)
+
+    const issued = await askEditorId('/_api/a#html', 3, '/sub/')
+
+    expect([issued, asked.mock.calls]).toEqual([{ clientId: Number.MAX_SAFE_INTEGER, grant: 'g' }, [['/sub/_cwa/collaboration/id?text=%2F_api%2Fa%23html&gen=3', { credentials: 'same-origin' }]]])
+  })
+
+  test.each([401, 403])('answered %s is refused', async (status) => {
+    vi.stubGlobal('fetch', answering(status))
+
+    expect(await askEditorId('/_api/a#html', 0, '/')).toBe('refused')
+  })
+
+  test.each([
+    ['answered 503', answering(503)],
+    ['answered with no grant', answering(200, { clientId: 7 })],
+    ['answered with an ID of 0', answering(200, { clientId: 0, grant: 'g' })],
+    ['answered with an ID past 2^53 - 1', answering(200, { clientId: 2 ** 53, grant: 'g' })],
+    ['that can\'t reach the server', vi.fn(async () => Promise.reject(new TypeError('Failed to fetch')))],
+  ])('%s is no ID, to be asked for again', async (_, asked) => {
+    vi.stubGlobal('fetch', asked)
+
+    expect(await askEditorId('/_api/a#html', 0, '/')).toBeUndefined()
   })
 })
 

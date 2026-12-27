@@ -8,7 +8,7 @@ import { buildWrite } from './write'
 const P = '/_api/component/html_contents/1'
 const D = `${P}-draft-1`
 const hash = (html: string | null) => `#${html}`
-const blob = { gen: 2, lineage: 'l', term: 3, server: 'a', ops: 4, authors: { users: ['/u/1'], ids: [[7, 0]] as [number, number][] } }
+const blob = { gen: 2, lineage: 'l', term: 3, server: 'a', ops: 4 }
 
 function input(html: string): SaveInput {
   const doc = new Y.Doc({ gc: false })

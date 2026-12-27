@@ -16,7 +16,7 @@ export interface Hello extends Seen {
   notice?: string
 }
 
-export type JoinEnd = 'drop' | 'closed' | 'cut' | 'expired' | 'lineage' | 'alone' | 'unmount' | 'refused' | 'taken' | 'unapplied'
+export type JoinEnd = 'drop' | 'closed' | 'cut' | 'expired' | 'lineage' | 'alone' | 'unmount' | 'refused' | 'unapplied'
 
 export interface Join {
   name: string

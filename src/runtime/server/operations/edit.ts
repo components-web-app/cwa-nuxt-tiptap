@@ -2,6 +2,7 @@
 import * as Y from 'yjs'
 import type { Fresh, Html, OwnerCore, SaveInput, SaveOutcome, Saved, Target } from '../owner/core'
 import type { Holder } from '../saving/proxy'
+import { newClientId } from '../access/grants'
 
 export type Change = { html: Html } | { update: Uint8Array } | undefined
 
@@ -47,6 +48,7 @@ export const applyEdit = (core: OwnerCore, change: Change, from: Uint8Array) => 
 
 export function forkEdit(core: OwnerCore, change: Change, from: Uint8Array) {
   const fork = new Y.Doc({ gc: false })
+  fork.clientID = newClientId()
   Y.applyUpdate(fork, Y.encodeStateAsUpdate(core.room().doc))
   const edited = editIn(core, fork, change, from)
   fork.destroy()

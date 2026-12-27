@@ -37,9 +37,7 @@ export function publishOp(): OpDescription {
     async failed({ core }) {
       const { target, written, before } = live!
       const kept = before?.forVersion === target.version && before.htmlHash === core.texts.hash(target.html) ? before.y : undefined
-      const y = kept ?? rebuilt(core, core.room().saved.y, target.html)
-      kept || await core.reserve(y)
-      await core.writeRow({ ...target, row: written }, y, target.html)
+      await core.writeRow({ ...target, row: written }, kept ?? rebuilt(core, core.room().saved.y, target.html), target.html)
     },
     async after({ core }) {
       name = published ? await nameFor(core) : undefined

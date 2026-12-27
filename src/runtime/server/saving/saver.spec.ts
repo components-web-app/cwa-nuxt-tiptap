@@ -572,36 +572,6 @@ describe('the API cleaning what it stores (tests 56 and 60)', () => {
   })
 })
 
-describe('the owners a save writes', () => {
-  test('a save writes, with its state, the owners of that state\'s editor IDs', async () => {
-    const world = await createSavingWorld()
-    const owners = { users: ['/u/alice'], ids: [[1, 0]] as [number, number][] }
-    world.deps.authors = async () => owners
-    world.write('<p>Start more</p>')
-    await world.save()
-
-    expect(decodeBlob(stateOf(world.writes()[0]!).state, stateOf(world.writes()[0]!).htmlHash)?.authors).toEqual(owners)
-  })
-
-  test('a save whose owners can\'t be read sends nothing and is tried again later', async () => {
-    const world = await createSavingWorld()
-    world.deps.authors = async () => Promise.reject(new Error('Redis is away'))
-    world.write('<p>Start more</p>')
-
-    expect([await world.save(), world.writes(), world.heard.later]).toEqual(['failed', [], [world.alice]])
-  })
-
-  test('a cleaned save keeps the editor ID its cleaning writes with for the servers, before that cleaning goes into the room', async () => {
-    const world = await createSavingWorld({ stores: html => html.replace('evil', 'good') })
-    world.write('<p>Start evil words</p>')
-    const before = new Set(Y.decodeStateVector(Y.encodeStateVector(world.doc)).keys())
-    await world.save()
-    const added = [...Y.decodeStateVector(Y.encodeStateVector(world.doc)).keys()].filter(client => !before.has(client))
-
-    expect([texts.toHtml(world.doc), world.heard.reserved, added.length]).toEqual(['<p>Start good words</p>', [added], 1])
-  })
-})
-
 describe('a save carrying an op\'s edit the room doesn\'t hold yet', () => {
   function edited(world: SavingWorld, html: string) {
     const fork = new Y.Doc({ gc: false })

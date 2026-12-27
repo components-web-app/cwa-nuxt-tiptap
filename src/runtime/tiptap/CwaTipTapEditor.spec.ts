@@ -505,6 +505,28 @@ describe('CwaTipTapEditor: two people in one text', () => {
   })
 })
 
+describe('CwaTipTapEditor: a window writing under a 53-bit editor ID', () => {
+  test('types, undoes and sends its caret under that ID, whole, and the other window reads its words and caret back at the same place', async () => {
+    const wide = Number.MAX_SAFE_INTEGER
+    sessions.clientIds.push(wide)
+    const first = await mountEditor('<p>Hello</p>')
+    const second = await mountEditor('<p>Hello</p>')
+    first.editor().commands.insertContentAt(6, ' gone')
+    first.editor().commands.undo()
+    first.editor().commands.insertContentAt(6, ' wide')
+    first.editor().commands.focus(9)
+    const mine = first.session.current()!
+    await vi.waitFor(() => expect(second.editor().getHTML()).toBe('<p>Hello wide</p>'))
+    await vi.waitFor(() => expect(mine.provider.awareness.getLocalState()?.cursor).toBeDefined())
+    const theirs = second.session.current()!
+    applyAwarenessUpdate(theirs.provider.awareness, encodeAwarenessUpdate(mine.provider.awareness, [wide]), 'test')
+    const anchor = Y.createRelativePositionFromJSON(theirs.provider.awareness.getStates().get(wide)!.cursor.anchor)
+
+    expect([mine.doc.clientID, [...mine.doc.store.clients.keys()].includes(wide), anchor.item?.client, Y.createAbsolutePositionFromRelativePosition(anchor, theirs.doc)?.index]).toEqual([wide, true, wide, 8])
+    await vi.waitFor(() => expect(document.querySelectorAll('.cwa-tiptap-caret-label').length).toBe(1))
+  })
+})
+
 describe('CwaTipTapEditor: another window\'s caret', () => {
   async function withCaretOf(userId: string) {
     const mine = await mountEditor('<p>Hello there</p>')

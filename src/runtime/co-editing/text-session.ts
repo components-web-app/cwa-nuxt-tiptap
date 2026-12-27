@@ -1,4 +1,4 @@
-// A field's session on its text: joins its room naming the newest editor IDs its unsaved words were typed under, follows its name and whether it is edited alone, rejoins after any end through the fence, locks and unlocks with each op, and shows the conflict message when a window's own words were lost or the room would not take them.
+// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under, follows its name and whether it is edited alone, rejoins after any end through the fence, locks and unlocks with each op, and shows the conflict message when a window's own words were lost or the room would not take them.
 import { ref, shallowRef, watch } from 'vue'
 import { WebSocketStatus } from '@hocuspocus/provider'
 import * as Y from 'yjs'
@@ -7,7 +7,7 @@ import { afterOp } from './after-op'
 import { useConflict } from './conflict'
 import { useFence } from './fence'
 import { heldOpen } from './held-open'
-import { openJoin } from './join'
+import { JOIN_MS, openJoin } from './join'
 import type { JoinHandlers, OpenJoin } from './join'
 import { requestLadder } from './ladder'
 import { windowLock } from './lock'
@@ -15,10 +15,11 @@ import { encodeMessage, MISSED_AN_OP } from './protocol'
 import type { Messages } from './protocol'
 import { serverSaves } from './saves'
 import { MAX_EDITOR_IDS } from './shared-text'
-import { connected, genOf, noteGen, onSocket } from './socket'
+import { askEditorId, connected, genOf, noteGen, onSocket, pairOf } from './socket'
+import type { Issued } from './socket'
 
 export { HELLO_MS } from './fence'
-export { JOIN_MS } from './join'
+export { JOIN_MS }
 export { COVER_MS, LOCK_EXPIRES_MS } from './lock'
 export const REFUSED_MESSAGE = 'You can no longer edit this text. Sign in again to go on.'
 export const UNREACHABLE_MESSAGE = 'The server for this text can\'t be reached.'
@@ -52,6 +53,8 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
   let closes = 0
   let lastClose = 0
   let rejoining: (() => void) | undefined
+  const grants = new Map<number, string>()
+  let unissued: ReturnType<typeof setTimeout> | undefined
 
   function release(replay: boolean) {
     if (locked.value) {
@@ -107,12 +110,9 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
       joined.value = undefined
       const built = fence.built()
       if (reason === 'refused') {
-        refused.value = true
-        deps.saver().failed(REFUSED_MESSAGE)
-        built?.own.pastBase(fence.base() ?? EMPTY) && conflicts.show({ text: deps.textOf(built.doc), copyOnly: true }, built.doc)
-        return release(false)
+        return refuse()
       }
-      if (reason === 'taken' || reason === 'unapplied') {
+      if (reason === 'unapplied') {
         built?.own.pastBase(fence.base() ?? EMPTY) && conflicts.show({ text: deps.textOf(built.doc) }, built.doc)
         fence.forget()
         return rejoinAfter(true, locked.value)
@@ -128,6 +128,14 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
       unreachable.value = on
       on ? conflicts.conflict.value || deps.saver().failed(UNREACHABLE_MESSAGE) : deps.saver().resolved()
     },
+  }
+
+  function refuse() {
+    const built = fence.built()
+    refused.value = true
+    deps.saver().failed(REFUSED_MESSAGE)
+    built?.own.pastBase(fence.base() ?? EMPTY) && conflicts.show({ text: deps.textOf(built.doc), copyOnly: true }, built.doc)
+    release(false)
   }
 
   function rejoinAfter(closed: boolean, wasLocked: boolean) {
@@ -157,9 +165,35 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
 
   function join(wasLocked = false) {
     const text = deps.name()
-    const next = openJoin(text, genOf(text), deps.baseURL, handlers, () => {
+    const gen = genOf(text)
+    let cancelled = false
+    rejoining = () => {
+      cancelled = true
+    }
+    ladder.begin('issue')
+    unissued ??= setTimeout(() => handlers.unreachable(true), 2 * JOIN_MS)
+    void askEditorId(text, gen, deps.baseURL).then((issued) => {
+      if (cancelled) {
+        return
+      }
+      rejoining = undefined
+      issued && issuedNow()
+      issued === 'refused' ? refuse() : issued ? joinAs(text, gen, issued, wasLocked) : rejoinAfter(true, wasLocked)
+    })
+  }
+
+  function issuedNow() {
+    ladder.end('issue')
+    clearTimeout(unissued)
+    unissued = undefined
+    unreachable.value && handlers.unreachable(false)
+  }
+
+  function joinAs(text: string, gen: number, issued: Issued, wasLocked: boolean) {
+    grants.set(issued.clientId, pairOf(issued))
+    const next = openJoin(text, gen, deps.baseURL, handlers, issued, () => {
       const built = fence.built()
-      return built ? built.own.unsaved(fence.base()).slice(1 - MAX_EDITOR_IDS) : []
+      return built ? built.own.unsaved(fence.base()).slice(1 - MAX_EDITOR_IDS).flatMap(id => grants.get(id) ?? []) : []
     })
     locks.set(next, windowLock({
       doc: next.doc,
@@ -191,6 +225,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
 
   function leave(reason: 'alone' | 'unmount') {
     cancelRejoin()
+    issuedNow()
     const current = joined.value
     current?.synced && saves.busy() && held.linger(current)
     current?.end(reason)

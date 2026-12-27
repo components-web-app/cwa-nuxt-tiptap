@@ -1,11 +1,10 @@
-// Owns one shared text for this server while it holds the lease: loads its one room, saves as someone who typed, runs its operations with each one's lock kept in Redis until it unlocks, answers windows' hellos, puts the owners of its editor IDs back in Redis when asked, and stands down at once when it can no longer be sure it owns the text.
+// Owns one shared text for this server while it holds the lease: loads its one room, saves as someone who typed, runs its operations with each one's lock kept in Redis until it unlocks, answers windows' hellos, and stands down at once when it can no longer be sure it owns the text.
 import { randomUUID } from 'node:crypto'
 import * as Y from 'yjs'
 import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
 import type { Holder, Proxy } from '../saving/proxy'
 import { reportFailed, reportSaved, reportSaving } from '../saving/reported-save'
 import { createStopping } from '../saving/stopping'
-import { AUTHORS_MS } from '../access/authors'
 import type { StateBlobs } from '../text/state-blob'
 import type { Row } from '../text/state-row'
 import { createAutosave } from './autosave'
@@ -23,8 +22,7 @@ import { createOpsCounter } from './ops-counter'
 import { createPeople } from './people'
 import { keyedServers, presentGens, rememberedGen } from './present'
 import type { Clock, DirectRoom, OpenRoom, Redis } from './ports'
-import { createReads, ReadFailed } from './reads'
-import { clientsOf, newIn, rowAuthors } from './row-authors'
+import { createReads } from './reads'
 import { createRequests } from './requests'
 import { createSaveQueue } from './save-queue'
 import { twoServers } from './two-servers'
@@ -71,7 +69,6 @@ export function createOwner(deps: OwnerDeps) {
   const lease = createLease({ redis, clock, key: names.lease, termKey: names.term, server, lost: () => standDown() })
   const people = createPeople({ server, clock, here })
   const counter = createOpsCounter({ redis, key: names.ops })
-  const ownersAt = rowAuthors({ redis, text, known: new Map() })
   const others = twoServers({ lone, server, warn: message => hooks.warn?.(message) })
   const acting = () => state === 'owning' && lease.acting()
   const dirty = () => !!room && !Y.equalSnapshots(Y.snapshot(room.doc), room.saved.snapshot)
@@ -91,18 +88,11 @@ export function createOwner(deps: OwnerDeps) {
     }
   }
 
-  async function reserve(update: Uint8Array) {
-    const { doc, gen } = room!
-    await ownersAt(gen).reserve(newIn(doc, update))
-  }
-
   async function writeRow(target: Target, y: Uint8Array, html: Html): Promise<Row | undefined> {
     if (!room || !acting()) {
       return undefined
     }
-    const { gen, lineage } = room
-    const authors = await ownersAt(gen).of(y)
-    const row = await reads.writeRow(target, { y, gen, lineage, term, server, ops: counter.ops(), authors }, texts.hash(html))
+    const row = await reads.writeRow(target, { y, gen: room.gen, lineage: room.lineage, term, server, ops: counter.ops() }, texts.hash(html))
     row && room.target.iri === target.iri && (room.target = { ...room.target, row })
     return row
   }
@@ -126,8 +116,6 @@ export function createOwner(deps: OwnerDeps) {
     room: () => room!,
     term: () => term,
     ops: counter.ops,
-    authors: y => ownersAt(room!.gen).of(y),
-    reserve,
     acting,
     request: (build, _iri, holder) => requests.as(build, holder),
     fresh: (iri, holder) => (people.answering(holder) ? readsAs(holder) : reads).fresh(iri),
@@ -172,7 +160,6 @@ export function createOwner(deps: OwnerDeps) {
     fresh: iri => reads.fresh(iri),
     request: build => requests.any(build),
     writeRow,
-    reserve,
     retarget,
     reportSaved: item => reportSaved(windows(), item),
     log: (event, fields) => hooks.log?.(event, fields),
@@ -195,10 +182,7 @@ export function createOwner(deps: OwnerDeps) {
       seed: () => texts.seed(target.html),
       html: y => savedOf(y, texts).html,
       newLineage,
-      async write(y, gen, lineage) {
-        await ownersAt(gen).reserve([...clientsOf(y).keys()])
-        return reads.writeRow(target, { y, gen, lineage, term, server, ops: counter.ops(), authors: await ownersAt(gen).of(y) }, texts.hash(target.html))
-      },
+      write: (y, gen, lineage) => reads.writeRow(target, { y, gen, lineage, term, server, ops: counter.ops() }, texts.hash(target.html)),
       reread: () => reads.rowOf(target.iri),
     })
   }
@@ -219,13 +203,11 @@ export function createOwner(deps: OwnerDeps) {
       const message = decodeMessage('op', raw)
       message && state === 'owning' && messages.heard(message)
     })
-    const loaded = await loadText({ text, server, texts, origin, reads, openRoom, newLineage, ops: counter, owners: ownersAt, gens: { remembered: () => rememberedGen(redis, text), present: () => presentGens(redis, names.present), remember: gen => redis.set(names.gen, String(gen), 'PX', AUTHORS_MS) }, fence, compact: compactLoaded, termed: (next) => {
+    const loaded = await loadText({ text, server, texts, origin, reads, openRoom, newLineage, ops: counter, gens: { remembered: () => rememberedGen(redis, text), present: () => presentGens(redis, names.present), remember: gen => redis.set(names.gen, String(gen)) }, fence, compact: compactLoaded, termed: (next) => {
       term = next
-    }, still: () => state === 'owning' }, counted).catch((error) => {
-      if (error instanceof ReadFailed) {
-        return 'failed' as const
-      }
-      throw error
+    }, still: () => state === 'owning' }, counted).catch((error: unknown) => {
+      hooks.log?.('load failed', { room: names.id, error: error instanceof Error ? error.message : String(error) })
+      return 'failed' as const
     })
     if (typeof loaded === 'string' || state !== 'owning') {
       loaded === 'gone' && state === 'owning' && sendOp({ type: 'gone' })
@@ -302,9 +284,6 @@ export function createOwner(deps: OwnerDeps) {
   return {
     take,
     heardLocal: (message: Op) => state === 'owning' && messages.heard(message),
-    reseed: async () => {
-      room && await ownersAt(room.gen).again()
-    },
     flush,
     release,
     standDown,

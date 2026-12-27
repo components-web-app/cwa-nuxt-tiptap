@@ -27,9 +27,9 @@ export function createSaver(deps: SaverDeps): Saver {
   let uncleaned: string | undefined
   let invalidReported = false
 
-  const blob = async (y: Uint8Array) => {
+  const blob = () => {
     const { gen, lineage } = deps.room()
-    return { gen, lineage, term: deps.term(), server: deps.server, ops: deps.ops(), authors: await deps.authors(y) }
+    return { gen, lineage, term: deps.term(), server: deps.server, ops: deps.ops() }
   }
 
   function later(status: number, holder: Holder, alone: boolean): SaveOutcome {
@@ -61,13 +61,12 @@ export function createSaver(deps: SaverDeps): Saver {
     sent.clear()
     uncleaned = undefined
     const clean = write.request.kind === 'write' && at.html !== write.input.html ? cleaned(Y.mergeUpdates([deps.room().saved.y, write.input.y]), at.html, deps.texts) : undefined
-    clean && await deps.reserve(clean.update)
     const into = [write.input.edit, clean?.update].filter((update): update is Uint8Array => !!update)
     into.length && deps.acting() && Y.applyUpdate(deps.room().doc, Y.mergeUpdates(into), deps.origin)
     if (clean) {
       cleanedLogged || deps.log?.('cleaned', { name: deps.room().name })
       cleanedLogged = true
-      const rewrite = row && await sendWrite(deps, { kind: 'writeRow', iri: at.iri, row: row.iri, ifMatch: `"${row.version}"`, background, body: { state: deps.blobs.encode({ ...await blob(clean.y), y: clean.y }, deps.texts.hash(at.html)), htmlHash: deps.texts.hash(at.html) } }, holder)
+      const rewrite = row && await sendWrite(deps, { kind: 'writeRow', iri: at.iri, row: row.iri, ifMatch: `"${row.version}"`, background, body: { state: deps.blobs.encode({ ...blob(), y: clean.y }, deps.texts.hash(at.html)), htmlHash: deps.texts.hash(at.html) } }, holder)
       const rewritten = rewrite && ok(rewrite.status) ? readRow(rewrite.body, deps.blobs) : undefined
       if (rewritten) {
         row = rewritten
@@ -98,17 +97,10 @@ export function createSaver(deps: SaverDeps): Saver {
     }
     deps.reportSaving()
     for (let tries = 0; tries < TRIES; tries++) {
-      const owned = await blob(input.y).catch(() => undefined)
-      if (!deps.acting()) {
-        return 'stopped'
-      }
-      if (!owned) {
-        return later(0, holder, alone)
-      }
       const target = deps.room().target
       let write: Write
       try {
-        write = buildWrite({ input, target, field, blob: owned, blobs: deps.blobs, hash: deps.texts.hash, background })
+        write = buildWrite({ input, target, field, blob: blob(), blobs: deps.blobs, hash: deps.texts.hash, background })
       }
       catch (error) {
         if (!(error instanceof StateTooLarge)) {

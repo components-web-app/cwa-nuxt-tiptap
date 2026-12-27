@@ -1,11 +1,31 @@
-// The tab's one WebSocket to the site's server, a session-aware provider with a fresh document for each join that names its editor IDs, the joins an action may hold open, and the gen the server last named to the tab for each text.
+// The tab's one WebSocket to the site's server, the editor ID it asks the server for before each join, a session-aware provider with a fresh document for each join that writes under that ID and names it and the pairs it kept, the same at every sign-in, the joins an action may hold open, and the gen the server last named to the tab for each text.
 import { HocuspocusProvider, HocuspocusProviderWebsocket, WebSocketStatus } from '@hocuspocus/provider'
 import * as Y from 'yjs'
-import { COLLABORATION_ROUTE } from './shared-text'
+import { COLLABORATION_ROUTE, ID_ROUTE, routeUnder } from './shared-text'
 
 export function collaborationUrl(page: Pick<Location, 'protocol' | 'host'>, baseURL: string) {
-  const path = `/${baseURL}/${COLLABORATION_ROUTE}`.replace(/\/{2,}/g, '/')
+  const path = routeUnder(baseURL, COLLABORATION_ROUTE)
   return `${page.protocol === 'https:' ? 'wss' : 'ws'}://${page.host}${path}`
+}
+
+export interface Issued { clientId: number, grant: string }
+
+export const pairOf = ({ clientId, grant }: Issued) => `${clientId}.${grant}`
+
+const isIssued = (body: unknown): body is Issued => Number.isSafeInteger((body as Issued | undefined)?.clientId) && (body as Issued).clientId >= 1 && typeof (body as Issued).grant === 'string'
+
+export async function askEditorId(text: string, gen: number, baseURL: string): Promise<Issued | 'refused' | undefined> {
+  try {
+    const response = await fetch(`${routeUnder(baseURL, ID_ROUTE)}?${new URLSearchParams({ text, gen: String(gen) })}`, { credentials: 'same-origin' })
+    if (response.status === 401 || response.status === 403) {
+      return 'refused'
+    }
+    const body: unknown = await response.json()
+    return isIssued(body) ? body : undefined
+  }
+  catch {
+    return undefined
+  }
 }
 
 export interface Opened {
@@ -52,9 +72,11 @@ function createTab() {
     }
   }
 
-  function open(text: string, room: string, baseURL: string, ids: () => Iterable<number> = () => []): Opened {
+  function open(text: string, room: string, baseURL: string, issued?: Issued, pairs: () => Iterable<string> = () => []): Opened {
     const document = new Y.Doc()
-    const provider = new HocuspocusProvider({ websocketProvider: tabSocket(baseURL), name: room, document, sessionAwareness: true, token: () => [...new Set([document.clientID, ...ids()])].join(',') })
+    issued && (document.clientID = issued.clientId)
+    let token: string | undefined
+    const provider = new HocuspocusProvider({ websocketProvider: tabSocket(baseURL), name: room, document, sessionAwareness: true, token: () => token ??= issued ? [...new Set([pairOf(issued), ...pairs()])].join(',') : '' })
     const held: Held = { text, provider, holders: 0 }
     opened.add(held)
     provider.attach()
