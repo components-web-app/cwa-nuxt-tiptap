@@ -1,7 +1,7 @@
 // A site of servers that co-edit one text through its owner: the fake Redis on a fake clock, the fake API, each server's rooms, relay and owner, and windows that type into the text's one room.
 import * as Y from 'yjs'
 import { roomName, parseRoom } from '../../src/runtime/co-editing/room-name'
-import { decodeStateBlob } from '../../src/runtime/server/text/state-blob'
+import { decodeStateBlob, encodeStateBlob } from '../../src/runtime/server/text/state-blob'
 import { createTexts } from '../../src/runtime/server/text/text'
 import { FIELD } from '../../src/runtime/server/text/y-document'
 import { createOwningServer } from '../../src/runtime/server/owner/server'
@@ -76,6 +76,12 @@ export function eraseFrom(doc: Y.Doc, count: number) {
   const fragment = paragraphs(doc)
   const line = (fragment.get(fragment.length - 1) as Y.XmlElement | undefined)?.get(0) as Y.XmlText | undefined
   line && line.length && doc.transact(() => line.delete(Math.max(0, line.length - count), Math.min(count, line.length)))
+}
+
+export function rowFor(words: string[], { gen = 0, term = 1, lineage = 'l-1', server = 'old', ops = 0, version = 3 }: { gen?: number, term?: number, lineage?: string, server?: string, ops?: number, version?: number } = {}) {
+  const doc = new Y.Doc()
+  words.forEach(word => typeInto(doc, word))
+  return { state: encodeStateBlob({ y: Y.encodeStateAsUpdate(doc), gen, lineage, term, server, ops }), htmlHash: texts.hash(texts.toHtml(doc)), version }
 }
 
 export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () => ({}), relayHooks = () => ({}), ...options }: FakeApiOptions & { servers?: string[], hooks?: (server: string) => OwnerHooks, relayHooks?: (server: string) => RelayHooks } = {}) {

@@ -2,7 +2,7 @@ import { describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { decodeMessage } from '../../co-editing/protocol'
 import { encodeStateBlob } from '../text/state-blob'
-import { createOwnerSite, LIVE, SITE } from '../../../../test/utils/owner-site'
+import { createOwnerSite, LIVE, rowFor, SITE } from '../../../../test/utils/owner-site'
 import type { OwnerSite } from '../../../../test/utils/owner-site'
 
 const TEXT = `${LIVE}#html`
@@ -16,12 +16,7 @@ function spy(site: OwnerSite) {
   return heard as { type: string, [key: string]: unknown }[]
 }
 
-function rowOf(text: string, gen: number, term: number) {
-  const doc = new Y.Doc()
-  doc.getXmlFragment('default').insert(0, [new Y.XmlElement('paragraph')])
-  ;(doc.getXmlFragment('default').get(0) as Y.XmlElement).insert(0, [new Y.XmlText(text)])
-  return { state: encodeStateBlob({ y: Y.encodeStateAsUpdate(doc), gen, lineage: 'l-1', term, server: 'old', ops: 0 }), htmlHash: 'h', version: 3 }
-}
+const rowOf = (text: string, gen: number, term: number) => rowFor([text], { gen, term })
 
 describe('the lease', () => {
   test('a server with a connection takes a free lease, and only one server wins', async () => {

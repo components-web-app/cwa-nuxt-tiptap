@@ -1,18 +1,12 @@
-import { describe, expect, test, vi } from 'vitest'
+import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { encodeStateBlob } from '../text/state-blob'
-import { createOwnerSite, LIVE, typeInto } from '../../../../test/utils/owner-site'
+import { createOwnerSite, LIVE, rowFor, typeInto } from '../../../../test/utils/owner-site'
 import type { Call, OwnerSite } from '../../../../test/utils/owner-site'
+import { answersLocks } from '../../../../test/utils/owner-ops'
 
 const STATES = '/_/collaboration_states'
 
-function yOf(...words: string[]) {
-  const doc = new Y.Doc()
-  words.forEach(word => typeInto(doc, word))
-  return Y.encodeStateAsUpdate(doc)
-}
-
-const row = (term: number, words = ['Start'], gen = 0) => ({ state: encodeStateBlob({ y: yOf(...words), gen, lineage: 'l-1', term, server: 'old', ops: 0 }), htmlHash: 'h', version: 3 })
+const row = (term: number, words = ['Start'], gen = 0) => rowFor(words, { term, gen })
 const isState = ({ url }: Call) => url.includes(STATES)
 
 function stateCalls(site: OwnerSite) {
@@ -76,13 +70,13 @@ describe('taking a text', () => {
   })
 
   test('the fence write sends no forVersion, so an unseen outside write stays visible', async () => {
-    const outside = vi.fn()
-    const site = await createOwnerSite({ state: { ...row(1), forVersion: 1 }, hooks: () => ({ outside }) })
+    const site = await createOwnerSite({ state: { ...row(1), forVersion: 1 } })
     site.api.live = { html: '<p>Changed outside</p>', version: 2 }
-    await site.open('a')
-    await site.advance(1000)
+    const window = await site.open('a', 'alice', { prepare: answersLocks })
+    await site.advance(5000)
+    const fence = stateCalls(site).find(({ method }) => method === 'PATCH')?.body
 
-    expect([stateCalls(site).find(({ method }) => method === 'PATCH')?.body, site.api.state?.forVersion, outside.mock.calls]).toEqual([{ state: expect.any(String), htmlHash: 'h' }, 1, [[LIVE]]])
+    expect([Object.keys(fence ?? {}), window.html(), site.api.state?.forVersion]).toEqual([['state', 'htmlHash'], '<p>Changed outside</p>', 2])
   })
 
   test('a fence refused by a newer row re-reads and tries again while the row\'s term is lower', async () => {
