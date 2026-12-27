@@ -1,4 +1,4 @@
-// A field's session on its text: joins its room, follows its name and whether it is edited alone, rejoins after any end through the fence, locks and unlocks with each op, and shows the conflict message when a window's own words were lost.
+// A field's session on its text: joins its room naming the editor IDs its words were typed under, follows its name and whether it is edited alone, rejoins after any end through the fence, locks and unlocks with each op, and shows the conflict message when a window's own words were lost or an ID they were typed under was taken.
 import { ref, shallowRef, watch } from 'vue'
 import { WebSocketStatus } from '@hocuspocus/provider'
 import * as Y from 'yjs'
@@ -111,6 +111,11 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
         built?.own.pastBase(fence.base() ?? EMPTY) && conflicts.show({ text: deps.textOf(built.doc), copyOnly: true }, built.doc)
         return release(false)
       }
+      if (reason === 'taken') {
+        built?.own.pastBase(fence.base() ?? EMPTY) && conflicts.show({ text: deps.textOf(built.doc) }, built.doc)
+        fence.forget()
+        return rejoinAfter(true, locked.value)
+      }
       if (isGone || reason === 'alone' || reason === 'unmount') {
         gone.value ||= isGone
         return release(false)
@@ -151,7 +156,10 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
 
   function join(wasLocked = false) {
     const text = deps.name()
-    const next = openJoin(text, genOf(text), deps.baseURL, handlers)
+    const next = openJoin(text, genOf(text), deps.baseURL, handlers, () => {
+      const built = fence.built()
+      return built ? [built.doc.clientID, ...built.own.clients] : []
+    })
     locks.set(next, windowLock({
       doc: next.doc,
       ports,

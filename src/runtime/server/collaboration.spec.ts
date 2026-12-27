@@ -9,6 +9,7 @@ import { createFakeCwaApi } from '../../../test/utils/fake-cwa-api'
 import { fakeApi, HOST, LIVE, roomOf, serve, texts, type, until } from '../../../test/utils/site-collaboration'
 import type { FakeCwaApi } from '../../../test/utils/fake-cwa-api'
 import { encodeStateBlob } from './text/state-blob'
+import { TAKEN_REASON } from '../co-editing/shared-text'
 
 const site = vi.hoisted(() => ({ fake: undefined as unknown as FakeCwaApi, settings: {} as Record<string, unknown>, linking: undefined as undefined | (() => Promise<never>) }))
 
@@ -92,6 +93,20 @@ describe('joining a text\'s one room', { timeout: 20_000 }, () => {
     await until(() => two.heard.some(payload => payload.includes('"flushed":"f-1"')))
 
     expect(JSON.parse(two.heard.find(payload => payload.includes('"flushed"'))!).saved?.html).toBe('<p>Draft</p>')
+  })
+
+  test('a window naming an editor ID another user\'s window joined with is refused as taken, while that user\'s next window may name it, signed in again or not', async () => {
+    const world = await start()
+    site.fake.api.users['session=a2'] = '/_api/_/users/session=a'
+    const first = world.open('session=a')
+    await world.synced(first)
+
+    const other = world.open('session=b', { ids: [first.document.clientID] })
+    const again = world.open('session=a2', { ids: [first.document.clientID] })
+    await until(() => other.refused)
+    await world.synced(again)
+
+    expect([other.refusedWith, other.synced]).toEqual([TAKEN_REASON, false])
   })
 
   test('37: a window joining a gen older than its text\'s row is told the row\'s gen and closed', async () => {
