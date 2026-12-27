@@ -168,7 +168,7 @@ describe('an outside write leaving the text as the room holds it', () => {
 describe('a read of the room\'s own save whose answer hasn\'t come back', () => {
   const ownRow = (world: OpsWorld, y: Uint8Array, html: string, version: number) => ({ iri: `${LIVE}/row`, version, forVersion: version, htmlHash: texts.hash(html), state: '', y, gen: 0, lineage: world.room.lineage, term: 1, server: 'a', ops: 0 })
 
-  test('is no change from outside: no lock, and the words typed since stay', async () => {
+  test('is no change from outside: no lock, the words typed since stay, and the next save goes over that version', async () => {
     const { world, pipeline } = ready()
     const a = world.peers.get('a')!
     a.type('<p>Start saved</p>')
@@ -177,7 +177,19 @@ describe('a read of the room\'s own save whose answer hasn\'t come back', () => 
     pipeline.outside({ ...theirs(false, 2, '<p>Start saved</p>'), row: saved })
     await world.advance(2000)
 
-    expect([world.of('lock').length, world.html()]).toEqual([0, '<p>Start saved since</p>'])
+    expect([world.of('lock').length, world.html(), world.room.target.version, world.room.saved.html, world.room.saved.y]).toEqual([0, '<p>Start saved since</p>', 2, '<p>Start saved</p>', saved.y])
+  })
+
+  test('read for a version the room already moved past changes nothing', async () => {
+    const { world, pipeline } = ready()
+    const a = world.peers.get('a')!
+    a.type('<p>Start saved</p>')
+    const saved = ownRow(world, Y.encodeStateAsUpdate(world.doc), '<p>Start saved</p>', 1)
+    world.room.target = { ...world.room.target, version: 3 }
+    pipeline.outside({ ...theirs(false, 1, '<p>Start saved</p>'), row: saved })
+    await world.advance(2000)
+
+    expect([world.of('lock').length, world.room.target.version, world.room.saved.html]).toEqual([0, 3, '<p>Start</p>'])
   })
 
   test('holding what the room doesn\'t is a change from outside', async () => {
@@ -192,15 +204,16 @@ describe('a read of the room\'s own save whose answer hasn\'t come back', () => 
     expect([world.of('lock').length, world.html()]).toEqual([1, '<p>Start elsewhere</p>'])
   })
 
-  test('written for an earlier version than the one read is a change from outside', async () => {
+  test('written for an earlier version than the one read is left to the rules for a change from outside', async () => {
     const { world, pipeline } = ready()
     const a = world.peers.get('a')!
     a.type('<p>Start saved</p>')
     const saved = ownRow(world, Y.encodeStateAsUpdate(world.doc), '<p>Start saved</p>', 2)
-    pipeline.outside({ ...theirs(false, 3, '<p>Theirs</p>'), row: saved })
+    a.type('<p>Start saved since</p>')
+    pipeline.outside({ ...theirs(false, 3, '<p>Start saved</p>'), row: saved })
     await world.advance(2000)
 
-    expect([world.of('lock').length, world.html()]).toEqual([1, '<p>Theirs</p>'])
+    expect([world.of('lock').length, world.html()]).toEqual([1, '<p>Start saved</p>'])
   })
 })
 
