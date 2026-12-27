@@ -16,6 +16,7 @@ export type OpBody = Op extends infer M ? M extends Op ? Omit<M, 'term'> : never
 export interface Target {
   iri: string
   draft: boolean
+  publishable: boolean
   version: number
   html: Html
   row: Row | undefined
