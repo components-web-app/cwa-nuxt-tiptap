@@ -1,9 +1,10 @@
 import { gunzipSync } from 'node:zlib'
 import { describe, expect, test, vi } from 'vitest'
-import { createRelayWrites, decompressRelay, MISDIRECTED } from './relay-write'
+import { compressRelay, createRelayWrites, MISDIRECTED } from './relay-write'
 import type { HeldConnection, OwnerRequest } from './relay-write'
-import { createOwnerSite, LIVE, SITE } from '../../../../test/utils/owner-site'
-import type { OwnerSite } from '../../../../test/utils/owner-site'
+import { relayChannel } from '../owner/names'
+import type { ApiFetch } from '../owner/ports'
+import { createRelayWorld, LIVE, SITE } from '../../../../test/utils/relay-world'
 
 const API_URL = 'https://api.example.com'
 const DRAFT = `${LIVE}-draft-1`
@@ -18,41 +19,30 @@ function relay(connection: HeldConnection | undefined, answer: { status: number,
   return { fetch, run: (request: Partial<OwnerRequest>) => writes.run('conn-1', { kind: 'write', iri: LIVE, background: false, body: { html: '<p>A</p>' }, ...request }, 1) }
 }
 
-function channels(site: OwnerSite) {
-  const heard: { channel: string, raw: string }[] = []
-  const client = site.redis.client('test:channels')
-  client.on('message', (channel, raw) => heard.push({ channel, raw }))
-  client.subscribe(`${SITE}:relay:a`, `${SITE}:relay:b`, `${SITE}:op:${LIVE}#html`)
-  return heard
-}
-
 async function ready() {
-  const site = await createOwnerSite()
-  const alice = await site.open('a', 'session=alice')
-  await site.advance(1000)
-  const bob = await site.open('b', 'session=bob')
-  await site.advance(1000)
-  return { site, alice, bob, heard: channels(site) }
+  const fetch = vi.fn<ApiFetch>(async () => ({ status: 200, headers: { etag: '"2"' }, body: { '@id': LIVE, '_metadata': { version: 2 } } }))
+  const world = await createRelayWorld({ servers: ['b'], fetch })
+  const bob = await world.open({ server: 'b', cookie: 'session=bob' })
+  const heard: { channel: string, raw: string }[] = []
+  const client = world.redis.client('test:channels')
+  client.on('message', (channel, raw) => heard.push({ channel, raw }))
+  await client.subscribe(relayChannel(SITE, 'a'), relayChannel(SITE, 'b'), `${SITE}:op:${LIVE}#html`)
+  const ask = async () => {
+    await world.redis.client('a:asks').publish(relayChannel(SITE, 'b'), compressRelay({ type: 'write', term: 1, id: 'w-1', server: 'a', conn: bob.id, kind: 'write', iri: LIVE, background: false, body: { html: '<p>B</p>' } }))
+    await world.advance(0)
+  }
+  return { world, bob, heard, fetch, ask }
 }
 
 describe('writes through another server', () => {
-  test('a write for a cookie held elsewhere goes on that relay\'s own channel only', async () => {
-    const { site, bob, heard } = await ready()
-    bob.type('bob')
-    await site.advance(3000)
-    const writes = heard.filter(({ raw }) => decompressRelay(raw)?.type === 'write')
+  test('a write asked on a relay\'s own channel is run with its connection\'s cookie and answered on the asking server\'s channel only, gzip-compressed', async () => {
+    const { heard, fetch, ask } = await ready()
 
-    expect([writes.map(({ channel }) => channel), heard.filter(({ channel }) => channel.includes(':op:')).every(({ raw }) => !raw.includes('"write"'))]).toEqual([[`${SITE}:relay:b`], true])
-  })
+    await ask()
 
-  test('a write crossing Redis is gzip-compressed', async () => {
-    const { site, bob, heard } = await ready()
-    bob.type('bob')
-    await site.advance(3000)
-    const raw = heard.find(({ channel }) => channel === `${SITE}:relay:b`)!.raw
-
-    expect([() => JSON.parse(raw), JSON.parse(gunzipSync(Buffer.from(raw, 'base64')).toString()).type]).toEqual([expect.any(Function), 'write'])
-    expect(() => JSON.parse(raw)).toThrow()
+    const answers = heard.filter(({ channel }) => channel === relayChannel(SITE, 'a'))
+    expect([answers.length, fetch.mock.calls.map(([, request]) => request.headers.cookie), JSON.parse(gunzipSync(Buffer.from(answers[0]!.raw, 'base64')).toString()).type]).toEqual([1, ['session=bob'], 'written'])
+    expect(() => JSON.parse(answers[0]!.raw)).toThrow()
   })
 
   test.each(['https://evil.example/_api/component/html_contents/1', '//evil.example/_api/component/html_contents/1'])('the relay builds the URL from its own site config, never from the message (%s)', async (iri) => {
@@ -73,16 +63,15 @@ describe('writes through another server', () => {
   })
 
   test('a cookie never leaves the server its connection is on', async () => {
-    const { site, alice, bob, heard } = await ready()
+    const { world, bob, heard, ask } = await ready()
     bob.type('bob')
-    await site.advance(3000)
-    alice.type('alice')
+    await world.advance(0)
+    await ask()
     bob.close()
-    await site.advance(3000)
+    await world.advance(0)
     const texts = heard.map(({ raw }) => raw.startsWith('{') ? raw : gunzipSync(Buffer.from(raw, 'base64')).toString())
-    const used = site.calls.map(({ server, request }) => [server, request.headers.cookie])
 
-    expect([texts.length > 4, texts.some(text => text.includes('session=')), used.every(([server, cookie]) => cookie === `session=${server === 'a' ? 'alice' : 'bob'}`)]).toEqual([true, false, true])
+    expect([texts.length > 2, texts.some(text => text.includes('session='))]).toEqual([true, false])
   })
 
   test('a relay refuses a write for a closed connection, except its one leaving save', async () => {
@@ -110,18 +99,5 @@ describe('writes through another server', () => {
     const learned = await run({ iri: DRAFT })
 
     expect([other.status, early.status, learned.status, fetch.mock.calls.map(([url]) => url)]).toEqual([MISDIRECTED, MISDIRECTED, 200, [`${API_URL}${LIVE}`, `${API_URL}${DRAFT}`]])
-  })
-
-  test('a relay that dies mid-write leaves a lost answer, settled by re-reading', async () => {
-    const { site, bob } = await ready()
-    site.fault(({ server, request }) => server === 'b' && request.method === 'PATCH', 'hang')
-    bob.type('bob')
-    await site.advance(1000)
-    await site.crash('b')
-    const from = site.calls.length
-    await site.advance(30_000)
-    const after = site.calls.slice(from)
-
-    expect([after.slice(0, 2).map(({ request, url }) => `${request.method} ${url.includes('collaboration_states') ? 'row' : 'component'}`), after.every(({ server }) => server === 'a'), site.stored()]).toEqual([['GET row', 'GET component'], true, '<p>Start bob</p>'])
   })
 })

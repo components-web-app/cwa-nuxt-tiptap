@@ -1,0 +1,37 @@
+// The windows' sessions this server holds, each by the person it is, closed as the relay or the guard asks with its close code and reason, or sent away as refused.
+import type { Connection } from '@hocuspocus/server'
+import type { Text } from '../owner/names'
+import type { CloseWhy } from '../relay/relay'
+import { refuse } from '../access/refuse'
+import { SESSION_CLOSES } from './closes'
+
+export interface Person { id: string, key: string, cookie: string, site: string, text: Text, iri: string, room: string, target: string, loader?: string }
+
+export const isPerson = (context: unknown): context is Person => typeof (context as Person | undefined)?.key === 'string' && typeof (context as Person).site === 'string'
+
+export const sessionIdOf = (connection: Pick<Connection, 'socketId' | 'sessionId' | 'document'>) => `${connection.socketId}:${connection.document.name}:${connection.sessionId}`
+
+export function createSessions() {
+  const connections = new Map<string, Connection>()
+  const people = new Map<string, Person>()
+
+  return {
+    add(person: Person, connection: Connection) {
+      connections.set(person.id, connection)
+      people.set(person.id, person)
+    },
+    remove(id: string) {
+      connections.delete(id)
+      people.delete(id)
+    },
+    connection: (id: string) => connections.get(id),
+    person: (id: string) => people.get(id),
+    people: () => [...people.values()],
+    close(id: string, why: CloseWhy) {
+      const connection = connections.get(id)
+      connection && (why === 'refused' ? refuse(connection) : connection.close(SESSION_CLOSES[why]))
+    },
+  }
+}
+
+export type Sessions = ReturnType<typeof createSessions>

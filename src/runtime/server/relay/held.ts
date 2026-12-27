@@ -1,0 +1,112 @@
+// One text as one relay holds it: its windows, the highest owner term it has heard, its op channel, and its part in the text's locks, hellos, lineage, presence and refusals.
+import type * as Y from 'yjs'
+import { decodeMessage } from '../../co-editing/protocol'
+import type { Messages } from '../../co-editing/protocol'
+import { namesOf } from '../owner/names'
+import type { Text } from '../owner/names'
+import type { Bus } from '../owner/bus'
+import type { Clock, Redis } from '../owner/ports'
+import { createRelayOps } from './ops'
+import type { CloseWhy, OpConnection } from './ops'
+import { createHellos } from './hello'
+import { createLineage } from './lineage'
+import { createPresence } from './presence'
+import { createRefusals } from './refusals'
+
+type Op = Messages['op']
+type OpBody = Op extends infer M ? M extends Op ? Omit<M, 'term'> : never : never
+
+export interface HeldDeps {
+  server: string
+  clock: Clock
+  redis: Redis
+  bus: Bus
+  tell: (conn: string, message: Messages['toWindow']) => void
+  flush: (room: string) => Promise<void>
+  docOf?: (room: string) => Y.Doc | undefined
+  conn: (id: string) => OpConnection | undefined
+  newest?: number
+  publish: (text: Text, message: Op) => void
+  close: (conn: string, why: CloseWhy) => void
+  endLineage: (conn: string, gen: number) => void
+  claims: (conns: Set<string>) => void
+  saved: (conns: Set<string>, room: string, snapshot: Uint8Array) => void
+  own: () => void
+  lost: () => void
+  unlocked: () => void
+}
+
+export async function holdText(text: Text, deps: HeldDeps) {
+  const names = namesOf(text)
+  const conns = new Set<string>()
+  const of = () => [...conns].flatMap(id => deps.conn(id) ? [deps.conn(id)!] : [])
+  const windows = () => of().filter(conn => conn.open && conn.doc)
+  const send = (message: OpBody) => deps.publish(text, { ...message, term: held.highest } as Op)
+
+  const lineage = createLineage({ newest: deps.newest, windows, end: deps.endLineage })
+  const ops = createRelayOps({ server: deps.server, clock: deps.clock, conns: of, docOf: room => deps.docOf?.(room) ?? windows().find(conn => conn.room === room)?.doc, send, tell: deps.tell, close: deps.close, flush: deps.flush, unlocked: deps.unlocked })
+  const hellos = createHellos({ server: deps.server, send, tell: deps.tell, conn: deps.conn, learn: gen => lineage.learn(gen), end: deps.endLineage })
+  const refusals = createRefusals(send)
+  const presence = createPresence({
+    server: deps.server,
+    clock: deps.clock,
+    redis: deps.redis,
+    names,
+    open: () => Object.fromEntries(of().filter(conn => conn.open).map(conn => [conn.id, conn.room])),
+    send,
+    reclaim: () => deps.claims(conns),
+    own: deps.own,
+    lost: deps.lost,
+  })
+
+  function heard(message: Op) {
+    if (message.term < held.highest) {
+      return
+    }
+    ops.heard(message)
+    switch (message.type) {
+      case 'owner':
+        held.highest = message.term
+        deps.claims(conns)
+        refusals.resend()
+        ops.restart()
+        return
+      case 'saved':
+        held.highest = message.term
+        return deps.saved(conns, message.room, message.snapshot)
+      case 'unlock':
+        return refusals.unlocked(message.opId)
+      case 'hello':
+        return hellos.heard(message)
+      case 'lineage':
+        return lineage.learn(message.gen)
+    }
+  }
+
+  const stopListening = await deps.bus.listen(names.op, (raw) => {
+    const message = decodeMessage('op', raw)
+    message && heard(message)
+  })
+
+  const held = {
+    text,
+    names,
+    conns,
+    highest: 0,
+    ops,
+    hellos,
+    lineage,
+    presence,
+    refusals,
+    heard,
+    send,
+    stop() {
+      ops.stop()
+      presence.stop()
+      stopListening()
+    },
+  }
+  return held
+}
+
+export type Held = Awaited<ReturnType<typeof holdText>>

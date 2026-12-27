@@ -3,9 +3,12 @@ import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { Hocuspocus } from '@hocuspocus/server'
+import * as Y from 'yjs'
 import { encodeMessage } from '../co-editing/protocol'
-import { fakeApi, LIVE, serve, type, until } from '../../../test/utils/site-collaboration'
+import { createFakeCwaApi } from '../../../test/utils/fake-cwa-api'
+import { fakeApi, HOST, LIVE, roomOf, serve, texts, type, until } from '../../../test/utils/site-collaboration'
 import type { FakeCwaApi } from '../../../test/utils/fake-cwa-api'
+import { encodeStateBlob } from './text/state-blob'
 
 const site = vi.hoisted(() => ({ fake: undefined as unknown as FakeCwaApi, settings: {} as Record<string, unknown>, linking: undefined as undefined | (() => Promise<never>) }))
 
@@ -20,8 +23,21 @@ afterEach(async () => {
   site.linking = undefined
 })
 
-async function start(html = '<p>Start</p>') {
-  site.fake = fakeApi(html)
+const DRAFT = `${LIVE}-draft-1`
+
+function rowOf(html: string, gen = 0) {
+  return { state: encodeStateBlob({ y: texts.seed(html), gen, lineage: 'lineage-1', term: 1, server: 'earlier', ops: 0 }), htmlHash: texts.hash(html), version: 1 }
+}
+
+function drafted(gen = 0) {
+  const fake = createFakeCwaApi({ iri: LIVE, live: { html: '<p>Live</p>', version: 1 }, draft: { iri: DRAFT, html: '<p>Draft</p>', version: 1 }, publishable: true })
+  fake.api.state = rowOf('<p>Live</p>', gen)
+  fake.api.draftState = rowOf('<p>Draft</p>', gen)
+  return fake
+}
+
+async function start(html = '<p>Start</p>', fake = fakeApi(html)) {
+  site.fake = fake
   const { createCollaboration } = await import('./collaboration')
   const collaboration = await createCollaboration()
   const sockets = await serve(collaboration)
@@ -40,6 +56,53 @@ async function typed(world: Awaited<ReturnType<typeof start>>, cookie = 'session
   type(window, html)
   return window
 }
+
+describe('joining a text\'s one room', { timeout: 20_000 }, () => {
+  test('3: a window on the published text and one on its draft join the one room named by the published IRI, loaded from the draft\'s row, and see each other\'s typing', async () => {
+    const world = await start('', drafted())
+    const live = world.open('session=a')
+    const draft = world.open('session=b')
+    await world.synced(live)
+    await world.synced(draft)
+    const loaded = texts.toHtml(live.document)
+
+    type(live, '<p>Draft typed</p>')
+    await until(() => texts.toHtml(draft.document) === '<p>Draft typed</p>')
+
+    expect(loaded).toBe('<p>Draft</p>')
+  })
+
+  test('a room named by the draft\'s IRI is refused, since a text is named by its published IRI', async () => {
+    const world = await start('', drafted())
+    const window = world.open('session=a', { name: `${HOST}${DRAFT}#html@0` })
+
+    await until(() => window.refused)
+  })
+
+  test('two sessions of one room on one socket are two windows: closing one leaves the other\'s still joined to the relay', async () => {
+    const world = await start('', drafted())
+    const one = world.open('session=a')
+    await world.synced(one)
+    const two = world.open('session=a', { socket: one })
+    await world.synced(two)
+
+    one.destroy()
+    await new Promise(resolve => setTimeout(resolve, 50))
+    two.sendStateless(JSON.stringify({ flush: 'f-1' }))
+    await until(() => two.heard.some(payload => payload.includes('"flushed":"f-1"')))
+
+    expect(JSON.parse(two.heard.find(payload => payload.includes('"flushed"'))!).saved?.html).toBe('<p>Draft</p>')
+  })
+
+  test('37: a window joining a gen older than its text\'s row is told the row\'s gen and closed', async () => {
+    const world = await start('', drafted(2))
+    const window = world.open('session=a', { name: roomOf(LIVE, 1) })
+
+    await until(() => window.told.some(message => message.type === 'lineage'))
+
+    expect([window.told, window.closedWith]).toEqual([[{ type: 'lineage', gen: 2 }], 'cwa:lineage'])
+  })
+})
 
 describe('the site\'s Hocuspocus, on the owner, relay and pipeline', { timeout: 20_000 }, () => {
   test('a window\'s typing is saved through the text\'s owner, as the typist, as one write of its HTML and state', async () => {
@@ -119,7 +182,7 @@ describe('the site\'s Hocuspocus, on the owner, relay and pipeline', { timeout: 
     await world.synced(window)
     window.on('stateless', ({ payload }: { payload: string }) => {
       const message = JSON.parse(payload) as { type?: string, opId?: string }
-      message.type === 'lock' && window.sendStateless(encodeMessage('fromWindow', { type: 'locked', opId: message.opId! }))
+      message.type === 'lock' && window.sendStateless(encodeMessage('fromWindow', { type: 'locked', opId: message.opId!, sv: Y.encodeStateVector(window.document) }))
     })
 
     window.sendStateless(encodeMessage('fromWindow', { type: 'start', opId: 'op-1', op: { kind: 'restore', iri: LIVE, targetIri: LIVE } }))
@@ -135,7 +198,7 @@ describe('the site\'s Hocuspocus, on the owner, relay and pipeline', { timeout: 
     const window = await typed(world)
     window.on('stateless', ({ payload }: { payload: string }) => {
       const message = JSON.parse(payload) as { type?: string, opId?: string }
-      message.type === 'lock' && window.sendStateless(encodeMessage('fromWindow', { type: 'locked', opId: message.opId! }))
+      message.type === 'lock' && window.sendStateless(encodeMessage('fromWindow', { type: 'locked', opId: message.opId!, sv: Y.encodeStateVector(window.document) }))
     })
 
     const started = await world.collaboration.operate({ site: 'site.test', cookie: 'session=admin', iri: LIVE, field: 'html', closed: new Promise(() => {}), body: { type: 'start', opId: 'op-1', op: { kind: 'publish', iri: LIVE, targetIri: LIVE }, epoch: 0 } })

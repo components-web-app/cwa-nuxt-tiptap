@@ -1,23 +1,21 @@
-// One server's side of every shared text it holds connections to: its presence with each room's epoch, the typing claims it sends the owner, the cookies it keeps for the owner's writes, a refused typist's undo, sent to each new owner until its op moves the room, its windows' part in each operation, their refresh hints passed to the owner, each window's flush answered once a save holds its typing, and the lease taken whenever it is free.
+// One server's side of every shared text it holds windows on: each window's session and its messages, the typing claims and cookies kept for the owner's writes, a refused typist's undo sent to each new owner until an op after it unlocks, each window's flush answered once a save holds its typing, and every session closed when Redis is lost.
 import type * as Y from 'yjs'
-import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
+import { encodeMessage } from '../../co-editing/protocol'
 import type { Messages } from '../../co-editing/protocol'
-import { parseRoom } from '../../co-editing/room-name'
 import { personKey } from '../access/access'
-import { readRow } from '../text/state-row'
-import { createRelayOps } from './ops'
-import { loadRoom } from '../operations/load-room'
-import type { OpConnection, RelayOps } from './ops'
 import { createRelayWrites, serveRelayWrites } from '../linking/relay-write'
 import type { Answer, HeldConnection, OwnerRequest } from '../linking/relay-write'
 import { createTypists } from '../saving/typists'
 import { namesOf } from '../owner/names'
 import type { Text } from '../owner/names'
-import { RENEW_MS } from '../owner/lease'
 import type { Bus } from '../owner/bus'
 import type { ApiFetch, Clock, Redis } from '../owner/ports'
+import type { CloseWhy } from './ops'
+import { holdText } from './held'
+import type { Held } from './held'
+import { hearWindow } from './windows'
 
-export const PRESENCE_MS = 10_000
+export type { CloseWhy } from './ops'
 export const LEAVING_MS = 10_000
 export const FLUSH_WAIT_MS = 8_000
 const FLUSH_POLL_MS = 100
@@ -26,41 +24,50 @@ export interface Joining { id: string, text: Text, iri: string, room: string, do
 
 interface Connection extends HeldConnection { room: string, key: string, person: string, doc?: Y.Doc }
 
-interface Held {
-  text: Text
-  names: ReturnType<typeof namesOf>
-  conns: Set<string>
-  highest: number
-  ops: RelayOps
-  stop: () => void
-  renewal?: () => void
-  refusals: Map<string, Extract<Op, { type: 'refused' }>>
-}
+type Op = Messages['op']
 
 export interface RelayHooks {
-  moved?: (conns: string[], epoch: number) => void
   refused?: (conn: string) => void
 }
 
 export interface WindowPorts {
   tell: (conn: string, message: Messages['toWindow']) => void
-  close: (conn: string, refused?: boolean) => void
+  close: (conn: string, why: CloseWhy) => void
   flush: (room: string) => Promise<void>
   allowed: (conn: string) => Promise<boolean>
+  doc?: (room: string) => Y.Doc | undefined
 }
 
-type Op = Messages['op']
-const LOCAL: Op['type'][] = ['ack', 'reply', 'start', 'done', 'refresh']
+const LOCAL: Op['type'][] = ['ack', 'start', 'done', 'refresh', 'ask']
+const NO_WINDOWS: WindowPorts = { tell: () => {}, close: () => {}, flush: async () => {}, allowed: async () => true }
 
-export async function createRelay({ site, server, bus, redis, clock, apiUrl, fetch, connectionOf, own, toOwner = () => {}, windows = { tell: () => {}, close: () => {}, flush: async () => {}, allowed: async () => true }, hooks = {} }: { site: string, server: string, bus: Bus, redis: Redis, clock: Clock, apiUrl: string, fetch: ApiFetch, connectionOf: (origin: unknown) => string | undefined, own: (text: Text) => void, toOwner?: (text: Text, message: Op) => void, windows?: WindowPorts, hooks?: RelayHooks }) {
+export async function createRelay({ site, server, bus, redis, clock, apiUrl, fetch, connectionOf, own, toOwner = () => {}, windows = NO_WINDOWS, hooks = {} }: { site: string, server: string, bus: Bus, redis: Redis, clock: Clock, apiUrl: string, fetch: ApiFetch, connectionOf: (origin: unknown) => string | undefined, own: (text: Text) => void, toOwner?: (text: Text, message: Op) => void, windows?: WindowPorts, hooks?: RelayHooks }) {
   const texts = new Map<string, Held>()
+  const entering = new Map<string, Promise<Held>>()
   const conns = new Map<string, Connection>()
   const joining = new Set<string>()
+  const closing = new Set<string>()
+  const learned = new Map<string, number>()
 
   const heldOf = (conn: string) => texts.get(conns.get(conn)?.key ?? '')
-  const send = (held: Held, message: Op) => {
-    LOCAL.includes(message.type) && toOwner(held.text, message)
-    return bus.publish(held.names.op, encodeMessage('op', message))
+  const publish = (text: Text, message: Op) => {
+    LOCAL.includes(message.type) && toOwner(text, message)
+    return bus.publish(namesOf(text).op, encodeMessage('op', message))
+  }
+  const send = (held: Held, message: Op) => publish(held.text, message)
+
+  function close(id: string, why: CloseWhy) {
+    if (!closing.has(id)) {
+      closing.add(id)
+      windows.close(id, why)
+    }
+  }
+
+  function endLineage(id: string, gen: number) {
+    if (!closing.has(id)) {
+      windows.tell(id, { type: 'lineage', gen })
+      close(id, 'lineage')
+    }
   }
 
   function claim(conn: string, room: string) {
@@ -87,7 +94,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
     const answer = await writes.run(id, request, term)
     const conn = conns.get(id)
     if (conn && [401, 403].includes(answer.status) && typists.claimed(id)) {
-      conn.open && windows.close(id, true)
+      conn.open && close(id, 'refused')
       relay.refuse(id)
       return answer
     }
@@ -97,87 +104,42 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
 
   await serveRelayWrites({ bus, site, server, run })
 
-  function roomsOf(held: Held) {
-    return Object.fromEntries([...held.conns].flatMap(id => conns.get(id)?.open ? [[id, conns.get(id)!.room]] : []))
-  }
-
-  async function renew(held: Held) {
-    held.renewal?.()
-    held.renewal = undefined
-    const open = roomsOf(held)
-    if (!Object.keys(open).length) {
-      send(held, { type: 'here', term: held.highest, server, conns: {} })
-      return
-    }
-    held.renewal = clock.after(RENEW_MS, () => renew(held))
-    await redis.set(held.names.here(server), JSON.stringify(open), 'PX', PRESENCE_MS).catch(() => null)
-    send(held, { type: 'here', term: held.highest, server, conns: open })
-    typists.claims().filter(({ conn }) => held.conns.has(conn)).forEach(({ conn, room }) => claim(conn, room))
-    const owner = await redis.get(held.names.lease).catch(() => undefined)
-    owner === null && texts.get(held.names.id) === held && Object.keys(roomsOf(held)).length && own(held.text)
-  }
-
-  const opConn = (conn: Connection): OpConnection => conn
-
-  function heard(held: Held, raw: string) {
-    const message = decodeMessage('op', raw)
-    message && heardOp(held, message)
-  }
-
-  function heardOp(held: Held, message: Op) {
-    if (message.term < held.highest) {
-      return
-    }
-    held.ops.heard(message)
-    switch (message.type) {
-      case 'owner':
-        held.highest = message.term
-        typists.claims().filter(({ conn }) => held.conns.has(conn)).forEach(({ conn, room }) => claim(conn, room))
-        held.refusals.forEach(refused => send(held, { ...refused, term: held.highest }))
-        held.ops.restart()
-        return
-      case 'unlock':
-        held.refusals.forEach((refused, conn) => (message.epochs[refused.room] ?? 0) > (parseRoom(refused.room)?.epoch ?? 0) && held.refusals.delete(conn))
-        return
-      case 'ended':
-        held.refusals.forEach((refused, conn) => refused.room === message.room && held.refusals.delete(conn))
-        return
-      case 'saved':
-        held.highest = message.term
-        typists.saved(message.room, message.snapshot).filter(conn => held.conns.has(conn)).forEach(conn => claim(conn, message.room))
-        return
-      case 'moved':
-        message.server === server && hooks.moved?.([...held.conns].filter(id => conns.get(id)?.room === message.room), message.epoch)
-    }
-  }
-
-  async function rowOf(held: Held, iri: string, wanted?: string) {
-    const by = [wanted, ...held.conns].find(id => id && conns.get(id)?.open)
-    if (!by) {
-      return undefined
-    }
-    const answer = await writes.run(by, { kind: 'rows', iri, background: true }, held.highest)
-    const member = ((answer.body ?? {}) as { member?: unknown[] }).member
-    return answer.status === 200 ? readRow(member?.[0]) : undefined
-  }
-
   async function enter(text: Text) {
-    const names = namesOf(text)
-    const held: Held = { text, names, conns: new Set(), highest: 0, stop: () => {}, ops: undefined as unknown as RelayOps, refusals: new Map() }
-    held.ops = createRelayOps({
+    const id = namesOf(text).id
+    const newest = learned.get(id)
+    learned.delete(id)
+    const held: Held = await holdText(text, {
       server,
-      live: text.iri,
       clock,
-      conns: () => [...held.conns].flatMap(id => conns.has(id) ? [opConn(conns.get(id)!)] : []),
-      send: message => send(held, { ...message, term: held.highest } as Op),
+      redis,
+      bus,
       tell: windows.tell,
       flush: windows.flush,
-      epochOfRow: async (iri, conn) => (await rowOf(held, iri, conn))?.epoch,
+      docOf: windows.doc,
+      conn: conn => conns.get(conn),
+      newest,
+      publish,
+      close,
+      endLineage,
+      claims: held => typists.claims().filter(({ conn }) => held.has(conn)).forEach(({ conn, room }) => claim(conn, room)),
+      saved: (held, room, snapshot) => typists.saved(room, snapshot).filter(conn => held.has(conn)).forEach(conn => claim(conn, room)),
+      own: () => texts.get(id) === held && own(text),
+      lost: () => relay.lost(),
       unlocked: () => held.conns.size || leaveText(held),
     })
-    texts.set(names.id, held)
-    held.stop = await bus.listen(names.op, raw => heard(held, raw))
+    texts.set(id, held)
     return held
+  }
+
+  function hold(text: Text) {
+    const key = namesOf(text).id
+    const known = texts.get(key) ?? entering.get(key)
+    if (known) {
+      return Promise.resolve(known)
+    }
+    const made = enter(text).finally(() => entering.delete(key))
+    entering.set(key, made)
+    return made
   }
 
   function drop(id: string) {
@@ -186,9 +148,11 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
       return
     }
     conns.delete(id)
+    closing.delete(id)
     typists.forget(id)
     const held = texts.get(conn.key)
     held?.conns.delete(id)
+    held?.hellos.gone(id)
     held && !held.conns.size && !held.ops.holdsLock() && leaveText(held)
   }
 
@@ -196,79 +160,39 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
     if (texts.get(held.names.id) !== held) {
       return
     }
-    held.ops.stop()
-    held.stop()
-    held.renewal?.()
     texts.delete(held.names.id)
+    held.stop()
   }
 
   const relay = {
     run,
-    async join({ id, text, iri, room, doc, cookie, canWrite }: Joining): Promise<{ moved?: number, name?: string, ended?: string }> {
+    async join({ id, text, iri, room, doc, cookie, canWrite }: Joining): Promise<{ lineage?: number }> {
       const key = namesOf(text).id
       joining.add(id)
-      const held = texts.get(key) ?? await enter(text)
-      const newer = doc ? await held.ops.hold(room, id) : undefined
-      const current = newer || !joining.has(id) ? undefined : texts.get(key) ?? await enter(text)
+      const entered = await hold(text)
+      const held = texts.get(key) === entered ? entered : await hold(text)
       if (!joining.delete(id)) {
         return {}
       }
-      if (newer && 'ended' in newer) {
-        windows.tell(id, { type: 'ended', name: newer.ended })
-        return { ended: newer.ended }
+      const newer = doc ? held.lineage.newerThan(room) : undefined
+      if (newer !== undefined) {
+        endLineage(id, newer)
+        return { lineage: newer }
       }
-      if (newer) {
-        windows.tell(id, { type: 'moved', epoch: newer.epoch, ...(newer.name && { name: newer.name }) })
-        return { moved: newer.epoch, ...(newer.name && { name: newer.name }) }
-      }
-      if (!current) {
-        return {}
-      }
-      conns.set(id, { id, text: key, published: text.iri, iri, field: text.field, cookie, canWrite, open: true, leaving: false, room, key, person: personKey(site, cookie), doc })
-      current.conns.add(id)
+      const conn: Connection = { id, text: key, published: text.iri, iri, field: text.field, cookie, canWrite, open: true, leaving: false, room, key, person: personKey(site, cookie), doc }
+      conns.set(id, conn)
+      held.conns.add(id)
       doc && typists.watch(id, room, doc)
-      await renew(current)
+      held.ops.joined(conn)
+      await held.presence.renew()
       return {}
     },
     heard(id: string, message: Messages['fromWindow']) {
       const conn = conns.get(id)
       const held = heldOf(id)
-      if (!conn?.open || !held) {
-        return
+      if (conn?.open && held && !closing.has(id)) {
+        hearWindow({ conn, ops: held.ops, hellos: held.hellos, tell: windows.tell, allowed: windows.allowed, refresh: () => send(held, { type: 'refresh', term: held.highest, iri: conn.iri }) }, message)
       }
-      switch (message.type) {
-        case 'locked':
-          return held.ops.locked(conn, message.opId)
-        case 'start':
-          if (!conn.canWrite || ('room' in message.op && parseRoom(message.op.room)?.iri !== conn.iri)) {
-            windows.tell(id, { type: 'fail', opId: message.opId, reason: 'refused' })
-            return
-          }
-          windows.allowed(id).then((allowed) => {
-            if (!conn.open) {
-              return
-            }
-            if (!allowed) {
-              windows.tell(id, { type: 'fail', opId: message.opId, reason: 'refused' })
-              return
-            }
-            held.ops.start(conn, message.opId, message.op)
-          }, () => {})
-          return
-        case 'done':
-          return held.ops.done(conn, message.opId, message.ok)
-        case 'resync':
-          return held.ops.resync(conn, message.room)
-        case 'refresh':
-          send(held, { type: 'refresh', term: held.highest, iri: conn.iri })
-      }
-    },
-    async load(id: string, room: string) {
-      const held = heldOf(id)
-      if (!held) {
-        throw new Error(`${id} holds no text`)
-      }
-      return loadRoom(room, iri => rowOf(held, iri, id))
     },
     async flush(id: string) {
       const until = clock.now() + FLUSH_WAIT_MS
@@ -280,12 +204,11 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
       if (!conn?.open || !held || typists.claimed(id)) {
         return undefined
       }
-      const answer = await writes.run(id, { kind: 'read', iri: conn.iri, ...(conn.iri === conn.published && { published: true }), background: true }, held.highest)
+      const answer = await writes.run(id, { kind: 'read', iri: conn.iri, background: true }, held.highest)
       return answer.status === 200 ? answer.body : undefined
     },
     heardLocal(text: Text, message: Op) {
-      const held = texts.get(namesOf(text).id)
-      held && heardOp(held, message)
+      texts.get(namesOf(text).id)?.heard(message)
     },
     leave(id: string) {
       joining.delete(id)
@@ -297,7 +220,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
       held.ops.leaving(conn)
       conn.open = false
       const update = typists.leaving(id)
-      renew(held)
+      held.presence.renew()
       if (!update) {
         drop(id)
         return
@@ -316,12 +239,18 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
       const { clientIds, undo } = typists.refuse(id)
       held.ops.leaving(conn)
       conn.open = false
-      const refused = { type: 'refused' as const, term: held.highest, conn: id, room: conn.room, clientIds, undo }
-      undo.length && held.refusals.set(id, refused)
-      send(held, refused)
+      held.refusals.add({ type: 'refused', conn: id, room: conn.room, clientIds, undo }, held.ops.lockIds())
       drop(id)
-      renew(held)
+      held.presence.renew()
       hooks.refused?.(id)
+    },
+    learn(text: Text, gen: number) {
+      const id = namesOf(text).id
+      const held = texts.get(id)
+      held ? held.lineage.learn(gen) : learned.set(id, Math.max(gen, learned.get(id) ?? -1))
+    },
+    lost() {
+      ;[...conns.values()].filter(conn => conn.open && conn.doc).forEach(conn => close(conn.id, 'redis'))
     },
     holders: (text: Text) => [...texts.get(namesOf(text).id)?.conns ?? []].filter(id => conns.get(id)?.open).map(conn => ({ server, conn, shows: conns.get(conn)!.doc && conns.get(conn)!.room })),
     claimed: (id: string) => typists.claimed(id),

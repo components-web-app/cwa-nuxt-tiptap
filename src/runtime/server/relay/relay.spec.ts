@@ -1,0 +1,194 @@
+import { describe, expect, test, vi } from 'vitest'
+import * as Y from 'yjs'
+import { createRelayWorld, LIVE, SITE } from '../../../../test/utils/relay-world'
+import { personKey } from '../access/access'
+import { RENEW_MS } from '../owner/lease'
+import type { ApiFetch } from '../owner/ports'
+import { PRESENCE_MS } from './presence'
+
+const HERE = (server: string) => `${SITE}:here:${LIVE}#html:${server}`
+
+describe('presence', () => {
+  test('a relay writes which of its windows are in which room, renews it, and tells the owner', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    const stored = await world.redis.client('test').get(HERE('a'))
+    await world.advance(RENEW_MS)
+
+    expect([JSON.parse(stored!), world.of('here').at(-1)?.conns, world.of('here').length >= 2]).toEqual([{ [alice.id]: alice.room }, { [alice.id]: alice.room }, true])
+  })
+
+  test('a relay with no window left tells the owner it holds none, and stops renewing', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    alice.close()
+    await world.advance(0)
+    const told = world.of('here').length
+    await world.advance(PRESENCE_MS * 2)
+
+    expect([world.of('here').at(-1)?.conns, world.of('here').length, await world.redis.client('test').get(HERE('a'))]).toEqual([{}, told, null])
+  })
+
+  test('a relay takes the lease of a text nobody owns', async () => {
+    const world = await createRelayWorld()
+    await world.open()
+
+    expect(world.owned).toEqual(['a'])
+  })
+
+  test('13: a relay that loses Redis closes every session it holds, well within the presence TTL', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    const bob = await world.open()
+    world.redis.down = true
+
+    await world.advance(RENEW_MS)
+
+    expect([alice.closed, bob.closed, RENEW_MS < PRESENCE_MS / 2 + 1]).toEqual(['redis', 'redis', true])
+  })
+
+  test('13: losing Redis as the linking notices it closes every session at once', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+
+    world.relay().lost()
+
+    expect(alice.closed).toBe('redis')
+  })
+})
+
+describe('typing and leaving', () => {
+  test('a window\'s typing is claimed to the owner as that window\'s, in its room', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+
+    alice.type('typed')
+    await world.advance(0)
+
+    expect(world.of('typed').map(({ conn, room, server }) => ({ conn, room, server }))).toEqual([{ conn: alice.id, room: alice.room, server: 'a' }])
+  })
+
+  test('a save covering a window\'s typing ends its claim, and typing after it claims again', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    alice.type('one')
+    await world.advance(0)
+
+    await world.say({ type: 'saved', room: alice.room, version: 2, snapshot: Y.encodeSnapshot(Y.snapshot(world.roomDoc())) })
+    const claimed = world.relay().claimed(alice.id)
+    alice.type('two')
+    await world.advance(0)
+
+    expect([claimed, world.relay().claimed(alice.id), world.of('typed').length]).toEqual([false, true, 2])
+  })
+
+  test('a window leaving with typing unsaved hands it to the owner to save as them', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    alice.type('unsaved')
+    await world.advance(0)
+
+    alice.close()
+    await world.advance(0)
+
+    const [left] = world.of('left')
+    const doc = new Y.Doc()
+    Y.applyUpdate(doc, left!.update)
+    expect([left?.conn, left?.room, doc.getXmlFragment('default').toString().includes('unsaved')]).toEqual([alice.id, alice.room, true])
+  })
+
+  test('a new owner is told again what each window has typed', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    alice.type('typed')
+    await world.advance(0)
+
+    await world.say({ type: 'owner', server: 'b' }, 2)
+
+    expect(world.of('typed').map(({ conn, term }) => [conn, term])).toEqual([[alice.id, 0], [alice.id, 2]])
+  })
+
+  test('a message from an older owner\'s term is ignored', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    await world.say({ type: 'owner', server: 'b' }, 3)
+
+    await world.say({ type: 'lock', opId: 'op-old', room: alice.room, until: 60_000 }, 2)
+
+    expect(alice.told('lock')).toEqual([])
+  })
+})
+
+describe('refusals', () => {
+  test('a typist the API refuses is closed as refused, and its unsaved typing goes to the owner to take back out, again to each new owner until an op after it unlocks', async () => {
+    const fetch = vi.fn<ApiFetch>(async () => ({ status: 403, headers: {}, body: {} }))
+    const world = await createRelayWorld({ fetch })
+    const alice = await world.open()
+    await world.open()
+    alice.type('refused')
+    await world.advance(0)
+
+    await world.relay().run(alice.id, { kind: 'write', iri: LIVE, background: false, body: {} }, 1)
+    await world.advance(0)
+    await world.say({ type: 'owner', server: 'b' }, 2)
+    const again = world.of('refused').length
+    await world.say({ type: 'lock', opId: 'op-refuse', room: alice.room, until: 60_000 }, 2)
+    await world.say({ type: 'unlock', opId: 'op-refuse', room: alice.room, ops: 1, sv: Y.encodeStateVector(world.roomDoc()), edit: new Uint8Array([0, 0]), base: Y.encodeSnapshot(Y.emptySnapshot), prior: Y.encodeSnapshot(Y.emptySnapshot) }, 2)
+    await world.say({ type: 'owner', server: 'c' }, 3)
+
+    expect([alice.closed, world.of('refused').map(({ conn, clientIds }) => [conn, clientIds]), again]).toEqual(['refused', [[alice.id, [alice.doc.clientID]], [alice.id, [alice.doc.clientID]]], 2])
+  })
+})
+
+describe('a window\'s other messages', () => {
+  test('a refresh goes to the owner naming the window\'s text', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+
+    alice.send({ type: 'refresh' })
+    await world.advance(0)
+
+    expect([world.of('refresh').map(({ iri }) => iri), world.local.filter(({ type }) => type === 'refresh').length]).toEqual([[LIVE], 1])
+  })
+
+  test('a start goes to the owner as the window\'s person, and go and fail come back to that window only', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open({ cookie: 'session=alice' })
+    const bob = await world.open()
+    const op = { kind: 'restore' as const, iri: LIVE, targetIri: LIVE }
+
+    alice.send({ type: 'start', opId: 'op-1', op })
+    alice.send({ type: 'start', opId: 'op-2', op })
+    await world.advance(0)
+    await world.say({ type: 'go', opId: 'op-1' })
+    await world.say({ type: 'go', opId: 'op-1' })
+    await world.say({ type: 'fail', opId: 'op-2', reason: 'busy' })
+
+    expect([world.of('start').map(({ opId, person }) => [opId, person]), alice.inbox.map(({ type }) => type), bob.inbox]).toEqual([[['op-1', personKey(SITE, 'session=alice')], ['op-2', personKey(SITE, 'session=alice')]], ['go', 'fail'], []])
+  })
+
+  test('a window without write access, or naming another text, is refused its start', async () => {
+    const world = await createRelayWorld()
+    const reader = await world.open({ canWrite: false })
+    const writer = await world.open()
+
+    reader.send({ type: 'start', opId: 'op-1', op: { kind: 'restore', iri: LIVE, targetIri: LIVE } })
+    writer.send({ type: 'start', opId: 'op-2', op: { kind: 'keep', room: `${SITE}/_api/component/html_contents/2#html@0`, update: new Uint8Array() } })
+    await world.advance(0)
+
+    expect([reader.told('fail'), writer.told('fail'), world.of('start')]).toEqual([[{ type: 'fail', opId: 'op-1', reason: 'refused' }], [{ type: 'fail', opId: 'op-2', reason: 'refused' }], []])
+  })
+
+  test('a start not yet gone ahead is sent again to a new owner, and a starter leaving before go tells the owner it is done', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    alice.send({ type: 'start', opId: 'op-1', op: { kind: 'restore', iri: LIVE, targetIri: LIVE } })
+    await world.advance(0)
+
+    await world.say({ type: 'owner', server: 'b' }, 2)
+    alice.close()
+    await world.advance(0)
+
+    expect([world.of('start').length, world.of('done').map(({ opId, ok }) => [opId, ok])]).toEqual([2, [['op-1', false]]])
+  })
+})

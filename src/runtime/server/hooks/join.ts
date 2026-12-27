@@ -1,0 +1,28 @@
+// Joins a window's session to its text on this server's relay once the guard lets it in, as the person keyed by its socket, room and session, and lets go of the holder its room's load used.
+import type { Connection, connectedPayload } from '@hocuspocus/server'
+import type { Relay } from '../relay/relay'
+import type { CollaborationLog } from '../collaboration-log'
+import type { SessionClose } from './closes'
+import { isPerson, sessionIdOf } from './sessions'
+import type { Sessions } from './sessions'
+
+export function createJoin({ refusal, sessions, siteOf, log }: { refusal: (connection: Connection) => Promise<SessionClose | undefined>, sessions: Sessions, siteOf: (site: string) => Promise<{ relay: Relay }>, log: CollaborationLog }) {
+  return async function connected({ connection, context, documentName }: Pick<connectedPayload, 'connection' | 'context' | 'documentName'>) {
+    if (!isPerson(context)) {
+      return
+    }
+    const { relay } = await siteOf(context.site)
+    const refused = await refusal(connection)
+    if (refused) {
+      connection.close(refused)
+      context.loader && relay.leave(context.loader)
+      return
+    }
+    context.id = sessionIdOf(connection)
+    sessions.add(context, connection)
+    log('opened', { document: documentName })
+    await relay.join({ id: context.id, text: context.text, iri: context.iri, room: documentName, doc: connection.document, cookie: context.cookie, canWrite: true })
+    context.loader && relay.leave(context.loader)
+    context.loader = undefined
+  }
+}
