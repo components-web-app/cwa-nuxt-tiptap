@@ -13,7 +13,7 @@ function lone() {
       return () => timers.splice(timers.indexOf(timer), 1)
     },
   }
-  const { redis, subscriber } = createLoneRedis(() => now)
+  const { redis, subscriber, size } = createLoneRedis(() => now)
   const advance = async (ms: number) => {
     for (let left = ms; left > 0; left -= Math.min(left, 1000)) {
       now += Math.min(left, 1000)
@@ -24,7 +24,7 @@ function lone() {
       await new Promise(resolve => setTimeout(resolve, 0))
     }
   }
-  return { redis, subscriber, clock, advance }
+  return { redis, subscriber, size, clock, advance }
 }
 
 describe('the Redis of a lone server', () => {
@@ -50,6 +50,19 @@ describe('the Redis of a lone server', () => {
     await advance(1)
 
     expect([before, await redis.get('site:here:text:one')]).toEqual(['rooms', null])
+  })
+
+  test('expired keys nobody reads again are dropped from memory by the next write a minute on, and live ones kept', async () => {
+    const { redis, size, advance } = lone()
+    await Promise.all(['one', 'two', 'three'].map(name => redis.set(`site:session:${name}`, 'x', 'PX', 1000)))
+    await redis.set('site:lease', 'ours', 'PX', 600_000)
+    await advance(30_000)
+    await redis.set('site:other', 'y')
+    const soon = size()
+    await advance(30_000)
+    await redis.set('site:other', 'z')
+
+    expect([soon, size(), await redis.get('site:lease')]).toEqual([5, 2, 'ours'])
   })
 
   test('a scan finds every live key its pattern matches, with the pattern\'s escaped glob characters taken as they are', async () => {

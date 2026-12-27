@@ -1,8 +1,10 @@
-// The Redis a lone server uses when none is set: its keys with their expiry, a scan of them by pattern, the two lease scripts and its channels, all in this process.
+// The Redis a lone server uses when none is set: its keys with their expiry, swept of the expired at most once a minute, a scan of them by pattern, the two lease scripts and its channels, all in this process.
 import { DELETE, EXPIRE } from '../owner/lease'
 import type { Redis, Subscriber } from '../owner/ports'
 
 type Handler = (channel: string, message: string) => void
+
+const SWEEP_MS = 60_000
 
 export function matchOf(args: (string | number)[]) {
   const at = args.findIndex(arg => String(arg).toUpperCase() === 'MATCH')
@@ -17,6 +19,7 @@ export function createLoneRedis(now = Date.now) {
   const keys = new Map<string, { value: string, expires?: number }>()
   const channels = new Set<string>()
   const handlers = new Set<Handler>()
+  let swept = now()
 
   const live = (key: string) => {
     const found = keys.get(key)
@@ -27,6 +30,14 @@ export function createLoneRedis(now = Date.now) {
     return found
   }
 
+  const sweep = () => {
+    if (now() - swept < SWEEP_MS) {
+      return
+    }
+    swept = now()
+    keys.forEach((found, key) => found.expires !== undefined && found.expires <= swept && keys.delete(key))
+  }
+
   const redis: Redis = {
     get: async key => live(key)?.value ?? null,
     async set(key, value, ...options) {
@@ -35,6 +46,7 @@ export function createLoneRedis(now = Date.now) {
         return null
       }
       const px = flags.indexOf('PX')
+      sweep()
       keys.set(key, { value, ...(px >= 0 && { expires: now() + Number(options[px + 1]) }) })
       return 'OK'
     },
@@ -76,5 +88,5 @@ export function createLoneRedis(now = Date.now) {
     on: (_event, handler) => handlers.add(handler),
   }
 
-  return { redis, subscriber }
+  return { redis, subscriber, size: () => keys.size }
 }
