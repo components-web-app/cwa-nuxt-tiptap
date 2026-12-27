@@ -219,6 +219,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
     async open(at: string, cookie = `user-${made + 1}`, { iri = LIVE, canWrite = true, gen, doc = new Y.Doc(), prepare, id = `${at}-window-${++made}` }: { iri?: string, canWrite?: boolean, gen?: number, doc?: Y.Doc, prepare?: (window: Window) => void, id?: string } = {}) {
       const room = roomName({ site: SITE, iri: LIVE, field: 'html', gen: gen ?? genOf() })
       const hosted = server(at)
+      const seat = hosted.rooms.seat(room)
       let link: ReturnType<typeof connectWindow> | undefined
       let unlinked = false
       const window: Window & { unlink: () => void } = {
@@ -230,6 +231,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
         unlink() {
           unlinked = true
           link?.close()
+          seat.leave()
         },
         server: at,
         cookie,
@@ -253,8 +255,8 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
       }
       stories.set(id, window)
       prepare?.(window)
-      const joined = window.joined = hosted.owning.relay.join({ id, text, iri, room, doc: hosted.rooms.doc(room), cookie, canWrite })
-      joined.then(({ lineage }) => lineage === undefined && !unlinked && (link = connectWindow(doc, hosted.rooms.doc(room), id)))
+      const joined = window.joined = hosted.owning.relay.join({ id, text, iri, room, doc: seat.document, cookie, canWrite })
+      joined.then(({ lineage }) => lineage === undefined && !unlinked && (link = connectWindow(doc, seat.document, id)))
       await settled()
       return window as Window
     },
