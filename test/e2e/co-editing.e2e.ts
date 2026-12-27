@@ -292,6 +292,7 @@ test('one socket per tab, and none for a visitor, who loads no editor code or st
 })
 
 test('two sites served by one server never share a text, even with the same address for it, and each site\'s calls name it', async ({ site: _site, siteClient }) => {
+  await control({ set: { apart: true } })
   const [a, alsoA, b, alsoB] = [siteClient('demo-a.test'), siteClient('demo-a.test'), siteClient('demo-b.test'), siteClient('demo-b.test')]
   await Promise.all([a.synced(), alsoA.synced(), b.synced(), alsoB.synced()])
   a.type(' Apart')
