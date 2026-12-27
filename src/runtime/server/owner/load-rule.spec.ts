@@ -1,91 +1,59 @@
 import { describe, expect, test } from 'vitest'
-import { ownChanges } from '../../co-editing/own-changes'
-import { roomName } from '../../co-editing/room-name'
-import { decodeStateBlob } from '../text/state-blob'
-import { createOwnerSite, LIVE, SITE } from '../../../../test/utils/owner-site'
-import type { Call, OwnerSite } from '../../../../test/utils/owner-site'
-import { answersLocks, heardOn, restore, startOp, untilGo } from '../../../../test/utils/owner-ops'
+import * as Y from 'yjs'
+import type { Row } from '../text/state-row'
+import { planLoad } from './load-rule'
 
-const room = (iri: string, epoch: number) => roomName({ site: SITE, iri, field: 'html', epoch })
-const isState = ({ url }: Call) => url.includes('/_/collaboration_states')
-const stateOf = (call: Call) => decodeStateBlob((call.request.body as { state?: string } | undefined)?.state)
-const isFence = (call: Call) => isState(call) && call.request.method === 'PATCH' && !('forVersion' in (call.request.body as object))
+const LIVE = '/_api/component/html_contents/1'
+const DRAFT = '/_api/component/html_contents/2'
+const hash = (html: string | null) => `#${html}`
 
-async function savedThenLeft(words: string[] = ['saved']) {
-  const outside: string[] = []
-  const site = await createOwnerSite({ hooks: server => ({ outside: iri => outside.push(`${server} ${iri}`) }) })
-  const alice = await site.open('a', 'alice')
-  await site.advance(1000)
-  for (const word of words) {
-    alice.type(word)
-    await site.advance(3000)
-  }
-  alice.close()
-  await site.advance(30_000)
-  return { site, outside, heard: heardOn(site) }
+function rowOf(more: Partial<Row> = {}): Row {
+  return { iri: '/_/collaboration_states/1', version: 3, forVersion: 4, htmlHash: '#<p>Live</p>', state: '', y: Y.encodeStateAsUpdate(new Y.Doc()), gen: 0, lineage: 'l-1', term: 2, server: 's', ops: 0, ...more }
 }
 
-const nobodyOwns = async (site: OwnerSite) => [await site.lease(), site.owners()]
+const item = (html: string, version: number, more: Record<string, unknown> = {}) => ({ html, _metadata: { version, ...more } })
+const plan = (found: Parameters<typeof planLoad>[0]['found']) => planLoad({ found, field: 'html', hash, newLineage: () => 'l-new' })
 
 describe('the load rule', () => {
-  test('a load whose component version isn\'t the row\'s forVersion runs an outside op', async () => {
-    const { site, outside, heard } = await savedThenLeft()
-    const released = await nobodyOwns(site)
-    site.api.live = { html: '<p>Outside</p>', version: site.api.live.version + 1 }
-    await site.open('b', 'bob', { prepare: answersLocks })
-    await site.advance(5000)
+  test('with no draft, saves go to the published version, which can be published only when the API says so', () => {
+    const publishable = plan({ live: { iri: LIVE, item: item('<p>Live</p>', 4, { publishable: false }) }, liveRow: rowOf() })
+    const page = plan({ live: { iri: LIVE, item: item('<p>Live</p>', 4) }, liveRow: rowOf() })
 
-    expect([released, outside, heard.of('lock').length, site.projected(), site.storedState()?.epoch]).toEqual([[null, []], ['b /_api/component/html_contents/1'], 1, '<p>Outside</p>', 1])
+    expect([publishable.target, page.target.publishable]).toEqual([{ iri: LIVE, draft: false, publishable: true, version: 4, html: '<p>Live</p>', row: rowOf() }, false])
   })
 
-  test('a change made while nobody had the text open is taken in once, before serving', async () => {
-    const { site, heard } = await savedThenLeft()
-    const stale = site.stored()
-    site.api.live = { html: '<p>Outside</p>', version: site.api.live.version + 1 }
-    const from = site.calls.length
-    const bob = await site.open('b', 'bob', { prepare: answersLocks })
-    await site.advance(5000)
-    const later = await site.open('a', 'later', { prepare: answersLocks })
-    await site.advance(5000)
-    const seeds = site.calls.slice(from).filter(call => (stateOf(call)?.epoch ?? 0) > 0)
-    const staleWrites = site.calls.slice(from).filter(call => call.request.method !== 'GET' && JSON.stringify(call.request.body).includes('saved'))
+  test('with a draft, saves go to the draft, and the published version\'s row is the other history', () => {
+    const draftRow = rowOf({ iri: '/_/collaboration_states/2', forVersion: 1, htmlHash: '#<p>Draft</p>', gen: 1 })
+    const found = plan({ live: { iri: LIVE, item: item('<p>Live</p>', 4, { publishable: false }) }, draft: { iri: DRAFT, item: item('<p>Draft</p>', 1, { publishable: false }) }, liveRow: rowOf(), draftRow })
 
-    expect([stale, heard.of('lock').length, seeds.length, staleWrites.length, site.texts.toHtml(site.server('b').rooms.doc(room(LIVE, 1))), bob.inbox.find(({ type }) => type === 'unlock')?.type, later.room, later.inbox]).toEqual(['<p>Start saved</p>', 1, 1, 0, '<p>Outside</p>', 'unlock', room(LIVE, 1), []])
+    expect([found.target, found.history, found.outside]).toEqual([{ iri: DRAFT, draft: true, publishable: true, version: 1, html: '<p>Draft</p>', row: draftRow }, { load: draftRow, gen: 1 }, false])
   })
 
-  test('a publish that landed after the takeover read is applied by the load rule', async () => {
-    const { site, heard } = await savedThenLeft()
-    site.fault(isFence, () => {
-      site.api.live = { html: '<p>Published</p>', version: site.api.live.version + 1 }
-      return undefined
-    })
-    await site.open('b', 'bob', { prepare: answersLocks })
-    await site.advance(5000)
+  test('a row written for another version of its component, or other HTML, runs an outside op', () => {
+    const live = { iri: LIVE, item: item('<p>Live</p>', 4) }
 
-    expect([heard.of('lock').length, site.stored(), site.projected(), site.storedState()?.epoch]).toEqual([1, '<p>Published</p>', '<p>Published</p>', 1])
+    expect([
+      plan({ live, liveRow: rowOf({ forVersion: 3 }) }).outside,
+      plan({ live, liveRow: rowOf({ htmlHash: '#<p>Before</p>' }) }).outside,
+      plan({ live, liveRow: rowOf() }).outside,
+    ]).toEqual([true, true, false])
   })
 
-  test('an op queued before the load rule\'s outside op never saves over the write it found, and unsaved typing is shown to its window', async () => {
-    const { site } = await savedThenLeft()
-    site.api.live = { html: '<p>Outside</p>', version: site.api.live.version + 1 }
-    site.fault(isFence, { delay: 3000 })
-    const bob = await site.open('b', 'bob', { prepare: answersLocks })
-    const own = ownChanges(bob.doc, () => false)
-    bob.type('typed')
-    const request = await startOp(site, 'b', restore())
-    await untilGo(site, request)
-    request.send({ type: 'done', opId: request.opId, ok: true })
-    await site.advance(5000)
-    const unlock = bob.inbox.find(({ type }) => type === 'unlock') as { base: Uint8Array, prior?: Uint8Array }
+  test('a draft with no row loads the published version\'s history, and runs an outside op only when the draft\'s HTML differs from it, whatever its version', () => {
+    const live = { iri: LIVE, item: item('<p>Live</p>', 4) }
+    const same = plan({ live, draft: { iri: DRAFT, item: item('<p>Live</p>', 1) }, liveRow: rowOf() })
+    const other = plan({ live, draft: { iri: DRAFT, item: item('<p>Draft</p>', 4) }, liveRow: rowOf() })
 
-    expect([site.stored(), site.projected(), site.storedState()?.epoch, own.pastBase(unlock.base, unlock.prior)]).toEqual(['<p>Outside</p>', '<p>Outside</p>', 1, true])
+    expect([same.history, same.outside, other.outside]).toEqual([{ load: rowOf(), gen: 0 }, false, true])
   })
 
-  test('a cold load after 40 saves starts no outside op', async () => {
-    const { site, outside, heard } = await savedThenLeft(Array.from({ length: 40 }, (_, at) => `w${at}`))
-    const bob = await site.open('b', 'bob', { prepare: answersLocks })
-    await site.advance(5000)
+  test('a text with no row is seeded from its HTML and runs no outside op', () => {
+    const found = plan({ live: { iri: LIVE, item: item('<p>Live</p>', 4) } })
 
-    expect([site.api.state?.version, outside, heard.of('lock').length, bob.inbox]).toEqual([42, [], 0, []])
+    expect([found.history, found.outside]).toEqual([{ seed: { gen: 0, lineage: 'l-new' } }, false])
+  })
+
+  test('a field with no HTML is stored as none', () => {
+    expect(plan({ live: { iri: LIVE, item: { _metadata: { version: 1 } } } }).target.html).toBeNull()
   })
 })

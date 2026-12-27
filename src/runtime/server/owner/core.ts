@@ -16,6 +16,7 @@ export type OpBody = Op extends infer M ? M extends Op ? Omit<M, 'term'> : never
 export interface Target {
   iri: string
   draft: boolean
+  publishable: boolean
   version: number
   html: Html
   row: Row | undefined
@@ -71,14 +72,21 @@ export interface SaverDeps {
   outside: (fresh: Extract<Fresh, { gone: false }>) => void
   gone: () => void
   refuse: (holder: Holder) => void
+  higher: (row: Row) => void
+  later: (holder: Holder) => void
   reportSaving: () => void
   reportSaved: (item: unknown) => void
   reportFailed: (status: number, holder: Holder) => void
   log?: (event: string, fields: Record<string, unknown>) => void
 }
 
+export interface SaveOptions {
+  alone?: boolean
+  background?: boolean
+}
+
 export interface Saver {
-  save: (input: SaveInput, holder: Holder, alone?: boolean) => Promise<SaveOutcome>
+  save: (input: SaveInput, holder: Holder, options?: SaveOptions) => Promise<SaveOutcome>
 }
 
 export interface OwnerCore {
@@ -102,4 +110,16 @@ export interface OwnerCore {
   writeRow: (target: Target, y: Uint8Array, html: Html) => Promise<Row | undefined>
   retarget: (target: Target, saved?: Saved) => void
   reportSaved: (item: unknown) => void
+}
+
+export interface Pipeline {
+  start: (message: Extract<Op, { type: 'start' }>) => void
+  heard: (message: Extract<Op, { type: 'ack' | 'done' }>) => void
+  outside: (fresh: Extract<Fresh, { gone: false }>) => void
+  gone: () => void
+  refuse: (conn: string, clientIds: number[], undo: Uint8Array) => void
+  open: () => void
+  stop: (reason: string) => void
+  readonly running: boolean
+  readonly notice: string | undefined
 }

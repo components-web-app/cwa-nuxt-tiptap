@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import type * as Y from 'yjs'
-import { decodeStateBlob } from '../text/state-blob'
 import { decompressRelay } from '../linking/relay-write'
 import { HOCUSPOCUS_REDIS, storeNothing } from '../owner/hocuspocus'
 import { createOwnerSite, LIVE, SITE } from '../../../../test/utils/owner-site'
@@ -60,28 +59,6 @@ describe('the one-write save', () => {
     expect([site.stored(), site.projected(), site.stored()?.includes('three')]).toEqual([site.projected(), alice.html(), true])
   })
 
-  test('a changed HTML is one component write carrying its state, If-Match on both', async () => {
-    const { site, alice } = await ready()
-    const from = site.writes().length
-    const rowVersion = site.api.state!.version
-    alice.type('typed')
-    await site.advance(3000)
-    const [write, ...more] = site.writes().slice(from)
-
-    expect([more, component(write!), write!.request.headers['if-match'], write!.request.body]).toEqual([[], true, '"1"', { html: '<p>Start typed</p>', collaborationStates: { html: { state: site.api.state!.state, htmlHash: site.api.state!.htmlHash, version: rowVersion } } }])
-  })
-
-  test('an unchanged HTML is a state-only PATCH', async () => {
-    const { site, alice } = await ready()
-    const from = site.writes().length
-    alice.type('x')
-    alice.erase(2)
-    await site.advance(3000)
-    const writes = site.writes().slice(from)
-
-    expect([writes.map(isState), writes[0]!.request.method, Object.keys(writes[0]!.request.body as object).sort(), site.api.live.version]).toEqual([[true], 'PATCH', ['htmlHash', 'state'], 1])
-  })
-
   test('a save uses the cookie of an open connection that typed since the last save', async () => {
     const { site, alice, bob } = await ready()
     const from = site.writes().length
@@ -130,33 +107,6 @@ describe('the one-write save', () => {
     expect(site.writes().slice(from).map(({ request }) => request.headers['x-cwa-background'])).toEqual([undefined, '1'])
   })
 
-  test('the owner sends one save at a time, and the next waits for the last\'s answer', async () => {
-    const { site, alice } = await ready()
-    const from = site.writes().length
-    site.fault(component, { delay: 5000 })
-    alice.type('one')
-    await site.advance(2000)
-    alice.type('two')
-    await site.advance(2900)
-    const during = site.writes().length - from
-    await site.advance(3000)
-
-    expect([during, site.writes().length - from, site.stored()]).toEqual([1, 2, '<p>Start one two</p>'])
-  })
-
-  test('a save stores exactly the y it wrote, never the room at answer time', async () => {
-    const { site, alice } = await ready()
-    site.fault(component, { delay: 2000 })
-    alice.type('one')
-    await site.advance(1000)
-    alice.type('two')
-    await site.advance(1500)
-    const sent = decodeStateBlob((site.writes().at(-1)!.request.body as { collaborationStates: { html: { state: string } } }).collaborationStates.html.state)!.y
-    const held = site.owner('a')!.version(LIVE)!.saved.y
-
-    expect(Buffer.from(held).equals(Buffer.from(sent))).toBe(true)
-  })
-
   test('typing that arrives during a save is saved by the next one', async () => {
     const { site, alice, bob } = await ready()
     site.fault(component, { delay: 2000 })
@@ -166,15 +116,6 @@ describe('the one-write save', () => {
     await site.advance(5000)
 
     expect([site.stored(), site.projected()]).toEqual(['<p>Start one two</p>', '<p>Start one two</p>'])
-  })
-
-  test('a save with nothing new writes nothing', async () => {
-    const { site, alice } = await ready()
-    alice.type('one')
-    await site.advance(3000)
-    const from = site.writes().length
-
-    expect([await site.owner('a')!.flush(), site.writes().length - from]).toEqual([true, 0])
   })
 
   test('a flush is answered once the owner\'s write for it lands', async () => {
@@ -258,45 +199,6 @@ describe('the one-write save', () => {
     await storeNothing.onStoreDocument()
 
     expect([HOCUSPOCUS_REDIS.lockTimeout, site.calls.length - from]).toEqual([0, 0])
-  })
-
-  test('a state the API refuses as invalid fails after one request, naming why', async () => {
-    const failed = vi.fn()
-    const { site, alice } = await ready({ hooks: () => ({ failed }) })
-    const from = site.writes().length
-    site.fault(() => true, () => ({ status: 422, headers: {}, body: { violations: [{ propertyPath: 'htmlHash', message: 'This value is too long. It should have 255 characters or less.' }] } }))
-    alice.type('one')
-    await site.advance(30_000)
-
-    expect([site.writes().length - from, failed.mock.calls]).toEqual([1, [[LIVE, 422, 'htmlHash: This value is too long. It should have 255 characters or less.']]])
-  })
-
-  test('a state the API refuses as invalid while someone types on is tried again only as they type, and reported once', async () => {
-    const failed = vi.fn()
-    const { site, alice } = await ready({ hooks: () => ({ failed }) })
-    const from = site.writes().length
-    site.fault(() => true, () => ({ status: 422, headers: {}, body: { violations: [{ propertyPath: 'htmlHash', message: 'This value is too long. It should have 255 characters or less.' }] } }), 1000)
-    for (let word = 0; word < 10; word++) {
-      alice.type(`w${word}`)
-      await site.advance(400)
-    }
-    await site.advance(10_000)
-
-    expect([site.writes().length - from <= 4, failed.mock.calls.length]).toEqual([true, 1])
-  })
-
-  test('a save refused as too large is not retried; one that found the API down is', async () => {
-    const { site, alice } = await ready()
-    const from = site.writes().length
-    site.fault(() => true, () => ({ status: 422, headers: {}, body: { violations: [{ propertyPath: 'state', message: 'This value is too long.' }] } }))
-    alice.type('large')
-    await site.advance(30_000)
-    const large = site.writes().length - from
-    site.fault(() => true, 503)
-    alice.type('down')
-    await site.advance(30_000)
-
-    expect([large, site.writes().length - from, site.stored()]).toEqual([1, 3, '<p>Start large down</p>'])
   })
 
   test('a save that failed with nobody connected is held for 10 minutes', async () => {

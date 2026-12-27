@@ -1,4 +1,4 @@
-// Fences a version's row for a new term: a term-only write with If-Match on the row just read and no forVersion, read again and tried again while the row's term is lower, and given up once a higher term holds it.
+// Fences a text's row for a new term: a write of the term and this server, and a new generation when given one, with If-Match on the row just read and no forVersion, read again and tried again while the row's term is lower, and given up once a higher term holds it.
 import { encodeStateBlob } from '../text/state-blob'
 import { readRow } from '../text/state-row'
 import type { Row } from '../text/state-row'
@@ -8,7 +8,7 @@ const TRIES = 5
 
 export type Fenced = { row: Row } | { higher: Row } | { failed: number }
 
-export async function fenceRow({ iri, row, term, send, reread }: { iri: string, row: Row, term: number, send: (request: OwnerRequest) => Promise<Answer>, reread: () => Promise<Row | undefined> }): Promise<Fenced> {
+export async function fenceRow({ iri, row, term, server, gen, send, reread }: { iri: string, row: Row, term: number, server: string, gen?: number, send: (request: OwnerRequest) => Promise<Answer>, reread: () => Promise<Row | undefined> }): Promise<Fenced> {
   let held: Row | undefined = row
   const sent = new Set<string>()
   for (let tries = 0; held && tries < TRIES; tries++) {
@@ -18,7 +18,7 @@ export async function fenceRow({ iri, row, term, send, reread }: { iri: string, 
     if (held.term >= term) {
       return { higher: held }
     }
-    const state = encodeStateBlob({ y: held.y, epoch: held.epoch, term, beside: held.beside })
+    const state = encodeStateBlob({ y: held.y, gen: gen ?? held.gen, lineage: held.lineage, term, server, ops: held.ops })
     sent.add(state)
     const answer = await send({ kind: 'writeRow', iri, row: held.iri, ifMatch: `"${held.version}"`, background: true, body: { state, htmlHash: held.htmlHash } })
     const written = answer.status < 300 && answer.status >= 200 ? readRow(answer.body) : undefined

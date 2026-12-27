@@ -1,8 +1,11 @@
 // One server of a site that co-edits: its relay for every text it holds connections to, its proxy for an owner's requests, and an owner for each text whose lease it holds.
 import { createProxy } from '../saving/proxy'
 import { createBus } from './bus'
+import { createSaver } from '../saving/saver'
+import { createPipeline } from '../operations/pipeline'
 import { createOwner } from './owner'
-import type { Owner, OwnerHooks, OwnerTexts } from './owner'
+import type { Owner, OwnerHooks } from './owner'
+import type { OwnerTexts } from './core'
 import { createRelay } from '../relay/relay'
 import type { RelayHooks, WindowPorts } from '../relay/relay'
 import { namesOf } from './names'
@@ -20,13 +23,14 @@ export interface OwningServerDeps {
   openRoom: OpenRoom
   texts: OwnerTexts
   origin: unknown
+  lone: boolean
   connectionOf: (origin: unknown) => string | undefined
   ownerHooks?: (text: Text) => OwnerHooks
   relayHooks?: RelayHooks
   windows?: WindowPorts
 }
 
-export async function createOwningServer({ site, server, redis, subscriber, clock, apiUrl, fetch, openRoom, texts, origin, connectionOf, ownerHooks = () => ({}), relayHooks, windows }: OwningServerDeps) {
+export async function createOwningServer({ site, server, redis, subscriber, clock, apiUrl, fetch, openRoom, texts, origin, lone, connectionOf, ownerHooks = () => ({}), relayHooks, windows }: OwningServerDeps) {
   const bus = createBus(redis, subscriber, clock)
   const owners = new Map<string, Owner>()
 
@@ -47,6 +51,9 @@ export async function createOwningServer({ site, server, redis, subscriber, cloc
       proxy,
       texts,
       origin,
+      lone,
+      saver: createSaver,
+      pipeline: createPipeline,
       here: () => relay.holders(text),
       local: message => relay.heardLocal(text, message),
       hooks: {

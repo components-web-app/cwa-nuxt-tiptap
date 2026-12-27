@@ -1,0 +1,174 @@
+// Runs a text's saves one at a time, each with only the cookie it was given: sends its write while the owner holds the text, follows the API's answer to its one next step, and puts what the API stored into the room.
+import * as Y from 'yjs'
+import { decodeStateBlob, encodeStateBlob, StateTooLarge } from '../text/state-blob'
+import { readRow } from '../text/state-row'
+import type { Row } from '../text/state-row'
+import type { Html, SaveInput, SaveOptions, SaveOutcome, Saved, Saver, SaverDeps, Target } from '../owner/core'
+import type { Holder } from './proxy'
+import { meaningOf } from './answer'
+import { judge, stepOf } from './next-step'
+import type { Step } from './next-step'
+import { cleaned } from './cleaning'
+import { buildWrite, sendWrite } from './write'
+import type { Write } from './write'
+
+const TRIES = 3
+
+interface Landed { iri: string, draft: boolean, version: number, html: Html, row: Row | undefined | 'read' }
+
+const ok = (status: number) => status >= 200 && status < 300
+
+export function createSaver(deps: SaverDeps): Saver {
+  const { field, iri: published } = deps.text
+  const sent = new Map<string, Write>()
+  let queue: Promise<unknown> = Promise.resolve()
+  let cleanedLogged = false
+  let invalidReported = false
+
+  const blob = () => {
+    const { gen, lineage } = deps.room()
+    return { gen, lineage, term: deps.term(), server: deps.server, ops: deps.ops() }
+  }
+
+  function later(status: number, holder: Holder, alone: boolean): SaveOutcome {
+    deps.reportFailed(status, holder)
+    alone || deps.later(holder)
+    return 'failed'
+  }
+
+  async function readRowOf(iri: string, holder: Holder) {
+    const answer = await deps.request({ kind: 'rows', iri, background: true }, iri, holder)
+    return ok(answer.status) ? readRow(((answer.body as { member?: unknown[] } | undefined)?.member ?? [])[0]) : undefined
+  }
+
+  function landedAt(write: Write, body: unknown, target: Target): Landed {
+    if (write.request.kind !== 'write') {
+      return { ...target, row: readRow(body) ?? target.row }
+    }
+    const item = (body ?? {}) as Record<string, any>
+    const iri = typeof item['@id'] === 'string' ? item['@id'] : target.iri
+    const version = Number(item._metadata?.version)
+    const row = target.row && target.iri === iri ? { ...decodeStateBlob(write.state)!, iri: target.row.iri, version: target.row.version + 1, forVersion: version, htmlHash: write.htmlHash, state: write.state } : 'read'
+    return { iri, draft: iri !== published, version, html: (field in item ? item[field] : write.input.html) ?? null, row }
+  }
+
+  async function landed(write: Write, holder: Holder, background: boolean, at: Landed, item: unknown): Promise<SaveOutcome> {
+    const target = deps.room().target
+    let row = at.row === 'read' ? await readRowOf(at.iri, holder) : at.row
+    let saved: Saved = { y: write.input.y, snapshot: Y.decodeSnapshot(write.input.snapshot), html: at.html }
+    sent.clear()
+    if (write.request.kind === 'write' && at.html !== write.input.html) {
+      const clean = cleaned(write.input.y, at.html, deps.texts)
+      Y.applyUpdate(deps.room().doc, clean.update, deps.origin)
+      cleanedLogged || deps.log?.('cleaned', { name: deps.room().name })
+      cleanedLogged = true
+      const rewrite = row && await sendWrite(deps, { kind: 'writeRow', iri: at.iri, row: row.iri, ifMatch: `"${row.version}"`, background, body: { state: encodeStateBlob({ ...blob(), y: clean.y }), htmlHash: deps.texts.hash(at.html) } }, holder)
+      const rewritten = rewrite && ok(rewrite.status) ? readRow(rewrite.body) : undefined
+      if (rewritten) {
+        row = rewritten
+        saved = { y: clean.y, snapshot: clean.snapshot, html: at.html }
+      }
+    }
+    deps.retarget({ iri: at.iri, draft: at.draft, publishable: target.publishable, version: at.version, html: at.html, row }, saved)
+    invalidReported = false
+    deps.reportSaved(item)
+    return 'saved'
+  }
+
+  async function reread(step: Extract<Step, { kind: 'reread' }>, holder: Holder) {
+    let fresh = await deps.fresh(step.iri, holder)
+    const kind = fresh.gone && step.iri !== published ? 'draftGone' : step.judge
+    fresh = kind === step.judge ? fresh : await deps.fresh(published, holder)
+    const draft = !fresh.gone && !fresh.draft ? (fresh.item as { draftResource?: unknown } | undefined)?.draftResource : undefined
+    const drafted = typeof draft === 'string' ? await deps.fresh(draft, holder) : undefined
+    return { fresh: drafted && !drafted.gone ? drafted : fresh, kind }
+  }
+
+  async function attempt(input: SaveInput, holder: Holder, { alone = false, background = false }: SaveOptions): Promise<SaveOutcome> {
+    if (!deps.acting()) {
+      return 'stopped'
+    }
+    if (Y.equalSnapshots(Y.decodeSnapshot(input.snapshot), deps.room().saved.snapshot)) {
+      return 'nothing'
+    }
+    deps.reportSaving()
+    for (let tries = 0; tries < TRIES; tries++) {
+      const target = deps.room().target
+      let write: Write
+      try {
+        write = buildWrite({ input, target, field, blob: blob(), hash: deps.texts.hash, background })
+      }
+      catch (error) {
+        if (!(error instanceof StateTooLarge)) {
+          throw error
+        }
+        deps.log?.('tooLarge', { size: error.size })
+        deps.reportFailed(413, holder)
+        return 'failed'
+      }
+      sent.set(write.state, write)
+      const answer = await sendWrite(deps, write.request, holder)
+      if (!answer || !deps.acting()) {
+        return 'stopped'
+      }
+      const step = stepOf(meaningOf(answer, { kind: write.request.kind, iri: target.iri, published }), { iri: target.iri, published })
+      switch (step.kind) {
+        case 'landed':
+          return landed(write, holder, background, landedAt(write, answer.body, target), answer.body)
+        case 'gone':
+          alone || deps.gone()
+          return 'gone'
+        case 'refuse':
+          deps.reportFailed(step.status, holder)
+          alone || deps.refuse(holder)
+          return 'refused'
+        case 'fail':
+          invalidReported || deps.reportFailed(step.status, holder)
+          invalidReported = true
+          deps.log?.('invalid', { status: step.status, reason: step.reason })
+          return 'failed'
+        case 'later':
+          return later(step.status, holder, alone)
+        case 'unsaved':
+          return 'unsaved'
+      }
+      const read = await reread(step, holder).catch((error: { status?: number }) => ({ failed: error?.status ?? 0 }))
+      if (!deps.acting()) {
+        return 'stopped'
+      }
+      if ('failed' in read) {
+        return later(read.failed, holder, alone)
+      }
+      const room = deps.room()
+      const judged = judge(read.kind, read.fresh, { target: room.target, savedHtml: room.saved.html, lineage: room.lineage, term: deps.term(), hash: deps.texts.hash, sent: state => sent.get(state) })
+      switch (judged.is) {
+        case 'gone':
+          alone || deps.gone()
+          return 'gone'
+        case 'higher':
+          deps.higher(judged.row)
+          return 'stopped'
+        case 'ours': {
+          const fresh = read.fresh as Extract<typeof read.fresh, { gone: false }>
+          return landed(sent.get(judged.state)!, holder, background, { iri: fresh.iri, draft: fresh.draft, version: fresh.version, html: fresh.html, row: fresh.row }, fresh.item)
+        }
+        case 'notLanded':
+          return later(0, holder, alone)
+        case 'outside':
+          alone || deps.outside(judged.fresh)
+          return 'outside'
+        case 'adopt':
+          deps.retarget(judged.target)
+      }
+    }
+    return later(412, holder, alone)
+  }
+
+  return {
+    save(input, holder, options = {}) {
+      const run = queue.then(() => attempt(input, holder, options))
+      queue = run.catch(() => {})
+      return run
+    },
+  }
+}

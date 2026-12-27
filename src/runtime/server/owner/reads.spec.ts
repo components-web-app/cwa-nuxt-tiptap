@@ -1,0 +1,93 @@
+import { describe, expect, test } from 'vitest'
+import * as Y from 'yjs'
+import { decodeStateBlob, encodeStateBlob } from '../text/state-blob'
+import type { Answer, OwnerRequest } from '../linking/relay-write'
+import { createReads, ReadFailed } from './reads'
+
+const LIVE = '/_api/component/html_contents/1'
+const DRAFT = '/_api/component/html_contents/2'
+const ROW = '/_/collaboration_states/9'
+const y = Y.encodeStateAsUpdate(new Y.Doc())
+const blob = { y, gen: 1, lineage: 'l-1', term: 3, server: 's', ops: 2 }
+const stored = (version = 4) => ({ '@id': ROW, 'state': encodeStateBlob(blob), 'htmlHash': 'h', 'forVersion': 1, '_metadata': { version } })
+
+function api(answer: (request: OwnerRequest) => Answer) {
+  const sent: OwnerRequest[] = []
+  const reads = createReads({ field: 'html', live: LIVE, request: async (request) => {
+    sent.push(request)
+    return answer(request)
+  } })
+  return { reads, sent }
+}
+
+const items: Record<string, Record<string, unknown>> = {
+  [LIVE]: { '@id': LIVE, 'html': '<p>Live</p>', 'draftResource': DRAFT, '_metadata': { version: 7 } },
+  [DRAFT]: { '@id': DRAFT, 'html': '<p>Draft</p>', '_metadata': { version: 1 } },
+}
+
+const answers = (request: OwnerRequest): Answer => request.kind === 'rows'
+  ? { status: 200, body: { member: request.iri === DRAFT ? [stored()] : [] } }
+  : { status: 200, body: items[request.iri] }
+
+describe('the owner\'s reads', () => {
+  test('the published version is read as published, since an admin\'s read of it gives the draft', async () => {
+    const { reads, sent } = api(answers)
+    await reads.fresh(LIVE)
+    await reads.fresh(DRAFT)
+
+    expect(sent.filter(({ kind }) => kind === 'read').map(({ iri, published }) => [iri, !!published])).toEqual([[LIVE, true], [DRAFT, false]])
+  })
+
+  test('fresh gives the version, its stored HTML, its row and the item, and says whether it is the draft', async () => {
+    const { reads } = api(answers)
+    const live = await reads.fresh(LIVE)
+    const draft = await reads.fresh(DRAFT)
+
+    expect([live, draft]).toMatchObject([
+      { gone: false, iri: LIVE, draft: false, version: 7, html: '<p>Live</p>', row: undefined, item: items[LIVE] },
+      { gone: false, iri: DRAFT, draft: true, version: 1, html: '<p>Draft</p>', row: { iri: ROW, version: 4, gen: 1 } },
+    ])
+  })
+
+  test('a component the API no longer has is gone', async () => {
+    const { reads } = api(request => request.kind === 'read' ? { status: 404 } : answers(request))
+
+    expect(await reads.fresh(DRAFT)).toEqual({ gone: true })
+  })
+
+  test('a read that fails, of the item or its row, rejects rather than answering with nothing', async () => {
+    const item = api(request => request.kind === 'read' ? { status: 503 } : answers(request))
+    const rows = api(request => request.kind === 'rows' ? { status: 0 } : answers(request))
+
+    await expect(item.reads.fresh(LIVE)).rejects.toBeInstanceOf(ReadFailed)
+    await expect(rows.reads.fresh(LIVE)).rejects.toBeInstanceOf(ReadFailed)
+  })
+
+  test('a field with no HTML is stored as none', async () => {
+    const { reads } = api(request => request.kind === 'read' ? { status: 200, body: { '@id': DRAFT, '_metadata': { version: 1 } } } : answers(request))
+
+    expect(await reads.fresh(DRAFT)).toMatchObject({ html: null })
+  })
+
+  test('every read is marked as background, so it never counts as someone\'s activity', async () => {
+    const { reads, sent } = api(answers)
+    await reads.fresh(DRAFT)
+
+    expect(sent.every(({ background }) => background)).toBe(true)
+  })
+
+  test('a row is written over the one held with If-Match on its version, for the target\'s version and the hash of its HTML', async () => {
+    const { reads, sent } = api(request => ({ status: 200, body: { ...stored(5), state: request.body!.state } }))
+    const row = await reads.writeRow({ iri: DRAFT, version: 1, row: { iri: ROW, version: 4 } }, blob, 'hash')
+
+    expect([sent[0]!.kind, sent[0]!.row, sent[0]!.ifMatch, sent[0]!.body!.htmlHash, sent[0]!.body!.forVersion, decodeStateBlob(sent[0]!.body!.state as string)?.gen, row?.version]).toEqual(['writeRow', ROW, '"4"', 'hash', 1, 1, 5])
+  })
+
+  test('a target with no row has one created, and a refused write gives no row, even when the API answers with the row it holds', async () => {
+    const created = api(request => ({ status: 201, body: { ...stored(1), state: request.body!.state } }))
+    const made = await created.reads.writeRow({ iri: DRAFT, version: 1, row: undefined }, blob, 'hash')
+    const refused = api(() => ({ status: 412, body: stored(6) }))
+
+    expect([created.sent[0]!.kind, created.sent[0]!.iri, made?.version, await refused.reads.writeRow({ iri: DRAFT, version: 1, row: { iri: ROW, version: 4 } }, blob, 'hash')]).toEqual(['createRow', DRAFT, 1, undefined])
+  })
+})

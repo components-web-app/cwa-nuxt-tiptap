@@ -1,0 +1,239 @@
+// A text's saver on the fake API through the real relay writes: a room on the text, the owner's side of the saver's deps recorded as calls, and faults a test puts on the API's answers.
+import * as Y from 'yjs'
+import { createTexts } from '../../src/runtime/server/text/text'
+import { encodeStateBlob } from '../../src/runtime/server/text/state-blob'
+import { readRow } from '../../src/runtime/server/text/state-row'
+import type { Row } from '../../src/runtime/server/text/state-row'
+import { createRelayWrites } from '../../src/runtime/server/linking/relay-write'
+import type { Answer, HeldConnection } from '../../src/runtime/server/linking/relay-write'
+import type { ApiRequest, ApiResponse } from '../../src/runtime/server/owner/ports'
+import type { Fresh, Html, SaveInput, SaveOptions, Saved, SaverDeps, Target, TextRoom } from '../../src/runtime/server/owner/core'
+import type { Holder } from '../../src/runtime/server/saving/proxy'
+import { createSaver } from '../../src/runtime/server/saving/saver'
+import { createFakeCwaApi } from './fake-cwa-api'
+import type { FakeApiOptions } from './fake-cwa-api'
+import { deferred } from './deferred'
+
+export const P = '/_api/component/html_contents/1'
+export const D = `${P}-draft-1`
+export const LINEAGE = 'lineage-1'
+const API_URL = 'https://api.example.com'
+const SITE = 'example.com'
+const FIELD = 'html'
+
+export const texts = createTexts([])
+
+export interface Call { method: string, path: string, ifMatch?: string, cookie: string, background: boolean, body?: Record<string, any>, status?: number, answer?: Record<string, any> }
+
+type Then = 'lost' | 'lands-lost' | number | { wait: Promise<void> }
+
+interface Fault { when: (call: Call) => boolean, then: Then, times: number }
+
+export const isWrite = (call: Call) => call.method === 'PATCH' && !call.path.includes('/_/collaboration_states')
+export const isRowWrite = (call: Call) => call.method !== 'GET' && call.path.includes('/_/collaboration_states')
+
+export function blobOf(y: Uint8Array, term = 1, lineage = LINEAGE) {
+  return encodeStateBlob({ y, gen: 0, lineage, term, server: 'a', ops: 0 })
+}
+
+export function htmlOf(y: Uint8Array) {
+  const doc = new Y.Doc({ gc: false })
+  Y.applyUpdate(doc, y)
+  return texts.toHtml(doc)
+}
+
+export async function createSavingWorld({ html = '<p>Start</p>', draft, publishable = true, stores }: { html?: string, draft?: boolean, publishable?: boolean, stores?: FakeApiOptions['stores'] } = {}) {
+  const fake = createFakeCwaApi({ iri: P, live: { html, version: 1 }, publishable, stores, draftIri: (published, made) => `${published}-draft-${made}` })
+  const { api } = fake
+  const y = texts.seed(html)
+  const doc = new Y.Doc({ gc: false })
+  Y.applyUpdate(doc, y)
+  if (draft) {
+    api.draft = { iri: D, html, version: 1 }
+    api.draftState = { state: blobOf(y), htmlHash: texts.hash(html), version: 1 }
+  }
+  else {
+    api.state = { state: blobOf(y), htmlHash: texts.hash(html), version: 1 }
+  }
+  const calls: Call[] = []
+  const faults: Fault[] = []
+  const seen = new Map<string, Set<string>>()
+
+  async function fetch(url: string, request: ApiRequest): Promise<ApiResponse> {
+    const path = new URL(url).pathname
+    const query = request.query ?? {}
+    const search = new URLSearchParams(query).toString()
+    const call: Call = { method: request.method, path: search ? `${path}?${search}` : path, ifMatch: request.headers['if-match'], cookie: request.headers.cookie ?? '', background: request.headers['x-cwa-background'] === '1', body: structuredClone(request.body) as Record<string, any> | undefined }
+    calls.push(call)
+    const at = faults.findIndex(({ when }) => when(call))
+    const then = at >= 0 ? faults[at]!.then : undefined
+    if (at >= 0 && --faults[at]!.times <= 0) {
+      faults.splice(at, 1)
+    }
+    if (then === 'lost') {
+      call.status = 0
+      return { status: 0, headers: {} }
+    }
+    if (typeof then === 'number') {
+      call.status = then
+      return { status: then, headers: {}, body: {} }
+    }
+    if (then && typeof then === 'object') {
+      await then.wait
+    }
+    const response = answer(call, path, request, query)
+    if (then === 'lands-lost') {
+      call.status = 0
+      return { status: 0, headers: {} }
+    }
+    call.status = response.status
+    call.answer = response.body as Record<string, any>
+    return response
+  }
+
+  function answer(call: Call, path: string, request: ApiRequest, query: Record<string, string>): ApiResponse {
+    try {
+      const body = fake.handle(call.cookie, path, { method: request.method, headers: request.headers, body: structuredClone(request.body), query })
+      const item = body as { '@id'?: string, '_metadata'?: { version?: number } } | undefined
+      const version = item?._metadata?.version
+      item?.['@id'] && version !== undefined && (seen.get(item['@id']) ?? seen.set(item['@id'], new Set()).get(item['@id'])!).add(`"${version}"`)
+      return { status: request.method === 'POST' ? 201 : 200, headers: version === undefined ? {} : { etag: `"${version}"` }, body: structuredClone(body) }
+    }
+    catch (error) {
+      const { statusCode, data } = error as { statusCode?: number, data?: unknown }
+      if (!statusCode) {
+        throw error
+      }
+      const item = data as { '@id'?: string, '_metadata'?: { version?: number } } | undefined
+      item?.['@id'] && item._metadata?.version !== undefined && (seen.get(item['@id']) ?? seen.set(item['@id'], new Set()).get(item['@id'])!).add(`"${item._metadata.version}"`)
+      return { status: statusCode, headers: {}, body: structuredClone(data) }
+    }
+  }
+
+  const connections = new Map<string, HeldConnection>()
+  const connect = (conn: string, cookie = conn): Holder => {
+    connections.set(conn, { id: conn, text: `${SITE}:${P}#${FIELD}`, published: P, iri: P, field: FIELD, cookie, canWrite: true, open: true, leaving: false })
+    return { server: 'a', conn }
+  }
+  const world = {
+    acting: true,
+    term: 1,
+  }
+  const relay = createRelayWrites({ apiUrl: API_URL, fetch, connection: id => connections.get(id), highestTerm: () => true })
+  const request = (build: Parameters<SaverDeps['request']>[0], _iri: string, holder: Holder): Promise<Answer> => relay.run(holder.conn, build, world.term)
+
+  async function fresh(iri: string, holder: Holder): Promise<Fresh> {
+    const read = await request({ kind: 'read', iri, ...(iri === P && { published: true }), background: true }, iri, holder)
+    if (read.status === 404) {
+      return { gone: true }
+    }
+    if (read.status !== 200) {
+      throw Object.assign(new Error(`The read of ${iri} answered ${read.status}`), { iri, status: read.status })
+    }
+    const item = read.body as Record<string, any>
+    const rows = await request({ kind: 'rows', iri: item['@id'], background: true }, item['@id'], holder)
+    if (rows.status !== 200) {
+      throw Object.assign(new Error(`The rows of ${iri} answered ${rows.status}`), { iri, status: rows.status })
+    }
+    return { gone: false, iri: item['@id'], draft: item['@id'] !== P, version: item._metadata.version, html: (item[FIELD] ?? null) as Html, row: readRow(((rows.body as { member: unknown[] }).member ?? [])[0]), item }
+  }
+
+  const stored = (iri: string) => fake.handle('admin', iri, {}) as Record<string, any>
+  const rowOf = (iri: string): Row | undefined => readRow((fake.handle('admin', '/_/collaboration_states', { query: { component: iri, field: FIELD } }) as { member: unknown[] }).member[0])
+  const targetOf = (iri: string): Target => {
+    const item = stored(iri)
+    return { iri: item['@id'], draft: typeof item.publishedResource === 'string', publishable, version: item._metadata.version, html: item[FIELD] ?? null, row: rowOf(item['@id']) }
+  }
+  const savedOf = (state: Uint8Array, html: Html): Saved => {
+    const at = new Y.Doc({ gc: false })
+    Y.applyUpdate(at, state)
+    return { y: state, snapshot: Y.snapshot(at), html }
+  }
+
+  const room: TextRoom = { text: { site: SITE, iri: P, field: FIELD }, name: `${SITE}/${P}#${FIELD}@0`, gen: 0, lineage: LINEAGE, doc, target: targetOf(draft ? D : P), saved: savedOf(y, html) }
+
+  const heard = {
+    outside: [] as Extract<Fresh, { gone: false }>[],
+    gone: 0,
+    refused: [] as Holder[],
+    higher: [] as Row[],
+    later: [] as Holder[],
+    reports: [] as unknown[][],
+    retargets: [] as { target: Target, saved?: Saved }[],
+    logs: [] as { event: string, fields: Record<string, unknown> }[],
+  }
+
+  const origin = { source: 'server' }
+  const deps: SaverDeps = {
+    text: room.text,
+    server: 'a',
+    texts,
+    origin,
+    room: () => room,
+    term: () => world.term,
+    ops: () => 0,
+    acting: () => world.acting,
+    request,
+    fresh,
+    retarget: (target, saved) => {
+      heard.retargets.push({ target, saved })
+      room.target = target
+      saved && (room.saved = saved)
+    },
+    outside: next => heard.outside.push(next),
+    gone: () => heard.gone++,
+    refuse: holder => heard.refused.push(holder),
+    higher: row => heard.higher.push(row),
+    later: holder => heard.later.push(holder),
+    reportSaving: () => heard.reports.push(['saving']),
+    reportSaved: item => heard.reports.push(['saved', item]),
+    reportFailed: (status, holder) => heard.reports.push(['failed', status, holder.conn]),
+    log: (event, fields) => heard.logs.push({ event, fields }),
+  }
+  const saver = createSaver(deps)
+  const alice = connect('alice')
+
+  function input(from = doc): SaveInput {
+    return { y: Y.encodeStateAsUpdate(from), snapshot: Y.encodeSnapshot(Y.snapshot(from)), html: texts.toHtml(from) }
+  }
+
+  function write(next: string, into = doc) {
+    into.transact(() => texts.replace(into, next), { source: 'window' })
+  }
+
+  await fresh(P, alice)
+  calls.length = 0
+
+  return {
+    world,
+    api,
+    fake,
+    calls,
+    heard,
+    room,
+    doc,
+    deps,
+    alice,
+    connect,
+    origin,
+    write,
+    input,
+    stored,
+    rowOf,
+    targetOf,
+    writes: () => calls.filter(isWrite),
+    save: (holder: Holder = alice, options?: SaveOptions) => saver.save(input(), holder, options),
+    saveInput: (given: SaveInput, holder: Holder = alice, options?: SaveOptions) => saver.save(given, holder, options),
+    fault(when: (call: Call) => boolean, then: Then, times = 1) {
+      faults.push({ when, then, times })
+    },
+    hold(when: (call: Call) => boolean) {
+      const gate = deferred()
+      faults.push({ when, then: { wait: gate.promise }, times: 1 })
+      return gate.resolve
+    },
+    versionsSeen: (iri: string) => seen.get(iri) ?? new Set<string>(),
+  }
+}
+
+export type SavingWorld = Awaited<ReturnType<typeof createSavingWorld>>

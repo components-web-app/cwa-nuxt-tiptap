@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from 'vitest'
+import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
 import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
 import { createTypists } from './typists'
@@ -6,7 +6,7 @@ import { connectionOf, connectionOrigin } from '../../../../test/utils/fake-room
 import { createOwnerSite, LIVE, SITE, typeInto } from '../../../../test/utils/owner-site'
 import type { OwnerSite } from '../../../../test/utils/owner-site'
 import type { HeldMessage } from '../../../../test/utils/fake-redis'
-import { decodeStateBlob, encodeStateBlob } from '../text/state-blob'
+import { decodeStateBlob } from '../text/state-blob'
 
 const OP = `${SITE}:op:${LIVE}#html`
 
@@ -131,19 +131,6 @@ describe('claims and saved', () => {
     const missingFirst = Y.encodeSnapshot(Y.createSnapshot(Y.snapshot(later).ds, new Map([[12, Y.getState(later.store, 12)]])))
 
     expect([typists.saved('room', missingFirst), typists.claimed('c'), typists.saved('room', Y.encodeSnapshot(Y.snapshot(later))), typists.claimed('c')]).toEqual([['c'], true, [], false])
-  })
-
-  test('a claim naming an old room is answered `moved(epoch)` to its relay', async () => {
-    const moved = vi.fn()
-    const site = await createOwnerSite({ state: { state: encodeStateBlob({ y: Y.encodeStateAsUpdate(new Y.Doc()), epoch: 2, term: 1 }), htmlHash: 'h', version: 1 }, relayHooks: () => ({ moved }) })
-    await site.open('a', 'alice')
-    await site.advance(1000)
-    const stale = await site.open('b', 'bob', { epoch: 1 })
-    const atJoin = moved.mock.calls.length
-    stale.type('late')
-    await site.advance(100)
-
-    expect([atJoin, moved.mock.calls.slice(atJoin)]).toEqual([1, [[[stale.id], 2]]])
   })
 
   test('on `owner(term)`, each relay resends every open claim to the new owner', async () => {
