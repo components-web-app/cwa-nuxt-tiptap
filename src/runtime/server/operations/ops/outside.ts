@@ -1,13 +1,14 @@
 // Outside: a write that landed elsewhere, already in the API, becomes the room's text and its target, with "Changed outside the editor"; one that left the text as the room holds it only moves the target and its row.
 import * as Y from 'yjs'
 import type { Fresh, OwnerCore } from '../../owner/core'
+import { lastSaved } from '../../saving/adopt'
 import type { OpDescription } from '../op'
 import { targetOf } from '../edit'
 import { nameFor, noticeOf } from '../notice'
 
 export async function movedOnly(core: OwnerCore, fresh: Extract<Fresh, { gone: false }>) {
-  const { doc, saved } = core.room()
-  const stored = fresh.html === saved.html
+  const { doc, saved, target: known } = core.room()
+  const stored = fresh.html === lastSaved(saved.html, known)
   if (!stored && fresh.html !== core.texts.toHtml(doc)) {
     return false
   }

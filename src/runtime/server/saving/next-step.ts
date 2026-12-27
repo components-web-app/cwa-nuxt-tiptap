@@ -2,7 +2,7 @@
 import type { Row } from '../text/state-row'
 import type { Fresh, Html, Target } from '../owner/core'
 import type { Meaning } from './answer'
-import { adopts, tookOurWords } from './adopt'
+import { adopts, lastSaved, tookOurWords } from './adopt'
 
 export type Judge = 'conflict' | 'lost' | 'draftGone'
 
@@ -73,8 +73,8 @@ export function judge(kind: Judge, fresh: Fresh, { target, savedHtml, lineage, t
   if (kind === 'lost' && fresh.iri === target.iri && fresh.version === target.version && row?.version === target.row?.version) {
     return { is: 'notLanded' }
   }
-  const room = { savedHtml, lineage }
-  const ourUncleaned = !!row && row.state === uncleaned && row.lineage === lineage && fresh.html === savedHtml
+  const room = { savedHtml: lastSaved(savedHtml, target), lineage }
+  const ourUncleaned = !!row && row.state === uncleaned && row.lineage === lineage && fresh.html === room.savedHtml
   if (kind === 'draftGone' && !fresh.draft ? tookOurWords(fresh, room) : adopts(fresh, room, hash) || ourUncleaned) {
     return { is: 'adopt', target: { iri: fresh.iri, draft: fresh.draft, publishable: target.publishable, version: fresh.version, html: fresh.html, row } }
   }

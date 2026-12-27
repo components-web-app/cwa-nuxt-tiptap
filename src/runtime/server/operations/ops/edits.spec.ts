@@ -157,6 +157,19 @@ describe('an outside write leaving the text as the room holds it', () => {
   })
 })
 
+describe('an outside write back to the room\'s last save, after an op took in a text whose row write failed', () => {
+  test('is an outside op: its text replaces the one the op took in, and nothing saves that one back', async () => {
+    const { world, pipeline } = ready()
+    world.core.writeRow = (write => async (target, y, html) => target.version === 2 ? undefined : write(target, y, html))(world.core.writeRow)
+    pipeline.outside(theirs(false, 2, '<p>Start added</p>'))
+    await world.advance(2000)
+    pipeline.outside(theirs(false, 3, '<p>Start</p>'))
+    await world.advance(2000)
+
+    expect([world.of('lock').length, world.html(), world.room.target.version, world.saves.map(({ html }) => html)]).toEqual([2, '<p>Start</p>', 3, []])
+  })
+})
+
 describe('gone', () => {
   test('locks, saves nothing, leaves the text, and notices everyone', async () => {
     const { world, pipeline, unlocked } = ready()

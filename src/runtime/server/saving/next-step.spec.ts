@@ -54,6 +54,10 @@ describe('what a re-read decides', () => {
     expect(judge('conflict', fresh({ version: 3, row: row({ version: 5 }) }), context)).toEqual({ is: 'adopt', target: { ...target, row: row({ version: 5 }) } })
   })
 
+  test.each([['conflict', fresh({ version: 4, row: undefined })], ['draftGone', fresh({ iri: P, draft: false, version: 4, row: undefined })]] as const)('after a %s, a version back at our last saved HTML is a write from outside once the room took in a newer stored text', (kind, back) => {
+    expect(judge(kind, back, { ...context, target: { ...target, html: '<p>A newer</p>' } })).toEqual({ is: 'outside', fresh: back })
+  })
+
   test('anything else is a write from outside', () => {
     const theirs = fresh({ html: '<p>Theirs</p>', version: 4 })
     expect(judge('conflict', theirs, context)).toEqual({ is: 'outside', fresh: theirs })
