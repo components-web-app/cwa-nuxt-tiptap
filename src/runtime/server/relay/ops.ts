@@ -1,4 +1,4 @@
-// One relay's part in a text's operations: each lock passed to its windows in the room unless its unlock was already heard, a window joining during it locked too, the ack sent once every answer is covered or cut, the unlock's edit applied to its doc before the unlock is passed on, an expired lock ending its windows' joins, and go and fail passed to the starter.
+// One relay's part in a text's operations: each lock passed to its windows in the room unless its unlock was already heard, a lock for another op ending any whose unlock it missed as expired, a window joining during it locked too, the ack sent once every answer is covered or cut, the unlock's edit applied to its doc before the unlock is passed on, an expired lock ending its windows' joins, and go and fail passed to the starter.
 import * as Y from 'yjs'
 import type { Messages, Operation } from '../../co-editing/protocol'
 import type { Clock } from '../owner/ports'
@@ -61,6 +61,7 @@ export function createRelayOps({ server, clock, conns, docOf, send, tell, close,
     if (seen.has(`unlock ${message.opId}`) || !once(`lock ${message.opId} ${message.until}`)) {
       return
     }
+    const missed = [...locks.keys()].filter(opId => opId !== message.opId)
     const known = locks.get(message.opId)
     known?.expire()
     const held: Lock = known ?? {
@@ -77,6 +78,7 @@ export function createRelayOps({ server, clock, conns, docOf, send, tell, close,
     held.until = message.until
     held.expire = clock.after(RELAY_LOCK_MS, () => expired(message.opId))
     locks.set(message.opId, held)
+    missed.forEach(expired)
     windowsOn(message.room).forEach(conn => lockOne(held, conn))
     held.answers.start()
   }
