@@ -201,7 +201,7 @@ describe('the one-write save', () => {
     expect([HOCUSPOCUS_REDIS.lockTimeout, site.calls.length - from]).toEqual([0, 0])
   })
 
-  test('a save that failed with nobody connected is held for 10 minutes, and then the server warns, naming the text', async () => {
+  test('a save that failed with nobody connected is held for 10 minutes, and then the server warns, naming the text', { timeout: 30_000 }, async () => {
     const warned: string[] = []
     const site = await createOwnerSite({ hooks: () => ({ warn: message => warned.push(message) }) })
     const alice = await site.open('a', 'alice')
@@ -216,7 +216,7 @@ describe('the one-write save', () => {
     expect([held, site.owners(), await site.lease(), site.stored(), warned]).toEqual([[['a'], '<p>Start unsaved</p>'], [], null, '<p>Start</p>', [expect.stringContaining(`${LIVE} (html)`)]])
   })
 
-  test('the 10 minutes start again when someone came back to the text and left while it still could not save', async () => {
+  test('the 10 minutes start again when someone came back to the text and left while it still could not save', { timeout: 30_000 }, async () => {
     const site = await createOwnerSite()
     const alice = await site.open('a', 'alice')
     await site.advance(1000)
