@@ -199,7 +199,7 @@ export function createOwner(deps: OwnerDeps) {
     log: (event, fields) => hooks.log?.(event, fields),
   }
   const pipeline = deps.pipeline(core)
-  const messages = createHeard({ room: () => room, term: () => term, ops: counter.ops, origin, people, pipeline, reads, changed: () => autosave.changed(), save: holder => save(undefined, holder), send: sendOp, standDown: () => standDown() })
+  const messages = createHeard({ now: clock.now, room: () => room, term: () => term, ops: counter.ops, origin, people, pipeline, reads, changed: () => autosave.changed(), save: holder => save(undefined, holder), send: sendOp, standDown: () => standDown() })
 
   async function fence(iri: string, row: Row, gen?: number) {
     const fenced = await fenceRow({ iri, row, term, server, gen, send: build => requests.any(build), reread: () => reads.rowOf(iri) })

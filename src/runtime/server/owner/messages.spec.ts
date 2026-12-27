@@ -16,14 +16,15 @@ function world({ loaded = true, fresh = { gone: false, iri: '/c/2', draft: true,
   let room: TextRoom | undefined = loaded ? roomOf() : undefined
   const sent: OpBody[] = []
   const pipeline = { start: vi.fn(), heard: vi.fn(), outside: vi.fn(), gone: vi.fn(), refuse: vi.fn(), open: vi.fn(), stop: vi.fn(), running: false, notice: 'Published' } satisfies Pipeline
-  const people = createPeople({ server: 'a', clock: { now: () => 0 }, here: () => [] })
+  let now = 0
+  const people = createPeople({ server: 'a', clock: { now: () => now }, here: () => [] })
   const saves: string[] = []
-  const deps = { room: () => room, term: () => 5, ops: () => 7, origin: 'server', people, pipeline, reads: { fresh: vi.fn(async () => fresh) }, changed: vi.fn(), save: vi.fn(async ({ conn }: { conn: string }) => {
+  const deps = { now: () => now, room: () => room, term: () => 5, ops: () => 7, origin: 'server', people, pipeline, reads: { fresh: vi.fn(async () => fresh) }, changed: vi.fn(), save: vi.fn(async ({ conn }: { conn: string }) => {
     saves.push(`${conn} usable:${people.readers().some(({ conn: held }) => held === conn)}`)
     return 'saved' as const
   }), send: (message: OpBody) => sent.push(message), standDown: vi.fn() }
   const heard = createHeard(deps)
-  return { heard, sent, pipeline, people, deps, saves, room: () => room, load: () => {
+  return { heard, sent, pipeline, people, deps, saves, later: (ms: number) => (now += ms), room: () => room, load: () => {
     room = roomOf()
     heard.loaded(room)
   } }
@@ -104,10 +105,39 @@ describe('what a text\'s owner hears', () => {
     expect(deps.standDown.mock.calls.length).toBe(1)
   })
 
+  test('the same op message heard from this server\'s relay and over Redis counts once, and again after 5 s', () => {
+    const { heard, pipeline, sent, later } = world()
+    const start = op({ type: 'start', opId: 'o', server: 'b', conn: 'c1', person: 'p1', op: { kind: 'publish', iri: '/c/1', targetIri: '/c/2' } })
+    const ask = op({ type: 'ask', id: 'w1', server: 'b', conn: 'c1', room: NAME })
+    ;[start, start, ask, ask].forEach(message => heard.heard(message))
+    const once = [pipeline.start.mock.calls.length, sent.length]
+    later(5000)
+    heard.heard(ask)
+
+    expect([once, sent.length]).toEqual([[1, 1], 2])
+  })
+
+  test('a claim of typing repeated after a save still counts, so that typing is saved as its typist', () => {
+    const { heard, people } = world()
+    const typed = op({ type: 'typed', server: 'b', conn: 'c1', room: NAME })
+    heard.heard(typed)
+    people.saved(0)
+    heard.heard(typed)
+
+    expect(people.claimed('c1')).toBe(true)
+  })
+
+  test('a refusal naming an older room is ignored, so its undo never brings that room\'s text into this one', () => {
+    const { heard, pipeline } = world()
+    heard.heard(op({ type: 'refused', conn: 'c1', room: 'example.com/c/1#html@1', clientIds: [4], undo: new Uint8Array([1]) }))
+
+    expect(pipeline.refuse.mock.calls).toEqual([])
+  })
+
   test('operations go to the pipeline', () => {
     const { heard, pipeline } = world()
-    heard.heard(op({ type: 'start', opId: 'o', server: 'b', conn: 'c1', room: NAME, op: { kind: 'publish' } }))
-    heard.heard(op({ type: 'done', opId: 'o' }))
+    heard.heard(op({ type: 'start', opId: 'o', server: 'b', conn: 'c1', person: 'p1', op: { kind: 'publish', iri: '/c/1', targetIri: '/c/2' } }))
+    heard.heard(op({ type: 'done', opId: 'o', ok: true, person: 'p1' }))
 
     expect([pipeline.start.mock.calls.length, pipeline.heard.mock.calls.length]).toEqual([1, 1])
   })

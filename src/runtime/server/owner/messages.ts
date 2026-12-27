@@ -1,5 +1,6 @@
-// Handles what a text's owner hears from the relays: operations, claims of typing, presence, leavers, refusals, refresh hints, hellos asked, and a newer owner.
+// Handles what a text's owner hears from the relays, once each though this server's relay also passes it on directly: operations, claims of typing, presence, leavers, refusals, refresh hints, hellos asked, and a newer owner.
 import * as Y from 'yjs'
+import { encodeMessage } from '../../co-editing/protocol'
 import type { Holder } from '../saving/proxy'
 import type { Op, OpBody, Pipeline, SaveOutcome, TextRoom } from './core'
 import type { People } from './people'
@@ -7,7 +8,11 @@ import type { Reads } from './reads'
 
 type Ask = Extract<Op, { type: 'ask' }>
 
+export const REPEAT_MS = 5000
+const ONCE = new Set<Op['type']>(['ack', 'start', 'done', 'refresh', 'ask'])
+
 export interface HeardDeps {
+  now: () => number
   room: () => TextRoom | undefined
   term: () => number
   ops: () => number
@@ -24,6 +29,17 @@ export interface HeardDeps {
 export function createHeard(deps: HeardDeps) {
   const { people, pipeline } = deps
   let asks: Ask[] = []
+  const recent = new Map<string, number>()
+
+  function repeated(message: Op) {
+    if (!ONCE.has(message.type)) {
+      return false
+    }
+    const now = deps.now()
+    recent.forEach((at, key) => now - at >= REPEAT_MS && recent.delete(key))
+    const key = encodeMessage('op', message)
+    return recent.has(key) || !recent.set(key, now)
+  }
 
   function stale(room: TextRoom, name: string) {
     name === room.name || deps.send({ type: 'lineage', room: name, gen: room.gen })
@@ -36,6 +52,9 @@ export function createHeard(deps: HeardDeps) {
 
   function heard(message: Op) {
     const room = deps.room()
+    if (repeated(message)) {
+      return
+    }
     switch (message.type) {
       case 'start':
         return pipeline.start(message)
@@ -64,7 +83,7 @@ export function createHeard(deps: HeardDeps) {
         return
       case 'refused':
         people.closed(message.conn)
-        return pipeline.refuse(message.conn, message.clientIds, message.undo)
+        return room && message.room === room.name && pipeline.refuse(message.conn, message.clientIds, message.undo)
       case 'refresh':
         return room && deps.reads.fresh(room.target.iri).then((fresh) => {
           const now = deps.room()
