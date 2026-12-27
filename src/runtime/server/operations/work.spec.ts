@@ -133,6 +133,47 @@ describe('the action and the queue', () => {
     expect(world.of('lock').length).toBe(1)
   })
 
+  test('an outside write read from the live version after the first save made the draft reads the draft, and runs nothing when it holds the last saved HTML', async () => {
+    const { world, pipeline } = ready()
+    world.peers.get('a')!.type('<p>Start mine</p>')
+    world.api.set(DRAFT, { draft: true, version: 1, html: '<p>Start mine</p>' })
+    world.core.retarget({ iri: DRAFT, draft: true, publishable: true, version: 1, html: '<p>Start mine</p>', row: undefined }, { y: Y.encodeStateAsUpdate(world.doc), snapshot: Y.snapshot(world.doc), html: '<p>Start mine</p>' })
+    pipeline.outside(outsideAt(1, '<p>Start</p>'))
+    await world.advance(5000)
+
+    expect([world.html(), world.room.target.iri, world.of('lock').length]).toEqual(['<p>Start mine</p>', DRAFT, 0])
+  })
+
+  test('an outside write of the live version, read after the draft went, takes in the live version\'s text, and not the draft\'s going', async () => {
+    const { world, pipeline } = ready({ draft: DRAFT })
+    world.api.delete(DRAFT)
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>Live</p>' })
+    pipeline.outside(outsideAt(2, '<p>Live</p>'))
+    await world.advance(5000)
+
+    expect([world.html(), world.room.target.iri, world.of('gone').length]).toEqual(['<p>Live</p>', LIVE, 0])
+  })
+
+  test('an outside write of another version than the room\'s target, read again once the component went, runs the gone op', async () => {
+    const { world, pipeline } = ready({ draft: DRAFT })
+    world.api.delete(DRAFT)
+    world.api.delete(LIVE)
+    pipeline.outside(outsideAt(2, '<p>Live</p>'))
+    await world.advance(5000)
+
+    expect([world.html(), world.of('gone').length]).toEqual(['<p>Start</p>', 1])
+  })
+
+  test('an outside write of a draft made elsewhere, while the room\'s target is the live version, takes in the draft\'s text', async () => {
+    const { world, pipeline } = ready()
+    world.api.set(LIVE, { draft: false, version: 1, html: '<p>Start</p>', draftResource: DRAFT })
+    world.api.set(DRAFT, { draft: true, version: 1, html: '<p>Theirs</p>' })
+    pipeline.outside({ gone: false, iri: DRAFT, draft: true, version: 1, html: '<p>Theirs</p>', row: undefined, item: {} })
+    await world.advance(5000)
+
+    expect([world.html(), world.room.target.iri]).toEqual(['<p>Theirs</p>', DRAFT])
+  })
+
   test('two refusals of one typist while one is queued fold into one op', async () => {
     const { world, pipeline } = ready()
     world.onGo = () => {}

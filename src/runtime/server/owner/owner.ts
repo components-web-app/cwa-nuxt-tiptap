@@ -19,6 +19,7 @@ import { namesOf } from './names'
 import type { Text } from './names'
 import { createOpsCounter } from './ops-counter'
 import { createPeople } from './people'
+import { keyedServers } from './present'
 import type { Clock, DirectRoom, OpenRoom, Redis } from './ports'
 import { createReads, ReadFailed } from './reads'
 import { createRequests } from './requests'
@@ -143,6 +144,7 @@ export function createOwner(deps: OwnerDeps) {
     send: sendOp,
     room: () => room!,
     present: () => people.present(),
+    keyed: () => keyedServers(redis, names.present),
     hold(on) {
       saves.hold(on)
       autosave.hold(on)

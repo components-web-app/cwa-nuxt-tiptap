@@ -52,6 +52,17 @@ describe('the Redis of a lone server', () => {
     expect([before, await redis.get('site:here:text:one')]).toEqual(['rooms', null])
   })
 
+  test('a scan finds every live key its pattern matches, with the pattern\'s escaped glob characters taken as they are', async () => {
+    const { redis, advance } = lone()
+    await redis.set('site:here:/c/[1]*#html:one', 'rooms')
+    await redis.set('site:here:/c/[1]*#html:two', 'rooms', 'PX', 1000)
+    await redis.set('site:here:/c/1x#html:three', 'rooms')
+    await redis.set('site:here:/c/[1]*#html:four', 'rooms', 'PX', 10)
+    await advance(500)
+
+    expect(await redis.scan('0', 'MATCH', 'site:here:/c/\\[1\\]\\*#html:*', 'COUNT', 1000)).toEqual(['0', ['site:here:/c/[1]*#html:one', 'site:here:/c/[1]*#html:two']])
+  })
+
   test('a message is heard on a channel only while it is subscribed to', async () => {
     const { redis, subscriber } = lone()
     const heard: string[] = []

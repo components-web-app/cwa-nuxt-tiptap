@@ -1,10 +1,10 @@
-// Reads and writes what the API stores for a text's owner: a component as published or as its draft, its state row, both together, and the row written for a version.
+// Reads and writes what the API stores for a text's owner: a component as published or as its draft, its state row, both together, the row written for a version, the text a version leads to now, and a read of the room's target that no save or op moved on meanwhile.
 import type { Answer, OwnerRequest } from '../linking/relay-write'
 import { encodeStateBlob } from '../text/state-blob'
 import type { StateBlob } from '../text/state-blob'
 import { readRow } from '../text/state-row'
 import type { Row } from '../text/state-row'
-import type { Fresh, Html, Target } from './core'
+import type { Fresh, Html, Target, TextRoom } from './core'
 
 export class ReadFailed extends Error {
   constructor(readonly iri: string, readonly status: number) {
@@ -47,3 +47,22 @@ export function createReads({ field, live, request }: { field: string, live: str
 }
 
 export type Reads = ReturnType<typeof createReads>
+
+export async function latest(read: (iri: string) => Promise<Fresh>, iri: string, published: string) {
+  const first = await read(iri)
+  const draftGone = first.gone && iri !== published
+  const fresh = draftGone ? await read(published) : first
+  const draft = !fresh.gone && !fresh.draft ? (fresh.item as { draftResource?: unknown } | undefined)?.draftResource : undefined
+  const drafted = typeof draft === 'string' ? await read(draft) : undefined
+  return { fresh: drafted && !drafted.gone ? drafted : fresh, draftGone }
+}
+
+export async function settledRead(room: () => TextRoom | undefined, read: (iri: string) => Promise<Fresh>) {
+  for (let target = room()?.target; target; target = room()?.target) {
+    const fresh = await read(target.iri)
+    if (room()?.target === target) {
+      return fresh
+    }
+  }
+  return undefined
+}

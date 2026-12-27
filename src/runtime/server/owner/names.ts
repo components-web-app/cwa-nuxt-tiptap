@@ -1,4 +1,4 @@
-// Names a shared text's lease, term, count of operations, compaction, presence and channels in Redis, each scoped to its site.
+// Names a shared text's lease, term, count of operations, compaction, each server's presence and the prefix they all share, and channels in Redis, each scoped to its site.
 export interface Text { site: string, iri: string, field: string }
 
 const idOf = ({ iri, field }: Text) => `${iri}#${field}`
@@ -11,6 +11,7 @@ export function namesOf(text: Text) {
     ops: `${text.site}:ops:${idOf(text)}`,
     compact: `${text.site}:compact:${idOf(text)}`,
     here: (server: string) => `${text.site}:here:${idOf(text)}:${server}`,
+    present: `${text.site}:here:${idOf(text)}:`,
     op: `${text.site}:op:${idOf(text)}`,
     id,
   }

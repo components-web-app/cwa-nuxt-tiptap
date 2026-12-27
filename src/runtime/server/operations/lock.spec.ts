@@ -54,6 +54,31 @@ describe('the lock', () => {
     expect([world.of('go').length, world.of('fail').map(({ reason }) => reason)]).toEqual([0, ['unanswered']])
   })
 
+  test('an op waits for every server whose presence key names windows on the text, though the owner has not heard its presence yet', async () => {
+    const { world } = ready({ servers: ['a', 'c'] })
+    world.state.present = ['a']
+    world.state.keyed = ['a', 'c']
+    world.peers.get('c')!.ackAfter = 700
+    const at = world.clock.now()
+    world.start(restore())
+    for (let waited = 0; waited < 5000 && !world.of('go').length; waited += 100) {
+      await world.advance(100)
+    }
+
+    expect(world.clock.now() - at).toBe(700)
+  })
+
+  test('a server whose presence key names windows on the text that never acks aborts the op', async () => {
+    const { world } = ready({ servers: ['a', 'c'] })
+    world.state.present = ['a']
+    world.state.keyed = ['c']
+    world.peers.get('c')!.silent = true
+    world.start(restore())
+    await world.advance(10_000)
+
+    expect([world.of('go').length, world.of('fail').map(({ reason }) => reason)]).toEqual([0, ['unanswered']])
+  })
+
   test('the owner renews the lock every 5 s until its unlock, then stops (I9)', async () => {
     const { world } = ready()
     world.onGo = () => {}

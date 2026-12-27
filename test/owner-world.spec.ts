@@ -2,10 +2,7 @@ import { describe, expect, test } from 'vitest'
 import { runOwnerWorld } from './utils/owner-world'
 
 const KNOWN = new Set([
-  3, // known: a new owner's first op runs before it has heard the other servers' presence, so their windows are never locked
-  20, // known: a publish that fails writes the live version's older row back, labelled with its current version and HTML hash
-  22, // known: a publish that fails writes the live version's older row back, labelled with its current version and HTML hash
-  30, // known: a publish that fails writes the live version's older row back, labelled with its current version and HTML hash
+  3, // known: an owner loading on a server whose room still holds a stood-down owner's unsaved edit takes it as unsaved typing, and saves it back over an outside write that removed it
 ])
 const RANGE = Array.from({ length: Number(process.env.OWNER_WORLD_SEEDS ?? 40) }, (_, at) => Number(process.env.OWNER_WORLD_FROM ?? 1) + at)
 const SEEDS = process.env.OWNER_WORLD_SEEDS ? RANGE : RANGE.filter(seed => !KNOWN.has(seed))
