@@ -7,6 +7,7 @@ export const UNIQUE_ENTITY = '23bd9dbf-6b9b-41cd-a99e-4844bcf3077f'
 export const UNRESOLVABLE_RELATION = '5c2e9a7d-3f1b-4e86-a0d4-8b7c6e1f2a93'
 const STATES = `${API}/_/collaboration_states`
 const HISTORY = `${API}/_/change_history_entries`
+const ME = `${API}/me`
 
 export interface Version { html: string, version: number }
 export interface Draft extends Version { iri: string }
@@ -94,6 +95,7 @@ export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1
     history: {} as Record<string, { user: { username: string | null } | null, agent: { name: string | null } | null }[]>,
     requests: [] as Request[],
     roles: {} as Record<string, Role>,
+    users: {} as Record<string, string | null>,
     refuse: {} as Record<string, { writes?: number, all?: number }>,
     down: false,
     servesLive: false,
@@ -353,6 +355,13 @@ export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1
       }
       const entries = api.history[String(asked.resource)] ?? []
       return { entries, totalItems: entries.length, itemsPerPage: 30, page: 1 }
+    }
+    if (iri === ME && method === 'GET') {
+      const user = api.users[cookie] === undefined ? `${API}/_/users/${cookie}` : api.users[cookie]
+      if (role === 'anonymous' || !user) {
+        throw refusedAs(401, request, method)
+      }
+      return { '@id': user, '@type': 'User' }
     }
     if (iri.startsWith(STATES)) {
       return statesRequest(role, iri, method, ifMatch, asked, body, request)

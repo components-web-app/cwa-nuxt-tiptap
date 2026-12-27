@@ -1,4 +1,4 @@
-// Asks the API, as the person who would edit it, whether they may edit a field's shared text, and which text an IRI names: its published IRI, and the version an admin's read of it resolves to.
+// Asks the API, as the person who would edit it, whether they may edit a field's shared text, which text an IRI names: its published IRI, and the version an admin's read of it resolves to, and which user they are.
 import type { Text } from '../owner/names'
 import type { ApiFetch } from '../owner/ports'
 import { API_ORIGIN } from '../saving/api'
@@ -18,6 +18,14 @@ export function createTextAccess(fetchOf: (site: string) => Promise<ApiFetch>) {
 
   return {
     allowedStatus,
+    async userOf(site: string, cookie: string): Promise<string> {
+      const answer = await (await fetchOf(site))(`${API_ORIGIN}/me`, { method: 'GET', headers: { cookie, 'x-cwa-background': '1' } })
+      const user = (answer.body as { '@id'?: unknown } | undefined)?.['@id']
+      if (answer.status !== 200 || typeof user !== 'string') {
+        throw new Refused(answer.status)
+      }
+      return user
+    },
     async textOf(site: string, cookie: string, iri: string, field: string): Promise<{ text: Text, target: string }> {
       const allowed = await allowedStatus(site, cookie, iri, field)
       if (allowed !== 200) {

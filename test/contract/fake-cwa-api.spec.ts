@@ -20,6 +20,7 @@ const subject = (core: ReturnType<typeof fake>, fetchFor: (cookie: string) => an
   user: 'user=editor',
   components: COMPONENTS,
   plainComponents: '/_api/component/plain_contents',
+  me: '/_api/me',
   pageData: async () => core.api.add(`/_api/page_data/${Math.random().toString(36).slice(2)}`, null as never),
   missing: async () => `${COMPONENTS}/00000000-0000-4000-8000-000000000000`,
   racesNextState: () => {

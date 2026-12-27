@@ -1,4 +1,4 @@
-// Lets a window in by its cookie: a room named for the site it reached and by its text's published IRI, a text the API lets that person edit, and an address that failed to join too often refused first.
+// Lets a window in by its cookie: a room named for the site it reached and by its text's published IRI, a text the API lets that person edit, the user the API names them, and an address that failed to join too often refused first.
 import type { onAuthenticatePayload } from '@hocuspocus/server'
 import { parseRoom } from '../../co-editing/room-name'
 import { personKey } from '../access/access'
@@ -26,11 +26,11 @@ export function createAuth({ textAccess, joins, letIn, known, log }: {
         if (!room || !site || room.site.toLowerCase() !== site || !cookie) {
           throw new Refused()
         }
-        const { text, target } = await textAccess.textOf(site, cookie, room.iri, room.field)
+        const [{ text, target }, user] = await Promise.all([textAccess.textOf(site, cookie, room.iri, room.field), textAccess.userOf(site, cookie)])
         if (text.iri !== room.iri) {
           throw new Refused()
         }
-        const person: Person = { id: '', key, cookie, site, text, iri: room.iri, room: documentName, target }
+        const person: Person = { id: '', key, user, cookie, site, text, iri: room.iri, room: documentName, target }
         letIn(person)
         return person
       }, known(key))
