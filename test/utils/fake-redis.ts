@@ -1,4 +1,4 @@
-// An in-memory Redis for the owner's lease, its term and its channels: keys with expiry on a fake clock and a scan of them by pattern, pub/sub whose messages can be held, dropped or reordered, and the two lease scripts.
+// An in-memory Redis for the owner's lease, its term and its channels: keys with expiry on a fake clock and a scan of them by pattern, pub/sub whose messages can be held, dropped or reordered and whose subscribers to a channel can be counted, and the two lease scripts.
 import { matchOf } from '../../src/runtime/server/linking/lone-redis'
 
 type Handler = (channel: string, message: string) => void
@@ -122,6 +122,7 @@ export function createFakeRedis() {
           held.on ? held.waiting.push(...to) : to.forEach(one => queueMicrotask(() => hand(one)))
           return to.length
         }),
+        numsub: (channel: string) => command(() => [...clients.values()].filter(client => client.open && client.channels.has(channel)).length),
         scan: (_cursor: string, ...args: (string | number)[]) => command((): [string, string[]] => {
           const matches = matchOf(args)
           return ['0', [...keys.keys()].filter(name => live(name) && matches(name))]

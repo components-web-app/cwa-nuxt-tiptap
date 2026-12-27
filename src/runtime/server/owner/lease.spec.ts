@@ -67,6 +67,7 @@ describe('the lease', () => {
     await site.open('a')
     await site.advance(1000)
     await site.open('b')
+    await site.advance(4500)
     site.redis.restart()
     await site.advance(10_000)
 
