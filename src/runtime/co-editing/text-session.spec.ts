@@ -1239,6 +1239,86 @@ describe('the conflict message', () => {
     expect([window.session.conflict.value, sent(window, 'start'), window.text(), window.calls.slice(-2)]).toEqual([undefined, [], 'Restored', [['resolved'], ['saved']]])
   })
 
+  test('words that reached the room before a rejoin showed them stay the window\'s own after Use theirs, so a later restore that removes them shows the message again', async () => {
+    const window = await sessionWindow()
+    const prior = server.save(room())
+    server.state.base = prior
+    window.type('mine ')
+    await window.settle()
+    server.socket().drop()
+    server.state.ops++
+    server.socket().back()
+    await window.settle()
+    const first = [window.session.conflict.value?.text, window.text()]
+    window.session.useTheirs()
+    await window.settle()
+
+    server.lock(room(), 'op-2')
+    await window.settle()
+    server.set(room(), 'Restored')
+    server.unlock(room(), { opId: 'op-2', saved: prior, notice: 'Restored by Ann' })
+    await window.settle()
+
+    expect([first, window.session.conflict.value?.text]).toEqual([['mine Hello', 'mine Hello'], 'mine Hello'])
+  })
+
+  test('a rejoin\'s Use theirs over words the room never got leaves nothing of the window\'s own unsaved, so its next rejoin builds with no message', async () => {
+    const window = await sessionWindow()
+    server.socket().drop()
+    window.type('mine ')
+    ;((window.doc().getXmlFragment('default').get(0) as Y.XmlElement).get(0) as Y.XmlText).delete(5, 2)
+    server.state.ops++
+    server.socket().back()
+    await window.settle()
+    window.session.useTheirs()
+    await window.settle()
+
+    server.socket().drop()
+    server.state.ops++
+    server.socket().back()
+    await window.settle()
+
+    expect([window.session.conflict.value, window.text()]).toEqual([undefined, 'Hello'])
+  })
+
+  test('words the room took before it closed the join for an update it would not take stay the window\'s own after Use theirs, so a later restore that removes them shows the message again', async () => {
+    const window = await sessionWindow()
+    const prior = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    server.close(window.provider(), UNAPPLIED_REASON)
+    await window.settle()
+    window.session.useTheirs()
+    await window.settle()
+
+    server.lock(room(), 'op-2')
+    await window.settle()
+    server.set(room(), 'Restored')
+    server.unlock(room(), { opId: 'op-2', saved: prior, notice: 'Restored by Ann' })
+    await window.settle()
+
+    expect(window.session.conflict.value?.text).toBe('mine Hello')
+  })
+
+  test('words a refusal left in the room stay the window\'s own once it is let in again, so a later restore that removes them shows the message', async () => {
+    const window = await sessionWindow()
+    const prior = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    server.refuse(window.provider())
+    await window.settle()
+    window.session.connect()
+    await window.settle()
+
+    server.lock(room(), 'op-2')
+    await window.settle()
+    server.set(room(), 'Restored')
+    server.unlock(room(), { opId: 'op-2', saved: prior, notice: 'Restored by Ann' })
+    await window.settle()
+
+    expect(window.session.conflict.value?.text).toBe('mine Hello')
+  })
+
   test('Copy copies the message\'s words and leaves it open', async () => {
     const window = await conflicted()
 

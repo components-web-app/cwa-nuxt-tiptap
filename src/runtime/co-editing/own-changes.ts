@@ -1,4 +1,4 @@
-// Records what a window's own transactions did to a text's document, every clientID it typed under and every delete it made, and tells which of those IDs hold words a save lacks, whether a save's snapshot lacks any of it, or deletes words it had not saved before the op, in that document or a copy of it.
+// Records what a window's own transactions did to a text's document, every clientID it typed under and every delete it made, takes on another join's as its own, keeping only the deletes its document holds, and tells which of those IDs hold words a save lacks, whether a save's snapshot lacks any of it, or deletes words it had not saved before the op, in that document or a copy of it.
 import * as Y from 'yjs'
 
 type DeleteSet = Y.Transaction['deleteSet']
@@ -21,6 +21,21 @@ export function anyDeleted(set: DeleteSet, found: (id: Y.ID) => boolean) {
     }
     return false
   }))
+}
+
+function heldIn(set: DeleteSet, ds: DeleteSet) {
+  const kept = Y.createDeleteSet()
+  set.clients.forEach((ranges, client) => {
+    const runs: { clock: number, len: number }[] = []
+    ranges.forEach(({ clock, len }) => {
+      for (let at = clock; at < clock + len; at++) {
+        const last = runs.at(-1)
+        Y.isDeleted(ds, Y.createID(client, at)) && (last && last.clock + last.len === at ? last.len++ : runs.push({ clock: at, len: 1 }))
+      }
+    })
+    runs.length && kept.clients.set(client, runs)
+  })
+  return kept
 }
 
 function gone(item: Y.Item, ds: DeleteSet) {
@@ -97,7 +112,8 @@ export function ownChanges(doc: Y.Doc, fromRoom: (origin: unknown) => boolean): 
     },
     adopt(from) {
       from.clients.forEach(client => clients.add(client))
-      deletes.push(...from.deletes)
+      const ds = Y.snapshot(doc).ds
+      deletes.push(...from.deletes.map(set => heldIn(set, ds)).filter(set => set.clients.size))
     },
     stop() {
       doc.off('afterTransaction', after)

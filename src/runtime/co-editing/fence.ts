@@ -1,4 +1,4 @@
-// The fence a session rejoins through: the join its editor was last built on, what the window last saw of the owner and its last save, and a rejoin's wait for the owner's hello before it builds, merges only its own words, or shows them in the conflict message, and then settles any Keep mine still pending against the fresh doc.
+// The fence a session rejoins through: the join its editor was last built on, whose own changes each next join takes on, even one built without deciding, what the window last saw of the owner and its last save, and a rejoin's wait for the owner's hello before it builds, merges only its own words, or shows them in the conflict message, and then settles any Keep mine still pending against the fresh doc.
 import * as Y from 'yjs'
 import type { Conflict, Hello, Seen, TextSessionDeps } from './contracts'
 import type { OpenJoin } from './join'
@@ -26,12 +26,18 @@ function copyOf(doc: Y.Doc) {
 
 export function useFence({ deps, show, notice, release, lockedOn, keeps }: FenceDeps) {
   let built: OpenJoin | undefined
+  let carried: OpenJoin | undefined
   let seen: Seen | undefined
   let base: Uint8Array | undefined
   let waiting: Waiting | undefined
 
   function build(join: OpenJoin) {
-    built !== join && built?.own.stop()
+    const before = built ?? carried
+    if (before && before !== join) {
+      join.own.adopt(before.own)
+      before.own.stop()
+    }
+    carried = undefined
     built = join
     deps.build(join, deps.ports.focused())
   }
@@ -58,10 +64,7 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps }: Fence
     const old = held ? copyOf(built.doc) : built.doc
     const textOf = held ? deps.ports.heldText : deps.textOf
     const decided = rejoin({ old, own, seen, base, fresh: join.doc, hello, changed: pending.changed, textOf })
-    if (decided.kind === 'merge') {
-      Y.applyUpdate(join.doc, decided.update, MERGED)
-      join.own.adopt(own)
-    }
+    decided.kind === 'merge' && Y.applyUpdate(join.doc, decided.update, MERGED)
     build(join)
     decided.kind === 'conflict' && show({ text: decided.text, ...(decided.notice && { notice: decided.notice }) }, old)
     keeps.rejoined(join.doc)
@@ -74,10 +77,17 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps }: Fence
     base: () => base,
     heard,
     forget() {
-      built?.own.stop()
+      ;(built ?? carried)?.own.stop()
       built = undefined
+      carried = undefined
       seen = undefined
       base = undefined
+      waiting && clearTimeout(waiting.timer)
+      waiting = undefined
+    },
+    carry() {
+      carried = built ?? carried
+      built = undefined
       waiting && clearTimeout(waiting.timer)
       waiting = undefined
     },

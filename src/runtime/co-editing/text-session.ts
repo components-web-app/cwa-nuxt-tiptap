@@ -114,7 +114,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
       }
       if (reason === 'unapplied') {
         built?.own.pastBase(fence.base() ?? EMPTY) && conflicts.show({ text: deps.textOf(built.doc) }, built.doc)
-        fence.forget()
+        fence.carry()
         return rejoinAfter(true, locked.value)
       }
       if (isGone || reason === 'alone' || reason === 'unmount') {
@@ -253,7 +253,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
       if (refused.value) {
         refused.value = false
         conflicts.drop()
-        fence.forget()
+        fence.carry()
       }
       joined.value || rejoining || deps.alone() || join()
     },
