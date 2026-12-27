@@ -3,6 +3,8 @@ import type { Ref, ShallowRef } from 'vue'
 import type * as Y from 'yjs'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
 
+export type CwaResource = NonNullable<Parameters<CwaFieldSaver['saved']>[0]>
+
 export interface Seen {
   gen: number
   term: number
@@ -48,7 +50,7 @@ export interface TextSessionDeps {
   name: () => string
   alone: () => boolean
   baseURL: string
-  saver: () => Pick<CwaFieldSaver, 'failed' | 'conflict' | 'resolved'>
+  saver: () => CwaFieldSaver
   ports: LockPorts
   build: (join: Join, focus: boolean) => void
   textOf: (doc: Y.Doc) => string
@@ -66,6 +68,7 @@ export interface TextSession {
   ladder: Ref<'loading' | 'waiting' | undefined>
   connect: () => void
   disconnect: () => void
+  flush: () => Promise<CwaResource | false>
   keepMine: () => Promise<void>
   useTheirs: () => void
   copy: () => Promise<void>
