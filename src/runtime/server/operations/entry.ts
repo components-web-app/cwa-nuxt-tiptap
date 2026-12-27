@@ -4,14 +4,19 @@ import { decodeMessage } from '../../co-editing/protocol'
 import type { Messages, Operation } from '../../co-editing/protocol'
 import type { Text } from '../owner/names'
 import type { Clock } from '../owner/ports'
-import type { Relay } from '../relay/relay'
 
 export const START_MS = 15_000
 export const DONE_MS = 30_000
 
 type ToWindow = Messages['toWindow']
 
-export type EntryBody = { type: 'start', opId: string, op: Operation, epoch?: number } | { type: 'done', opId: string, ok: boolean, epoch?: number }
+export type EntryBody = { type: 'start', opId: string, op: Operation, gen?: number } | { type: 'done', opId: string, ok: boolean, gen?: number }
+
+export interface EntryRelay {
+  join: (joining: { id: string, text: Text, iri: string, room: string, cookie: string, canWrite: boolean }) => Promise<unknown>
+  heard: (id: string, message: Messages['fromWindow']) => void
+  leave: (id: string) => void
+}
 
 export interface EntryRequest { text: Text, iri: string, cookie: string, body: EntryBody, closed: Promise<unknown> }
 
@@ -23,18 +28,18 @@ const ACTIONS: Operation['kind'][] = ['publish', 'delete', 'restore']
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0
 
 export function readOpRequest(request: unknown): OpRequest | undefined {
-  const { iri, field, epoch, body } = (request ?? {}) as Record<string, unknown>
+  const { iri, field, gen, body } = (request ?? {}) as Record<string, unknown>
   const message = decodeMessage('fromWindow', JSON.stringify(body ?? null))
-  if (typeof iri !== 'string' || !iri.startsWith('/') || typeof field !== 'string' || !/^\w+$/.test(field) || !isCount(epoch ?? 0)) {
+  if (typeof iri !== 'string' || !iri.startsWith('/') || typeof field !== 'string' || !/^\w+$/.test(field) || !isCount(gen ?? 0)) {
     return undefined
   }
   if (message?.type === 'start' && ACTIONS.includes(message.op.kind)) {
-    return { iri, field, body: { ...message, epoch: (epoch ?? 0) as number } }
+    return { iri, field, body: { ...message, gen: (gen ?? 0) as number } }
   }
-  return message?.type === 'done' ? { iri, field, body: { ...message, epoch: (epoch ?? 0) as number } } : undefined
+  return message?.type === 'done' ? { iri, field, body: { ...message, gen: (gen ?? 0) as number } } : undefined
 }
 
-export function createOpEntry({ relay, clock, newId }: { relay: Pick<Relay, 'join' | 'heard' | 'leave'>, clock: Clock, newId: () => string }) {
+export function createOpEntry({ relay, clock, newId }: { relay: EntryRelay, clock: Clock, newId: () => string }) {
   const listening = new Map<string, (message: ToWindow) => void>()
 
   return {
@@ -45,7 +50,7 @@ export function createOpEntry({ relay, clock, newId }: { relay: Pick<Relay, 'joi
     },
     async handle({ text, iri, cookie, body, closed }: EntryRequest): Promise<EntryAnswer> {
       const id = newId()
-      const room = roomName({ site: text.site, iri, field: text.field, epoch: body.epoch ?? 0 })
+      const room = roomName({ site: text.site, iri, field: text.field, gen: body.gen ?? 0 })
       const answer = new Promise<EntryAnswer>((resolve) => {
         const finish = (result: EntryAnswer) => {
           cancel()
@@ -54,9 +59,6 @@ export function createOpEntry({ relay, clock, newId }: { relay: Pick<Relay, 'joi
         }
         const cancel = clock.after(body.type === 'start' ? START_MS : DONE_MS, () => finish({ fail: 'timeout' }))
         listening.set(id, (message) => {
-          if (body.type === 'done' && message.type === 'ended') {
-            finish({ done: true })
-          }
           if (!('opId' in message) || message.opId !== body.opId) {
             return
           }
