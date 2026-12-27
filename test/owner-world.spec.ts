@@ -2,7 +2,6 @@ import { describe, expect, test } from 'vitest'
 import { runOwnerWorld } from './utils/owner-world'
 
 const KNOWN = new Set([
-  2, // known: a second Keep mine while the first is pending forgets the first, whose words are then never shown again
   3, // known: a new owner's first op runs before it has heard the other servers' presence, so their windows are never locked
   20, // known: a publish that fails writes the live version's older row back, labelled with its current version and HTML hash
   22, // known: a publish that fails writes the live version's older row back, labelled with its current version and HTML hash

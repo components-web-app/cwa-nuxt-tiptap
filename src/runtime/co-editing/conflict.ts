@@ -1,4 +1,4 @@
-// The conflict message a session shows through the field saver: Keep mine starts a `keep` op with the window's words and shows them again if it fails or leaves theirs, Use theirs drops them, and Copy copies them.
+// The conflict message a session shows through the field saver: Keep mine starts a `keep` op with the window's words and shows them again, one message at a time, if it fails or leaves theirs, Use theirs drops them, and Copy copies them.
 import { shallowRef } from 'vue'
 import * as Y from 'yjs'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
@@ -13,13 +13,16 @@ export interface ConflictDeps {
   started: (opId: string) => void
 }
 
+interface Kept { shown: Conflict, words: Y.Doc }
+
 let opCount = 0
 export const newOpId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}-${++opCount}`
 
 export function useConflict({ saver, room, copy, tookTheirs, started }: ConflictDeps) {
   const conflict = shallowRef<Conflict>()
   let words: Y.Doc | undefined
-  let keeping: { opId: string, shown: Conflict, words: Y.Doc } | undefined
+  const keeping = new Map<string, Kept>()
+  const again: Kept[] = []
 
   function show(shown: Conflict, from: Y.Doc) {
     conflict.value = shown
@@ -44,26 +47,38 @@ export function useConflict({ saver, room, copy, tookTheirs, started }: Conflict
       throw new Error('This text is not connected yet.')
     }
     const opId = newOpId()
-    keeping = { opId, shown: open, words }
+    const kept = { shown: open, words }
+    keeping.set(opId, kept)
     drop()
     started(opId)
-    into.send({ type: 'start', opId, op: { kind: 'keep', room: into.name, update: Y.encodeStateAsUpdate(keeping.words) } })
+    into.send({ type: 'start', opId, op: { kind: 'keep', room: into.name, update: Y.encodeStateAsUpdate(kept.words) } })
+    next()
   }
 
   function useTheirs() {
     if (conflict.value) {
       drop()
       tookTheirs()
+      next()
     }
   }
 
-  function again(opId: string) {
-    const kept = keeping
-    if (kept?.opId !== opId) {
-      return
+  function next() {
+    const kept = conflict.value ? undefined : again.shift()
+    kept && show(kept.shown, kept.words)
+  }
+
+  function failed(opId: string) {
+    const kept = keeping.get(opId)
+    if (kept) {
+      keeping.delete(opId)
+      again.push(kept)
+      next()
     }
-    keeping = undefined
-    conflict.value || show(kept.shown, kept.words)
+  }
+
+  function unlocked(opId: string, text: string) {
+    text === keeping.get(opId)?.shown.text ? keeping.delete(opId) : failed(opId)
   }
 
   return {
@@ -72,17 +87,14 @@ export function useConflict({ saver, room, copy, tookTheirs, started }: Conflict
       conflict.value || show(shown, from)
     },
     drop() {
-      keeping = undefined
+      keeping.clear()
+      again.length = 0
       drop()
     },
     keepMine,
     useTheirs,
     copy: () => Promise.resolve(conflict.value && copy(conflict.value.text)),
-    failed: again,
-    unlocked(opId: string, text: string) {
-      if (keeping?.opId === opId) {
-        text === keeping.shown.text ? keeping = undefined : again(opId)
-      }
-    },
+    failed,
+    unlocked,
   }
 }

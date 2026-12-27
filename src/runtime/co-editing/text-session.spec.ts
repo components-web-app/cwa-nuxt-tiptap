@@ -750,6 +750,86 @@ describe('the conflict message', () => {
     expect(window.session.conflict.value?.text).toBe('mine Hello')
   })
 
+  async function keptTwice() {
+    const window = await conflicted()
+    await window.session.keepMine()
+    await window.settle()
+    const prior = server.save(room())
+    window.type('more ')
+    await window.settle()
+    server.lock(room(), 'op-2')
+    await window.settle()
+    server.set(room(), 'Again')
+    server.unlock(room(), { opId: 'op-2', saved: prior })
+    await window.settle()
+    const shown = window.session.conflict.value?.text
+    await window.session.keepMine()
+    await window.settle()
+    const [first, second] = sent(window, 'start').map(message => (message as { opId: string }).opId)
+    return { window, shown, first: first!, second: second! }
+  }
+
+  test('a second Keep mine while the first is pending keeps both: the first failing shows its words again', async () => {
+    const { window, shown, first } = await keptTwice()
+
+    server.tell(room(), { type: 'fail', opId: first, reason: 'unsaved' })
+    await window.settle()
+
+    expect([shown, window.session.conflict.value?.text]).toEqual(['more Restored', 'mine Hello'])
+  })
+
+  test('two keeps that both fail show their words one after the other, never one over the other', async () => {
+    const { window, first, second } = await keptTwice()
+    server.tell(room(), { type: 'fail', opId: first, reason: 'unsaved' })
+    server.tell(room(), { type: 'fail', opId: second, reason: 'unsaved' })
+    await window.settle()
+    const shown = window.session.conflict.value?.text
+
+    window.session.useTheirs()
+    await window.settle()
+
+    expect([shown, window.session.conflict.value?.text]).toEqual(['mine Hello', 'more Restored'])
+  })
+
+  test('a keep\'s fail heard twice shows its words once', async () => {
+    const window = await conflicted()
+    await window.session.keepMine()
+    await window.settle()
+    const opId = (sent(window, 'start')[0] as { opId: string }).opId
+    server.tell(room(), { type: 'fail', opId, reason: 'unsaved' })
+    await window.settle()
+    window.session.useTheirs()
+
+    server.tell(room(), { type: 'fail', opId, reason: 'unsaved' })
+    await window.settle()
+
+    expect(window.session.conflict.value).toBeUndefined()
+  })
+
+  test('disconnecting forgets the words still waiting to be shown again', async () => {
+    const { window, first, second } = await keptTwice()
+    server.tell(room(), { type: 'fail', opId: first, reason: 'unsaved' })
+    server.tell(room(), { type: 'fail', opId: second, reason: 'unsaved' })
+    await window.settle()
+    window.session.disconnect()
+    window.session.connect()
+    await window.settle()
+    const prior = server.save(room())
+    window.type('late ')
+    await window.settle()
+    server.lock(room(), 'op-3')
+    await window.settle()
+    server.set(room(), 'Third')
+    server.unlock(room(), { opId: 'op-3', saved: prior })
+    await window.settle()
+    const shown = window.session.conflict.value?.text
+
+    window.session.useTheirs()
+    await window.settle()
+
+    expect([shown, window.session.conflict.value]).toEqual(['late Again', undefined])
+  })
+
   test('Use theirs drops the message, changes nothing and sends nothing', async () => {
     const window = await conflicted()
 
