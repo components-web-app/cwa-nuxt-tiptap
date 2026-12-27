@@ -22,7 +22,7 @@ describe('taking a text', () => {
     expect([site.storedState()?.term, site.api.state?.version]).toEqual([5, 4])
   })
 
-  test('the server that takes a text logs its lease with the lease's count, then the term it loaded the text at', async () => {
+  test('the server that takes a text logs its lease with the count it took, then the term it loaded the text at', async () => {
     const logged: { server: string, event: string, fields?: Record<string, unknown> }[] = []
     const site = await createOwnerSite({ state: row(4), hooks: server => ({ log: (event, fields) => logged.push({ server, event, fields }) }) })
     await site.open('a')
