@@ -11,6 +11,7 @@ export interface Redis {
   hsetnx: (key: string, field: string, value: string) => Promise<number>
   hset: (key: string, ...fieldsAndValues: string[]) => Promise<number>
   hget: (key: string, field: string) => Promise<string | null>
+  hdel: (key: string, ...fields: string[]) => Promise<number>
   hmget: (key: string, ...fields: string[]) => Promise<(string | null)[]>
   pexpire: (key: string, ms: number) => Promise<number>
 }

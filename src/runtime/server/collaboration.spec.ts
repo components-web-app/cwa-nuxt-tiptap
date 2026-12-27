@@ -14,11 +14,16 @@ import * as syncProtocol from 'y-protocols/sync'
 import type { HocuspocusProvider } from '@hocuspocus/provider'
 import { TAKEN_REASON, UNAPPLIED_REASON } from '../co-editing/shared-text'
 import { seedClientId } from './text/y-document'
+import { namesOf } from './owner/names'
 
-const site = vi.hoisted(() => ({ fake: undefined as unknown as FakeCwaApi, settings: {} as Record<string, unknown>, linking: undefined as undefined | (() => Promise<never>) }))
+const site = vi.hoisted(() => ({ fake: undefined as unknown as FakeCwaApi, settings: {} as Record<string, unknown>, linking: undefined as undefined | (() => Promise<never>), lone: undefined as undefined | { redis: import('./owner/ports').Redis } }))
 
 vi.mock('#imports', () => ({ useNitroApp: () => ({ hooks: { callHook: async () => {} } }), useRuntimeConfig: () => ({ cwa: site.settings }) }))
 vi.mock('@cwa/nuxt/server', async () => ({ createCwaServerFetch: (await import('../../../test/utils/site-collaboration')).serverFetchOver(() => site.fake) }))
+vi.mock('./linking/lone-redis', async (original) => {
+  const real = await original<typeof import('./linking/lone-redis')>()
+  return { ...real, createLoneRedis: (...given: Parameters<typeof real.createLoneRedis>) => site.lone = real.createLoneRedis(...given) }
+})
 vi.mock('./linking/linked-servers', async original => ({ ...await original<object>(), linkServers: (...given: unknown[]) => site.linking?.() ?? original<{ linkServers: (...given: unknown[]) => unknown }>().then(({ linkServers }) => linkServers(...given)) }))
 
 const running: (() => Promise<void>)[] = []
@@ -394,6 +399,38 @@ describe('a window\'s update, on the site\'s Hocuspocus', { timeout: 20_000 }, (
     expect([again.closedWith, again.refused, html(room(world)), world.stored()]).toEqual([UNAPPLIED_REASON, false, '<p>Start typed</p>', '<p>Start typed</p>'])
   })
 
+  test('an editor ID the room holds whose owner Redis lost is never claimed anew: another user\'s window naming it joins, and its words under it are refused', async () => {
+    const world = await start()
+    const first = await typed(world)
+    await until(() => world.stored() === '<p>Start typed</p>')
+    await site.lone!.redis.hdel(namesOf(TEXT).authors(0), String(first.document.clientID))
+
+    const other = world.open('session=b', { ids: [first.document.clientID] })
+    await world.synced(other)
+    const ahead = Object.assign(copyAs(0, other.document), { clientID: first.document.clientID })
+    words(ahead).insert(0, 'X')
+    sendUpdate(other, Y.encodeStateAsUpdate(ahead, Y.encodeStateVector(other.document)))
+    await until(() => other.closedWith !== undefined)
+
+    expect([other.refused, other.closedWith, html(room(world))]).toEqual([false, UNAPPLIED_REASON, '<p>Start typed</p>'])
+  })
+
+  test('an editor ID a window names before its room loads, which the room\'s row holds but names as nobody\'s, takes no words from it', async () => {
+    const fake = fakeApi()
+    fake.api.state = rowOf('<p>Start</p>')
+    const world = await start('<p>Start</p>', fake)
+    const seed = seedClientId('<p>Start</p>')
+
+    const other = world.open('session=b', { ids: [seed] })
+    await world.synced(other)
+    const ahead = Object.assign(copyAs(0, other.document), { clientID: seed })
+    words(ahead).insert(0, 'X')
+    sendUpdate(other, Y.encodeStateAsUpdate(ahead, Y.encodeStateVector(other.document)))
+    await until(() => other.closedWith !== undefined)
+
+    expect([other.closedWith, html(room(world))]).toEqual([UNAPPLIED_REASON, '<p>Start</p>'])
+  })
+
   test('after the server restarts, an editor ID its saved text names as one user\'s takes no words from another user\'s window, and still merges that user\'s', async () => {
     const before = await start()
     const first = await typed(before)
@@ -413,6 +450,23 @@ describe('a window\'s update, on the site\'s Hocuspocus', { timeout: 20_000 }, (
     await until(() => world.stored() === '<p>offline Start typed</p>')
 
     expect([other.closedWith, again.closedWith]).toEqual([UNAPPLIED_REASON, undefined])
+  })
+
+  test('after the server restarts, a user\'s rejoin naming first the editor ID its saved text names as theirs merges its words', async () => {
+    const before = await start()
+    const first = await typed(before)
+    await until(() => before.stored() === '<p>Start typed</p>')
+    await before.close(first)
+    words(first.document).insert(0, 'offline ')
+    await Promise.all(running.splice(0).map(stop => stop()))
+    const world = await start('<p>Start</p>', site.fake)
+
+    const again = world.open('session=a', { ids: [first.document.clientID] })
+    await world.synced(again)
+    Y.applyUpdate(again.document, Y.encodeStateAsUpdate(first.document, Y.encodeStateVector(again.document)), 'merged')
+    await until(() => world.stored() === '<p>offline Start typed</p>')
+
+    expect(again.closedWith).toBeUndefined()
   })
 
   test('Keep mine puts back words typed under IDs nobody owns, as the server\'s edit', async () => {

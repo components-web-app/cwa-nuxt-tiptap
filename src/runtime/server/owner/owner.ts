@@ -1,4 +1,4 @@
-// Owns one shared text for this server while it holds the lease: loads its one room, saves as someone who typed, runs its operations, answers windows' hellos, and stands down at once when it can no longer be sure it owns the text.
+// Owns one shared text for this server while it holds the lease: loads its one room, saves as someone who typed, runs its operations, answers windows' hellos, puts the owners of its editor IDs back in Redis when asked, and stands down at once when it can no longer be sure it owns the text.
 import { randomUUID } from 'node:crypto'
 import * as Y from 'yjs'
 import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
@@ -70,7 +70,7 @@ export function createOwner(deps: OwnerDeps) {
   const lease = createLease({ redis, clock, key: names.lease, termKey: names.term, server, lost: () => standDown() })
   const people = createPeople({ server, clock, here })
   const counter = createOpsCounter({ redis, key: names.ops })
-  const ownersAt = rowAuthors({ redis, text })
+  const ownersAt = rowAuthors({ redis, text, known: new Map() })
   const others = twoServers({ lone, server, warn: message => hooks.warn?.(message) })
   const acting = () => state === 'owning' && lease.acting()
   const dirty = () => !!room && !Y.equalSnapshots(Y.snapshot(room.doc), room.saved.snapshot)
@@ -299,6 +299,9 @@ export function createOwner(deps: OwnerDeps) {
   return {
     take,
     heardLocal: (message: Op) => state === 'owning' && messages.heard(message),
+    reseed: async () => {
+      room && await ownersAt(room.gen).again()
+    },
     flush,
     release,
     standDown,

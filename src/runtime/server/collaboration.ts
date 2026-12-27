@@ -1,5 +1,6 @@
 // Sets up the site's own Hocuspocus for co-editing: linked to the other servers through Redis, each window's session let in once by the join guard and by its cookie with its editor IDs claimed for its user, each update taken only if it applies whole under IDs its user owns, loaded, joined, heard and let go by the hooks, its access checked again while it stays, and an admin's plain request to start or finish an action.
 import { randomUUID } from 'node:crypto'
+import type * as Y from 'yjs'
 import { hostname } from 'node:os'
 import { Hocuspocus } from '@hocuspocus/server'
 import type { Extension } from '@hocuspocus/server'
@@ -55,7 +56,9 @@ export async function createCollaboration(secret: string) {
   const linked = await linkServers(settings ?? {}, {
     warn: (message) => {
       console.warn(`[@cwa/nuxt-tiptap] ${message}`)
-      log(message.startsWith('Redis is back') ? 'redis-back' : 'redis-lost')
+      const back = message.startsWith('Redis is back')
+      log(back ? 'redis-back' : 'redis-lost')
+      back && sites.owned().forEach(async ({ site, text }) => (await sites.of(site)).owning.owner(text)?.reseed().catch(() => {}))
     },
     lost: () => sites.all().forEach(site => site.then(({ owning }) => owning.relay.lost(), () => {})),
     isLoaded: (name, document) => hocuspocus.documents.get(name) === document,
@@ -98,14 +101,19 @@ export async function createCollaboration(secret: string) {
   const joins = createJoinThrottle({ limit: 300, windowMs: 60_000 })
   const guard = createJoinGuard({ redis })
   const authorsOf = (person: Person) => createAuthors({ redis, key: namesOf(person.text).authors(genOf(person.room)) })
+  const seeded = new WeakMap<Y.Doc, Map<number, string>>()
+  async function claim(person: Person, ids: number[]) {
+    person.won = await authorsOf(person).take(ids, person.user)
+    return !!person.won
+  }
 
   const hocuspocus: Hocuspocus = new Hocuspocus({
     quiet: true,
     yDocOptions: { gc: false, gcFilter: () => true },
-    extensions: [guard.extension, limitMessages(), access.extension, guardUpdates({ authorsOf }), ...(extension ? [extension] : []), ...(import.meta.dev ? [new Logger() as Extension] : [])],
+    extensions: [guard.extension, limitMessages(), access.extension, guardUpdates({ authorsOf, seeded: doc => seeded.get(doc) }), ...(extension ? [extension] : []), ...(import.meta.dev ? [new Logger() as Extension] : [])],
     ...storeNothing,
-    onAuthenticate: createAuth({ textAccess, joins, letIn: person => access.letIn(person), known: key => sessions.people().some(person => person.key === key), log, claim: (person, ids) => authorsOf(person).claim(ids, person.user) }),
-    onLoadDocument: createLoad({ server, clock, blobs, owners: (text, gen) => rowAuthors({ redis, text })(gen), siteOf: relayOf }),
+    onAuthenticate: createAuth({ textAccess, joins, letIn: person => access.letIn(person), known: key => sessions.people().some(person => person.key === key), log, claim }),
+    onLoadDocument: createLoad({ server, clock, blobs, owners: (text, gen) => rowAuthors({ redis, text })(gen), seeded: (doc, named) => seeded.set(doc, named), siteOf: relayOf }),
     connected: createJoin({ refusal: guard.refusal, sessions, siteOf: relayOf, log }),
     onDisconnect: createLeave({ sessions, siteOf: relayOf, forget: key => access.forget(key), log }),
     onStateless: createStateless({ siteOf: relayOf }),

@@ -60,6 +60,34 @@ describe('the owners a text\'s row names', () => {
   })
 })
 
+describe('the owners a text\'s owner knows', () => {
+  test('owners Redis lost come back from those the server knows, at the next state read', async () => {
+    const { redis, at } = world()
+    const owners = rowAuthors({ redis, text: TEXT, known: new Map() })
+    await at(2).claim([11], ANN)
+    await owners(2).of(typedBy(11))
+    await redis.hdel(namesOf(TEXT).authors(2), '11')
+    await at(2).claim([11], BEN)
+
+    expect([await owners(2).of(typedBy(11)), await at(2).owner(11)]).toEqual([{ users: [ANN], ids: [[11, 0]] }, ANN])
+  })
+
+  test('the owners the server knows, read, put back or kept for the servers, go back into Redis when it is asked', async () => {
+    const { redis, at } = world()
+    const owners = rowAuthors({ redis, text: TEXT, known: new Map() })
+    await at(2).claim([11], ANN)
+    await owners(2).of(typedBy(11))
+    await owners(2).restore({ users: [BEN], ids: [[12, 0]] }, typedBy(12))
+    await owners(2).reserve([13])
+    await owners(1).reserve([14])
+    await redis.hdel(namesOf(TEXT).authors(2), '11', '12', '13')
+
+    await owners(2).again()
+
+    expect([await at(2).owner(11), await at(2).owner(12), await at(2).owner(13), await at(2).owner(14)]).toEqual([ANN, BEN, SERVER_USER, null])
+  })
+})
+
 test('the editor IDs new to a room are those an update writes under that the room holds nothing of', () => {
   const room = new Y.Doc()
   Y.applyUpdate(room, typedBy(11, 12))
@@ -165,5 +193,16 @@ describe('the owners a text\'s owner writes and loads', () => {
     const servers = [...Y.decodeStateVector(Y.encodeStateVector(room)).keys()].filter(client => !windows.has(client))
 
     expect([outside, alice.html(), bob.html(), servers.length, await Promise.all(servers.map(client => ownersAt(site).owner(client)))]).toEqual([['<p>Outside</p>', '<p>Outside</p>'], '<p>Outside kept</p>', '<p>Outside kept</p>', 3, [SERVER_USER, SERVER_USER, SERVER_USER]])
+  })
+
+  test('the owner puts the owners it knows back in Redis when asked, as once Redis is back', async () => {
+    const site = await createOwnerSite({ state: rowOwned(77, { users: [ALICE], ids: [[77, 0]] }) })
+    await site.open('a', 'bob')
+    await site.advance(1000)
+    await site.redis.client('test').hdel(namesOf(site.text).authors(0), '77')
+
+    await site.owner('a')!.reseed()
+
+    expect(await ownersAt(site).owner(77)).toBe(ALICE)
   })
 })

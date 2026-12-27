@@ -15,11 +15,11 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
-async function world(contextOf = (token: string): object => ({ site: SITE, key: token, user: token })) {
+async function world(contextOf = (token: string): object => ({ site: SITE, key: token, user: token }), seeded = new Map<number, string>()) {
   let authors: Authors | undefined
   const servers = await createGuardedServers((redis) => {
     authors ??= createAuthors({ redis: redis as unknown as Redis, key: 'authors' })
-    return guardUpdates({ authorsOf: () => authors! })
+    return guardUpdates({ authorsOf: () => authors!, seeded: () => seeded })
   }, ['a'], contextOf)
   await authors!.claim([ANN, ANN + 1, ANN + 2, ...MANY], 'ann')
   await authors!.claim([BEN], 'ben')
@@ -32,7 +32,7 @@ async function world(contextOf = (token: string): object => ({ site: SITE, key: 
   }
   const send = (session: string, ...updates: Uint8Array[]) => windows.get(session)!.send(...updates.map(update => updateFrame(session, update)))
   const room = () => servers.doc('a')!
-  return { ...servers, window, send, room, closes: (session: string) => windows.get(session)!.closes(session) }
+  return { ...servers, window, send, room, authors: authors!, closes: (session: string) => windows.get(session)!.closes(session) }
 }
 
 function docOf(client: number, from?: Y.Doc) {
@@ -315,5 +315,36 @@ describe('a window\'s update, before it is applied', () => {
     await made.send('ann', since(docOf(ANN), doc => doc.getText('t').insert(0, 'mine')))
 
     expect([made.text('a'), made.closes('ann')]).toEqual(['', [SESSION_CLOSES.redis.reason]])
+  })
+})
+
+describe('the editor IDs a window\'s join newly claimed, at its first message', () => {
+  const EVE = 50
+
+  async function eveJoins(seeded = new Map<number, string>()) {
+    const made = await world(token => ({ site: SITE, key: token, user: token, ...(token === 'eve' && { won: [EVE, EVE + 1] }) }), seeded)
+    await made.window('ann')
+    await made.authors.seed([[EVE, 'ann']])
+    await made.send('ann', since(docOf(EVE), doc => doc.getText('t').insert(0, 'held ')))
+    await made.authors.seed([[EVE, 'eve'], [EVE + 1, 'eve']])
+    await made.window('eve')
+    return made
+  }
+
+  test('an ID the room already holds is taken back, so words under it are refused, while one it lacks stays the user\'s', async () => {
+    const made = await eveJoins()
+    const typed = made.room().getText('t').toString()
+
+    await made.send('eve', since(Object.assign(docOf(0, made.room()), { clientID: EVE }), doc => doc.getText('t').insert(0, 'more ')))
+
+    expect([made.text('a'), made.closes('eve'), await made.authors.owner(EVE), await made.authors.owner(EVE + 1)]).toEqual([typed, [SESSION_CLOSES.unapplied.reason], null, 'eve'])
+  })
+
+  test('an ID the room holds that its loaded row names as the user\'s stays theirs', async () => {
+    const made = await eveJoins(new Map([[EVE, 'eve']]))
+
+    await made.send('eve', since(Object.assign(docOf(0, made.room()), { clientID: EVE }), doc => doc.getText('t').insert(0, 'more ')))
+
+    expect([made.text('a'), made.closes('eve'), await made.authors.owner(EVE)]).toEqual(['more held ', [], 'eve'])
   })
 })

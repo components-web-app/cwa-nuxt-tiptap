@@ -1,5 +1,6 @@
 // Loads a window's room on this server from its text's row, read as that window's person: the row of the version an admin's read resolves to, else the published one's, waited for while the owner writes the first, with the owners of its editor IDs put back in Redis, and with a newer gen than the room's learned rather than loaded.
 import { randomUUID } from 'node:crypto'
+import type * as Y from 'yjs'
 import type { onLoadDocumentPayload } from '@hocuspocus/server'
 import { parseRoom } from '../../co-editing/room-name'
 import type { StateBlobs } from '../text/state-blob'
@@ -22,10 +23,10 @@ async function rowOf(fetch: ApiFetch, blobs: StateBlobs, person: Person, iri: st
   return answer?.status === 200 ? readRow(((answer.body ?? {}) as { member?: unknown[] }).member?.[0], blobs.of(person.text)) : undefined
 }
 
-export function createLoad({ server, clock, blobs, owners, siteOf }: { server: string, clock: Clock, blobs: StateBlobs, owners: (text: Text, gen: number) => RowAuthors, siteOf: (site: string) => Promise<{ relay: Relay, fetch: ApiFetch }> }) {
+export function createLoad({ server, clock, blobs, owners, seeded = () => {}, siteOf }: { server: string, clock: Clock, blobs: StateBlobs, owners: (text: Text, gen: number) => RowAuthors, seeded?: (doc: Y.Doc, owners: Map<number, string>) => void, siteOf: (site: string) => Promise<{ relay: Relay, fetch: ApiFetch }> }) {
   const pause = () => new Promise(resolve => clock.after(LOAD_RETRY_MS, () => resolve(undefined)))
 
-  return async function onLoadDocument({ documentName, context }: Pick<onLoadDocumentPayload, 'documentName' | 'context'>) {
+  return async function onLoadDocument({ documentName, context, document }: Pick<onLoadDocumentPayload, 'documentName' | 'context'> & { document?: Y.Doc }) {
     if (!isPerson(context)) {
       return undefined
     }
@@ -40,7 +41,8 @@ export function createLoad({ server, clock, blobs, owners, siteOf }: { server: s
         return undefined
       }
       if (row?.gen === gen) {
-        await owners(context.text, gen).restore(row.authors, row.y)
+        const named = await owners(context.text, gen).restore(row.authors, row.y)
+        document && seeded(document, named)
         return row.y
       }
       if (tries >= LOAD_TRIES) {
