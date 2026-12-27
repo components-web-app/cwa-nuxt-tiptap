@@ -1,0 +1,73 @@
+// Runs a text's saves one at a time, each as the one who typed, or, failing them, someone else on the text, and while an op holds saves keeps who left so they are saved as once it ends.
+import * as Y from 'yjs'
+import type { Holder } from '../saving/proxy'
+import type { OpBody, OwnerTexts, SaveInput, SaveOutcome, Saver, TextRoom } from './core'
+import type { createPeople } from './people'
+
+const SAVE_TRIES = 2
+
+export function createSaveQueue({ clock, people, saver, room, acting, dirty, texts, send, log }: {
+  clock: { now: () => number }
+  people: ReturnType<typeof createPeople>
+  saver: () => Saver
+  room: () => TextRoom | undefined
+  acting: () => boolean
+  dirty: () => boolean
+  texts: OwnerTexts
+  send: (body: OpBody) => void
+  log?: (event: string, fields?: Record<string, unknown>) => void
+}) {
+  let queue: Promise<unknown> = Promise.resolve()
+  let held = false
+  let leaver: Holder | undefined
+
+  function save(input: SaveInput | undefined, holder?: Holder, alone = false): Promise<SaveOutcome> {
+    if (!input && held) {
+      holder && (leaver = holder)
+      return Promise.resolve('unsaved')
+    }
+    const run = queue.then(async (): Promise<SaveOutcome> => {
+      const now = room()
+      if (!now || !acting()) {
+        return 'stopped'
+      }
+      if (!input && !dirty()) {
+        return 'nothing'
+      }
+      const given = holder ?? leaver
+      leaver = undefined
+      const taken = input ?? { y: Y.encodeStateAsUpdate(now.doc), snapshot: Y.encodeSnapshot(Y.snapshot(now.doc)), html: texts.toHtml(now.doc) }
+      const takenAt = clock.now()
+      const passed = new Set<string>()
+      for (let tries = 0; tries < SAVE_TRIES; tries++) {
+        const chosen = given ?? people.typist()
+        const by = chosen ?? people.readers().find(({ conn }) => !passed.has(conn))
+        if (!by) {
+          return 'unsaved'
+        }
+        const outcome = await saver().save(taken, by, { alone, background: !chosen })
+        const after = room()
+        if (outcome === 'saved' && after) {
+          people.saved(takenAt)
+          send({ type: 'saved', room: after.name, version: after.target.row?.version ?? 0, snapshot: taken.snapshot })
+          log?.('saved', { room: after.name, version: after.target.version })
+        }
+        if (outcome !== 'unsaved' || given) {
+          return outcome
+        }
+        passed.add(by.conn)
+        chosen && people.left(by.conn)
+      }
+      return 'unsaved'
+    })
+    queue = run.catch(() => {})
+    return run
+  }
+
+  return {
+    save,
+    hold(on: boolean) {
+      held = on
+    },
+  }
+}
