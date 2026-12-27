@@ -219,6 +219,30 @@ describe('claims and saved', () => {
     expect([reread.at - askedAt! >= 9_900 && reread.at - askedAt! <= 10_200, next.request.headers.cookie, next.at - reread.at < 100, site.stored()]).toEqual([true, 'carol', true, '<p>Start carol bob</p>'])
   })
 
+  test('a relay that dies after its write landed leaves the owner a lost answer, which it settles as its own save, told to the windows as saved, with no lock and nothing saved twice', async () => {
+    const reports: string[] = []
+    const site = await createOwnerSite({ servers: ['a', 'b', 'c'], hooks: () => ({ report: (_room, message) => reports.push(message) }) })
+    await site.open('a', 'alice')
+    await site.advance(1000)
+    const carol = await site.open('c', 'carol')
+    const bob = await site.open('b', 'bob')
+    await site.advance(1000)
+    const heard = heardOn(site)
+    site.fault(call => call.server === 'b' && call.request.method === 'PATCH' && !call.url.includes('collaboration_states'), { landsAt: 50, delay: 60_000 })
+    bob.type('bob')
+    await site.advance(600)
+    await site.crash('b')
+    reports.length = 0
+    await site.advance(15_000)
+    const told = reports.map(message => Object.keys(JSON.parse(message))[0])
+    const settled = site.writes().length
+    carol.type('carol')
+    await site.advance(3000)
+    const after = site.writes().slice(settled).filter(({ url }) => !url.includes('collaboration_states'))
+
+    expect([heard.filter(({ type }) => type === 'lock').length, told.includes('saved'), site.stored(), after.map(({ request }) => request.headers.cookie)]).toEqual([0, true, '<p>Start bob carol</p>', ['carol']])
+  })
+
   test('a live relay whose two answers were lost is tried again 30 s later, and its typist\'s next words are saved with their own cookie', async () => {
     const { site, bob } = await ready()
     site.redis.messages.hold()
