@@ -1,7 +1,9 @@
-// Records what a window's own transactions did to a room's document, every clientID it typed under and every delete it made, and tells whether a save's snapshot lacks any of it, or deletes or hides words it had not saved before the op.
+// Records what a window's own transactions did to a text's document, every clientID it typed under and every delete it made, and tells whether a save's snapshot lacks any of it, or deletes words it had not saved before the op, in that document or a copy of it.
 import * as Y from 'yjs'
 
-function readSnapshot(base: Uint8Array) {
+type DeleteSet = Y.Transaction['deleteSet']
+
+export function readSnapshot(base: Uint8Array) {
   try {
     return Y.decodeSnapshot(base)
   }
@@ -10,9 +12,40 @@ function readSnapshot(base: Uint8Array) {
   }
 }
 
-export function ownChanges(doc: Y.Doc, fromRoom: (origin: unknown) => boolean) {
+export function anyDeleted(set: DeleteSet, found: (id: Y.ID) => boolean) {
+  return [...set.clients].some(([client, ranges]) => ranges.some(({ clock, len }: { clock: number, len: number }) => {
+    for (let at = clock; at < clock + len; at++) {
+      if (found(Y.createID(client, at))) {
+        return true
+      }
+    }
+    return false
+  }))
+}
+
+function gone(item: Y.Item, ds: DeleteSet) {
+  for (let clock = item.id.clock; clock < item.id.clock + item.length; clock++) {
+    if (Y.isDeleted(ds, Y.createID(item.id.client, clock))) {
+      return true
+    }
+  }
+  return false
+}
+
+export interface OwnChanges {
+  clients: ReadonlySet<number>
+  deletes: readonly DeleteSet[]
+  any: () => boolean
+  pastBase: (base: Uint8Array, prior?: Uint8Array, on?: Y.Doc) => boolean
+  isOwnDelete: (id: Y.ID) => boolean
+  removedIn: (fresh: Y.Doc, on?: Y.Doc) => boolean
+  adopt: (from: OwnChanges) => void
+  stop: () => void
+}
+
+export function ownChanges(doc: Y.Doc, fromRoom: (origin: unknown) => boolean): OwnChanges {
   const clients = new Set<number>()
-  const deletes: Y.Transaction['deleteSet'][] = []
+  const deletes: DeleteSet[] = []
   const own = (transaction: Y.Transaction) => transaction.local && !fromRoom(transaction.origin)
   const after = (transaction: Y.Transaction) => {
     if (own(transaction)) {
@@ -22,34 +55,30 @@ export function ownChanges(doc: Y.Doc, fromRoom: (origin: unknown) => boolean) {
   }
   doc.on('afterTransaction', after)
 
-  function deletedPast(base: Y.Snapshot) {
-    return deletes.some(set => [...set.clients].some(([client, ranges]) => ranges.some(({ clock, len }: { clock: number, len: number }) => {
-      for (let at = clock; at < clock + len; at++) {
-        if (!Y.isDeleted(base.ds, Y.createID(client, at))) {
-          return true
-        }
-      }
-      return false
-    })))
-  }
+  const ownItems = (on: Y.Doc) => [...clients].flatMap(client => (on.store.clients.get(client) ?? []).filter((struct): struct is Y.Item => struct instanceof Y.Item && !struct.deleted))
 
-  function gone(item: Y.Item, base: Y.Snapshot) {
-    for (let clock = item.id.clock; clock < item.id.clock + item.length; clock++) {
-      if (Y.isDeleted(base.ds, Y.createID(item.id.client, clock))) {
-        return true
-      }
-    }
-    return false
-  }
-
-  function removedUnsaved(base: Y.Snapshot, prior: Y.Snapshot) {
-    return [...clients].some(client => (doc.store.clients.get(client) ?? []).some(struct => struct instanceof Y.Item && !struct.deleted && struct.id.clock + struct.length > (prior.sv.get(client) ?? 0) && gone(struct, base)))
+  function removedUnsaved(on: Y.Doc, base: Y.Snapshot, prior: Y.Snapshot) {
+    return ownItems(on).some(item => item.id.clock + item.length > (prior.sv.get(item.id.client) ?? 0) && gone(item, base.ds))
   }
 
   return {
-    pastBase(base: Uint8Array, prior?: Uint8Array) {
+    clients,
+    deletes,
+    any: () => clients.size > 0 || deletes.length > 0,
+    pastBase(base, prior, on = doc) {
       const snapshot = readSnapshot(base)
-      return [...clients].some(client => Y.getState(doc.store, client) > (snapshot.sv.get(client) ?? 0)) || deletedPast(snapshot) || (!!prior && removedUnsaved(snapshot, readSnapshot(prior)))
+      return [...clients].some(client => Y.getState(on.store, client) > (snapshot.sv.get(client) ?? 0))
+        || deletes.some(set => anyDeleted(set, id => !Y.isDeleted(snapshot.ds, id)))
+        || (!!prior && removedUnsaved(on, snapshot, readSnapshot(prior)))
+    },
+    isOwnDelete: id => deletes.some(set => Y.isDeleted(set, id)),
+    removedIn(fresh, on = doc) {
+      const ds = Y.snapshot(fresh).ds
+      return ownItems(on).some(item => gone(item, ds))
+    },
+    adopt(from) {
+      from.clients.forEach(client => clients.add(client))
+      deletes.push(...from.deletes)
     },
     stop() {
       doc.off('afterTransaction', after)

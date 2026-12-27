@@ -5,11 +5,11 @@ import { createActionWrapper, GO_MS, opUrl, postOver, tabTargets } from './wrap'
 import type { Action, OpAnswer, OpRequest, Room, Target } from './wrap'
 import type { Messages } from './protocol'
 
-const made = vi.hoisted(() => ({ known: [] as string[], synced: new Map<string, unknown>(), epochs: new Map<string, number>() }))
+const made = vi.hoisted(() => ({ known: [] as string[], synced: new Map<string, unknown>(), gens: new Map<string, number>() }))
 vi.mock('./socket', () => ({
   knownTexts: () => made.known,
   holdSynced: (text: string) => made.synced.get(text),
-  epochOf: (text: string) => made.epochs.get(text) ?? 0,
+  genOf: (text: string) => made.gens.get(text) ?? 0,
 }))
 
 const LIVE = '/component/html_contents/1'
@@ -21,7 +21,7 @@ afterEach(() => {
   vi.useRealTimers()
   made.known = []
   made.synced.clear()
-  made.epochs.clear()
+  made.gens.clear()
 })
 
 function room() {
@@ -51,6 +51,7 @@ function wrapper(targets: Target[], answers: OpAnswer[] = []) {
   return { wrapped, posted }
 }
 
+const unlockOf = (opId: string): Messages['toWindow'] => ({ type: 'unlock', opId, ops: 1, sv: new Uint8Array(), edit: new Uint8Array(), base: new Uint8Array(), prior: new Uint8Array() })
 const startOf = (sent: Messages['fromWindow'][]) => sent.find(message => message.type === 'start') as Extract<Messages['fromWindow'], { type: 'start' }>
 
 describe('the action wrapper', () => {
@@ -82,14 +83,14 @@ describe('the action wrapper', () => {
     ['an add', { name: 'add', iri: LIVE, targetIri: LIVE }],
   ] as [string, Action][])('%s just calls next(), with nothing sent', async (_, action) => {
     const open = room()
-    const { wrapped, posted } = wrapper([{ iri: LIVE, field: 'html', epoch: 0, room: open.shared }, { iri: LIVE, field: 'title', epoch: 0 }])
+    const { wrapped, posted } = wrapper([{ iri: LIVE, field: 'html', gen: 0, room: open.shared }, { iri: LIVE, field: 'title', gen: 0 }])
 
     expect([await wrapped(action, async () => 'done'), open.sent, posted]).toEqual(['done', [], []])
   })
 
   test('any other action sends start for its text, and calls next() only on go', async () => {
     const open = room()
-    const { wrapped } = wrapper([{ iri: DRAFT, field: 'html', epoch: 2, room: open.shared }])
+    const { wrapped } = wrapper([{ iri: DRAFT, field: 'html', gen: 2, room: open.shared }])
     const action = vi.fn(async () => 'published')
 
     const running = wrapped({ ...publish, at: '2027-01-01T00:00:00Z' }, action)
@@ -106,7 +107,7 @@ describe('the action wrapper', () => {
   test('the room an action runs over is held open until the owner unlocks it, so the owner can still read and seed through it after the action, also when the editor closed', async () => {
     const open = room()
     const release = vi.fn()
-    const { wrapped } = wrapper([{ iri: DRAFT, field: 'html', epoch: 0, room: open.shared, release }])
+    const { wrapped } = wrapper([{ iri: DRAFT, field: 'html', gen: 0, room: open.shared, release }])
     const running = wrapped(publish, async () => 'published')
     await Promise.resolve()
     const opId = startOf(open.sent).opId
@@ -114,10 +115,10 @@ describe('the action wrapper', () => {
     open.tell({ type: 'go', opId })
     const result = await running
     const afterDone = [open.sent.at(-1)?.type, release.mock.calls.length]
-    open.tell({ type: 'unlock', opId: 'other-op', epoch: 1, base: new Uint8Array() })
+    open.tell(unlockOf('other-op'))
     await new Promise(resolve => setTimeout(resolve, 0))
     const afterOther = release.mock.calls.length
-    open.tell({ type: 'unlock', opId, epoch: 1, base: new Uint8Array() })
+    open.tell(unlockOf(opId))
     await new Promise(resolve => setTimeout(resolve, 0))
 
     expect([result, afterDone, afterOther, release.mock.calls.length]).toEqual(['published', ['done', 0], 0, 1])
@@ -126,7 +127,7 @@ describe('the action wrapper', () => {
   test('a room the action never locked, as an older room of the text, is let go as soon as the action is done, so nothing keeps it open', async () => {
     const open = room()
     const release = vi.fn()
-    const { wrapped } = wrapper([{ iri: DRAFT, field: 'html', epoch: 0, room: open.shared, release }])
+    const { wrapped } = wrapper([{ iri: DRAFT, field: 'html', gen: 0, room: open.shared, release }])
     const running = wrapped(publish, async () => 'published')
     await Promise.resolve()
     open.tell({ type: 'go', opId: startOf(open.sent).opId })
@@ -140,7 +141,7 @@ describe('the action wrapper', () => {
     vi.useFakeTimers()
     const open = room()
     const release = vi.fn()
-    const { wrapped } = wrapper([{ iri: DRAFT, field: 'html', epoch: 0, room: open.shared, release }])
+    const { wrapped } = wrapper([{ iri: DRAFT, field: 'html', gen: 0, room: open.shared, release }])
     const running = wrapped(publish, async () => 'published')
     await Promise.resolve()
     open.tell({ type: 'lock', opId: startOf(open.sent).opId, until: Date.now() + 20_000 })
@@ -158,9 +159,9 @@ describe('the action wrapper', () => {
     const failing = room()
     const silent = room()
     const action = vi.fn(async () => 'published')
-    const failed = wrapper([{ iri: LIVE, field: 'html', epoch: 0, room: failing.shared }]).wrapped(publish, action).catch(error => error.message)
+    const failed = wrapper([{ iri: LIVE, field: 'html', gen: 0, room: failing.shared }]).wrapped(publish, action).catch(error => error.message)
     failing.tell({ type: 'fail', opId: startOf(failing.sent).opId, reason: 'refused' })
-    const timedOut = wrapper([{ iri: LIVE, field: 'html', epoch: 0, room: silent.shared }]).wrapped(publish, action).catch(error => error.message)
+    const timedOut = wrapper([{ iri: LIVE, field: 'html', gen: 0, room: silent.shared }]).wrapped(publish, action).catch(error => error.message)
     await vi.advanceTimersByTimeAsync(GO_MS - 1)
     let early = true
     timedOut.then(() => early = false)
@@ -175,7 +176,7 @@ describe('the action wrapper', () => {
     const one = room()
     const other = room()
     const action = vi.fn(async () => 'published')
-    const running = wrapper([{ iri: LIVE, field: 'html', epoch: 0, room: one.shared }, { iri: LIVE, field: 'title', epoch: 0, room: other.shared }]).wrapped(publish, action).catch(error => error.message)
+    const running = wrapper([{ iri: LIVE, field: 'html', gen: 0, room: one.shared }, { iri: LIVE, field: 'title', gen: 0, room: other.shared }]).wrapped(publish, action).catch(error => error.message)
     one.tell({ type: 'go', opId: startOf(one.sent).opId })
     other.tell({ type: 'fail', opId: startOf(other.sent).opId, reason: 'refused' })
 
@@ -187,7 +188,7 @@ describe('the action wrapper', () => {
     ['failed', async () => Promise.reject(new Error('412')), false],
   ] as [string, () => Promise<unknown>, boolean][])('after next() the wrapper sends done saying the action %s', async (_, action, ok) => {
     const open = room()
-    const running = wrapper([{ iri: LIVE, field: 'html', epoch: 0, room: open.shared }]).wrapped(publish, action).catch(() => undefined)
+    const running = wrapper([{ iri: LIVE, field: 'html', gen: 0, room: open.shared }]).wrapped(publish, action).catch(() => undefined)
     open.tell({ type: 'go', opId: startOf(open.sent).opId })
     await running
 
@@ -195,10 +196,10 @@ describe('the action wrapper', () => {
   })
 
   test('with no editor open, start goes as a plain request, and done follows it once the action has run', async () => {
-    const { wrapped, posted } = wrapper([{ iri: DRAFT, field: 'html', epoch: 3 }], [{ go: true }])
+    const { wrapped, posted } = wrapper([{ iri: DRAFT, field: 'html', gen: 3 }], [{ go: true }])
 
     expect(await wrapped(publish, async () => 'published')).toBe('published')
-    expect(posted.map(({ iri, field, epoch, body }) => [iri, field, epoch, body.type, body.type === 'done' ? body.ok : body.op.kind])).toEqual([[DRAFT, 'html', 3, 'start', 'publish'], [DRAFT, 'html', 3, 'done', true]])
+    expect(posted.map(({ iri, field, gen, body }) => [iri, field, gen, body.type, body.type === 'done' ? body.ok : body.op.kind])).toEqual([[DRAFT, 'html', 3, 'start', 'publish'], [DRAFT, 'html', 3, 'done', true]])
   })
 
   test('a plain request goes to the site\'s own route, with the admin\'s cookie and the message as the room would carry it', async () => {
@@ -206,10 +207,10 @@ describe('the action wrapper', () => {
     vi.stubGlobal('fetch', fetch)
     const signal = new AbortController().signal
 
-    const answer = await postOver('/admin/')({ iri: DRAFT, field: 'html', epoch: 1, body: { type: 'start', opId: 'op-1', op: { kind: 'delete', iri: LIVE, targetIri: DRAFT } } }, signal)
+    const answer = await postOver('/admin/')({ iri: DRAFT, field: 'html', gen: 1, body: { type: 'start', opId: 'op-1', op: { kind: 'delete', iri: LIVE, targetIri: DRAFT } } }, signal)
 
     const [url, init] = fetch.mock.calls[0]!
-    expect([answer, url, init.method, init.credentials, init.signal, JSON.parse(init.body as string)]).toEqual([{ go: true }, '/admin/_cwa/collaboration/op', 'POST', 'same-origin', signal, { iri: DRAFT, field: 'html', epoch: 1, body: { type: 'start', opId: 'op-1', op: { kind: 'delete', iri: LIVE, targetIri: DRAFT } } }])
+    expect([answer, url, init.method, init.credentials, init.signal, JSON.parse(init.body as string)]).toEqual([{ go: true }, '/admin/_cwa/collaboration/op', 'POST', 'same-origin', signal, { iri: DRAFT, field: 'html', gen: 1, body: { type: 'start', opId: 'op-1', op: { kind: 'delete', iri: LIVE, targetIri: DRAFT } } }])
     expect(opUrl('/')).toBe('/_cwa/collaboration/op')
   })
 
@@ -218,7 +219,7 @@ describe('the action wrapper', () => {
     let aborted = false
     const action = vi.fn(async () => 'published')
     const wrapped = createActionWrapper({
-      targets: () => [{ iri: LIVE, field: 'html', epoch: 0 }],
+      targets: () => [{ iri: LIVE, field: 'html', gen: 0 }],
       post: (_request, signal) => new Promise((_, reject) => signal.addEventListener('abort', () => {
         aborted = true
         reject(new Error('aborted'))
@@ -246,25 +247,25 @@ describe('the texts an action runs through', () => {
     expect(open.sent).toEqual([])
   })
 
-  test('a restore from History, which names only the live version, starts over the draft\'s room the tab holds synced', () => {
+  test('a restore from History, which names only the live version, starts over the text\'s room the tab holds synced', () => {
     const provider = { sendStateless: vi.fn(), on: vi.fn(), off: vi.fn() }
-    made.known = [`${DRAFT}#html`]
-    made.synced.set(`${DRAFT}#html`, { provider, release: vi.fn() })
+    made.known = [`${LIVE}#html`]
+    made.synced.set(`${LIVE}#html`, { provider, release: vi.fn() })
 
     const targets = tabTargets(published)({ name: 'restore', iri: LIVE, targetIri: LIVE, from: 'history' })
 
-    expect(targets.map(({ iri, room }) => [iri, !!room])).toEqual([[DRAFT, true]])
+    expect(targets.map(({ iri, room }) => [iri, !!room])).toEqual([[LIVE, true]])
   })
 
-  test('the live and draft names of one text are one target, on the room the tab holds synced', () => {
+  test('an action on the draft runs through each text of its component, named by the published version, at the gen the tab knows', () => {
     const provider = { sendStateless: vi.fn(), on: vi.fn(), off: vi.fn() }
-    made.known = [`${DRAFT}#html`, `${LIVE}#html`, `${DRAFT}#title`]
-    made.synced.set(`${DRAFT}#html`, { provider, release: vi.fn() })
-    made.epochs.set(`${DRAFT}#html`, 4)
+    made.known = [`${LIVE}#html`, `${LIVE}#title`, `${OTHER}#html`]
+    made.synced.set(`${LIVE}#html`, { provider, release: vi.fn() })
+    made.gens.set(`${LIVE}#html`, 4)
 
-    const targets = tabTargets(published)(publish)
+    const targets = tabTargets(published)({ name: 'delete', iri: DRAFT, targetIri: DRAFT, recoverable: false })
 
-    expect(targets.map(({ iri, field, epoch, room }) => [iri, field, epoch, !!room])).toEqual([[DRAFT, 'html', 4, true], [DRAFT, 'title', 0, false]])
+    expect(targets.map(({ iri, field, gen, room }) => [iri, field, gen, !!room])).toEqual([[LIVE, 'html', 4, true], [LIVE, 'title', 0, false]])
   })
 })
 

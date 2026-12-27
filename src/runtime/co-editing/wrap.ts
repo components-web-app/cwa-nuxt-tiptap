@@ -2,7 +2,7 @@
 import { decodeMessage, encodeMessage } from './protocol'
 import type { Messages, Operation } from './protocol'
 import { OP_ROUTE } from './shared-text'
-import { epochOf, holdSynced, knownTexts } from './socket'
+import { genOf, holdSynced, knownTexts } from './socket'
 
 export const GO_MS = 15_000
 
@@ -17,10 +17,10 @@ export interface Room {
   heard: (listener: (message: Messages['toWindow']) => void) => () => void
 }
 
-export interface Target { iri: string, field: string, epoch: number, room?: Room, release?: () => void }
+export interface Target { iri: string, field: string, gen: number, room?: Room, release?: () => void }
 
 export type OpBody = Extract<Messages['fromWindow'], { type: 'start' | 'done' }>
-export interface OpRequest { iri: string, field: string, epoch: number, body: OpBody }
+export interface OpRequest { iri: string, field: string, gen: number, body: OpBody }
 export type OpAnswer = { go: true } | { done: true } | { fail: string }
 
 export interface WrapperDeps {
@@ -87,15 +87,15 @@ export function createActionWrapper({ targets, post, newId }: WrapperDeps) {
     })
   }
 
-  async function overRequest({ iri, field, epoch }: Target, op: Operation): Promise<Started> {
+  async function overRequest({ iri, field, gen }: Target, op: Operation): Promise<Started> {
     const opId = newId()
     const asking = new AbortController()
     const timer = setTimeout(() => asking.abort(), GO_MS)
-    const answer = await post({ iri, field, epoch, body: { type: 'start', opId, op } }, asking.signal).catch(() => ({ fail: 'unanswered' }) as OpAnswer).finally(() => clearTimeout(timer))
+    const answer = await post({ iri, field, gen, body: { type: 'start', opId, op } }, asking.signal).catch(() => ({ fail: 'unanswered' }) as OpAnswer).finally(() => clearTimeout(timer))
     if (!('go' in answer)) {
       throw new ActionRefused('fail' in answer ? answer.fail : 'refused')
     }
-    return { done: ok => post({ iri, field, epoch, body: { type: 'done', opId, ok } }, new AbortController().signal).catch(() => {}) }
+    return { done: ok => post({ iri, field, gen, body: { type: 'done', opId, ok } }, new AbortController().signal).catch(() => {}) }
   }
 
   return async function wrapped(action: Action, next: () => Promise<unknown>) {
@@ -143,18 +143,11 @@ export function roomOver(provider: { sendStateless: (payload: string) => void, o
 
 export function tabTargets(published: (iri: string) => string | undefined) {
   return (action: Action): Target[] => {
-    const belongs = (iri: string) => iri === action.iri || iri === action.targetIri || published(iri) === action.iri
-    const chosen = new Map<string, Target>()
-    for (const text of knownTexts().filter(known => belongs(iriOf(known)))) {
-      const key = `${published(iriOf(text)) ?? iriOf(text)}#${fieldOf(text)}`
+    const named = new Set([action.iri, action.targetIri, published(action.iri), published(action.targetIri)])
+    return knownTexts().filter(text => named.has(iriOf(text))).map((text) => {
       const synced = holdSynced(text)
-      const target: Target = { iri: iriOf(text), field: fieldOf(text), epoch: epochOf(text), ...(synced && { room: roomOver(synced.provider), release: () => synced.release() }) }
-      const held = chosen.get(key)
-      const kept = held?.room ? held : target.room || !held ? target : held
-      ;[held, target].forEach(one => one && one !== kept && one.release?.())
-      chosen.set(key, kept)
-    }
-    return [...chosen.values()]
+      return { iri: iriOf(text), field: fieldOf(text), gen: genOf(text), ...(synced && { room: roomOver(synced.provider), release: () => synced.release() }) }
+    })
   }
 }
 

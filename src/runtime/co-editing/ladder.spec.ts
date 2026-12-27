@@ -15,7 +15,7 @@ describe('the ladder a window shows while its own requests go unanswered', () =>
     const before = ladder.stage.value
     vi.advanceTimersByTime(1)
 
-    expect([before, ladder.stage.value]).toEqual(['none', 'loader'])
+    expect([before, ladder.stage.value]).toEqual([undefined, 'loading'])
   })
 
   test('unanswered for 8 s it shows "Waiting for the server…"', () => {
@@ -27,7 +27,7 @@ describe('the ladder a window shows while its own requests go unanswered', () =>
     const before = ladder.stage.value
     vi.advanceTimersByTime(1)
 
-    expect([before, ladder.stage.value, WAITING_TEXT]).toEqual(['loader', 'waiting', 'Waiting for the server…'])
+    expect([before, ladder.stage.value, WAITING_TEXT]).toEqual(['loading', 'waiting', 'Waiting for the server…'])
   })
 
   test('an answer clears it, and the oldest request still open sets the stage', () => {
@@ -44,7 +44,7 @@ describe('the ladder a window shows while its own requests go unanswered', () =>
     ladder.end('flush')
     vi.advanceTimersByTime(10_000)
 
-    expect([both, flushOnly, ladder.stage.value]).toEqual(['waiting', 'loader', 'none'])
+    expect([both, flushOnly, ladder.stage.value]).toEqual(['waiting', 'loading', undefined])
   })
 
   test('a request begun again keeps its first start, and clearing ends every one', () => {
@@ -59,6 +59,6 @@ describe('the ladder a window shows while its own requests go unanswered', () =>
     ladder.clear()
     vi.advanceTimersByTime(10_000)
 
-    expect([again, ladder.stage.value]).toEqual(['loader', 'none'])
+    expect([again, ladder.stage.value]).toEqual(['loading', undefined])
   })
 })

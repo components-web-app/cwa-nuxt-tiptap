@@ -1,0 +1,163 @@
+import { describe, expect, test } from 'vitest'
+import * as Y from 'yjs'
+import { ownChanges } from './own-changes'
+import { rejoin } from './rejoin'
+import type { RejoinInput } from './rejoin'
+import type { Hello, Seen } from './contracts'
+import { D, P, peer, saveOf, sync } from '../../../test/utils/y-peers'
+import type { Peer } from '../../../test/utils/y-peers'
+
+const fromRoom = (origin: unknown) => origin === 'sync'
+const SEEN: Seen = { gen: 0, term: 3, ops: 7 }
+
+function world() {
+  const room = peer(1)
+  room.set(D(P('alpha beta')), 'owner')
+  const window = peer(11, Y.encodeStateAsUpdate(room.doc))
+  const own = ownChanges(window.doc, fromRoom)
+  return { room, window, own, saved: saveOf(room.doc) }
+}
+
+function decide(room: Peer, window: Peer, own: RejoinInput['own'], hello: Partial<Hello> | undefined, extra: Partial<RejoinInput> = {}) {
+  const fresh = peer(99, Y.encodeStateAsUpdate(room.doc))
+  const answer = rejoin({
+    old: window.doc,
+    own,
+    seen: SEEN,
+    base: undefined,
+    fresh: fresh.doc,
+    hello: hello && { ...SEEN, base: saveOf(room.doc), ...hello },
+    textOf: doc => peer(0, Y.encodeStateAsUpdate(doc)).text(),
+    ...extra,
+  })
+  answer.kind === 'merge' && Y.applyUpdate(fresh.doc, answer.update, 'merge')
+  return { answer, fresh }
+}
+
+describe('a window rejoining its text with a fresh doc', () => {
+  test('a window with nothing of its own past the base builds on the fresh doc', () => {
+    const { room, window, own } = world()
+    window.set(D(P('alpha beta saved')))
+    sync(window, room)
+
+    expect(decide(room, window, own, { ops: 9 }).answer).toEqual({ kind: 'build' })
+  })
+
+  test('28: a window that dropped with no op meanwhile merges its unsaved words into the others\' typing, with no message', () => {
+    const { room, window, own, saved } = world()
+    window.set(D(P('mine alpha beta')))
+    const other = peer(21, Y.encodeStateAsUpdate(room.doc))
+    other.set(D(P('alpha beta theirs')))
+    sync(other, room)
+
+    const { answer, fresh } = decide(room, window, own, { base: saved })
+
+    expect([answer.kind, fresh.text()]).toEqual(['merge', 'mine alpha beta theirs'])
+  })
+
+  test('28: words that reached the server before the drop are never merged in twice', () => {
+    const { room, window, own, saved } = world()
+    window.set(D(P('mine alpha beta')))
+    sync(window, room)
+    window.set(D(P('mine more alpha beta')))
+
+    const { answer, fresh } = decide(room, window, own, { base: saved })
+
+    expect([answer.kind, fresh.text()]).toEqual(['merge', 'mine more alpha beta'])
+  })
+
+  test('28: own deletes the server never got are merged in too', () => {
+    const { room, window, own, saved } = world()
+    window.set(D(P('alpha')))
+
+    const { answer, fresh } = decide(room, window, own, { base: saved })
+
+    expect([answer.kind, fresh.text()]).toEqual(['merge', 'alpha'])
+  })
+
+  test('29: a window whose text ran an op while it was away shows its words, with the notice', () => {
+    const { room, window, own, saved } = world()
+    window.set(D(P('alpha beta mine')))
+
+    expect(decide(room, window, own, { ops: 8, base: saved, notice: 'Restored by Ann' }).answer).toEqual({ kind: 'conflict', text: 'alpha beta mine', notice: 'Restored by Ann' })
+  })
+
+  test('29: unsaved words an op removed while the window was away show the message, though the new base holds them', () => {
+    const { room, window, own, saved } = world()
+    window.set(D(P('alpha beta mine')))
+    sync(window, room)
+    room.set(D(P('restored')), 'restore')
+
+    expect(decide(room, window, own, { ops: 8 }, { base: saved }).answer).toEqual({ kind: 'conflict', text: 'alpha beta mine' })
+  })
+
+  test('29: a lock on the fresh join before the window decided counts as an op', () => {
+    const { room, window, own, saved } = world()
+    window.set(D(P('alpha beta mine')))
+
+    expect(decide(room, window, own, { base: saved }, { changed: true }).answer.kind).toBe('conflict')
+  })
+
+  test('30: an old doc holding others\' words the fresh one lacks never merges that stale copy', () => {
+    const { room, window, own, saved } = world()
+    const cut = peer(31, Y.encodeStateAsUpdate(room.doc))
+    cut.set(D(P('alpha beta dropped')))
+    sync(cut, window)
+    window.set(D(P('mine alpha beta dropped')))
+
+    const { answer, fresh } = decide(room, window, own, { base: saved })
+
+    expect([answer.kind, fresh.text()]).toEqual(['conflict', 'alpha beta'])
+  })
+
+  test('30: an old doc holding others\' deletes the fresh one lacks never merges', () => {
+    const { room, window, own, saved } = world()
+    const cut = peer(31, Y.encodeStateAsUpdate(room.doc))
+    cut.set(D(P('alpha')))
+    sync(cut, window)
+    window.set(D(P('mine alpha')))
+
+    expect(decide(room, window, own, { base: saved }).answer.kind).toBe('conflict')
+  })
+
+  test('own unsaved words the fresh doc deleted show the message, never vanishing in the merge', () => {
+    const { room, window, own, saved } = world()
+    window.set(D(P('alpha beta mine')))
+    sync(window, room)
+    room.set(D(P('alpha beta')), 'peer')
+
+    expect(decide(room, window, own, { base: saved }).answer.kind).toBe('conflict')
+  })
+
+  test('31: a new owner while the window was away counts as changed', () => {
+    const { room, window, own, saved } = world()
+    window.set(D(P('alpha beta mine')))
+
+    expect(decide(room, window, own, { term: 4, base: saved }).answer.kind).toBe('conflict')
+  })
+
+  test('32: no answer from the owner counts as changed, judged against the last base the window knew', () => {
+    const { room, window, own } = world()
+    window.set(D(P('alpha beta saved')))
+    sync(window, room)
+    const saved = saveOf(room.doc)
+    const quiet = decide(room, window, own, undefined, { base: saved }).answer
+    window.set(D(P('alpha beta saved mine')))
+
+    expect([quiet, decide(room, window, own, undefined, { base: saved }).answer.kind]).toEqual([{ kind: 'build' }, 'conflict'])
+  })
+
+  test('37: a new gen counts as changed', () => {
+    const { room, window, own, saved } = world()
+    window.set(D(P('alpha beta mine')))
+
+    expect(decide(room, window, own, { gen: 1, base: saved }).answer.kind).toBe('conflict')
+  })
+
+  test('a window that never saw a hello or an unlock counts as changed', () => {
+    const { room, window, own, saved } = world()
+    window.set(D(P('alpha beta mine')))
+
+    expect(decide(room, window, own, { base: saved }, { seen: undefined }).answer.kind).toBe('conflict')
+  })
+})

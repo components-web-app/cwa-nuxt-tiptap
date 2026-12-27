@@ -1,28 +1,42 @@
-// Locks a window while an operation runs on its room: answers `locked` once all its typing has reached the server, within 1.5 s, and unlocks itself when the lock goes 20 s without a renewal.
+// A join's part in an operation: at `lock` it locks input at once, keeps a lock-time copy and answers `locked` with its state vector after its typing; at `unlock` it waits until its doc holds the edit, for up to 2 s; a lock 20 s without a renewal expires.
 import { shallowRef } from 'vue'
+import * as Y from 'yjs'
+import type { LockPorts } from './contracts'
+import { anyDeleted } from './own-changes'
+import type { Messages } from './protocol'
 
-export const LOCKED_WITHIN_MS = 1500
 export const LOCK_EXPIRES_MS = 20_000
+export const COVER_MS = 2000
 
-export interface LockProvider {
-  readonly synced: boolean
-  readonly hasUnsyncedChanges: boolean
-  on: (event: 'synced' | 'unsyncedChanges', listener: () => void) => void
-  off: (event: 'synced' | 'unsyncedChanges', listener: () => void) => void
-}
+type Unlock = Extract<Messages['toWindow'], { type: 'unlock' }>
 
 export interface WindowLockDeps {
-  provider: LockProvider
-  sendLocked: (opId: string) => void
-  answersAtOnce: () => boolean
-  typist: (opId: string) => boolean
+  doc: Y.Doc
+  ports: LockPorts
+  send: (message: Messages['fromWindow']) => void
   expired: () => void
+  uncovered: (unlock: Unlock) => void
+  unlocked: (unlock: Unlock, copy: Y.Doc) => void
 }
 
-export interface Lock { opId: string, typist: boolean }
+export function holds(doc: Y.Doc, sv: Uint8Array, edit: Uint8Array) {
+  const items = [...Y.decodeStateVector(sv)].every(([client, clock]) => Y.getState(doc.store, client) >= clock)
+  if (!items) {
+    return false
+  }
+  let deletes: Parameters<typeof anyDeleted>[0]
+  try {
+    deletes = Y.decodeUpdate(edit).ds
+  }
+  catch {
+    return true
+  }
+  const ds = Y.snapshot(doc).ds
+  return !anyDeleted(deletes, id => !Y.isDeleted(ds, id))
+}
 
-export function windowLock({ provider, sendLocked, answersAtOnce, typist, expired }: WindowLockDeps) {
-  const current = shallowRef<Lock>()
+export function windowLock({ doc, ports, send, expired, uncovered, unlocked }: WindowLockDeps) {
+  const current = shallowRef<{ opId: string, copy: Y.Doc }>()
   let expiry: ReturnType<typeof setTimeout> | undefined
   let stopWaiting = () => {}
 
@@ -34,33 +48,16 @@ export function windowLock({ provider, sendLocked, answersAtOnce, typist, expire
     }, LOCK_EXPIRES_MS)
   }
 
-  function answer(opId: string) {
-    const ready = () => answersAtOnce() || (provider.synced && !provider.hasUnsyncedChanges)
-    if (ready()) {
-      sendLocked(opId)
-      return
-    }
-    const check = () => {
-      if (ready() && current.value?.opId === opId) {
-        stopWaiting()
-        sendLocked(opId)
-      }
-    }
-    const giveUp = setTimeout(() => stopWaiting(), LOCKED_WITHIN_MS)
-    provider.on('synced', check)
-    provider.on('unsyncedChanges', check)
-    stopWaiting = () => {
-      clearTimeout(giveUp)
-      provider.off('synced', check)
-      provider.off('unsyncedChanges', check)
-      stopWaiting = () => {}
-    }
-  }
-
   function end() {
     clearTimeout(expiry)
     stopWaiting()
     current.value = undefined
+  }
+
+  function finish(unlock: Unlock) {
+    const copy = current.value!.copy
+    end()
+    unlocked(unlock, copy)
   }
 
   return {
@@ -71,8 +68,32 @@ export function windowLock({ provider, sendLocked, answersAtOnce, typist, expire
         return
       }
       stopWaiting()
-      current.value = { opId, typist: typist(opId) }
-      answer(opId)
+      ports.lockInput()
+      const copy = new Y.Doc()
+      Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc))
+      current.value = { opId, copy }
+      send({ type: 'locked', opId, sv: Y.encodeStateVector(doc) })
+    },
+    unlock(unlock: Unlock) {
+      if (current.value?.opId !== unlock.opId) {
+        return
+      }
+      clearTimeout(expiry)
+      stopWaiting()
+      if (holds(doc, unlock.sv, unlock.edit)) {
+        return finish(unlock)
+      }
+      const check = () => holds(doc, unlock.sv, unlock.edit) && finish(unlock)
+      const giveUp = setTimeout(() => {
+        end()
+        uncovered(unlock)
+      }, COVER_MS)
+      doc.on('update', check)
+      stopWaiting = () => {
+        clearTimeout(giveUp)
+        doc.off('update', check)
+        stopWaiting = () => {}
+      }
     },
     end,
   }
