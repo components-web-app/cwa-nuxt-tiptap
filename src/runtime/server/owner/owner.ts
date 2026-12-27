@@ -167,6 +167,15 @@ export function createOwner(deps: OwnerDeps) {
     return fenced
   }
 
+  async function compactOnLoad(target: Target, history: { y: Uint8Array, gen: number, html: Html }) {
+    let row: Row | undefined
+    const made = await compact({ redis, key: names.compacting, holder: `${server}:${names.id}`, history, texts, newLineage, write: async (y, gen, lineage) => {
+      row = await reads.writeRow(target, { y, gen, lineage, term, server, ops: counter.ops() }, texts.hash(target.html))
+      return !!row
+    } })
+    return made && row && { ...made, row }
+  }
+
   async function take() {
     if (state !== 'idle') {
       return false
@@ -182,7 +191,7 @@ export function createOwner(deps: OwnerDeps) {
       const message = decodeMessage('op', raw)
       message && state === 'owning' && messages.heard(message)
     })
-    const loaded = await loadText({ text, server, texts, origin, reads, openRoom, newLineage, ops: counter, fence, termed: (next) => {
+    const loaded = await loadText({ text, server, texts, origin, reads, openRoom, newLineage, ops: counter, fence, compact: compactOnLoad, termed: (next) => {
       term = next
     }, still: () => state === 'owning' }, counted).catch((error) => {
       if (error instanceof ReadFailed) {
@@ -216,9 +225,6 @@ export function createOwner(deps: OwnerDeps) {
     busy: () => pipeline.running || state !== 'owning',
     dirty,
     save: () => save(undefined),
-    compact: async () => {
-      room && await compact({ redis, key: names.compacting, server, room, texts, newLineage, write: async (y, gen, lineage) => !!room && !!await reads.writeRow(room.target, { y, gen, lineage, term, server, ops: counter.ops() }, texts.hash(room.saved.html)) })
-    },
     release,
     warn: () => hooks.warn?.(`Typing in ${text.iri} (${text.field}) could not be saved for 10 minutes with nobody editing it, and is lost.`),
     log: () => hooks.log?.('unsaved-with-nobody', { room: room?.name }),

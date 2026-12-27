@@ -1,8 +1,8 @@
-// Loads a text for a new term: reads what the API stores, takes a term above every row's, fences each row, seeds a row when none can be used or loads the row another created first, and opens the text's one room with that history.
+// Loads a text for a new term: reads what the API stores, takes a term above every row's, fences each row, seeds a row when none can be used or loads the row another created first, compacts a history over 1 MB, and opens the text's one room with that history.
 import * as Y from 'yjs'
 import { roomName } from '../../co-editing/room-name'
 import type { Row } from '../text/state-row'
-import type { Fresh, OwnerTexts, Saved, TextRoom } from './core'
+import type { Fresh, OwnerTexts, Saved, Target, TextRoom } from './core'
 import type { Fenced } from './fence'
 import { termAbove } from './lease'
 import { planLoad } from './load-rule'
@@ -26,6 +26,7 @@ export interface LoadDeps {
   ops: { seen: (ops: number) => void, ops: () => number }
   termed: (term: number) => void
   fence: (iri: string, row: Row, gen?: number) => Promise<Fenced>
+  compact: (target: Target, history: { y: Uint8Array, gen: number, html: string | null }) => Promise<{ y: Uint8Array, gen: number, lineage: string, row: Row } | undefined>
   still: () => boolean
 }
 
@@ -74,6 +75,11 @@ export async function loadText(deps: LoadDeps, counted: number): Promise<Loaded 
     }
     plan.target.row = made ?? (fenced as { row: Row }).row
     made || ({ y, gen, lineage } = plan.target.row!)
+  }
+  const compacted = loading && !plan.outside ? await deps.compact(plan.target, { y, gen, html: plan.target.html }) : undefined
+  if (compacted) {
+    ({ y, gen, lineage } = compacted)
+    plan.target.row = compacted.row
   }
   if (!deps.still()) {
     return 'stopped'

@@ -1,17 +1,16 @@
-// What a text's owner does each renewal once nobody is on the text and no op runs: saves what is unsaved, keeps a text it could not save for 10 minutes and then warns, naming it, and otherwise compacts the text and lets it go.
+// What a text's owner does each renewal once nobody is on the text and no op runs: saves what is unsaved, keeps a text it could not save for 10 minutes and then warns, naming it, and otherwise lets it go.
 import { createHolding } from '../saving/holding'
 import type { SaveOutcome } from './core'
 import { RENEW_MS } from './lease'
 import type { Clock } from './ports'
 
-export function createNobodyHere({ clock, present, stillHere, busy, dirty, save, compact, release, warn, log }: {
+export function createNobodyHere({ clock, present, stillHere, busy, dirty, save, release, warn, log }: {
   clock: Clock
   present: () => boolean
   stillHere: () => Promise<void>
   busy: () => boolean
   dirty: () => boolean
   save: () => Promise<SaveOutcome>
-  compact: () => Promise<void>
   release: () => Promise<void>
   warn: () => void
   log: () => void
@@ -47,7 +46,6 @@ export function createNobodyHere({ clock, present, stillHere, busy, dirty, save,
         kept = kept || holding.holds(self)
         return
       }
-      await compact()
       await release()
     })
   }

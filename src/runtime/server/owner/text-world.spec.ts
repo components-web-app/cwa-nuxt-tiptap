@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest'
 import { createOwnerSite, LIVE, rowFor, SITE } from '../../../../test/utils/owner-site'
 import { answersLocks, heardOn } from '../../../../test/utils/owner-ops'
 import { roomName } from '../../co-editing/room-name'
+import { COMPACT_BYTES } from './compaction'
 
 const DRAFT = `${LIVE}-draft-1`
 const roomAt = (gen: number) => roomName({ site: SITE, iri: LIVE, field: 'html', gen })
@@ -38,5 +39,32 @@ describe('a text through its owner', () => {
     await site.advance(6000)
 
     expect([site.owner('a')?.room()?.name, alice.inbox.filter(({ type }) => type === 'lineage'), alice.closed, bob.room, bob.closed, bob.html()]).toEqual([roomAt(3), [{ type: 'lineage', gen: 3 }], 'lineage', roomAt(3), undefined, '<p>Start</p>'])
+  })
+
+  test('46: a history over 1 MB is never compacted while anyone is on the text, and is compacted into the next generation when the text is next loaded, which saves on from there', async () => {
+    const site = await createOwnerSite()
+    const alice = await site.open('a', 'alice')
+    await site.advance(1000)
+    for (let at = 0; at < 6; at++) {
+      alice.type('x'.repeat(COMPACT_BYTES / 4))
+      await site.advance(100)
+      alice.erase(COMPACT_BYTES / 4 + 1)
+      await site.advance(3000)
+    }
+    const whileOn = [site.storedState()?.gen, site.storedState()!.y.length > COMPACT_BYTES]
+    alice.close()
+    await site.advance(30_000)
+    const released = site.owners()
+    const bob = await site.open('b', 'bob')
+    await site.advance(6000)
+    const compacted = [site.storedState()?.gen, site.storedState()!.y.length < 1000]
+    const again = await site.open('b', 'bob', { gen: 1 })
+    await site.advance(2000)
+    const heard = heardOn(site)
+    const from = site.calls.length
+    again.type('after')
+    await site.advance(3000)
+
+    expect([whileOn, released, compacted, site.owner('b')?.room()?.name, bob.closed, again.room, heard.of('lock').length, site.calls.slice(from).filter(({ response }) => response?.status === 412).length, site.stored(), site.storedState()?.gen]).toEqual([[0, true], [], [1, true], roomAt(1), 'lineage', roomAt(1), 0, 0, '<p>Start after</p>', 1])
   })
 })
