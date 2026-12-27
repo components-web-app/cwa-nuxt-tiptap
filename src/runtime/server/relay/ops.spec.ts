@@ -126,7 +126,7 @@ describe('a relay\'s part in a lock', () => {
     await lock(world, 'op-1', 65_000)
     await lock(world, 'op-1', 65_000)
 
-    expect([world.of('ack').length, alice.told('lock').map(({ until }) => until)]).toEqual([1, [60_000, 65_000]])
+    expect([world.of('ack').length, alice.told('lock').map(({ until }) => until), alice.closed]).toEqual([1, [60_000, 65_000], undefined])
   })
 
   test('14: a window that joins during a lock is sent the lock, and the ack waits until its typing is covered', async () => {

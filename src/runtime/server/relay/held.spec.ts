@@ -67,4 +67,41 @@ describe('a text a relay holds', () => {
     expect([endLineage.mock.calls, held.lineage.awayFrom(room(5))]).toEqual([[['w5', 2]], 2])
     held.stop()
   })
+
+  test('an unlock whose passing on throws never stops the messages heard after it', async () => {
+    let hear: (raw: string) => void = () => {}
+    const claims = vi.fn()
+    const deps: HeldDeps = {
+      server: 'a',
+      clock: { now: () => 0, after: () => () => {} },
+      redis: createLoneRedis().redis,
+      bus: { publish: async () => true, listen: async (_channel, heard) => {
+        hear = heard as (raw: string) => void
+        return () => {}
+      } },
+      tell: () => {
+        throw new Error('socket gone')
+      },
+      flush: async () => {},
+      conn: id => ({ id, room: 'example.com/c/1#html@0', open: true }) as never,
+      publish: vi.fn(),
+      close: vi.fn(),
+      endLineage: vi.fn(),
+      claims,
+      saved: vi.fn(),
+      own: vi.fn(),
+      lost: vi.fn(),
+      unlocked: vi.fn(),
+    }
+    const held = await holdText({ site: 'example.com', iri: '/c/1', field: 'html' }, deps)
+    held.conns.add('w1')
+    const empty = new Uint8Array([0, 0])
+
+    hear(encodeMessage('op', { type: 'unlock', opId: 'op-1', room: 'example.com/c/1#html@0', ops: 1, sv: new Uint8Array([0]), edit: empty, base: empty, prior: empty, term: 1 }) as unknown as string)
+    hear(encodeMessage('op', { type: 'owner', term: 3, server: 'b' }) as unknown as string)
+    await new Promise(resolve => setTimeout(resolve, 0))
+
+    expect([held.highest, claims.mock.calls.length]).toEqual([3, 1])
+    held.stop()
+  })
 })

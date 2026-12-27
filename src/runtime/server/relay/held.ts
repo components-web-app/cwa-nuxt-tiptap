@@ -63,8 +63,9 @@ export async function holdText(text: Text, deps: HeldDeps) {
   function heard(message: Op) {
     const turn = behind ? behind.then(() => hear(message)) : hear(message)
     if (turn) {
-      behind = turn
-      turn.then(() => behind === turn && (behind = undefined))
+      const next = turn.catch(() => {})
+      behind = next
+      next.then(() => behind === next && (behind = undefined))
     }
   }
 
