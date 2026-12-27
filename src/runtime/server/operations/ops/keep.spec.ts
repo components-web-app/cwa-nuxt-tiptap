@@ -44,13 +44,13 @@ describe('keep mine', () => {
     ])
   })
 
-  test.each(['outside', 'failed', 'unsaved'] as const)('a keep whose own save ends %s fails before its unlock, so its window shows its words again while the room still holds them', async (outcome) => {
+  test.each(['outside', 'failed', 'unsaved'] as const)('a keep whose own save ends %s fails before its unlock and leaves the room as it was, so its window shows its words again', async (outcome) => {
     const { world } = ready({ servers: ['a', 'b'] })
     world.saving = async input => input.html === world.room.saved.html ? 'nothing' : outcome
     world.start(keepOf('<p>Mine</p>', world.room.saved.y), { server: 'b', conn: 'b-keeper' })
     await world.advance(2000)
 
-    expect([world.html(), world.sent.flatMap(message => message.type === 'fail' || message.type === 'unlock' ? [[message.type, message.opId]] : [])]).toEqual(['<p>Mine</p>', [['fail', 'op-1'], ['unlock', 'op-1']]])
+    expect([world.html(), world.sent.flatMap(message => message.type === 'fail' || message.type === 'unlock' ? [[message.type, message.opId]] : [])]).toEqual(['<p>Start</p>', [['fail', 'op-1'], ['unlock', 'op-1']]])
   })
 
   test.each(['saved', 'nothing'] as const)('a keep whose own save ends %s only unlocks', async (outcome) => {
@@ -112,10 +112,11 @@ describe('keep mine', () => {
 
   test('a keep whose window lacks the last character of the last op\'s edit missed it', async () => {
     const { world } = restoredFirst()
+    const before = Y.snapshot(world.doc)
     world.start(restore(), { opId: 'restore-1', person: 'Ann' })
     await world.advance(2000)
     const after = Y.snapshot(world.doc)
-    const seen = Y.encodeSnapshot(Y.createSnapshot(after.ds, new Map([...after.sv].map(([client, clock]) => [client, client === world.doc.clientID ? clock - 1 : clock]))))
+    const seen = Y.encodeSnapshot(Y.createSnapshot(after.ds, new Map([...after.sv].map(([client, clock]) => [client, clock > (before.sv.get(client) ?? 0) ? clock - 1 : clock]))))
     world.start(keepOf('<p>Mine</p>', world.room.saved.y, seen), { opId: 'keep-1', server: 'b', conn: 'b-keeper' })
     await world.advance(2000)
 
@@ -162,6 +163,15 @@ describe('refuse', () => {
     await world.advance(2000)
 
     expect([world.html(), applyUnlock(world.peers.get('b')!.doc, unlocked()!), unlocked()?.notice, world.saves.length]).toEqual(['<p>Start</p>', '<p>Start</p>', 'Edit access removed', 0])
+  })
+
+  test('takes them out even when that can\'t be saved, so no later save puts them back', async () => {
+    const { world, pipeline, refused, undo } = refusing()
+    world.core.writeRow = async () => undefined
+    pipeline.refuse('a1', [refused.doc.clientID], undo)
+    await world.advance(2000)
+
+    expect(world.html()).toBe('<p>Start</p>')
   })
 
   test('the window whose words a refuse took out is sent them in the prior, so it gets the conflict message, saved or not (27)', async () => {

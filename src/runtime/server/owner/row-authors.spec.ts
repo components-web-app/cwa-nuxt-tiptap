@@ -169,7 +169,7 @@ describe('the owners a text\'s owner writes and loads', () => {
     expect([site.storedState()?.gen, site.storedState()?.authors, await ownersAt(site, 1).owner(77), await ownersAt(site, 1).owner(seed)]).toEqual([1, { users: [SERVER_USER], ids: [[seed, 0]] }, null, SERVER_USER])
   })
 
-  test('the owner\'s own editor ID and a refusal\'s undo are kept for the servers, and the owner\'s edits for an outside change and a Keep mine reach windows on both servers', async () => {
+  test('the editor IDs of the owner\'s edits and of a refusal\'s undo are kept for the servers, and the owner\'s edits for an outside change and a Keep mine reach windows on both servers', async () => {
     const site = await createOwnerSite({ live: { html: '<p>Start</p>', version: 1 } })
     const alice = answersLocks(await site.open('a', 'alice'))
     await site.advance(1000)
@@ -192,7 +192,7 @@ describe('the owners a text\'s owner writes and loads', () => {
     const windows = new Set([alice.doc.clientID, bob.doc.clientID, carol.doc.clientID, mine.clientID])
     const servers = [...Y.decodeStateVector(Y.encodeStateVector(room)).keys()].filter(client => !windows.has(client))
 
-    expect([outside, alice.html(), bob.html(), servers.length, await Promise.all(servers.map(client => ownersAt(site).owner(client)))]).toEqual([['<p>Outside</p>', '<p>Outside</p>'], '<p>Outside kept</p>', '<p>Outside kept</p>', 3, [SERVER_USER, SERVER_USER, SERVER_USER]])
+    expect([outside, alice.html(), bob.html(), servers.length, await Promise.all(servers.map(client => ownersAt(site).owner(client)))]).toEqual([['<p>Outside</p>', '<p>Outside</p>'], '<p>Outside kept</p>', '<p>Outside kept</p>', 4, [SERVER_USER, SERVER_USER, SERVER_USER, SERVER_USER]])
   })
 
   test('the owner puts the owners it knows back in Redis when asked, as once Redis is back', async () => {

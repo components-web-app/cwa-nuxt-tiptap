@@ -68,7 +68,7 @@ describe('the edit and the unlock', () => {
     const write = world.core.writeRow
     let atEdit: Uint8Array | undefined
     world.core.writeRow = async (target, y, html) => {
-      atEdit = Y.encodeStateVector(world.doc)
+      atEdit = Y.encodeStateVectorFromUpdate(y)
       world.peers.get('a')!.type('<p>Earlier late</p>')
       return write(target, y, html)
     }

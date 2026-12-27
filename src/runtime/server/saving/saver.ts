@@ -1,4 +1,4 @@
-// Runs a text's saves one at a time, each with only the cookie it was given: sends its write while the owner holds the text, follows the API's answer to its one next step, and puts what the API stored into the room.
+// Runs a text's saves one at a time, each with only the cookie it was given: sends its write while the owner holds the text, follows the API's answer to its one next step, and puts what the API stored into the room, with the op's edit a save carries, in one change once it lands.
 import * as Y from 'yjs'
 import { StateTooLarge } from '../text/state-blob'
 import { readRow } from '../text/state-row'
@@ -60,10 +60,11 @@ export function createSaver(deps: SaverDeps): Saver {
     let saved: Saved = { y: write.input.y, snapshot: Y.decodeSnapshot(write.input.snapshot), html: at.html }
     sent.clear()
     uncleaned = undefined
-    if (write.request.kind === 'write' && at.html !== write.input.html) {
-      const clean = cleaned(Y.mergeUpdates([deps.room().saved.y, write.input.y]), at.html, deps.texts)
-      await deps.reserve(clean.update)
-      Y.applyUpdate(deps.room().doc, clean.update, deps.origin)
+    const clean = write.request.kind === 'write' && at.html !== write.input.html ? cleaned(Y.mergeUpdates([deps.room().saved.y, write.input.y]), at.html, deps.texts) : undefined
+    clean && await deps.reserve(clean.update)
+    const into = [write.input.edit, clean?.update].filter((update): update is Uint8Array => !!update)
+    into.length && deps.acting() && Y.applyUpdate(deps.room().doc, Y.mergeUpdates(into), deps.origin)
+    if (clean) {
       cleanedLogged || deps.log?.('cleaned', { name: deps.room().name })
       cleanedLogged = true
       const rewrite = row && await sendWrite(deps, { kind: 'writeRow', iri: at.iri, row: row.iri, ifMatch: `"${row.version}"`, background, body: { state: deps.blobs.encode({ ...await blob(clean.y), y: clean.y }, deps.texts.hash(at.html)), htmlHash: deps.texts.hash(at.html) } }, holder)

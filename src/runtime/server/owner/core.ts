@@ -48,6 +48,7 @@ export interface SaveInput {
   y: Uint8Array
   snapshot: Uint8Array
   html: Html
+  edit?: Uint8Array
 }
 
 export type SaveOutcome = 'saved' | 'nothing' | 'unsaved' | 'outside' | 'gone' | 'refused' | 'failed' | 'stopped'

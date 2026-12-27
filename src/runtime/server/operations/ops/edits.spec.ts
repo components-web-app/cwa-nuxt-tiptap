@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { applyUnlock, deleteDraft, docOf, DRAFT, LIVE, restore, texts } from '../../../../../test/utils/ops-core'
+import { applyUnlock, deleteDraft, docOf, DRAFT, LIVE, restore, ROOM, texts } from '../../../../../test/utils/ops-core'
 import type { OpsWorld } from '../../../../../test/utils/ops-core'
 import { ready } from '../../../../../test/utils/ops-run'
 
@@ -165,8 +165,8 @@ describe('an outside write leaving the text as the room holds it', () => {
   })
 })
 
-describe('an outside write back to the room\'s last save, after an op took in a text whose row write failed', () => {
-  test('is an outside op: its text replaces the one the op took in, and nothing saves that one back', async () => {
+describe('an outside write back to the room\'s last save, after an op whose row write failed', () => {
+  test('only moves the target: that op never put its text into the room, and nothing saves it', async () => {
     const { world, pipeline } = ready()
     world.core.writeRow = (write => async (target, y, html) => target.version === 2 ? undefined : write(target, y, html))(world.core.writeRow)
     pipeline.outside(theirs(false, 2, '<p>Start added</p>'))
@@ -174,7 +174,65 @@ describe('an outside write back to the room\'s last save, after an op took in a 
     pipeline.outside(theirs(false, 3, '<p>Start</p>'))
     await world.advance(2000)
 
-    expect([world.of('lock').length, world.html(), world.room.target.version, world.saves.map(({ html }) => html)]).toEqual([2, '<p>Start</p>', 3, []])
+    expect([world.of('lock').length, world.html(), world.room.target.version, world.saves.map(({ html }) => html)]).toEqual([1, '<p>Start</p>', 3, []])
+  })
+})
+
+describe('an op\'s edit goes into the room only once it is saved', () => {
+  test('an owner standing down while the edit\'s row is written leaves the room without it', async () => {
+    const { world, pipeline } = ready()
+    let land: (row: undefined) => void = () => {}
+    world.core.writeRow = () => new Promise(resolve => land = resolve)
+    pipeline.outside(theirs(false, 2, '<p>Start added</p>'))
+    await world.advance(2000)
+    world.state.acting = false
+    land(undefined)
+    await world.advance(1000)
+
+    expect([world.html(), world.of('unlock')]).toEqual(['<p>Start</p>', []])
+  })
+
+  test('an edit whose save fails leaves the room and its target as they were, and the text is read again so the change still comes in', async () => {
+    const { world, pipeline, unlocked } = ready()
+    const write = world.core.writeRow
+    world.core.writeRow = async () => undefined
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>Start added</p>' })
+    pipeline.outside(theirs(false, 2, '<p>Start added</p>'))
+    await world.advance(1000)
+    const failed = [world.html(), world.room.target.version, unlocked()?.notice, world.logs.filter(({ event }) => event === 'abort').map(({ fields }) => fields?.reason)]
+    world.core.writeRow = write
+    await world.advance(5000)
+
+    expect([failed, world.html(), world.room.target.version]).toEqual([['<p>Start</p>', 1, undefined, ['unsaved']], '<p>Start added</p>', 2])
+  })
+
+  test('a save of the edit carries it, for the saver to put into the room with the API\'s cleaning in one change', async () => {
+    const { world } = ready()
+    const mine = docOf(world.room.saved.y)
+    mine.transact(() => texts.replace(mine, '<p>Mine</p>'))
+    world.start({ kind: 'keep', room: ROOM, update: Y.encodeStateAsUpdate(mine), seen: Y.encodeSnapshot(Y.snapshot(world.doc)) }, { server: 'a', conn: 'a1' })
+    await world.advance(2000)
+    const edit = world.saves.at(-1)?.input.edit
+    const room = docOf(Y.encodeStateAsUpdate(world.doc))
+
+    expect([world.html(), edit && (Y.applyUpdate(room, edit), texts.toHtml(room))]).toEqual(['<p>Mine</p>', '<p>Mine</p>'])
+  })
+
+  test('an edit whose save fails keeps a target the save itself moved to', async () => {
+    const { world } = ready()
+    world.saving = async (input) => {
+      if (input.html === world.room.saved.html) {
+        return 'nothing'
+      }
+      world.room.target = { ...world.room.target, iri: DRAFT, draft: true }
+      return 'failed'
+    }
+    const mine = docOf(world.room.saved.y)
+    mine.transact(() => texts.replace(mine, '<p>Mine</p>'))
+    world.start({ kind: 'keep', room: ROOM, update: Y.encodeStateAsUpdate(mine), seen: Y.encodeSnapshot(Y.snapshot(world.doc)) }, { server: 'a', conn: 'a1' })
+    await world.advance(2000)
+
+    expect([world.html(), world.room.target.iri]).toEqual(['<p>Start</p>', DRAFT])
   })
 })
 

@@ -1,4 +1,4 @@
-// Runs a text's operations one at a time on its owner, each through the same steps: lock every window and server, cover their typing, save the cut, run the op's action and its edit, save that, and unlock with the edit itself; an outside write of another version than the room's target is read again from the target first, and a Keep mine decided before the last op's edit reached its window fails at once.
+// Runs a text's operations one at a time on its owner, each through the same steps: lock every window and server, cover their typing, save the cut, run the op's action, make its edit and save it, put it into the room only once saved unless it only takes typing out, and unlock with the edit itself, or with none and the target as it was when its save fails; an outside write of another version than the room's target is read again from the target first, and a Keep mine decided before the last op's edit reached its window fails at once.
 import * as Y from 'yjs'
 import { MISSED_AN_OP } from '../../co-editing/protocol'
 import type { Fresh, OwnerCore, Pipeline, Target } from '../owner/core'
@@ -8,10 +8,11 @@ import type { Kind, OpContext, OpDescription, Started } from './op'
 import { createQueue } from './queue'
 import { acked, sendLock, waitUntil } from './lock'
 import { cover } from './cover'
-import { applyEdit, saveEdit, since } from './edit'
+import { applyEdit, forkEdit, putEdit, saveEdit, since } from './edit'
 import { Aborted, cutSave } from './cut'
 import type { Change, Edited } from './edit'
 import { unlock } from './unlock'
+import { readAgain } from './again'
 import { noticeOf } from './notice'
 import { publishOp } from './ops/publish'
 import { deleteDraftOp } from './ops/delete-draft'
@@ -122,16 +123,28 @@ export function createPipeline(core: OwnerCore): Pipeline {
       const ok = desc.action === 'go' ? await ctx.go() : true
       acting()
       ok || await desc.failed?.(ctx)
+      const untouched = core.room().target
       const own: Change = ok ? await desc.edit(ctx) : undefined
+      const moved = core.room().target
       own && 'update' in own && await core.reserve(own.update)
       const folded = !own && current.folded && core.room().target === current.folded.target ? current.folded.fresh : undefined
       acting()
       current.edited = true
-      edited = applyEdit(core, own ?? (folded && { html: folded.html }), from)
-      last = edited
-      if (edited.changed || core.room().target !== settled || current.folded) {
-        landed = ['saved', 'nothing'].includes(await saveEdit(core, edited, holderFor(started)))
+      const planned = (desc.takesOutTyping ? applyEdit : forkEdit)(core, own ?? (folded && { html: folded.html }), from)
+      const forked = planned.changed && !desc.takesOutTyping
+      forked && await core.reserve(planned.edit)
+      if (planned.changed || core.room().target !== settled || current.folded) {
+        landed = ['saved', 'nothing'].includes(await saveEdit(core, planned, holderFor(started), forked))
       }
+      if (forked) {
+        acting()
+        if (!landed) {
+          core.room().target === moved && core.retarget(untouched)
+          throw new Aborted('unsaved')
+        }
+        putEdit(core, planned)
+      }
+      edited = last = planned
       await desc.after?.(ctx)
       said = desc.notice(ctx) ?? (folded && edited.changed ? noticeOf('outside') : undefined)
     }
@@ -147,6 +160,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
     if (!core.acting()) {
       return
     }
+    reason === 'unsaved' && readAgain(core, addOutside, addGone)
     if (!stopLock || !from) {
       return fail(started, reason ?? 'failed')
     }
