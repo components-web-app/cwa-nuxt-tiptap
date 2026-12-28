@@ -100,6 +100,7 @@ export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1
     history: {} as Record<string, { user: { username: string | null } | null, agent: { name: string | null } | null }[]>,
     requests: [] as Request[],
     signed: [] as { iri: string, version: number, sub: string, contributors: string[] }[],
+    claimsRefused: 0,
     roles: {} as Record<string, Role>,
     users: {} as Record<string, string | null>,
     refuse: {} as Record<string, { writes?: number, all?: number }>,
@@ -379,6 +380,7 @@ export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1
     const header = Object.entries(headers).find(([name]) => name.toLowerCase() === 'x-cwa-contributors')?.[1]
     const signed = header === undefined ? undefined : checkContributors(header, { method, path: path!, body: sent, ifMatch, user: api.users[cookie] === undefined ? userOf(cookie) : api.users[cookie] })
     if (header !== undefined && !signed) {
+      api.claimsRefused++
       throw refusedAs(400, request, method, { 'title': 'An error occurred', 'detail': 'The contributors claim was refused.', 'reason': 'contributors_claim_refused', '@type': 'hydra:Error' })
     }
     const answered = resourceRequest(role, iri, method, ifMatch, asked, body, request)

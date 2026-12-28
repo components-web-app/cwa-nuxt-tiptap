@@ -16,6 +16,7 @@ import type { CloseWhy } from '../../src/runtime/server/relay/relay'
 import { seedRandom } from './seeded-random'
 import { createOwnerSite, LIVE, typeInto } from './owner-site'
 import type { Call, OwnerSite, Window } from './owner-site'
+import { userOf } from './fake-cwa-api'
 
 const SERVERS = ['a', 'b', 'c']
 const LEAVING_MS = 10_000
@@ -148,6 +149,9 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   let checkedWrites = 0
   let restarted = -Infinity
   let gapAt = -Infinity
+  const changers = new Set<string>()
+  let checkedSigned = 0
+  let claimsReported = 0
   const takenOutHow = new Map<string, { at: number, apart: boolean }>()
   let lastAct = ''
   let heldSince: number | undefined
@@ -503,6 +507,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     }
     const word = `w${++words}`
     typed.set(word, one.cookie)
+    changers.add(userOf(one.cookie))
     lastAct += ` TYPE ${word}@${one.label}${one.inputLocked ? ' held' : connected(one) ? '' : ' apart'}`
     one.inputLocked ? one.held.push(word) : typeInto(docOf(one)!, word)
   }
@@ -519,6 +524,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     }
     lastAct += ` ERASE${last}@${one.label}`
     const apart = !connected(one)
+    changers.add(userOf(one.cookie))
     window.erase(last.length)
     const after = new Set(wordsOf(window.html()))
     ;[...before].filter(word => !after.has(word)).forEach((word) => {
@@ -554,6 +560,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     }
     const word = wordsOf(html.slice(at))[0]!
     takenOutHow.set(`${word} ${one.label}`, { at: site.clock.now(), apart: !connected(one) })
+    changers.add(userOf(one.cookie))
     movedBy(word, one)
     lastAct += ` SPLIT ${word}@${one.label}`
     site.texts.replace(window.doc, `${html.slice(0, at)}</p><p>${html.slice(at + 1)}`)
@@ -880,6 +887,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       one.conflict = one.again.shift()
       wordsOf(storedHtml()).forEach(word => shown.words.includes(word) || keepable.add(word))
       removed.forEach(word => removedByOp.delete(word))
+      changers.add(userOf(one.cookie))
       one.window.send({ type: 'start', opId, op: { kind: 'keep', room: one.window.room, update: Y.encodeStateAsUpdate(shown.doc), seen: Y.encodeSnapshot(Y.snapshot(one.window.doc)) } })
       lastAct += ` KEEP ${one.label} ${opId} ${htmlOf(shown.doc)}`
       return
@@ -1036,6 +1044,13 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
 
   function checkWrites() {
     discardsShown()
+    for (const { iri, contributors } of site.api.signed.slice(checkedSigned)) {
+      const strangers = contributors.filter(user => !changers.has(user))
+      strangers.length && fail('C1', `a save of ${iri} named ${strangers.join(', ')}, who never changed the text`)
+    }
+    checkedSigned = site.api.signed.length
+    site.api.claimsRefused > claimsReported && fail('C5', `the API refused ${site.api.claimsRefused - claimsReported} signed claims`)
+    claimsReported = site.api.claimsRefused
     for (const html of ownerWrites.slice(checkedWrites)) {
       const back = wordsOf(html).filter(word => removedByOp.has(word) && !discardBack.has(word))
       back.length && fail('I7', `${back.join(', ')} came back after an op removed them: ${html}`)
