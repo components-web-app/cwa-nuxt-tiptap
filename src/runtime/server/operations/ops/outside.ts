@@ -1,9 +1,7 @@
-// Outside: a write that landed elsewhere, already in the API, becomes the room's text and its target, with "Changed outside the editor"; one that left the text as the room holds it only moves the target and its row, and one whose row, written for that version and its HTML, holds only what the room holds, such as the room's own save whose answer hasn't come back, is no change: the target moves on to it, as its last save.
+// Outside: a write that landed elsewhere, already in the API, becomes the room's text and its target, with "Changed outside the editor"; one that left the text as the room holds it only moves the target and its row, and one that is the room's own saved past, such as the room's own save whose answer hasn't come back, is no change: the target moves on to it, as its last save.
 import * as Y from 'yjs'
 import type { Fresh, OwnerCore } from '../../owner/core'
-import { lastSaved } from '../../saving/adopt'
-import { forkOf } from '../../text/fork'
-import { holdsAll } from '../../text/holds'
+import { lastSaved, pastOfRoom as pastOf } from '../../saving/adopt'
 import type { OpDescription } from '../op'
 import { targetOf } from '../edit'
 import { nameFor, noticeOf } from '../notice'
@@ -24,15 +22,13 @@ export async function movedOnly(core: OwnerCore, fresh: Extract<Fresh, { gone: f
 }
 
 export function pastOfRoom(core: OwnerCore, fresh: Extract<Fresh, { gone: false }>) {
-  const { row, iri, version, html } = fresh
-  const { doc, target } = core.room()
-  if (!row || row.forVersion !== version || row.htmlHash !== core.texts.hash(html) || !holdsAll(doc, row.y)) {
+  const room = core.room()
+  const past = pastOf(fresh, room, core.texts.hash)
+  if (!past) {
     return false
   }
-  if (iri !== target.iri || version > target.version) {
-    const saved = forkOf(row.y)
-    core.retarget(targetOf(core, fresh), { y: row.y, snapshot: Y.snapshot(saved), html })
-    saved.destroy()
+  if (fresh.iri !== room.target.iri || fresh.version > room.target.version) {
+    core.retarget(past.target, past.saved)
   }
   return true
 }

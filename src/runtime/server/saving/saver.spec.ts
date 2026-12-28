@@ -316,7 +316,7 @@ describe('each answer of the API leads to its one next step (final.md §4)', () 
     expect([outcome, world.heard.later.length, world.heard.outside.length, world.writes().length, world.room.target.iri, world.room.saved.html]).toEqual(['saved', 0, 0, 1, D, '<p>Start more</p>'])
   })
 
-  test('no answer, and a re-read shows the write never landed, then it lands after all: the next save takes it as the room\'s own', async () => {
+  test('no answer, and a re-read shows the write never landed, then it lands after all: the next save adopts it as the room\'s past and writes its own words over it', async () => {
     const world = await createSavingWorld()
     world.fault(isWrite, 'lost')
     world.write('<p>Start more</p>')
@@ -325,7 +325,20 @@ describe('each answer of the API leads to its one next step (final.md §4)', () 
     world.fake.handle(late.cookie, late.path, { method: 'PATCH', headers: { 'if-match': late.ifMatch! }, body: late.body })
     world.write('<p>Start more typed</p>')
 
-    expect([given, await world.save(), world.heard.outside.length, world.room.target.iri, world.room.saved.html]).toEqual(['failed', 'saved', 0, D, '<p>Start more</p>'])
+    expect([given, await world.save(), world.heard.outside.length, world.writes().length, world.room.target.iri, world.room.saved.html, world.api.draft?.html]).toEqual(['failed', 'saved', 0, 3, D, '<p>Start more typed</p>', '<p>Start more typed</p>'])
+  })
+
+  test('a row that holds a write given up on but not all of which the room holds is a change from outside', async () => {
+    const world = await createSavingWorld()
+    const elsewhere = docOfY(Y.encodeStateAsUpdate(world.doc))
+    elsewhere.transact(() => texts.replace(elsewhere, '<p>Start elsewhere</p>'))
+    world.fault(isWrite, 'lost')
+    const given = await world.saveInput(world.input(elsewhere))
+    const late = world.writes()[0]!
+    world.fake.handle(late.cookie, late.path, { method: 'PATCH', headers: { 'if-match': late.ifMatch! }, body: late.body })
+    world.write('<p>Start typed</p>')
+
+    expect([given, await world.save(), world.heard.outside.length, world.room.saved.html]).toEqual(['failed', 'outside', 1, '<p>Start</p>'])
   })
 
   test('a re-read that fails is tried again later with the same cookie', async () => {
@@ -736,7 +749,7 @@ describe('a save carrying an op\'s edit the room doesn\'t hold yet', () => {
     expect([given, next, world.heard.outside.length, texts.toHtml(world.doc)]).toEqual(['failed', 'outside', 1, '<p>Start typed</p>'])
   })
 
-  test('given up on, leaves an earlier save that never answered still the room\'s own when it lands after all', async () => {
+  test('given up on, an earlier save that never answered is adopted when it lands after all, and the next save\'s words are written over it', async () => {
     const world = await drafted()
     world.fault(isWrite, 'lost')
     world.write('<p>Start more typed</p>')
@@ -747,7 +760,7 @@ describe('a save carrying an op\'s edit the room doesn\'t hold yet', () => {
     world.fake.handle(late.cookie, late.path, { method: 'PATCH', headers: { 'if-match': late.ifMatch! }, body: late.body })
     world.write('<p>Start more typed again</p>')
 
-    expect([await world.save(), world.heard.outside.length, world.room.saved.html]).toEqual(['saved', 0, '<p>Start more typed</p>'])
+    expect([await world.save(), world.heard.outside.length, world.room.saved.html, world.api.draft?.html]).toEqual(['saved', 0, '<p>Start more typed again</p>', '<p>Start more typed again</p>'])
   })
 
   test('leaves the room as it was when the owner stands down before it lands there', async () => {
