@@ -156,6 +156,7 @@ export function createOwner(deps: OwnerDeps) {
     hold(on) {
       saves.hold(on)
       autosave.hold(on)
+      on || autosave.changed()
     },
     save,
     typist: () => claims.typist(),

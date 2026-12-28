@@ -137,6 +137,15 @@ describe('writes through another server', () => {
     expect([other.status, draft.status, fetch.mock.calls.map(([url, request]) => [request.method, url.slice(API_URL.length), request.headers.cookie])]).toEqual([MISDIRECTED, 200, [['GET', LIVE, 'session=bob'], ['PATCH', DRAFT, 'session=bob']]])
   })
 
+  test('a relay asked to write to an address it has not seen, when the text\'s published version reads as gone, answers that it is gone and writes nothing', async () => {
+    const fetch = vi.fn(async (_url: string, _request: { method: string }) => ({ status: 404, headers: {}, body: {} }))
+    const writes = createRelayWrites({ apiUrl: API_URL, fetch, connection: () => held(), highestTerm: () => true })
+
+    const answer = await writes.run('conn-1', { kind: 'write', iri: DRAFT, background: false, body: { html: '<p>A</p>' } }, 1)
+
+    expect([answer.status, fetch.mock.calls.map(([, request]) => request.method)]).toEqual([404, ['GET']])
+  })
+
   test('a relay writes a state row it has not seen only once the API, read with that connection\'s cookie, lists it for the text', async () => {
     const ROW = '/_/collaboration_states/7'
     const fetch = vi.fn(async (_url: string, request: { method: string }) => ({ status: 200, headers: {}, body: request.method === 'GET' ? { member: [{ '@id': ROW }] } : { '@id': ROW } }))
