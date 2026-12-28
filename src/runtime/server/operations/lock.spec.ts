@@ -196,15 +196,18 @@ describe('an outside op that takes nothing in', () => {
     expect([failed, world.html(), world.room.target.iri]).toEqual([['<p>Start</p>', false], '<p>Theirs</p>', DRAFT])
   })
 
-  test('its edit\'s save failed is tried again, the text read once', async () => {
+  test.each([
+    ['refused is tried again, the text read once', 'refused', 1],
+    ['whose outcome is unknown still takes the text in at once, never read again', 'unknown', 0],
+  ] as const)('its edit\'s row write %s', async (_, written, read) => {
     const { world, pipeline } = ready()
     const write = world.core.writeRow
-    const read = world.core.fresh
+    const fresh = world.core.fresh
     let reads = 0
-    world.core.writeRow = async () => undefined
+    world.core.writeRow = async () => written
     world.core.fresh = (iri) => {
       reads++
-      return read(iri)
+      return fresh(iri)
     }
     world.api.set(LIVE, { draft: false, version: 2, html: '<p>Theirs</p>' })
     pipeline.outside(theirs)
@@ -213,7 +216,7 @@ describe('an outside op that takes nothing in', () => {
     reads = 0
     await world.advance(5000)
 
-    expect([world.html(), world.room.target.version, reads]).toEqual(['<p>Theirs</p>', 2, 1])
+    expect([world.html(), world.room.target.version, reads]).toEqual(['<p>Theirs</p>', 2, read])
   })
 
   test('a server never answered, tried again once the API holds the room\'s text once more, only moves the target and lets saves go', async () => {

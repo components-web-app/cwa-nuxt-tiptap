@@ -18,7 +18,7 @@ export async function movedOnly(core: OwnerCore, fresh: Extract<Fresh, { gone: f
   core.retarget(target, now)
   core.log('moved', { kind: 'outside', version: fresh.version })
   const row = await core.writeRow(target, now.y, fresh.html)
-  row && core.retarget({ ...target, row }, now)
+  typeof row === 'string' || core.retarget({ ...target, row }, now)
   return true
 }
 
