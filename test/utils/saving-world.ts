@@ -234,6 +234,9 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
     writes: () => calls.filter(isWrite),
     save: (holder: Holder = alice, options?: SaveOptions) => saver.save(input(), holder, { stale: staleFrom(world.ops), ...options }),
     saveInput: (given: SaveInput, holder: Holder = alice, options?: SaveOptions) => saver.save(given, holder, { stale: staleFrom(world.ops), ...options }),
+    lockOp() {
+      world.ops++
+    },
     moveTarget(target: Target, saved?: Saved) {
       world.ops++
       deps.retarget(target, saved)
