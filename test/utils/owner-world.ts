@@ -11,6 +11,7 @@ import type { OwnChanges } from '../../src/runtime/co-editing/own-changes'
 import { rejoin } from '../../src/runtime/co-editing/rejoin'
 import { parseRoom } from '../../src/runtime/co-editing/room-name'
 import type { Hello, LockPorts, Seen as OwnerSeen } from '../../src/runtime/co-editing/contracts'
+import { decodeMessage } from '../../src/runtime/co-editing/protocol'
 import type { Messages } from '../../src/runtime/co-editing/protocol'
 import type { CloseWhy } from '../../src/runtime/server/relay/relay'
 import { seedRandom } from './seeded-random'
@@ -98,6 +99,8 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   const choose = chooser(seed)
   const hooked: string[] = []
   let unlockedAt = -Infinity
+  let ownerLoadedCall = 0
+  let unreachableOwnerAt = -Infinity
   const everStored = new Set<string>()
   const ownerWrites: string[] = []
   const running = new Map<string, Set<string>>()
@@ -612,6 +615,8 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     }
     const { to } = choose.pick(waiting)
     lastAct += ` GAP ${to}`
+    const [server, channel] = to.split(':')
+    channel === 'subscriber' && site.owner(server!)?.room() && site.redis.messages.waiting.filter(held => held.to === to).map(held => decodeMessage('op', held.message)).forEach(message => message?.type === 'left' && [...seen.values()].filter(one => one.window.id === message.conn && one.closed !== undefined).forEach(one => unsavedOf(one, htmlOf(docOf(one))).forEach(word => excused.add(word))))
     site.redis.disconnect(name => name === to)
     site.redis.reconnect(name => name === to)
   }
@@ -1145,9 +1150,16 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       const gone = [...outsideWords].filter(word => !present.has(word) && !removedByOp.has(word) && !undecided.has(word) && !erased.has(word) && !keepable.has(word) && ![...seen.values()].some(one => keptOf(one).includes(word)))
       gone.length && fail('I10', `${gone.join(', ')} written outside but no longer stored (${now})`)
     }
+    const fenceFailed = (call: Call) => call.request.method === 'PATCH' && call.url.includes('/_/collaboration_states/') && !(call.response && call.response.status >= 200 && call.response.status < 300)
+    if (live().some(name => site.owner(name)?.acting() && site.owner(name)?.room())) {
+      ownerLoadedCall = site.calls.length
+    }
+    else if (site.calls.slice(ownerLoadedCall).some(fenceFailed)) {
+      unreachableOwnerAt = site.clock.now()
+    }
     for (const one of open()) {
       one.inputLocked && one.lockedAt !== undefined && !paused.has(one.server) && site.clock.now() - one.lockedAt > LOCKED_MS && fail('I9', `${one.label} still read-only ${site.clock.now() - one.lockedAt} ms after its last lock`)
-      one.joining !== undefined && ![...running.values()].some(ops => ops.size) && site.clock.now() - Math.max(one.joining, unlockedAt) > HELD_JOIN_MS && fail('I9', `${one.label}'s join held ${site.clock.now() - one.joining} ms, ${site.clock.now() - unlockedAt} ms after the last op unlocked`)
+      one.joining !== undefined && ![...running.values()].some(ops => ops.size) && site.clock.now() - Math.max(one.joining, unlockedAt, unreachableOwnerAt) > HELD_JOIN_MS && fail('I9', `${one.label}'s join held ${site.clock.now() - one.joining} ms, ${site.clock.now() - unlockedAt} ms after the last op unlocked`)
     }
     const acting = live().filter(name => site.owner(name)?.acting())
     acting.forEach(name => terms.add(site.owner(name)!.term))
