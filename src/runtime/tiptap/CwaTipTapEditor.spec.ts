@@ -196,12 +196,6 @@ describe('CwaTipTapEditor: stored HTML as it comes and goes', () => {
     expect([session.deps.baseURL, session.deps.name()]).toEqual(['/sub/', TEXT])
   })
 
-  test('joins its shared text as the person signed in, by their IRI, so a window\'s unsaved words are only ever theirs', async () => {
-    const { session } = await mountEditor('<p>Hello</p>')
-
-    expect(session.deps.user()).toBe('/users/me')
-  })
-
   test('typing in a shared text never writes the field\'s model, so the module never holds it as unsent', async () => {
     const { editor, writes } = await mountEditor('<p>Hello</p>')
 

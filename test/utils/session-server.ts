@@ -1,4 +1,4 @@
-// A stand-in for the site's server as a text's session sees it: the editor IDs it issues, 53 bits wide, or refuses or fails to, Hocuspocus 4's tab socket and session-aware providers, emitting their events in the real order, and rooms with real Yjs documents that refuse a join with a reason when told, relay typing, drop a gone session's messages, answer `hello` and flushes, and speak the window messages.
+// A stand-in for the site's server as a text's session sees it: the editor IDs it issues, 53 bits wide, to the person the page's cookie names, or refuses or fails to, Hocuspocus 4's tab socket and session-aware providers, emitting their events in the real order, and rooms with real Yjs documents that refuse a join with a reason when told, relay typing, drop a gone session's messages, answer `hello` and flushes, and speak the window messages.
 import * as Y from 'yjs'
 import { Awareness } from 'y-protocols/awareness'
 import { decodeMessage, encodeMessage } from '../../src/runtime/co-editing/protocol'
@@ -10,6 +10,9 @@ type Listener = (...args: any[]) => void
 type ToWindow = Messages['toWindow']
 type FromWindow = Messages['fromWindow']
 type Hello = Extract<ToWindow, { type: 'hello' }>
+
+export const ANN = '/_/users/ann'
+export const BOB = '/_/users/bob'
 
 class Emitter {
   listeners = new Map<string, Listener[]>()
@@ -83,7 +86,7 @@ export function createSessionServer() {
   const waitingJoins: (() => void)[] = []
   let clients = 7000
   const asks: { text?: string, gen?: number, credentials?: string }[] = []
-  const issuing = { answers: [] as (number | 'unreachable')[], next: 2 ** 53 - 10_000, hold: false, held: [] as (() => void)[] }
+  const issuing = { answers: [] as (number | 'unreachable')[], next: 2 ** 53 - 10_000, hold: false, held: [] as (() => void)[], user: ANN }
 
   async function fetch(_url: string, init?: { body?: string, credentials?: string }) {
     const { text, gen } = JSON.parse(init?.body ?? '{}') as { text?: string, gen?: number }
@@ -94,7 +97,7 @@ export function createSessionServer() {
       throw new TypeError('Failed to fetch')
     }
     const clientId = issuing.next++
-    return { ok: status === 200, status, json: async () => status === 200 ? { clientId, grant: `1800000000000.g${clientId}` } : {} }
+    return { ok: status === 200, status, json: async () => status === 200 ? { clientId, grant: `1800000000000.g${clientId}`, user: issuing.user } : {} }
   }
 
   function room(name: string) {
@@ -349,6 +352,10 @@ export function freshServer() {
 }
 
 export const issuingFetch = (url: string, init?: { credentials?: string }) => current.fetch(url, init)
+
+export function signIn(user: string) {
+  current.issuing.user = user
+}
 
 export const hocuspocusDouble = {
   WebSocketStatus: { Connected: 'connected', Disconnected: 'disconnected', Connecting: 'connecting' },

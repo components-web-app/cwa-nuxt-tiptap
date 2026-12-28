@@ -1,5 +1,6 @@
 // Records what a window's own transactions did to a text's document, every clientID it typed under and every delete it made, takes on another join's as its own, keeping only the deletes its document holds, and tells which of those IDs hold words a save lacks, whether a save's snapshot lacks any of it, or deletes words it had not saved before the op, in that document or a copy of it.
 import * as Y from 'yjs'
+import { copyOf } from './copy'
 import { anyDeleted, deletedIn, heldIn } from './delete-sets'
 import type { DeleteSet } from './delete-sets'
 
@@ -63,8 +64,7 @@ export function ownChanges(doc: Y.Doc, fromRoom: (origin: unknown) => boolean): 
         return true
       }
       const saved = readSnapshot(base).sv
-      const after = new Y.Doc({ gc: false })
-      Y.applyUpdate(after, Y.encodeStateAsUpdate(on))
+      const after = copyOf(on)
       Y.applyUpdate(after, edit)
       const removed = Y.snapshot(after).ds
       after.destroy()
