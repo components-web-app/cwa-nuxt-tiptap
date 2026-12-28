@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
-import { callsOf, importsOf } from './utils/source-rules'
+import { assignmentsOf, callsOf, importsOf } from './utils/source-rules'
 
 const FIXTURE = join(mkdtempSync(join(tmpdir(), 'source-rules-')), 'fixture.ts')
 writeFileSync(FIXTURE, `import { createInbox, other as renamed } from '../linking/inbox'\nimport type { Op } from '../../co-editing/protocol'\nimport * as Y from 'yjs'\nimport plain from 'plain'\nimport 'side-effect'\nexport { thing } from './thing'\n\nconst doc = new Y.Doc({ gc: false })\nconst map = new Map\nY.applyUpdate(doc, new Uint8Array())\ncreateInbox<Op>().put(renamed)\ncore.acting()\nx?.acting()\n;(core as any).acting()\nthis.held!.close()\nfunction later() {\n  return plain(doc).value.run()\n}\n`)
@@ -23,4 +23,11 @@ test('callsOf names each callee in source order, past optional chains, parenthes
 
 test('importsOf reads a path from the repo root', () => {
   expect(importsOf('src/runtime/server/linking/inbox.spec.ts')).toContainEqual({ name: 'createInbox', from: './inbox' })
+})
+
+test('assignmentsOf names what each assignment writes to, in source order, past parentheses and non-null, compound ones included', () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'source-rules-')), 'assignments.ts')
+  writeFileSync(file, `let total = 0\ntotal += 1\ndoc.clientID = 7\n;(context as any).accepted = []\nthis.held!.ids ??= new Set()\nconst same = doc.clientID === 7\nfunction later() {\n  fork.clientID = next()\n}\n`)
+
+  expect(assignmentsOf(file)).toEqual(['total', 'doc.clientID', 'context.accepted', 'this.held.ids', 'fork.clientID'])
 })

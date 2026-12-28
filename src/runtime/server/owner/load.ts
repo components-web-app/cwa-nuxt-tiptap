@@ -2,6 +2,7 @@
 import * as Y from 'yjs'
 import { roomName } from '../../co-editing/room-name'
 import type { Written } from '../saving/api-writes'
+import { forkOf } from '../text/fork'
 import type { Row, Unread } from '../text/state-row'
 import type { Fresh, OwnerTexts, Saved, Target, TextRoom } from './core'
 import type { Fenced } from './fence'
@@ -32,8 +33,7 @@ export interface LoadDeps {
 }
 
 export function savedOf(y: Uint8Array, texts: OwnerTexts): Saved {
-  const doc = new Y.Doc({ gc: false })
-  Y.applyUpdate(doc, y)
+  const doc = forkOf(y)
   const saved = { y, snapshot: Y.snapshot(doc), html: texts.toHtml(doc) }
   doc.destroy()
   return saved

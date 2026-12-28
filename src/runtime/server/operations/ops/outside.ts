@@ -2,6 +2,7 @@
 import * as Y from 'yjs'
 import type { Fresh, OwnerCore } from '../../owner/core'
 import { lastSaved } from '../../saving/adopt'
+import { forkOf } from '../../text/fork'
 import { holdsAll } from '../../text/holds'
 import type { OpDescription } from '../op'
 import { targetOf } from '../edit'
@@ -29,8 +30,7 @@ export function pastOfRoom(core: OwnerCore, fresh: Extract<Fresh, { gone: false 
     return false
   }
   if (iri !== target.iri || version > target.version) {
-    const saved = new Y.Doc({ gc: false })
-    Y.applyUpdate(saved, row.y)
+    const saved = forkOf(row.y)
     core.retarget(targetOf(core, fresh), { y: row.y, snapshot: Y.snapshot(saved), html })
     saved.destroy()
   }

@@ -33,6 +33,21 @@ vi.mock('./access/grants', async (original) => {
   const real = await original<typeof import('./access/grants')>()
   return { ...real, newClientId: () => issuing.next.shift() ?? real.newClientId() }
 })
+vi.mock('./text/fork', async (original) => {
+  const real = await original<typeof import('./text/fork')>()
+  return {
+    ...real,
+    forkOf: (...given: Parameters<typeof real.forkOf>) => {
+      const queued = issuing.next.splice(0)
+      try {
+        return real.forkOf(...given)
+      }
+      finally {
+        issuing.next.unshift(...queued)
+      }
+    },
+  }
+})
 vi.mock('./linking/linked-servers', async original => ({ ...await original<object>(), linkServers: (...given: unknown[]) => site.linking?.() ?? original<{ linkServers: (...given: unknown[]) => unknown }>().then(({ linkServers }) => linkServers(...given)) }))
 
 const running: (() => Promise<void>)[] = []

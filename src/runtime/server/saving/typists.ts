@@ -2,6 +2,7 @@
 import * as Y from 'yjs'
 import { covers, insertsWithin, ofClients, overlap, rangesOf } from '../../co-editing/delete-sets'
 import type { DeleteSet } from '../../co-editing/delete-sets'
+import { forkOf } from '../text/fork'
 import type { Accepted } from '../text/update-guard'
 
 interface Typist {
@@ -92,8 +93,7 @@ export function createTypists({ connectionOf, claim }: { connectionOf: Connectio
       if (!typist) {
         return { clientIds: [], undo: new Uint8Array() }
       }
-      const copy = new Y.Doc({ gc: false })
-      Y.applyUpdate(copy, Y.encodeStateAsUpdate(typist.doc))
+      const copy = forkOf(typist.doc)
       const before = Y.encodeStateVector(copy)
       const undo = new Y.UndoManager(copy, { captureTimeout: 0 })
       undo.undoStack = typist.undo.undoStack.map(({ insertions, deletions }) => ({ insertions, deletions, meta: new Map() })) as typeof undo.undoStack

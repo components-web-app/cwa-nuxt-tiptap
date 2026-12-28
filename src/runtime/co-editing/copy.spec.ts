@@ -27,3 +27,11 @@ test('a copy keeps the items deleted in it, so a snapshot of it from before read
 
   expect([doc.getText('t').toString(), Y.createDocFromSnapshot(copy, before).getText('t').toString()]).toEqual(['world', 'world'])
 })
+
+test('a copy of a state holds that state and keeps every item it deleted', () => {
+  const { doc, before } = typed()
+
+  const copy = copyOf(Y.encodeStateAsUpdate(doc))
+
+  expect([copy.getText('t').toString(), Y.createDocFromSnapshot(copy, before).getText('t').toString()]).toEqual(['world', 'Hello world'])
+})
