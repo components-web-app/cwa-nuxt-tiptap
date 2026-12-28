@@ -88,13 +88,8 @@ export function createOwner(deps: OwnerDeps) {
     }
   }
 
-  async function writeRow(target: Target, y: Uint8Array, html: Html): Promise<Written> {
-    if (!room) {
-      return 'refused'
-    }
-    const written = await reads.writeRow(target, { y, gen: room.gen, lineage: room.lineage, term: term.term, server, ops: counter.ops() }, texts.hash(html))
-    typeof written === 'string' || room?.target.iri !== target.iri || (room.target = { ...room.target, row: written })
-    return written
+  function writeRow(target: Target, y: Uint8Array, html: Html): Promise<Written> {
+    return room ? reads.writeRow(target, { y, gen: room.gen, lineage: room.lineage, term: term.term, server, ops: counter.ops() }, texts.hash(html)) : Promise.resolve('refused')
   }
 
   function sendOp(body: OpBody) {

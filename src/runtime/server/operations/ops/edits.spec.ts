@@ -243,6 +243,17 @@ describe('an outside write of the text an op put in, after that op\'s row write\
   })
 })
 
+describe('an outside write that only moves the target', () => {
+  test.each(['refused', 'unknown'] as const)('whose row write is %s moves the target with no row', async (written) => {
+    const { world, pipeline } = ready()
+    world.core.writeRow = async () => written
+    pipeline.outside(theirs(false, 2, '<p>Start</p>'))
+    await world.advance(2000)
+
+    expect([world.of('lock').length, world.room.target.version, world.room.target.row]).toEqual([0, 2, undefined])
+  })
+})
+
 describe('an op\'s edit goes into the room only once it is saved', () => {
   test('an owner standing down while the edit\'s row is written leaves the room without it', async () => {
     const { world, pipeline } = ready()

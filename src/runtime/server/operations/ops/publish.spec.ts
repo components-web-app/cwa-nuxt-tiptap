@@ -34,6 +34,15 @@ describe('publish', () => {
     ])
   })
 
+  test.each(['refused', 'unknown'] as const)('whose live version\'s row write is %s never asks the module to publish, and leaves the room and its target as they were', async (written) => {
+    const { world, atGo } = publishing()
+    world.core.writeRow = async () => written
+    world.start(publish())
+    await world.advance(2000)
+
+    expect([atGo, world.of('go'), world.html(), world.room.target.iri, world.of('fail').length]).toEqual([[], [], '<p>Draft words</p>', DRAFT, 1])
+  })
+
   test('settles the target on the live version, and leaves the room as it was when the publish kept the HTML, with "Published by X"', async () => {
     const { world, unlocked } = publishing()
     const before = Y.encodeStateVector(world.doc)
