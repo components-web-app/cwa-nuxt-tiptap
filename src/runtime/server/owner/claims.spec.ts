@@ -49,4 +49,13 @@ describe('the claims an owner saves as', () => {
 
     expect([claims.claimed('a1'), claims.claimed('a2'), claims.typist()]).toEqual([false, true, { server: 'a', conn: 'a2' }])
   })
+
+  test('a save clears a claim heard at the very moment its state was taken', () => {
+    const { claims, later } = claimsOn(['a1'])
+    later(10)
+    claims.typed({ server: 'a', conn: 'a1' })
+    claims.saved(10)
+
+    expect(claims.claimed('a1')).toBe(false)
+  })
 })

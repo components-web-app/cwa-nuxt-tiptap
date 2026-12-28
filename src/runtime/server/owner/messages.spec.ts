@@ -243,6 +243,35 @@ describe('what a text\'s owner hears', () => {
     expect(claims.claimed('c1')).toBe(true)
   })
 
+  test('a connection closed by a refusal is never the typist again, even when its server lists it once more', () => {
+    const { heard, claims } = world()
+    heard.heard(op({ type: 'here', server: 'b', conns: { c1: NAME } }))
+    heard.heard(op({ type: 'typed', server: 'b', conn: 'c1', room: NAME }))
+    const before = claims.typist()
+    heard.heard(op({ type: 'refused', conn: 'c1', room: NAME, clientIds: [4], undo: new Uint8Array([1]) }))
+    heard.heard(op({ type: 'here', server: 'b', conns: { c1: NAME } }))
+
+    expect([before, claims.typist()]).toEqual([{ server: 'b', conn: 'c1' }, undefined])
+  })
+
+  test('a closed connection that types again is open again, and its claim counts', () => {
+    const { heard, claims } = world()
+    heard.heard(op({ type: 'here', server: 'b', conns: { c1: NAME } }))
+    heard.heard(op({ type: 'refused', conn: 'c1', room: NAME, clientIds: [4], undo: new Uint8Array([1]) }))
+    heard.heard(op({ type: 'typed', server: 'b', conn: 'c1', room: NAME }))
+
+    expect(claims.typist()).toEqual({ server: 'b', conn: 'c1' })
+  })
+
+  test('a leaver\'s claim goes as soon as it has left, while the save made as them is still out', () => {
+    const { heard, claims, deps } = world()
+    deps.save.mockReturnValueOnce(new Promise(() => {}))
+    heard.heard(op({ type: 'typed', server: 'b', conn: 'c1', room: NAME }))
+    heard.heard(op({ type: 'left', server: 'b', conn: 'c1', room: NAME, update: Y.encodeStateAsUpdate(new Y.Doc()) }))
+
+    expect([deps.save.mock.calls.length, claims.claimed('c1')]).toEqual([1, false])
+  })
+
   test('a refusal naming an older room is ignored, so its undo never brings that room\'s text into this one', () => {
     const { heard, pipeline } = world()
     heard.heard(op({ type: 'refused', conn: 'c1', room: 'example.com/c/1#html@1', clientIds: [4], undo: new Uint8Array([1]) }))
