@@ -130,6 +130,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   const removedByOp = new Set<string>()
   const deletedFromDraft = new Set<string>()
   const keepable = new Set<string>()
+  const undecided = new Set<string>()
   const outsideWords = new Set<string>()
   const crashed = new Set<string>()
   const paused = new Map<string, number>()
@@ -661,11 +662,23 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
 
   function notKept(keeping: Keeping) {
     const others = [...seen.values()].flatMap(other => [...other.keeping.values()]).filter(other => other !== keeping)
-    const rooms = live().filter(name => site.owner(name)?.acting()).flatMap(name => wordsOf(htmlOf(site.owner(name)!.room()?.doc)))
     const removing = (word: string) => admins.some(({ finished, removed }) => !finished && removed?.has(word))
-    for (const word of keeping.removed.filter(word => !wordsOf(storedHtml()).includes(word) && (!rooms.includes(word) || removing(word)))) {
+    for (const word of keeping.removed.filter(word => !wordsOf(storedHtml()).includes(word))) {
       const other = others.find(other => other.words.includes(word))
-      other ? other.removed.push(word) : removedByOp.add(word)
+      other ? other.removed.push(word) : roomWords().includes(word) && !removing(word) ? undecided.add(word) : removedByOp.add(word)
+    }
+  }
+
+  function roomWords() {
+    return live().filter(name => site.owner(name)?.acting()).flatMap(name => wordsOf(htmlOf(site.owner(name)!.room()?.doc)))
+  }
+
+  function settleUndecided() {
+    const stored = wordsOf(storedHtml())
+    const rooms = roomWords()
+    for (const word of [...undecided].filter(word => stored.includes(word) || !rooms.includes(word))) {
+      undecided.delete(word)
+      stored.includes(word) || removedByOp.add(word)
     }
   }
 
@@ -843,11 +856,11 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     if (choose.chance(0.5)) {
       const opId = `keep-${++opCount}`
       checkWrites()
-      const removed = shown.words.filter(word => removedByOp.has(word))
+      const removed = shown.words.filter(word => removedByOp.has(word) || undecided.has(word))
       one.keeping.set(opId, { words: shown.words, doc: shown.doc, removed })
       one.conflict = one.again.shift()
       wordsOf(storedHtml()).forEach(word => shown.words.includes(word) || keepable.add(word))
-      removed.forEach(word => removedByOp.delete(word))
+      removed.forEach(word => (removedByOp.delete(word), undecided.delete(word)))
       one.window.send({ type: 'start', opId, op: { kind: 'keep', room: one.window.room, update: Y.encodeStateAsUpdate(shown.doc), seen: Y.encodeSnapshot(Y.snapshot(one.window.doc)) } })
       lastAct += ` KEEP ${one.label} ${opId} ${htmlOf(shown.doc)}`
       return
@@ -1043,8 +1056,9 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       }
     }
     if (goneAt === undefined) {
+      settleUndecided()
       const present = new Set(wordsOf(storedHtml()))
-      const gone = [...outsideWords].filter(word => !present.has(word) && !removedByOp.has(word) && !erased.has(word) && !keepable.has(word) && ![...seen.values()].some(one => keptOf(one).includes(word)))
+      const gone = [...outsideWords].filter(word => !present.has(word) && !removedByOp.has(word) && !undecided.has(word) && !erased.has(word) && !keepable.has(word) && ![...seen.values()].some(one => keptOf(one).includes(word)))
       gone.length && fail('I10', `${gone.join(', ')} written outside but no longer stored (${now})`)
     }
     for (const one of open()) {
