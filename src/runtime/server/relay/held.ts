@@ -6,6 +6,7 @@ import { namesOf } from '../owner/names'
 import type { Text } from '../owner/names'
 import type { Bus } from '../owner/bus'
 import type { Clock, Redis } from '../owner/ports'
+import { createInbox } from '../linking/inbox'
 import { createRelayOps } from './ops'
 import type { CloseWhy, OpConnection } from './ops'
 import { createHellos } from './hello'
@@ -59,15 +60,9 @@ export async function holdText(text: Text, deps: HeldDeps) {
     lost: deps.lost,
   })
 
-  let behind: Promise<void> | undefined
-  function heard(message: Op) {
-    const turn = behind ? behind.then(() => hear(message)) : hear(message)
-    if (turn) {
-      const next = turn.catch(() => {})
-      behind = next
-      next.then(() => behind === next && (behind = undefined))
-    }
-  }
+  const inbox = createInbox<Op>()
+  inbox.open(hear)
+  const heard = (message: Op) => inbox.put(message)
 
   function hear(message: Op) {
     if (message.term < held.highest) {
