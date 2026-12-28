@@ -2,9 +2,11 @@ import { describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { deferred } from '../../../../test/utils/deferred'
 import { createRelayWorld, LIVE, roomAt, SITE } from '../../../../test/utils/relay-world'
+import type { RelayWindow, RelayWorld } from '../../../../test/utils/relay-world'
 import type { Messages } from '../../co-editing/protocol'
 import { personKey } from '../access/access'
 import { RENEW_MS } from '../owner/lease'
+import { namesOf } from '../owner/names'
 import type { ApiFetch } from '../owner/ports'
 import type { createHellos } from './hello'
 import type { RelayOps } from './ops'
@@ -316,6 +318,61 @@ describe('a window\'s starts and their access checks', () => {
     hear({ type: 'locked', opId: 'op-1', sv: new Uint8Array() })
 
     expect(heard).toEqual(['locked op-1'])
+  })
+})
+
+describe('a join while the text is let go', () => {
+  const later = (depth: number, run: () => void): unknown => depth ? Promise.resolve().then(() => later(depth - 1, run)) : run()
+
+  async function heldFor(world: RelayWorld, window: RelayWindow) {
+    await world.advance(0)
+    const held = world.relay().holders(world.text).map(({ conn }) => conn)
+    window.send({ type: 'hello' })
+    await world.advance(0)
+    await world.say({ type: 'hello', id: world.of('ask').at(-1)?.id ?? 'none', gen: 0, ops: 0, base: new Uint8Array([0, 0]) })
+    return { held, told: window.told('hello').length }
+  }
+
+  test('a join whose text would be let go while it rechecks the lock keeps the text held and joins it (finding 3)', async () => {
+    const seen: unknown[] = []
+    const wanted: unknown[] = []
+    for (let depth = 0; depth <= 12; depth++) {
+      const world = await createRelayWorld()
+      const alice = await world.open()
+      const bob = await world.open({ joining: () => later(depth, () => alice.close()) })
+      seen.push({ depth, ...await heldFor(world, bob) })
+      wanted.push({ depth, held: [bob.id], told: 1 })
+    }
+
+    expect(seen).toEqual(wanted)
+  })
+
+  test('a text stays held until every join in progress on it has ended', async () => {
+    const seen: unknown[] = []
+    const wanted: unknown[] = []
+    for (let depth = 0; depth <= 12; depth++) {
+      const world = await createRelayWorld()
+      const alice = await world.open()
+      const bob = await world.open({
+        joining: () => {
+          void world.relay().join({ id: 'loader', text: world.text, iri: LIVE, room: roomAt(), cookie: 'loader', canWrite: true })
+          world.relay().leave('loader')
+          later(depth, () => alice.close())
+        },
+      })
+      seen.push({ depth, ...await heldFor(world, bob) })
+      wanted.push({ depth, held: [bob.id], told: 1 })
+    }
+
+    expect(seen).toEqual(wanted)
+  })
+
+  test('a join that ends without joining lets its text go once no window holds it', async () => {
+    const world = await createRelayWorld()
+    await world.open({ joining: window => window.close() })
+    await world.advance(0)
+
+    expect(await world.redis.client('listeners').publish(namesOf(world.text).op, '')).toBe(1)
   })
 })
 

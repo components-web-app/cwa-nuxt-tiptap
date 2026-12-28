@@ -47,13 +47,16 @@ async function world() {
   } as unknown as Relay
   const siteOf = async () => ({ relay })
   const refused = deferred<SessionClose | undefined>()
-  const connection = { socketId: 'socket', sessionId: 'tab', document: { name: roomOf() }, context, close: (close: unknown) => void closes.push(close), sendStateless: (answer: string) => void answers.push(answer) } as unknown as Connection
-  const join = createJoin({ refusal: () => refused.promise, sessions: createSessions(), siteOf, log: () => {} })
-  const leave = createLeave({ sessions: createSessions(), siteOf, forget: () => {}, log: () => {} })
+  let open = true
+  const connection = { socketId: 'socket', sessionId: 'tab', document: { name: roomOf(), hasConnection: () => open }, context, close: (close: unknown) => void closes.push(close), sendStateless: (answer: string) => void answers.push(answer) } as unknown as Connection
+  const sessions = createSessions()
+  const join = createJoin({ refusal: () => refused.promise, sessions, siteOf, log: () => {} })
+  const leave = createLeave({ sessions, siteOf, forget: () => {}, log: () => {} })
   const stateless = createStateless()
 
   return {
     log,
+    sessions,
     answers,
     closes,
     entered,
@@ -61,7 +64,10 @@ async function world() {
     send: (message: Messages['fromWindow']) => stateless({ payload: encodeMessage('fromWindow', message), connection }),
     flush: (flush: string) => stateless({ payload: JSON.stringify({ flush }), connection }),
     connected: () => join({ connection, context, documentName: roomOf() }),
-    disconnect: () => leave({ context, documentName: roomOf() }),
+    disconnect: () => {
+      open = false
+      return leave({ context, documentName: roomOf() })
+    },
   }
 }
 
@@ -116,5 +122,17 @@ describe('what a window sends while its join is checked', () => {
     await settle()
 
     expect(log.filter(entry => (entry as unknown[])[0] === 'heard')).toEqual([])
+  })
+
+  test('a window that leaves while its join is checked is never added or joined', async () => {
+    const { log, sessions, entered, refused, connected, disconnect } = await world()
+    const joined = connected()
+    await disconnect()
+    refused.resolve(undefined)
+    entered.resolve()
+    await joined
+    await settle()
+
+    expect([log, sessions.people().map(({ id }) => id)]).toEqual([[], []])
   })
 })
