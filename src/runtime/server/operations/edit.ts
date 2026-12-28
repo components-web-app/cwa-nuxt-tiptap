@@ -1,4 +1,4 @@
-// Makes an operation's change as one transaction, in the text's room under the owner's origin or in a copy of it to go into the room once saved, takes in that same step what the unlock carries and the save needs, and saves it: a row write when it holds its target's stored text, otherwise a save as someone who typed.
+// Makes an operation's change as one transaction, in the text's room under the owner's origin or in a copy of it to go into the room once saved, takes in that same step what the unlock carries and the save needs, and saves it: a row write when it holds its target's stored text, a copy's taken as saved unless that write was refused, otherwise a save as someone who typed.
 import * as Y from 'yjs'
 import type { Fresh, Html, OwnerCore, SaveInput, SaveOutcome, Saved, Target } from '../owner/core'
 import type { Holder } from '../saving/proxy'
@@ -64,9 +64,13 @@ export async function saveEdit(core: OwnerCore, edited: Edited, holder?: Holder,
   if (edited.state.html !== target.html) {
     return core.save({ ...inputOf(edited.state), ...(apart && { edit: edited.edit }) }, holder)
   }
-  const row = await core.writeRow(target, edited.state.y, target.html)
-  row && core.retarget({ ...target, row }, { ...edited.state, html: target.html })
-  return row ? 'saved' : 'failed'
+  const written = await core.writeRow(target, edited.state.y, target.html)
+  const row = typeof written === 'string' ? undefined : written
+  if (row || (apart && written === 'unknown')) {
+    core.retarget(row ? { ...target, row } : target, { ...edited.state, html: target.html })
+    return 'saved'
+  }
+  return 'failed'
 }
 
 export const targetOf = (core: OwnerCore, fresh: Extract<Fresh, { gone: false }>): Target => ({ iri: fresh.iri, draft: fresh.draft, publishable: core.room().target.publishable, version: fresh.version, html: fresh.html, row: fresh.row, unread: fresh.unread })

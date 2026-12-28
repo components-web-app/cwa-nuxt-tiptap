@@ -51,6 +51,8 @@ export interface SaveInput {
   edit?: Uint8Array
 }
 
+export type Written = Row | 'refused' | 'unknown'
+
 export type SaveOutcome = 'saved' | 'nothing' | 'unsaved' | 'outside' | 'gone' | 'refused' | 'failed' | 'stopped'
 
 export interface OwnerTexts {
@@ -72,6 +74,7 @@ export interface SaverDeps {
   acting: () => boolean
   request: (build: OwnerRequest, iri: string, holder: Holder) => Promise<Answer>
   fresh: (iri: string, holder: Holder) => Promise<Fresh>
+  writeRow: (target: Target, y: Uint8Array, html: Html) => Promise<Written>
   retarget: (target: Target, saved?: Saved) => void
   outside: (fresh: Extract<Fresh, { gone: false }>) => void
   gone: () => void
@@ -112,7 +115,7 @@ export interface OwnerCore {
   typist: () => Holder | undefined
   fresh: (iri: string) => Promise<Fresh>
   request: (build: OwnerRequest, iri: string) => Promise<Answer>
-  writeRow: (target: Target, y: Uint8Array, html: Html) => Promise<Row | undefined>
+  writeRow: (target: Target, y: Uint8Array, html: Html) => Promise<Written>
   retarget: (target: Target, saved?: Saved) => void
   reportSaved: (item: unknown) => void
   standDown: () => void

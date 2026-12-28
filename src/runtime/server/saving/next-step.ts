@@ -1,4 +1,4 @@
-// Turns what an answer means into the one step a save takes next, and decides what a re-read of the text shows: gone, another owner's, our own write landing, a write that never landed, a version to adopt, or a write from outside.
+// Turns what an answer means into the one step a save takes next, and decides what a re-read of the text shows: gone, another owner's, our own write landing, known by its row or, for a write of the HTML alone, by a version moved on to that HTML, a write that never landed, a version to adopt, or a write from outside.
 import type { Row } from '../text/state-row'
 import type { Fresh, Html, Target } from '../owner/core'
 import type { Meaning } from './answer'
@@ -31,6 +31,7 @@ export interface Judging {
   hash: (html: Html) => string
   sent: (state: string) => { htmlHash: string } | undefined
   uncleaned?: string
+  alone?: { html: Html, state: string }
 }
 
 export function stepOf(meaning: Meaning, { iri, published }: { iri: string, published: string }): Step {
@@ -58,7 +59,7 @@ export function stepOf(meaning: Meaning, { iri, published }: { iri: string, publ
   }
 }
 
-export function judge(kind: Judge, fresh: Fresh, { target, savedHtml, lineage, term, hash, sent, uncleaned }: Judging): Judged {
+export function judge(kind: Judge, fresh: Fresh, { target, savedHtml, lineage, term, hash, sent, uncleaned, alone }: Judging): Judged {
   if (fresh.gone) {
     return { is: 'gone' }
   }
@@ -69,6 +70,9 @@ export function judge(kind: Judge, fresh: Fresh, { target, savedHtml, lineage, t
   const ours = row && row.term === term ? sent(row.state) : undefined
   if (row && ours && row.htmlHash === ours.htmlHash && row.forVersion === fresh.version) {
     return { is: 'ours', state: row.state }
+  }
+  if (alone && fresh.html === alone.html && (fresh.iri !== target.iri || fresh.version !== target.version)) {
+    return { is: 'ours', state: alone.state }
   }
   if (kind === 'lost' && fresh.iri === target.iri && fresh.version === target.version && row?.version === target.row?.version) {
     return { is: 'notLanded' }
