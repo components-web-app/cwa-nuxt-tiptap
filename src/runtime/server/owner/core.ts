@@ -3,7 +3,7 @@ import type * as Y from 'yjs'
 import type { Messages } from '../../co-editing/protocol'
 import type { Answer, OwnerRequest } from '../linking/relay-write'
 import type { Holder } from '../saving/proxy'
-import type { TextBlobs } from '../text/state-blob'
+import type { StateBlob, TextBlobs } from '../text/state-blob'
 import type { Row, Unread } from '../text/state-row'
 import type { Text } from './names'
 import type { Clock } from './ports'
@@ -52,6 +52,8 @@ export interface SaveInput {
 }
 
 export type Written = Row | 'refused' | 'unknown'
+
+export type Label = Pick<StateBlob, 'gen' | 'lineage'>
 
 export type SaveOutcome = 'saved' | 'nothing' | 'unsaved' | 'outside' | 'gone' | 'refused' | 'failed' | 'stopped'
 
@@ -115,7 +117,9 @@ export interface OwnerCore {
   typist: () => Holder | undefined
   fresh: (iri: string) => Promise<Fresh>
   request: (build: OwnerRequest, iri: string) => Promise<Answer>
-  writeRow: (target: Target, y: Uint8Array, html: Html) => Promise<Written>
+  writeRow: (target: Target, y: Uint8Array, html: Html, label?: Label) => Promise<Written>
+  restoreRow: (target: Target, before: Row) => Promise<Written>
+  apart: () => Promise<Label>
   retarget: (target: Target, saved?: Saved) => void
   reportSaved: (item: unknown) => void
   standDown: () => void

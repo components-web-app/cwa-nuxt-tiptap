@@ -12,11 +12,12 @@ import { createAutosave } from './autosave'
 import { compactOnLoad, markForCompaction } from './compaction'
 import type { Bus } from './bus'
 import { createClaims } from './claims'
-import type { Fresh, Html, Op, OpBody, OwnerCore, OwnerTexts, Pipeline, Saved, Saver, SaverDeps, Target, TextRoom, Written } from './core'
+import type { Fresh, Html, Label, Op, OpBody, OwnerCore, OwnerTexts, Pipeline, Saved, Saver, SaverDeps, Target, TextRoom, Written } from './core'
 import { fenceRow } from './fence'
 import { createNobodyHere } from './nobody-here'
 import { createHeard } from './messages'
 import { loadText, savedOf } from './load'
+import { boundOf } from './load-rule'
 import { namesOf } from './names'
 import type { Text } from './names'
 import { createOpsCounter } from './ops-counter'
@@ -94,8 +95,20 @@ export function createOwner(deps: OwnerDeps) {
     }
   }
 
-  function writeRow(target: Target, y: Uint8Array, html: Html): Promise<Written> {
-    return room ? reads.writeRow(target, { y, gen: room.gen, lineage: room.lineage, term: term.term, server, ops: counter.ops() }, texts.hash(html)) : Promise.resolve('refused')
+  function writeRow(target: Target, y: Uint8Array, html: Html, label?: Label): Promise<Written> {
+    if (!room) {
+      return Promise.resolve('refused')
+    }
+    const { gen, lineage } = label ?? room
+    return reads.writeRow(target, { y, gen, lineage, term: term.term, server, ops: counter.ops() }, texts.hash(html))
+  }
+
+  function restoreRow(target: Target, before: Row): Promise<Written> {
+    return room ? reads.writeRow(target, before, before.htmlHash) : Promise.resolve('refused')
+  }
+
+  async function apart(): Promise<Label> {
+    return { gen: boundOf([await rememberedGen(redis, text), room?.gen ?? -1]), lineage: newLineage() }
   }
 
   let lastUntil = -Infinity
@@ -168,6 +181,8 @@ export function createOwner(deps: OwnerDeps) {
     fresh: iri => reads.fresh(iri),
     request: build => requests.any(build),
     writeRow,
+    restoreRow,
+    apart,
     retarget,
     reportSaved: item => reportSaved(windows(), item),
     standDown: () => standDown(),
