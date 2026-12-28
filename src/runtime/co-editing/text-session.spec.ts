@@ -765,6 +765,22 @@ describe('a lock', () => {
     expect([first.ended, window.join() !== first, window.text(), window.session.locked.value, window.session.conflict.value]).toEqual([true, true, 'Restored', false, undefined])
   })
 
+  test('a window shows the conflict message at an unlock for its words a take-out removed, though the unlock\'s save holds them', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    server.lock(room())
+    await window.settle()
+    let takenOut: Y.Snapshot['ds'] | undefined
+    server.room(room()).owner.doc.once('afterTransaction', (transaction: Y.Transaction) => takenOut = transaction.deleteSet)
+    server.set(room(), 'Hello')
+    const cut = server.save(room())
+    server.unlock(room(), { saved: cut, takeOut: Y.encodeSnapshot(Y.createSnapshot(takenOut!, new Map())) })
+    await window.settle()
+
+    expect([window.text(), window.session.conflict.value?.text]).toEqual(['Hello', 'mine Hello'])
+  })
+
   test('a window whose unlock\'s edit never arrived shows its taken-out words when it rejoins', async () => {
     const window = await sessionWindow()
     window.type('mine ')
