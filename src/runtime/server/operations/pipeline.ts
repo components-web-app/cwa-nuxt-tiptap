@@ -61,6 +61,8 @@ export function createPipeline(core: OwnerCore): Pipeline {
     }
   }
   const refusing = () => queue.waiting(job => !!job.urgent)
+  const onTarget = (outside?: Outside) => !!outside && outside.iri === core.room().target.iri && outside.version <= core.room().target.version
+  const holding = () => refusing() || onTarget(waiting.get('outside')?.outside)
   const fail = (started: Started, reason: string) => {
     started.conn && core.send({ type: 'fail', opId: started.opId, reason })
   }
@@ -149,8 +151,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
     if (!core.acting()) {
       return
     }
-    const { target } = core.room()
-    core.hold((started.outside!.iri === target.iri && started.outside!.version <= target.version) || refusing())
+    core.hold(onTarget(started.outside) || refusing())
     const tries = (started.tries ?? 0) + 1
     if (outsideWait(tries) === undefined) {
       core.log('given up', { op: started.opId, kind: started.kind })
@@ -229,7 +230,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
     }
     finally {
       stopLock?.()
-      core.hold(refusing())
+      core.hold(holding())
       running = undefined
     }
     reason && core.log('abort', { op: started.opId, kind: started.kind, reason })
