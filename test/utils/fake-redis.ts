@@ -1,5 +1,6 @@
-// An in-memory Redis for the owner's lease, its term and its channels: keys with expiry on a fake clock and a scan of them by pattern, pub/sub whose messages can be held, dropped or reordered, and the two lease scripts.
+// An in-memory Redis for the owner's lease, its term and its channels: keys with expiry on a fake clock and a scan of them by pattern, pub/sub whose messages can be held, dropped or reordered, the two lease scripts and the term raise.
 import { matchOf } from '../../src/runtime/server/linking/lone-redis'
+import { RAISE } from '../../src/runtime/server/owner/term'
 
 type Handler = (channel: string, message: string) => void
 
@@ -107,6 +108,14 @@ export function createFakeRedis() {
           return !found ? -2 : found.expires === undefined ? -1 : found.expires - clock
         }),
         eval: (script: string, count: number, ...rest: (string | number)[]) => command(() => {
+          if (script === RAISE && count === 1) {
+            const [key, floor] = [String(rest[0]), Number(rest[1])]
+            if (Number(live(key)?.value ?? 0) >= floor) {
+              return 0
+            }
+            keys.set(key, { value: String(floor) })
+            return 'OK'
+          }
           const match = SCRIPT.exec(script.replace(/\s+/g, ' ').trim().toLowerCase())
           if (!match || count !== 1) {
             throw new Error(`The fake Redis runs only the two lease scripts, not: ${script}`)

@@ -3,7 +3,7 @@ import { createFakeRedis } from '../../../../test/utils/fake-redis'
 import { createFakeClock } from '../../../../test/utils/fake-clock'
 import { ACTING_MS, createLease, LEASE_MS } from './lease'
 import type { Redis } from './ports'
-import { createTerm, Stopped } from './term'
+import { createTerm, RAISE, Stopped } from './term'
 
 const KEY = 'site:owner:text'
 
@@ -125,6 +125,36 @@ describe('the term', () => {
     const after = stood.term.act(() => ran.push('stood down'))
 
     expect([idle, owning, lapsed, after, ran]).toEqual([undefined, 'done', undefined, undefined, ['owning']])
+  })
+
+  test('an outranked term is over at once, raises the term counter to the term heard though never lowers it, and frees the lease', async () => {
+    const raised = termWorld()
+    await raised.term.take()
+    const stopping = raised.term.outranked(5)
+    const atOnce = [raised.term.state, raised.term.acting()]
+    await stopping
+    const higher = termWorld()
+    await higher.term.take()
+    await higher.other.set('site:term:text', '9')
+    await higher.term.outranked(5)
+
+    expect([atOnce, await raised.other.get(KEY), await raised.other.get('site:term:text'), await higher.other.get(KEY), await higher.other.get('site:term:text')]).toEqual([['over', false], null, '5', null, '9'])
+  })
+
+  test('an outranked term frees its lease only once the term counter is raised, so whoever takes the text next outranks the term heard', async () => {
+    const fake = createFakeRedis()
+    const clock = createFakeClock(fake)
+    const client = fake.client('a')
+    const atFree: (string | null)[] = []
+    const redis: Redis = { ...client, eval: async (script, keys, ...args) => {
+      script === RAISE || atFree.push(await client.get('site:term:text'))
+      return client.eval(script, keys, ...args)
+    } }
+    const term = createTerm({ redis, clock, names: { lease: KEY, term: 'site:term:text' }, server: 'a', lost: () => {} })
+    await term.take()
+    await term.outranked(5)
+
+    expect(atFree).toEqual(['5'])
   })
 
   test('a stand-down is final', async () => {

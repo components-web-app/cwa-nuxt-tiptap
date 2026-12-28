@@ -124,6 +124,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   const typed = new Map<string, string>()
   const erased = new Set<string>()
   const moved = new Map<string, Set<string>>()
+  const erasedBy = new Map<string, Set<string>>()
   const excused = new Set<string>()
   const discarded = new Set<string>()
   const removedByOp = new Set<string>()
@@ -148,6 +149,8 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   let heldSince: number | undefined
   let goneAt: number | undefined
   let goneStored: string | null = null
+  const unshown: { iri: string, words: string[], server: string, term: number }[] = []
+  const discardBack = new Set<string>()
   const histories = new Map<number, Y.Doc>()
   const pendingRows = new Set<string>()
   const watchedRooms = new WeakSet<Y.Doc>()
@@ -254,6 +257,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     }
     if (why === 'refused') {
       one.refused = true
+      refusedMoves(one)
       one.closed = site.clock.now()
       one.closedCall = site.calls.length
       wordsNotShownSavedGoWhenTheyLeave(one)
@@ -472,7 +476,19 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     lastAct += ` ERASE${last}@${one.label}`
     window.erase(last.length)
     const after = new Set(wordsOf(window.html()))
-    before.forEach(word => after.has(word) || erased.add(word))
+    ;[...before].filter(word => !after.has(word)).forEach((word) => {
+      erased.add(word)
+      erasedBy.set(word, new Set([...erasedBy.get(word) ?? [], one.label]))
+    })
+  }
+
+  function movedBy(word: string, one: Seen) {
+    moved.set(word, new Set([...[...moved.get(word) ?? []].filter(label => label !== one.label), one.label]))
+  }
+
+  function refusedMoves(one: Seen) {
+    const others = (labels?: Set<string>) => [...labels ?? []].some(label => label !== one.label)
+    erasedBy.forEach((by, word) => by.has(one.label) && (others(moved.get(word)) || others(by)) && movedBy(word, one))
   }
 
   function split(one: Seen) {
@@ -486,7 +502,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       return
     }
     const word = wordsOf(html.slice(at))[0]!
-    moved.set(word, new Set([...[...moved.get(word) ?? []].filter(label => label !== one.label), one.label]))
+    movedBy(word, one)
     lastAct += ` SPLIT ${word}@${one.label}`
     site.texts.replace(window.doc, `${html.slice(0, at)}</p><p>${html.slice(at + 1)}`)
   }
@@ -551,7 +567,8 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       one.lost = true
       one.closed = site.clock.now()
       one.closedCall = site.calls.length
-      ;[...wordsOf(htmlOf(docOf(one))), ...one.held, ...one.conflict?.words ?? [], ...keptOf(one)].forEach(word => (!holding && elsewhere.has(word)) || excused.add(word))
+      const ownUnsaved = (word: string) => typed.get(word) === one.cookie && !everStored.has(word)
+      ;[...wordsOf(htmlOf(docOf(one))), ...one.held, ...one.conflict?.words ?? [], ...keptOf(one)].forEach(word => (!holding && elsewhere.has(word) && !ownUnsaved(word)) || excused.add(word))
     })
     crashed.add(victim)
     running.delete(victim)
@@ -591,9 +608,10 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     connected(one) || unsavedOf(one, htmlOf(docOf(one))).forEach(word => excused.add(word))
     const noOwnerToSave = !live().some(name => !paused.has(name) && site.owner(name)?.acting() && site.owner(name)?.room()?.name === one.window.room)
     const onOlderGen = goneAt === undefined && (parseRoom(one.window.room)?.gen ?? 0) < site.gen()
-    ;(heldSince !== undefined || noOwnerToSave || onOlderGen || goneAt !== undefined) && wordsNotShownSavedGoWhenTheyLeave(one)
+    ;(heldSince !== undefined || one.lock !== undefined || noOwnerToSave || onOlderGen || goneAt !== undefined) && wordsNotShownSavedGoWhenTheyLeave(one)
     if (refuse) {
       one.refused = true
+      refusedMoves(one)
       wordsNotShownSavedGoWhenTheyLeave(one)
       one.window.refuse()
       return
@@ -628,8 +646,8 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
 
   function removes(before: string | null | undefined, after: string | null | undefined, beside?: string | null) {
     const kept = new Set([...wordsOf(after), ...wordsOf(beside)])
-    wordsOf(before).filter(word => !kept.has(word)).forEach(word => removedByOp.add(word))
-    kept.forEach(word => removedByOp.delete(word))
+    wordsOf(before).filter(word => !kept.has(word)).forEach(word => (removedByOp.add(word), discardBack.delete(word)))
+    kept.forEach(word => (removedByOp.delete(word), deletedFromDraft.delete(word)))
   }
 
   function act(admin: AdminOp) {
@@ -713,7 +731,16 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     const kind = choose.pick(['add', 'add', 'same', 'remove'] as const)
     const now = site.stored() ?? ''
     const last = now.lastIndexOf('<p>')
-    if (kind === 'same' || (kind === 'remove' && last <= 0)) {
+    const current = site.api.draft
+    if (current && choose.chance(0.25)) {
+      checkWrites()
+      removes(current.html, now)
+      discardedOutside(current, now)
+      site.api.discard()
+      note(now)
+      lastAct += ' OUTSIDE discard'
+    }
+    else if (kind === 'same' || (kind === 'remove' && last <= 0)) {
       site.api.live = { html: now, version: site.api.live.version + 1 }
       lastAct += ' OUTSIDE same'
     }
@@ -730,6 +757,30 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       lastAct += ` OUTSIDE ${word}`
     }
     choose.chance(0.5) && hint()
+  }
+
+  function discardedOutside(draft: { iri: string, html: string }, now: string) {
+    const words = wordsOf(draft.html).filter(word => removedByOp.has(word) && !wordsOf(now).includes(word))
+    const server = live().find(name => site.owner(name)?.acting() && site.owner(name)!.room()?.target.iri === draft.iri)
+    server ? unshown.push({ iri: draft.iri, words, server, term: site.owner(server)!.term }) : excuseDiscard(words)
+  }
+
+  function excuseDiscard(words: string[]) {
+    words.forEach(word => discardBack.add(word))
+    words.length && (lastAct += ` UNSHOWN-DISCARD ${words.join(',')}`)
+  }
+
+  function discardsShown() {
+    for (const pending of unshown.splice(0)) {
+      const owner = crashed.has(pending.server) ? undefined : site.owner(pending.server)
+      const outranked = live().some(name => site.owner(name)?.acting() && site.owner(name)!.term > pending.term)
+      if (!owner?.acting() || owner.term !== pending.term || outranked) {
+        excuseDiscard(pending.words)
+      }
+      else if (owner.room()?.target.iri === pending.iri) {
+        unshown.push(pending)
+      }
+    }
   }
 
   function hint() {
@@ -924,8 +975,9 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   }
 
   function checkWrites() {
+    discardsShown()
     for (const html of ownerWrites.slice(checkedWrites)) {
-      const back = wordsOf(html).filter(word => removedByOp.has(word))
+      const back = wordsOf(html).filter(word => removedByOp.has(word) && !discardBack.has(word))
       back.length && fail('I7', `${back.join(', ')} came back after an op removed them: ${html}`)
     }
     checkedWrites = ownerWrites.length
@@ -939,7 +991,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     const all = [now, draft()?.html ?? null, ...open().map(one => htmlOf(docOf(one)))]
     all.forEach((html, at) => {
       const list = wordsOf(html)
-      const twice = list.filter((word, index) => list.indexOf(word) !== index && (moved.get(word)?.size ?? 0) < 2)
+      const twice = list.filter((word, index) => list.indexOf(word) !== index && (moved.get(word)?.size ?? 0) < 2 && !discardBack.has(word))
       twice.length && fail('I2', `${at === 0 ? 'stored' : at === 1 ? 'the draft' : open()[at - 2]!.label} holds ${twice.join(', ')} twice`)
     })
     for (const version of goneAt === undefined ? [site.api.live, site.api.draft] : []) {
@@ -961,7 +1013,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     if (admins.every(({ finished }) => finished) && !open().some(one => one.keeping.size)) {
       for (const name of live().filter(at => site.owner(at)?.acting())) {
         const room = site.owner(name)!.room()
-        const back = wordsOf(htmlOf(room?.doc)).filter(word => deletedFromDraft.has(word) && removedByOp.has(word))
+        const back = wordsOf(htmlOf(room?.doc)).filter(word => deletedFromDraft.has(word) && removedByOp.has(word) && !discardBack.has(word))
         back.length && fail('I7', `${back.join(', ')} came back into ${name}'s room ${room!.name} after the draft holding them was deleted`)
       }
     }

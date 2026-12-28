@@ -237,6 +237,20 @@ describe('each answer of the API leads to its one next step (final.md §4)', () 
     expect([outcome, world.writes().map(({ path, ifMatch, status }) => [path, ifMatch, status]), world.heard.outside.length, world.room.target.iri, world.api.draft]).toEqual(['saved', [[D, '"1"', 404], [P, '"2"', 200]], 0, D2, { iri: D2, html: '<p>Start more again</p>', version: 1 }])
   })
 
+  test('a save whose target an op moves while its write is out is never sent to where the op moved it, and is tried again later from the room', async () => {
+    const world = await drafted()
+    const release = world.hold(isWrite)
+    world.write('<p>Start more again</p>')
+    const saving = world.save()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    world.api.discard()
+    const live = world.rowOf(P)!
+    world.deps.retarget(world.targetOf(P), { y: live.y, snapshot: Y.snapshot(docOfY(live.y)), html: '<p>Start</p>' })
+    release()
+
+    expect([await saving, world.writes().map(({ path, status }) => [path, status]), world.heard.later, world.heard.outside.length, world.heard.reports.filter(([kind]) => kind === 'failed'), world.api.draft, world.api.live.html]).toEqual(['failed', [[D, 404]], [world.alice], 0, [], undefined, '<p>Start</p>'])
+  })
+
   test('404 from the published IRI: the component is gone', async () => {
     const world = await createSavingWorld()
     world.api.remove(P)
