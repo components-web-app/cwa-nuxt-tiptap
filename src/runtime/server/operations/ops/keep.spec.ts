@@ -322,7 +322,7 @@ describe('refuse', () => {
     await world.advance(3000)
     const unlocks = world.of('unlock')
 
-    expect([unlocks.length, texts.toHtml(Y.createDocFromSnapshot(world.doc, Y.decodeSnapshot(unlocks[0]!.prior))), applyUnlock(other.doc, unlocks[0]!)]).toEqual([1, '<p>Start</p><p>Refused other words</p>', '<p>Start</p>'])
+    expect([unlocks.length, unlocks[0]!.changed, texts.toHtml(Y.createDocFromSnapshot(world.doc, Y.decodeSnapshot(unlocks[0]!.prior))), applyUnlock(other.doc, unlocks[0]!)]).toEqual([1, true, '<p>Start</p><p>Refused other words</p>', '<p>Start</p>'])
   })
 
   test('a refusal taken into an op, built on a copy without the text as this owner loaded it, puts back nothing', async () => {
@@ -358,14 +358,18 @@ describe('refuse', () => {
   })
 
   test('a Keep mine chosen by someone refused before its save never puts their words back', async () => {
-    const { world, pipeline } = ready({ servers: ['a', 'b'] })
+    const { world, pipeline, refused, undo, seen } = refusing()
+    const before = world.room.saved.y
     world.peers.get('b')!.ackAfter = 1000
-    world.start(keepOf('<p>Mine</p>', world.room.saved.y), { server: 'a', conn: 'a1' })
+    world.start(keepOf('<p>Start</p><p>Refused words</p>', world.room.saved.y), { server: 'a', conn: 'a1' })
     await world.advance(500)
-    pipeline.refuse('a1', [], new Uint8Array(), new Uint8Array())
+    pipeline.refuse('a1', [refused.doc.clientID], undo, seen)
+    await world.advance(3000)
+    const unlocked = world.of('unlock').map(({ opId, changed }) => [opId, changed])
+    world.start(keepOf('<p>Mine</p>', before), { opId: 'keep-2', server: 'b', conn: 'b-keeper' })
     await world.advance(3000)
 
-    expect([world.html(), world.of('fail').map(({ opId, reason }) => [opId, reason])]).toEqual(['<p>Start</p>', [['op-1', 'refused']]])
+    expect([world.html(), unlocked, world.of('fail').map(({ opId, reason }) => [opId, reason])]).toEqual(['<p>Start</p>', [['op-1', true]], [['op-1', 'refused'], ['keep-2', MISSED_AN_OP]]])
   })
 
   test('a refused typist with no unsaved changes changes nothing and notices nobody', async () => {
