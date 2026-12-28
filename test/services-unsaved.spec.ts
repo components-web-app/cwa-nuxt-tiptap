@@ -1,0 +1,14 @@
+import { readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { expect, test } from 'vitest'
+import { importsOf } from './utils/source-rules'
+
+const src = fileURLToPath(new URL('../src/', import.meta.url))
+const sources = readdirSync(src, { recursive: true, encoding: 'utf8' }).filter(file => file.endsWith('.ts') && !file.endsWith('.spec.ts'))
+
+test('only the fence keeps or takes a window\'s record of its unsaved words, so no two sessions ever hold one', () => {
+  const importers = sources.filter(file => importsOf(join(src, file)).some(({ name }) => name === 'keepRecord' || name === 'takeRecord'))
+
+  expect(importers).toEqual(['runtime/co-editing/fence.ts'])
+})

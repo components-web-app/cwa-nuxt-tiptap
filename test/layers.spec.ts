@@ -21,6 +21,11 @@ describe('the layers of the package', () => {
     expect(imports('runtime/co-editing').filter(line => line.includes('/tiptap/'))).toEqual([])
   })
 
+  test('nothing in the server imports the tab\'s socket, so a window\'s record of its unsaved words never reaches it', () => {
+    expect(imports('runtime/server')).not.toEqual([])
+    expect(imports('runtime/server').filter(line => /co-editing\/socket(?:\.[jt]s)?$/.test(line))).toEqual([])
+  })
+
   test('nothing imports from #cwa outside its public composables', () => {
     expect(imports('.').filter(line => / #cwa/.test(line) && !line.includes(' #cwa/composables/'))).toEqual([])
   })
