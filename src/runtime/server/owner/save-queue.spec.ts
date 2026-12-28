@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
 import type { Holder } from '../saving/proxy'
 import type { OwnerTexts, SaveOutcome, TextRoom } from './core'
-import { createClaims } from './claims'
+import { createClaims } from './unsaved'
 import { createPeople } from './people'
 import { createSaveQueue } from './save-queue'
 

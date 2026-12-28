@@ -2,7 +2,7 @@
 import * as Y from 'yjs'
 import type { Holder } from '../saving/proxy'
 import type { OpBody, OwnerTexts, SaveInput, SaveOutcome, Saver, TextRoom } from './core'
-import type { Claims } from './claims'
+import type { Claims } from './unsaved'
 import type { People } from './people'
 
 const SAVE_TRIES = 2

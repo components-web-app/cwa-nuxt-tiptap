@@ -7,7 +7,7 @@ import type { Call, OwnerSite } from '../../../../test/utils/owner-site'
 import { connectionOf, connectionOrigin, REDIS } from '../../../../test/utils/fake-rooms'
 import { acceptedIfWhole } from '../text/update-guard'
 import { personKey } from '../access/access'
-import { createTypists } from './typists'
+import { createTypists } from './unsaved'
 
 function heardOn(site: OwnerSite) {
   const heard: Record<string, any>[] = []
