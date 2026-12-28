@@ -10,6 +10,7 @@ import { createFakeCwaApi } from '../../../test/utils/fake-cwa-api'
 import { fakeApi, HOST, LIVE, roomOf, serve, texts, type, until } from '../../../test/utils/site-collaboration'
 import type { FakeCwaApi } from '../../../test/utils/fake-cwa-api'
 import { encodeBlob, TEST_SECRET } from '../../../test/utils/signed-blobs'
+import { deferred } from '../../../test/utils/deferred'
 import * as encoding from 'lib0/encoding'
 import { Awareness, encodeAwarenessUpdate } from 'y-protocols/awareness'
 import * as syncProtocol from 'y-protocols/sync'
@@ -20,7 +21,7 @@ import { createGrants, GRANT_MS } from './access/grants'
 import type { GrantScope } from './access/grants'
 import { seedClientId } from './text/y-document'
 import { namesOf } from './owner/names'
-import { personKey } from './access/access'
+import { personKey, RECHECK_MS } from './access/access'
 import type { Collaboration } from './collaboration'
 
 const issuing = vi.hoisted(() => ({ next: [] as number[] }))
@@ -328,6 +329,30 @@ describe('the site\'s Hocuspocus, on the owner, relay and pipeline', { timeout: 
     await until(() => refused.refused && barred().length > 0)
 
     expect(barred()).toEqual([{ type: 'barred', term: 0, person: personKey(HOST, 'session=a') }])
+  })
+
+  test('someone whose access the recheck takes away while a window of theirs is still joining the text is told to the text\'s relays, so their windows still leaving it save nothing more as them', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'Date'] })
+    try {
+      const { world, barred } = await barring()
+      const redis = site.lone!.redis
+      const get = redis.get.bind(redis)
+      const joining = deferred()
+      let held = false
+      redis.get = (key: string) => key === namesOf(TEXT).lock && !held ? (held = true, joining.promise.then(() => get(key))) : get(key)
+      await world.open('session=a')
+      await until(() => held)
+      site.fake.api.roles['session=a'] = 'user'
+
+      vi.advanceTimersByTime(RECHECK_MS)
+      await until(() => barred().length > 0)
+      joining.resolve()
+
+      expect(barred()).toEqual([{ type: 'barred', term: 0, person: personKey(HOST, 'session=a') }])
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 
   test('a window whose typing the API refuses to save is told it is refused, so it goes read-only at once', async () => {
