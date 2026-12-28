@@ -6,6 +6,7 @@ import { answersLocks } from '../../../../test/utils/owner-ops'
 import type { OwnerSite } from '../../../../test/utils/owner-site'
 import { connectionOf, connectionOrigin, REDIS } from '../../../../test/utils/fake-rooms'
 import { acceptedIfWhole } from '../text/update-guard'
+import { personKey } from '../access/access'
 import { createTypists } from './typists'
 
 function heardOn(site: OwnerSite) {
@@ -98,6 +99,25 @@ describe('a refused typist', () => {
     await site.advance(3000)
 
     expect([await site.lease() !== null, again.html(), site.stored()]).toEqual([true, '<p>alpha beta gamma</p>', '<p>alpha beta gamma</p>'])
+  })
+
+  test('someone refused as they come back has their words from the window they left taken out, even when the API fails the save as them, and never saved under someone else\'s cookie', async () => {
+    const { site, alice, bob } = await ready()
+    site.fault(({ url, request }) => !url.includes('/_/collaboration_states') && request.method === 'PATCH' && request.headers.cookie === 'alice', { delay: 5000 })
+    alice.type('slow')
+    await site.advance(1000)
+    bob.type('bad')
+    await site.advance(100)
+    bob.close()
+    await site.advance(100)
+    site.fault(({ request }) => request.headers.cookie === 'bob', 503, 100)
+
+    site.server('a').owning.relay.barred(site.text, personKey(SITE, 'bob'))
+    await site.advance(10_000)
+    alice.type('later')
+    await site.advance(10_000)
+
+    expect([site.stored(), site.projected(), site.writes().filter(({ request }) => request.headers.cookie === 'bob').length]).toEqual(['<p>alpha beta gamma slow later</p>', '<p>alpha beta gamma slow later</p>', 0])
   })
 
   test('a refused typist\'s typing never comes back after a crash', async () => {

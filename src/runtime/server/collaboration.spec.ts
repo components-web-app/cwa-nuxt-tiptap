@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { Hocuspocus } from '@hocuspocus/server'
 import * as Y from 'yjs'
-import { encodeMessage } from '../co-editing/protocol'
+import { decodeMessage, encodeMessage } from '../co-editing/protocol'
+import type { Messages } from '../co-editing/protocol'
 import { createFakeCwaApi } from '../../../test/utils/fake-cwa-api'
 import { fakeApi, HOST, LIVE, roomOf, serve, texts, type, until } from '../../../test/utils/site-collaboration'
 import type { FakeCwaApi } from '../../../test/utils/fake-cwa-api'
@@ -19,6 +20,7 @@ import { createGrants, GRANT_MS } from './access/grants'
 import type { GrantScope } from './access/grants'
 import { seedClientId } from './text/y-document'
 import { namesOf } from './owner/names'
+import { personKey } from './access/access'
 
 const issuing = vi.hoisted(() => ({ next: [] as number[] }))
 const site = vi.hoisted(() => ({ fake: undefined as unknown as FakeCwaApi, settings: {} as Record<string, unknown>, linking: undefined as undefined | (() => Promise<never>), lone: undefined as undefined | { redis: import('./owner/ports').Redis } }))
@@ -264,6 +266,25 @@ describe('the site\'s Hocuspocus, on the owner, relay and pipeline', { timeout: 
     await until(() => visitor.refused && elsewhere.refused)
 
     expect([visitor.synced, elsewhere.synced, visitor.pair]).toEqual([false, false, undefined])
+  })
+
+  test('a window the API refuses as it comes back is told to its text\'s relays, so that person\'s windows still leaving the text save nothing more as them', async () => {
+    const world = await start()
+    const stays = await world.open('session=b')
+    await world.synced(stays)
+    const redis = site.lone!.redis
+    const publish = redis.publish.bind(redis)
+    const told: Messages['op'][] = []
+    redis.publish = (channel, message) => {
+      channel === namesOf(TEXT).op && told.push(decodeMessage('op', message)!)
+      return publish(channel, message)
+    }
+    site.fake.api.roles['session=a'] = 'user'
+    const refused = await world.open('session=a')
+
+    await until(() => refused.refused && told.some(({ type }) => type === 'barred'))
+
+    expect(told.filter(({ type }) => type === 'barred')).toEqual([{ type: 'barred', term: 0, person: personKey(HOST, 'session=a') }])
   })
 
   test('a window whose typing the API refuses to save is told it is refused, so it goes read-only at once', async () => {

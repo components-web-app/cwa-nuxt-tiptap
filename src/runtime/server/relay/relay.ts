@@ -1,4 +1,4 @@
-// One server's side of every shared text it holds windows on: each window's session and its messages, those sent while it is still joining heard once it is in, each text kept held while a join to it is in progress, the typing claims and cookies kept for the owner's writes, a refused typist's undo, and that of its person's connections still leaving the text, sent to each new owner until an op after it unlocks, each window's closing told to whoever joined it, each window's flush answered once a save holds its typing, and every session closed when Redis is lost.
+// One server's side of every shared text it holds windows on: each window's session and its messages, those sent while it is still joining heard once it is in, each text kept held while a join to it is in progress, the typing claims and cookies kept for the owner's writes, a refused typist's undo, and that of its person's connections still leaving the text on every server, or of someone the API refused as they came back, sent to each new owner until an op after it unlocks, each window's closing told to whoever joined it, each window's flush answered once a save holds its typing, and every session closed when Redis is lost.
 import type * as Y from 'yjs'
 import { encodeMessage } from '../../co-editing/protocol'
 import type { Messages } from '../../co-editing/protocol'
@@ -130,6 +130,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
       own: () => texts.get(id) === held && own(text),
       lost: () => relay.lost(),
       unlocked: () => held.conns.size || leaveText(held),
+      barred: person => turnAway(held, leavingOf(held, person)),
     })
     texts.set(id, held)
     return held
@@ -158,6 +159,20 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
     held?.conns.delete(id)
     held?.hellos.gone(id)
     held && letGo(held)
+  }
+
+  const bar = (text: Text, person: string) => publish(text, { type: 'barred', term: 0, person })
+  const leavingOf = (held: Held, person: string) => [...held.conns].flatMap(other => conns.get(other) ?? []).filter(other => other.leaving && other.person === person)
+
+  function turnAway(held: Held, refused: Connection[]) {
+    for (const one of refused) {
+      const { clientIds, undo, seen } = typists.refuse(one.id)
+      held.ops.leaving(one)
+      one.open = false
+      held.refusals.add({ type: 'refused', conn: one.id, room: one.room, clientIds, undo, seen }, held.ops.lockIds())
+    }
+    refused.length && held.presence.renew()
+    refused.forEach(one => drop(one.id))
   }
 
   function letGo(held: Held) {
@@ -260,17 +275,14 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
       if (!conn || !held) {
         return
       }
-      const leaving = [...held.conns].flatMap(other => conns.get(other) ?? []).filter(other => other !== conn && other.leaving && other.person === conn.person)
-      const refused = [conn, ...leaving]
-      for (const one of refused) {
-        const { clientIds, undo, seen } = typists.refuse(one.id)
-        held.ops.leaving(one)
-        one.open = false
-        held.refusals.add({ type: 'refused', conn: one.id, room: one.room, clientIds, undo, seen }, held.ops.lockIds())
-      }
-      held.presence.renew()
-      refused.forEach(one => drop(one.id))
+      turnAway(held, [conn, ...leavingOf(held, conn.person).filter(other => other !== conn)])
+      bar(held.text, conn.person)
       hooks.refused?.(id)
+    },
+    barred(text: Text, person: string) {
+      const held = texts.get(namesOf(text).id)
+      held && turnAway(held, leavingOf(held, person))
+      bar(text, person)
     },
     moved(text: Text, room: string, gen: number) {
       texts.get(namesOf(text).id)?.lineage.moved(room, gen)
