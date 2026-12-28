@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
 import type { Holder } from '../saving/proxy'
 import type { OwnerTexts, SaveOutcome, TextRoom } from './core'
+import { createClaims } from './claims'
 import { createPeople } from './people'
 import { createSaveQueue } from './save-queue'
 
@@ -9,11 +10,14 @@ function queueOver(answers: Record<string, SaveOutcome>, local = ['a1', 'a2', 'a
   const doc = new Y.Doc()
   doc.getText('t').insert(0, 'typed')
   const room = { name: 'room', doc, target: { version: 1 }, saved: { snapshot: Y.emptySnapshot } } as unknown as TextRoom
-  const people = createPeople({ server: 'a', clock: { now: () => 0 }, here: () => local.map(conn => ({ server: 'a', conn })) })
+  const clock = { now: () => 0 }
+  const people = createPeople({ server: 'a', clock, here: () => local.map(conn => ({ server: 'a', conn })) })
+  const claims = createClaims({ server: 'a', clock, people })
   const asked: string[] = []
   const queue = createSaveQueue({
-    clock: { now: () => 0 },
+    clock,
     people,
+    claims,
     saver: () => ({ save: async (_input, holder: Holder) => {
       asked.push(holder.conn)
       return answers[holder.conn] ?? 'saved'
@@ -24,20 +28,20 @@ function queueOver(answers: Record<string, SaveOutcome>, local = ['a1', 'a2', 'a
     texts: { toHtml: () => '<p>typed</p>' } as unknown as OwnerTexts,
     send: () => {},
   })
-  return { queue, people, asked }
+  return { queue, claims, asked }
 }
 
 describe('the save queue', () => {
   test('a typist who cannot be saved as is passed over for someone else on the text at once, and no more than once', async () => {
-    const { queue, people, asked } = queueOver({ a2: 'unsaved', a1: 'unsaved' })
-    people.typed({ server: 'a', conn: 'a2' })
+    const { queue, claims, asked } = queueOver({ a2: 'unsaved', a1: 'unsaved' })
+    claims.typed({ server: 'a', conn: 'a2' })
 
     expect([await queue.save(undefined), asked]).toEqual(['unsaved', ['a2', 'a1']])
   })
 
   test('the next one on the text saves it when the typist cannot', async () => {
-    const { queue, people, asked } = queueOver({ a2: 'unsaved' })
-    people.typed({ server: 'a', conn: 'a2' })
+    const { queue, claims, asked } = queueOver({ a2: 'unsaved' })
+    claims.typed({ server: 'a', conn: 'a2' })
 
     expect([await queue.save(undefined), asked]).toEqual(['saved', ['a2', 'a1']])
   })

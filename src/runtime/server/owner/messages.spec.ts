@@ -2,6 +2,7 @@ import { describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import type { Fresh, Op, OpBody, Pipeline, TextRoom } from './core'
 import { createOwnerSite, LIVE } from '../../../../test/utils/owner-site'
+import { createClaims } from './claims'
 import { createHeard } from './messages'
 import { namesOf } from './names'
 import { createPeople } from './people'
@@ -19,15 +20,17 @@ function world({ loaded = true, fresh = { gone: false, iri: '/c/2', draft: true,
   const sent: OpBody[] = []
   const pipeline = { start: vi.fn(), heard: vi.fn(), outside: vi.fn(), gone: vi.fn(), refuse: vi.fn(), open: vi.fn(), stop: vi.fn(), running: false, notice: 'Published' } satisfies Pipeline
   let now = 0
-  const people = createPeople({ server: 'a', clock: { now: () => now }, here: () => [] })
+  const clock = { now: () => now }
+  const people = createPeople({ server: 'a', clock, here: () => [] })
+  const claims = createClaims({ server: 'a', clock, people })
   const saves: string[] = []
-  const deps = { now: () => now, room: () => room, term: () => 5, ops: () => 7, origin: 'server', people, pipeline, reads: { fresh: vi.fn(async (_iri: string) => fresh) }, changed: vi.fn(), save: vi.fn(async ({ conn }: { conn: string }) => {
+  const deps = { now: () => now, room: () => room, term: () => 5, ops: () => 7, origin: 'server', people, claims, pipeline, reads: { fresh: vi.fn(async (_iri: string) => fresh) }, changed: vi.fn(), save: vi.fn(async ({ conn }: { conn: string }) => {
     saves.push(`${conn} usable:${people.readers().some(({ conn: held }) => held === conn)}`)
     return 'saved' as const
   }), send: (message: OpBody) => sent.push(message), standDown: vi.fn() }
   const heard = createHeard(deps)
   loaded && heard.loaded()
-  return { heard, sent, pipeline, people, deps, saves, later: (ms: number) => (now += ms), room: () => room, load: (next = roomOf()) => {
+  return { heard, sent, pipeline, people, claims, deps, saves, later: (ms: number) => (now += ms), room: () => room, load: (next = roomOf()) => {
     room = next
     heard.loaded()
   } }
@@ -61,13 +64,13 @@ describe('what a text\'s owner hears', () => {
   })
 
   test('an ask, a claim or a presence for an older room is told the current generation, and the claim isn\'t counted', () => {
-    const { heard, sent, people } = world()
+    const { heard, sent, claims } = world()
     const old = 'example.com/c/1#html@1'
     heard.heard(op({ type: 'ask', id: 'w1', server: 'b', conn: 'c1', room: old }))
     heard.heard(op({ type: 'typed', server: 'b', conn: 'c1', room: old }))
     heard.heard(op({ type: 'here', server: 'b', conns: { c1: old, c2: NAME } }))
 
-    expect([sent, people.claimed('c1')]).toEqual([[1, 2, 3].map(() => ({ type: 'lineage', room: old, gen: 2 })), false])
+    expect([sent, claims.claimed('c1')]).toEqual([[1, 2, 3].map(() => ({ type: 'lineage', room: old, gen: 2 })), false])
   })
 
   test('asks heard before the room loads are answered once it has', () => {
@@ -91,7 +94,7 @@ describe('what a text\'s owner hears', () => {
   })
 
   test('what relays sent before the room loaded is handled once it has, in the order heard', () => {
-    const { heard, sent, pipeline, people, load } = world({ loaded: false })
+    const { heard, sent, pipeline, people, claims, load } = world({ loaded: false })
     people.here('b', { c1: NAME })
     const old = 'example.com/c/1#html@1'
     const undo = new Uint8Array([1])
@@ -101,7 +104,7 @@ describe('what a text\'s owner hears', () => {
     const before = [sent.length, pipeline.refuse.mock.calls.length, people.readers().length]
     load()
 
-    expect([before, sent.map(message => message.type), pipeline.refuse.mock.calls, people.claimed('c2'), people.readers()]).toEqual([[0, 0, 1], ['lineage', 'hello'], [['c1', [4], undo]], false, []])
+    expect([before, sent.map(message => message.type), pipeline.refuse.mock.calls, claims.claimed('c2'), people.readers()]).toEqual([[0, 0, 1], ['lineage', 'hello'], [['c1', [4], undo]], false, []])
   })
 
   test('a leaver\'s last typing heard while the owner loads goes into the room and is saved as them once it has', async () => {
@@ -139,10 +142,10 @@ describe('what a text\'s owner hears', () => {
   })
 
   test('a claim of typing in the current room is counted, and may start a save', () => {
-    const { heard, people, deps } = world()
+    const { heard, claims, deps } = world()
     heard.heard(op({ type: 'typed', server: 'b', conn: 'c1', room: NAME }))
 
-    expect([people.claimed('c1'), deps.changed.mock.calls.length]).toEqual([true, 1])
+    expect([claims.claimed('c1'), deps.changed.mock.calls.length]).toEqual([true, 1])
   })
 
   test('a leaver\'s last typing goes into the room and is saved at once with their cookie, and only then are they let go', async () => {
@@ -231,13 +234,13 @@ describe('what a text\'s owner hears', () => {
   })
 
   test('a claim of typing repeated after a save still counts, so that typing is saved as its typist', () => {
-    const { heard, people } = world()
+    const { heard, claims } = world()
     const typed = op({ type: 'typed', server: 'b', conn: 'c1', room: NAME })
     heard.heard(typed)
-    people.saved(0)
+    claims.saved(0)
     heard.heard(typed)
 
-    expect(people.claimed('c1')).toBe(true)
+    expect(claims.claimed('c1')).toBe(true)
   })
 
   test('a refusal naming an older room is ignored, so its undo never brings that room\'s text into this one', () => {
