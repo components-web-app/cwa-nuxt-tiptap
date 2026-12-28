@@ -233,11 +233,10 @@ describe('the action and the queue', () => {
     await world.advance(100)
     pipeline.refuse('a1', [1], new Uint8Array(), new Uint8Array())
     pipeline.refuse('a1', [2], new Uint8Array(), new Uint8Array())
-    pipeline.refuse('a2', [3], new Uint8Array(), new Uint8Array())
     world.done('op-1', true)
     await world.advance(2000)
 
-    expect(world.of('lock').map(({ opId }) => opId.split(' ')[0])).toEqual(['op-1', 'refuse', 'refuse'])
+    expect(world.of('lock').map(({ opId }) => opId.split(' ')[0])).toEqual(['op-1', 'refuse'])
   })
 
   test('a refusal heard while an op waits to lock runs before it', async () => {
@@ -247,13 +246,26 @@ describe('the action and the queue', () => {
     world.start(restore(), { opId: 'op-2' })
     await world.advance(100)
     pipeline.refuse('a1', [1], new Uint8Array(), new Uint8Array())
-    pipeline.refuse('a2', [2], new Uint8Array(), new Uint8Array())
     world.done('op-1', true)
     await world.advance(2000)
     world.done('op-2', true)
     await world.advance(2000)
 
-    expect(world.of('lock').map(({ opId }) => opId.replace(/ \d+ /, ' '))).toEqual(['op-1', 'refuse 1', 'refuse 2', 'op-2'])
+    expect(world.of('lock').map(({ opId }) => opId.split(' ')[0])).toEqual(['op-1', 'refuse', 'op-2'])
+  })
+
+  test('a refusal heard after an op\'s save went out runs straight after it', async () => {
+    const { world, pipeline } = ready({ draft: DRAFT })
+    const save = world.saving
+    world.saving = (input, holder) => new Promise(resolve => world.clock.after(1000, () => resolve(save(input, holder))))
+    world.peers.get('a')!.type('<p>Start typed</p>')
+    world.start(publish())
+    world.start(restore(), { opId: 'op-2' })
+    await world.advance(500)
+    pipeline.refuse('a1', [1], new Uint8Array(), new Uint8Array())
+    await world.advance(8000)
+
+    expect([world.saves[0]?.html, world.of('lock').map(({ opId }) => opId.split(' ')[0])]).toEqual(['<p>Start typed</p>', ['op-1', 'refuse', 'op-2']])
   })
 
   test('no save goes out between an op\'s unlock and a refusal waiting behind it', async () => {

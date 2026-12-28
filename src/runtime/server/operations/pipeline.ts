@@ -1,4 +1,4 @@
-// Runs a text's operations one at a time on its owner, each through the same steps: lock every window and server, cover their typing, save the cut, run the op's action, make its edit and save it, put it into the room only once saved unless it only takes typing out, and unlock with the edit itself, or with none and the target as it was when its save fails; an outside write of another version than the room's target is read again from the target first, one that is the room's own saved past is no change, the target moving on to it when it is newer, a Keep mine decided before the last op's edit reached its window fails at once, a refusal goes ahead of every op still waiting, with saves held while it waits, and an op its starter gave up on while queued is dropped; an outside op that takes nothing in goes first again after a wait, with saves held meanwhile while the room's target is already that write's version, and its owner stands down after the last try.
+// Runs a text's operations one at a time on its owner, each through the same steps: lock every window and server, cover their typing, save the cut, run the op's action, make its edit and save it, put it into the room only once saved unless it only takes typing out, and unlock with the edit itself, or with none and the target as it was when its save fails; an outside write of another version than the room's target is read again from the target first, one that is the room's own saved past is no change, the target moving on to it when it is newer, a Keep mine decided before the last op's edit reached its window fails at once, a refusal goes ahead of every op still waiting, with saves held while it waits, and one heard while an op is locked but before its save is taken into that op, which fails if its starter was refused, and an op its starter gave up on while queued is dropped; an outside op that takes nothing in goes first again after a wait, with saves held meanwhile while the room's target is already that write's version, and its owner stands down after the last try.
 import * as Y from 'yjs'
 import { MISSED_AN_OP } from '../../co-editing/protocol'
 import type { Fresh, OwnerCore, Pipeline, Target } from '../owner/core'
@@ -20,12 +20,14 @@ import { restoreOp } from './ops/restore'
 import { pastOfRoom } from '../saving/adopt'
 import { movedOnly, outsideOp } from './ops/outside'
 import { keepOp, missed } from './ops/keep'
-import { refuseOp, takenOutOnly } from './ops/refuse'
+import { refuseOp, takenOutOnly, takeOut } from './ops/refuse'
 import { goneOp } from './ops/gone'
 
 const WORK_MS = 30_000
 
 type Outside = Extract<Fresh, { gone: false }>
+
+const joined = (first: Edited | undefined, then: Edited): Edited => first?.changed ? { ...then, changed: true, prior: first.prior } : then
 
 const namesDraft = (fresh: Outside) => typeof (fresh.item as { draftResource?: unknown } | undefined)?.draftResource === 'string'
 
@@ -70,6 +72,24 @@ export function createPipeline(core: OwnerCore): Pipeline {
     const past = pastOfRoom(fresh, core.room(), core.texts.hash)
     past?.moved && core.retarget(past.target, past.saved)
     return !!past
+  }
+
+  function takeIn(started: Started, from: Uint8Array) {
+    let taken: Edited | undefined
+    let starter = false
+    waiting.forEach((queued, key) => {
+      if (!queued.refused) {
+        return
+      }
+      waiting.delete(key)
+      queue.drop(job => job.id === queued.opId)
+      takenOutOnly(queued.refused, last, loaded)
+      starter ||= queued.refused.conn === started.conn
+      const change = takeOut(queued.refused)
+      change && (taken = joined(taken, applyEdit(core, change, from)))
+    })
+    taken?.changed && (last = taken)
+    return { taken, starter }
   }
 
   function goOnce(run: Run) {
@@ -149,6 +169,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
     let said: string | undefined
     let reason: string | undefined
     let landed = true
+    let taken: Edited | undefined
     try {
       ops = await core.nextOps()
       acting()
@@ -161,6 +182,11 @@ export function createPipeline(core: OwnerCore): Pipeline {
       }
       await cover(core, current)
       from = since(atLock, ...[...current.acks.values()].map(ack => ack.sv))
+      const takenIn = takeIn(started, from)
+      taken = takenIn.taken
+      if (takenIn.starter) {
+        throw new Aborted('refused')
+      }
       const ctx: OpContext = { core, started, cut: await cutSave(core, current, desc, addGone), go: goOnce(current) }
       const settled = core.room().target
       base = Y.encodeSnapshot(core.room().saved.snapshot)
@@ -179,7 +205,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
       current.edited = true
       const planned = (desc.takesOutTyping ? applyEdit : forkEdit)(core, own ?? (folded && { html: folded.html }), from)
       const forked = planned.changed && !desc.takesOutTyping
-      if (planned.changed || core.room().target !== settled || current.folded) {
+      if (planned.changed || taken?.changed || core.room().target !== settled || current.folded) {
         landed = ['saved', 'nothing'].includes(await saveEdit(core, planned, holderFor(started), forked))
       }
       if (forked) {
@@ -190,8 +216,8 @@ export function createPipeline(core: OwnerCore): Pipeline {
         }
         putEdit(core, planned)
       }
-      edited = planned
-      planned.changed && (last = planned)
+      edited = joined(taken, planned)
+      edited.changed && (last = edited)
       await desc.after?.(ctx)
       said = desc.notice(ctx) ?? (folded && edited.changed ? noticeOf('outside') : undefined)
     }
@@ -219,7 +245,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
       notice = said
       started.kind === 'keep' && !landed && fail(started, 'unsaved')
     }
-    unlock(core, { opId: started.opId, ops, edited: edited ?? applyEdit(core, undefined, from), base, notice: edited && said, actor: started.person })
+    unlock(core, { opId: started.opId, ops, edited: edited ?? joined(taken, applyEdit(core, undefined, from)), base, notice: edited && said, actor: started.person })
     core.log('unlock', { op: started.opId, kind: started.kind })
     edited && desc.readOnly && core.send({ type: 'gone' })
     return !!edited

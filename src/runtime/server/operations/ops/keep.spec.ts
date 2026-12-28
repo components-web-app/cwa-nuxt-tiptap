@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { applyUnlock, createOpsWorld, docOf, LIVE, restore, ROOM, texts } from '../../../../../test/utils/ops-core'
+import { applyUnlock, createOpsWorld, docOf, DRAFT, LIVE, publish, restore, ROOM, texts } from '../../../../../test/utils/ops-core'
 import { ready } from '../../../../../test/utils/ops-run'
 import { createPipeline } from '../pipeline'
 import { MISSED_AN_OP } from '../../../co-editing/protocol'
@@ -158,8 +158,8 @@ describe('keep mine', () => {
 })
 
 describe('refuse', () => {
-  function refusing() {
-    const made = ready({ servers: ['a', 'b'] })
+  function refusing(options: Parameters<typeof ready>[0] = {}) {
+    const made = ready({ servers: ['a', 'b'], ...options })
     const { world } = made
     const [refused, other] = [world.peers.get('a')!, world.peers.get('b')!]
     refused.type('<p>Start</p><p>Refused words</p>')
@@ -292,6 +292,80 @@ describe('refuse', () => {
     await world.advance(2000)
 
     expect([world.html(), world.of('lock').map(({ opId }) => opId.split(' ')[0])]).toEqual(['<p>Restored</p>', ['op-1', 'refuse']])
+  })
+
+  function publishingWhileRefused() {
+    const made = refusing({ draft: DRAFT })
+    const { world } = made
+    world.onGo = (opId, person) => {
+      world.api.set(LIVE, { draft: false, version: 2, html: world.api.get(DRAFT)!.html })
+      world.done(opId, true, person)
+    }
+    world.peers.get('b')!.ackAfter = 1000
+    world.start(publish())
+    return made
+  }
+
+  test('a refusal heard after an op locked but before its save is taken into that op, so it saves and publishes without the refused person\'s typing', async () => {
+    const { world, pipeline, refused, undo, seen } = publishingWhileRefused()
+    await world.advance(500)
+    pipeline.refuse('a1', [refused.doc.clientID], undo, seen)
+    await world.advance(3000)
+
+    expect([world.saves.map(({ html }) => html), world.api.get(LIVE)!.html, world.html(), world.of('lock').map(({ opId }) => opId)]).toEqual([['<p>Start</p>'], '<p>Start</p>', '<p>Start</p>', ['op-1']])
+  })
+
+  test('a refusal taken into an op gives the windows whose words it took out the conflict check at the op\'s unlock', async () => {
+    const { world, pipeline, refused, other, undo, seen } = publishingWhileRefused()
+    await world.advance(500)
+    pipeline.refuse('a1', [refused.doc.clientID], undo, seen)
+    await world.advance(3000)
+    const unlocks = world.of('unlock')
+
+    expect([unlocks.length, texts.toHtml(Y.createDocFromSnapshot(world.doc, Y.decodeSnapshot(unlocks[0]!.prior))), applyUnlock(other.doc, unlocks[0]!)]).toEqual([1, '<p>Start</p><p>Refused other words</p>', '<p>Start</p>'])
+  })
+
+  test('a refusal taken into an op, built on a copy without the text as this owner loaded it, puts back nothing', async () => {
+    const world = createOpsWorld({ draft: DRAFT, servers: ['a', 'b'] })
+    const a = world.peers.get('a')!
+    a.type('<p>Mine</p>')
+    const { undo, seen } = refusal(world, '<p>Start</p>')
+    world.doc.transact(() => texts.replace(world.doc, '<p>Restored</p>'), 'seed')
+    world.room.saved = { y: Y.encodeStateAsUpdate(world.doc), snapshot: Y.snapshot(world.doc), html: '<p>Restored</p>' }
+    world.room.target = { ...world.room.target, html: '<p>Restored</p>' }
+    world.api.set(DRAFT, { draft: true, version: 1, html: '<p>Restored</p>' })
+    world.api.set(LIVE, { draft: false, version: 1, html: '<p>Restored</p>' })
+    const pipeline = world.attach(createPipeline(world.core))
+    pipeline.open()
+    world.peers.get('b')!.ackAfter = 1000
+    world.start(publish())
+    await world.advance(500)
+    pipeline.refuse('a1', [a.doc.clientID], undo, seen)
+    await world.advance(3000)
+
+    expect([world.saves[0]?.html, world.html(), world.of('lock').map(({ opId }) => opId)]).toEqual(['<p>Restored</p>', '<p>Restored</p>', ['op-1']])
+  })
+
+  test('a refusal taken into another refusal\'s op is saved with it', async () => {
+    const { world, pipeline, refused, undo, seen } = refusing()
+    world.peers.get('b')!.ackAfter = 1000
+    pipeline.refuse('x1', [], new Uint8Array(), new Uint8Array())
+    await world.advance(500)
+    pipeline.refuse('a1', [refused.doc.clientID], undo, seen)
+    await world.advance(3000)
+
+    expect([world.writes.map(({ html }) => html), world.html(), world.of('lock').length]).toEqual([['<p>Start</p>'], '<p>Start</p>', 1])
+  })
+
+  test('a Keep mine chosen by someone refused before its save never puts their words back', async () => {
+    const { world, pipeline } = ready({ servers: ['a', 'b'] })
+    world.peers.get('b')!.ackAfter = 1000
+    world.start(keepOf('<p>Mine</p>', world.room.saved.y), { server: 'a', conn: 'a1' })
+    await world.advance(500)
+    pipeline.refuse('a1', [], new Uint8Array(), new Uint8Array())
+    await world.advance(3000)
+
+    expect([world.html(), world.of('fail').map(({ opId, reason }) => [opId, reason])]).toEqual(['<p>Start</p>', [['op-1', 'refused']]])
   })
 
   test('a refused typist with no unsaved changes changes nothing and notices nobody', async () => {
