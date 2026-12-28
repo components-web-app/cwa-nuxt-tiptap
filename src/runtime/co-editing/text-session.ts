@@ -15,8 +15,8 @@ import { encodeMessage, MISSED_AN_OP } from './protocol'
 import type { Messages } from './protocol'
 import { serverSaves } from './saves'
 import { MAX_EDITOR_IDS, pairOf } from './shared-text'
-import type { Issued } from './shared-text'
 import { askEditorId, connected, genOf, JOIN_MS, noteGen, onSocket } from './socket'
+import type { IdAnswer } from './socket'
 
 export { HELLO_MS } from './fence'
 export { JOIN_MS }
@@ -188,7 +188,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     unreachable.value && handlers.unreachable(false)
   }
 
-  function joinAs(text: string, gen: number, issued: Issued, wasLocked: boolean) {
+  function joinAs(text: string, gen: number, issued: IdAnswer, wasLocked: boolean) {
     grants.set(issued.clientId, pairOf(issued))
     const next = openJoin(text, gen, deps.baseURL, handlers, issued, () => {
       const built = fence.built()
@@ -206,7 +206,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
       unlocked: (unlock, copy) => afterUnlock(next, unlock, copy),
     }))
     joined.value = next
-    fence.expect(next, wasLocked)
+    fence.expect(next, wasLocked, issued.user)
   }
 
   function afterUnlock(join: OpenJoin, unlock: Unlock, copy: Y.Doc) {

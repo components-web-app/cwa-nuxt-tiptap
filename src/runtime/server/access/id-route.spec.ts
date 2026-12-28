@@ -12,7 +12,7 @@ vi.mock('../collaboration-server', () => ({ collaborationServer: async () => mad
 type Handler = (event: unknown) => Promise<unknown>
 
 const TEXT = '/_api/component/html_contents/1#html'
-const ISSUED = { clientId: 2 ** 53 - 1, grant: `1800000000000.${'A'.repeat(43)}` }
+const ISSUED = { clientId: 2 ** 53 - 1, grant: `1800000000000.${'A'.repeat(43)}`, user: '/_api/_/users/session=a' }
 const HEADERS = { 'origin': 'https://site.test', 'x-forwarded-host': 'site.test', 'x-forwarded-for': '10.0.0.1', 'cookie': 'session=a' }
 const event = (headers: Record<string, string> = {}, body: unknown = { text: TEXT, gen: 2 }) => ({ headers: new Headers({ ...HEADERS, ...headers }), body, node: { req: { socket: {} }, res: { setHeader: (name: string, value: string) => made.set.push([name, value]) } } })
 const handler = async () => (await import('./id-route')).default as unknown as Handler
@@ -23,7 +23,7 @@ beforeEach(() => {
 })
 
 describe('a window\'s request for the editor ID it may write a text under', () => {
-  test('is answered with the ID and grant the site\'s Hocuspocus issues for its site, cookie, published IRI, field and gen', async () => {
+  test('is answered with the ID, grant and caller\'s own user the site\'s Hocuspocus issues for its site, cookie, published IRI, field and gen', async () => {
     const answer = await (await handler())(event())
 
     expect([answer, made.collaboration!.issue.mock.calls]).toEqual([ISSUED, [[{ site: 'site.test', cookie: 'session=a', iri: '/_api/component/html_contents/1', field: 'html', gen: 2, address: '10.0.0.1' }]]])

@@ -1,4 +1,4 @@
-// Sets up the site's own Hocuspocus for co-editing: linked to the other servers through Redis, an editor ID and its grant issued to whoever the API names as a user, each window's session let in once by the join guard and by its cookie with the IDs its grants name and the fresh one claimed, each update taken only if it applies whole under those IDs and its awareness only for them, named as its user, loaded, joined, heard and let go by the hooks, its access checked again while it stays, and an admin's plain request to start or finish an action.
+// Sets up the site's own Hocuspocus for co-editing: linked to the other servers through Redis, an editor ID and its grant issued to whoever the API names as a user, answered with that user, each window's session let in once by the join guard and by its cookie with the IDs its grants name and the fresh one claimed, each update taken only if it applies whole under those IDs and its awareness only for them, named as its user, loaded, joined, heard and let go by the hooks, its access checked again while it stays, and an admin's plain request to start or finish an action.
 import { randomUUID } from 'node:crypto'
 import { hostname } from 'node:os'
 import { Hocuspocus } from '@hocuspocus/server'
@@ -122,10 +122,10 @@ export async function createCollaboration(secret: string) {
 
   return {
     hocuspocus,
-    async issue({ site, cookie, iri, field, gen, address }: { site: string, cookie: string, iri: string, field: string, gen: number, address: string }): Promise<Issued | 'refused' | 'unreachable'> {
+    async issue({ site, cookie, iri, field, gen, address }: { site: string, cookie: string, iri: string, field: string, gen: number, address: string }): Promise<Issued & { user: string } | 'refused' | 'unreachable'> {
       try {
         const user = await joins.join(address, () => textAccess.userOf(site, cookie), known(personKey(site, cookie)))
-        return grants.issue({ site, iri, field, gen, user }, clock.now(), newClientId())
+        return { ...grants.issue({ site, iri, field, gen, user }, clock.now(), newClientId()), user }
       }
       catch (error) {
         return isRefusal(error) ? 'refused' : 'unreachable'

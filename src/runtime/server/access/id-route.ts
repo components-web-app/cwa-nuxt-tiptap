@@ -1,4 +1,4 @@
-// The plain POST a window sends before each join for the editor ID it may write a text under: from the site's own pages, with the editor's cookie, for a text named by its published IRI and field at a gen, answered for that person alone and kept by no cache, with the ID and its grant, refused, or as a server that can't be reached.
+// The plain POST a window sends before each join for the editor ID it may write a text under: from the site's own pages, with the editor's cookie, for a text named by its published IRI and field at a gen, answered for that person alone and kept by no cache, with the ID, its grant and that person's own user, refused, or as a server that can't be reached.
 import { createError, defineEventHandler, readBody } from '#imports'
 import { isCount } from '../../co-editing/protocol'
 import { siteTextName } from '../../co-editing/shared-text'
