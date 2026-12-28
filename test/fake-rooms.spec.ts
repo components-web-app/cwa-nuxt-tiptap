@@ -5,7 +5,7 @@ import { createFakeRedis } from './utils/fake-redis'
 import type { FakeRedis } from './utils/fake-redis'
 import { createFakeClock } from './utils/fake-clock'
 import { createFakeRooms as createRooms } from './utils/fake-rooms'
-import { typeInto } from './utils/owner-site'
+import { createOwnerSite, typeInto } from './utils/owner-site'
 
 const ROOM = 'example.com/_api/component/html_contents/1#html@0'
 
@@ -124,5 +124,37 @@ describe('the fake Hocuspocus rooms', () => {
     await clock.advance(0)
 
     expect([apart, behind, textOf(here) === textOf(there), textOf(here).includes('here') && textOf(here).includes('there'), c.behind(ROOM)]).toEqual([['<paragraph>here</paragraph>', '<paragraph>there</paragraph>'], true, true, true, false])
+  })
+
+  test('a direct connection opened while another server holds the text is handed over only once it has that server\'s state', async () => {
+    const redis = createFakeRedis()
+    const clock = createFakeClock(redis)
+    const [c, d] = [createRooms(redis, 'c', () => undefined, clock), createRooms(redis, 'd', () => undefined, clock)]
+    typeInto((await d.open(ROOM)).document, 'there')
+    redis.messages.hold()
+    let handed: string | undefined
+    c.open(ROOM).then(direct => handed = textOf(direct.document))
+    await clock.advance(0)
+    const waited = handed
+    redis.messages.release()
+    await clock.advance(0)
+
+    expect([waited, handed]).toEqual([undefined, '<paragraph>there</paragraph>'])
+  })
+
+  test('a window opened on a server while another server holds the text joins only once its server\'s copy has that server\'s state', async () => {
+    const site = await createOwnerSite()
+    const alice = await site.open('a', 'alice')
+    await site.advance(1000)
+    site.redis.messages.hold()
+    let joined = false
+    const bob = await site.open('b', 'bob')
+    bob.joined.then(() => joined = true)
+    await site.settle()
+    const waited = [joined, bob.html()]
+    site.redis.messages.release()
+    await site.settle()
+
+    expect([waited, joined, bob.html()]).toEqual([[false, null], true, alice.html()])
   })
 })
