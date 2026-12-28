@@ -33,7 +33,7 @@ describe('a text through its owner', () => {
   test('42: a row of another lineage than the other version\'s starts a generation above both, and a window on an older one is told to rejoin it', async () => {
     const site = await createOwnerSite({ publishable: true, draft: { iri: DRAFT, html: '<p>Start</p>', version: 1 }, state: { ...rowFor(['Start'], { gen: 2, lineage: 'l-live' }), forVersion: 1 } })
     site.api.draftState = { ...rowFor(['Start'], { gen: 1, lineage: 'l-draft' }), forVersion: 1 }
-    const alice = await site.open('a', 'alice', { gen: 1 })
+    const alice = await site.open('a', 'alice')
     await site.advance(2000)
     const bob = await site.open('b', 'bob', { iri: DRAFT })
     await site.advance(6000)
