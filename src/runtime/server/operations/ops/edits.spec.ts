@@ -52,6 +52,15 @@ describe('delete draft', () => {
     expect([atGo, world.of('go'), world.html(), world.room.target.iri, world.of('fail').length]).toEqual([[], [], '<p>Draft words</p>', DRAFT, 1])
   })
 
+  test('of a component that is gone never writes a row or asks for the delete', async () => {
+    const { world, atGo } = deleting()
+    world.api.delete(LIVE)
+    world.start(deleteDraft())
+    await world.advance(2000)
+
+    expect([atGo, world.of('go'), world.writes, world.html(), world.of('fail').length]).toEqual([[], [], [], '<p>Draft words</p>', 1])
+  })
+
   test('puts the live version\'s text into the room as an edit, for everyone, with its notice (4)', async () => {
     const { world, unlocked } = onDraft()
     world.onGo = (opId, person) => {

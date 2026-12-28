@@ -16,7 +16,7 @@ export function deleteDraftOp(): OpDescription {
         throw new Error('gone')
       }
       const state = stateOf(core)
-      const written = await core.writeRow({ ...targetOf(core, live), draft: false }, state.y, state.html)
+      const written = await core.writeRow(targetOf(core, live), state.y, state.html)
       if (typeof written === 'string') {
         throw new Error('unwritten')
       }
