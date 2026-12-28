@@ -45,7 +45,7 @@ export function createAuth({ textAccess, joins, letIn, known, log, grants, claim
     catch (error) {
       const status = ((error as { cause?: unknown }).cause as Refused | undefined)?.status ?? 0
       log('refused', { status })
-      REFUSED.includes(status) && refused({ site, iri: room!.iri, field: room!.field }, key)
+      REFUSED.includes(status) && refused({ site: site!, iri: room!.iri, field: room!.field }, key)
       throw isRefusal(error) ? error : closeError(SESSION_CLOSES.redis)
     }
     const fresh = pairs![0]?.clientId
