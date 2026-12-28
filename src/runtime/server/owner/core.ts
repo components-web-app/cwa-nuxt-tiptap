@@ -131,7 +131,7 @@ export interface Pipeline {
   heard: (message: Extract<Op, { type: 'ack' | 'done' }>) => void
   outside: (fresh: Extract<Fresh, { gone: false }>) => void
   gone: () => void
-  refuse: (conn: string, clientIds: number[], undo: Uint8Array) => void
+  refuse: (conn: string, clientIds: number[], undo: Uint8Array, seen: Uint8Array) => void
   open: (outside?: Extract<Fresh, { gone: false }>) => void
   stop: (reason: string) => void
   readonly running: boolean

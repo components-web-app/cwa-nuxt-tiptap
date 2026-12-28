@@ -26,14 +26,14 @@ async function ready(servers = ['a', 'b']) {
 }
 
 describe('a refused typist', () => {
-  test('a refused typist\'s relay tells the owner `refused(conn, clientIds, undo)`', async () => {
+  test('a refused typist\'s relay tells the owner `refused(conn, clientIds, undo, seen)`', async () => {
     const { site, bob, heard } = await ready()
     bob.type('bad')
     await site.advance(100)
     bob.refuse()
     await site.advance(100)
 
-    expect(heard.filter(({ type }) => type === 'refused').map(({ undo, ...rest }) => [rest, undo.length > 0])).toEqual([[{ type: 'refused', term: 0, conn: bob.id, room: bob.room, clientIds: [bob.doc.clientID] }, true]])
+    expect(heard.filter(({ type }) => type === 'refused').map(({ undo, seen, ...rest }) => [rest, undo.length > 0, seen.length > 0])).toEqual([[{ type: 'refused', term: 0, conn: bob.id, room: bob.room, clientIds: [bob.doc.clientID] }, true, true]])
   })
 
   test('a refused person\'s unsaved typing is undone with their own UndoManager, keeping everyone else\'s', async () => {
@@ -209,5 +209,14 @@ describe('a typist whose update lets in words that reached the room early', () =
     bobSends(Y.encodeStateAsUpdate(bob))
 
     expect(takenOut()).toEqual([[21], ''])
+  })
+
+  test('a refused typist\'s take-out comes with a snapshot of the copy it was built on', () => {
+    const { room, typists, bob, bobSends } = lagging()
+    bob.getText('t').insert(0, 'bob')
+    bobSends()
+    const { seen } = typists.refuse('bob')
+
+    expect(Y.equalSnapshots(Y.decodeSnapshot(seen), Y.snapshot(room))).toBe(true)
   })
 })

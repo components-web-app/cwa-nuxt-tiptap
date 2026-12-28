@@ -98,14 +98,14 @@ describe('what a text\'s owner hears', () => {
     const { heard, sent, pipeline, people, claims, load } = world({ loaded: false })
     people.here('b', { c1: NAME })
     const old = 'example.com/c/1#html@1'
-    const undo = new Uint8Array([1])
+    const [undo, seen] = [new Uint8Array([1]), new Uint8Array([2])]
     heard.heard(op({ type: 'typed', server: 'b', conn: 'c2', room: old }))
-    heard.heard(op({ type: 'refused', conn: 'c1', room: NAME, clientIds: [4], undo }))
+    heard.heard(op({ type: 'refused', conn: 'c1', room: NAME, clientIds: [4], undo, seen }))
     heard.heard(op({ type: 'ask', id: 'w1', server: 'b', conn: 'c3', room: NAME }))
     const before = [sent.length, pipeline.refuse.mock.calls.length, people.readers().length]
     load()
 
-    expect([before, sent.map(message => message.type), pipeline.refuse.mock.calls, claims.claimed('c2'), people.readers()]).toEqual([[0, 0, 1], ['lineage', 'hello'], [['c1', [4], undo]], false, []])
+    expect([before, sent.map(message => message.type), pipeline.refuse.mock.calls, claims.claimed('c2'), people.readers()]).toEqual([[0, 0, 1], ['lineage', 'hello'], [['c1', [4], undo, seen]], false, []])
   })
 
   test('a leaver\'s last typing heard while the owner loads goes into the room and is saved as them once it has', async () => {
@@ -208,10 +208,10 @@ describe('what a text\'s owner hears', () => {
   test('a refused connection is let go and its unsaved typing handed to the refuse op', () => {
     const { heard, pipeline, people } = world()
     people.here('b', { c1: NAME })
-    const undo = new Uint8Array([1])
-    heard.heard(op({ type: 'refused', conn: 'c1', room: NAME, clientIds: [4], undo }))
+    const [undo, seen] = [new Uint8Array([1]), new Uint8Array([2])]
+    heard.heard(op({ type: 'refused', conn: 'c1', room: NAME, clientIds: [4], undo, seen }))
 
-    expect([pipeline.refuse.mock.calls, people.readers()]).toEqual([[['c1', [4], undo]], []])
+    expect([pipeline.refuse.mock.calls, people.readers()]).toEqual([[['c1', [4], undo, seen]], []])
   })
 
   test('any message naming a term above this owner\'s outranks it at once, unacted on, and one at or below its term doesn\'t', () => {
@@ -266,7 +266,7 @@ describe('what a text\'s owner hears', () => {
     heard.heard(op({ type: 'here', server: 'b', conns: { c1: NAME } }))
     heard.heard(op({ type: 'typed', server: 'b', conn: 'c1', room: NAME }))
     const before = claims.typist()
-    heard.heard(op({ type: 'refused', conn: 'c1', room: NAME, clientIds: [4], undo: new Uint8Array([1]) }))
+    heard.heard(op({ type: 'refused', conn: 'c1', room: NAME, clientIds: [4], undo: new Uint8Array([1]), seen: new Uint8Array([2]) }))
     heard.heard(op({ type: 'here', server: 'b', conns: { c1: NAME } }))
 
     expect([before, claims.typist()]).toEqual([{ server: 'b', conn: 'c1' }, undefined])
@@ -275,7 +275,7 @@ describe('what a text\'s owner hears', () => {
   test('a closed connection that types again is open again, and its claim counts', () => {
     const { heard, claims } = world()
     heard.heard(op({ type: 'here', server: 'b', conns: { c1: NAME } }))
-    heard.heard(op({ type: 'refused', conn: 'c1', room: NAME, clientIds: [4], undo: new Uint8Array([1]) }))
+    heard.heard(op({ type: 'refused', conn: 'c1', room: NAME, clientIds: [4], undo: new Uint8Array([1]), seen: new Uint8Array([2]) }))
     heard.heard(op({ type: 'typed', server: 'b', conn: 'c1', room: NAME }))
 
     expect(claims.typist()).toEqual({ server: 'b', conn: 'c1' })
@@ -292,7 +292,7 @@ describe('what a text\'s owner hears', () => {
 
   test('a refusal naming an older room is ignored, so its undo never brings that room\'s text into this one', () => {
     const { heard, pipeline } = world()
-    heard.heard(op({ type: 'refused', conn: 'c1', room: 'example.com/c/1#html@1', clientIds: [4], undo: new Uint8Array([1]) }))
+    heard.heard(op({ type: 'refused', conn: 'c1', room: 'example.com/c/1#html@1', clientIds: [4], undo: new Uint8Array([1]), seen: new Uint8Array([2]) }))
 
     expect(pipeline.refuse.mock.calls).toEqual([])
   })

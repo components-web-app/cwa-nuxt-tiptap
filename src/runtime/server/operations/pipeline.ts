@@ -1,4 +1,4 @@
-// Runs a text's operations one at a time on its owner, each through the same steps: lock every window and server, cover their typing, save the cut, run the op's action, make its edit and save it, put it into the room only once saved unless it only takes typing out, and unlock with the edit itself, or with none and the target as it was when its save fails; an outside write of another version than the room's target is read again from the target first, one that is the room's own saved past is no change, the target moving on to it when it is newer, a Keep mine decided before the last op's edit reached its window fails at once, and an op its starter gave up on while queued is dropped; an outside op that takes nothing in goes first again after a wait, with saves held meanwhile while the room's target is already that write's version, and its owner stands down after the last try.
+// Runs a text's operations one at a time on its owner, each through the same steps: lock every window and server, cover their typing, save the cut, run the op's action, make its edit and save it, put it into the room only once saved unless it only takes typing out, and unlock with the edit itself, or with none and the target as it was when its save fails; an outside write of another version than the room's target is read again from the target first, one that is the room's own saved past is no change, the target moving on to it when it is newer, a Keep mine decided before the last op's edit reached its window fails at once, a refusal goes ahead of every op still waiting, with saves held while it waits, and an op its starter gave up on while queued is dropped; an outside op that takes nothing in goes first again after a wait, with saves held meanwhile while the room's target is already that write's version, and its owner stands down after the last try.
 import * as Y from 'yjs'
 import { MISSED_AN_OP } from '../../co-editing/protocol'
 import type { Fresh, OwnerCore, Pipeline, Target } from '../owner/core'
@@ -20,7 +20,7 @@ import { restoreOp } from './ops/restore'
 import { pastOfRoom } from '../saving/adopt'
 import { movedOnly, outsideOp } from './ops/outside'
 import { keepOp, missed } from './ops/keep'
-import { refuseOp } from './ops/refuse'
+import { refuseOp, takenOutOnly } from './ops/refuse'
 import { goneOp } from './ops/gone'
 
 const WORK_MS = 30_000
@@ -46,6 +46,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
   const waiting = new Map<string, Started>()
   let running: Run | undefined
   let last: Edited | undefined
+  let loaded: Uint8Array = new Uint8Array()
   let notice: string | undefined
   let made = 0
 
@@ -54,6 +55,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
       throw new Aborted('stood down')
     }
   }
+  const refusing = () => queue.waiting(job => !!job.urgent)
   const fail = (started: Started, reason: string) => {
     started.conn && core.send({ type: 'fail', opId: started.opId, reason })
   }
@@ -91,10 +93,11 @@ export function createPipeline(core: OwnerCore): Pipeline {
     if (started.op?.kind === 'keep' && missed(started.op.seen, last)) {
       return fail(started, MISSED_AN_OP)
     }
+    started.refused && takenOutOnly(started.refused, last, loaded)
     if (started.outside) {
       const settled = await settle(started, started.outside)
       if (settled !== 'run') {
-        return settled === 'again' ? again(started) : core.hold(false)
+        return settled === 'again' ? again(started) : core.hold(refusing())
       }
     }
     const edited = await locked(started, desc)
@@ -124,7 +127,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
       return
     }
     const { target } = core.room()
-    core.hold(started.outside!.iri === target.iri && started.outside!.version <= target.version)
+    core.hold((started.outside!.iri === target.iri && started.outside!.version <= target.version) || refusing())
     const tries = (started.tries ?? 0) + 1
     if (outsideWait(tries) === undefined) {
       core.log('given up', { op: started.opId, kind: started.kind })
@@ -197,7 +200,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
     }
     finally {
       stopLock?.()
-      core.hold(false)
+      core.hold(refusing())
       running = undefined
     }
     reason && core.log('abort', { op: started.opId, kind: started.kind, reason })
@@ -232,6 +235,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
     queue.add({
       id: started.opId,
       patient: !started.conn,
+      urgent: started.kind === 'refuse',
       run: () => {
         leave()
         return run(started)
@@ -297,16 +301,19 @@ export function createPipeline(core: OwnerCore): Pipeline {
       }
     },
     gone: addGone,
-    refuse(conn, clientIds, undo) {
+    refuse(conn, clientIds, undo, seen) {
       const queued = waiting.get(`refuse ${conn}`)?.refused
       if (!queued) {
-        add({ opId: nextId('refuse'), kind: 'refuse', refused: { conn, clientIds, undo } }, `refuse ${conn}`)
+        add({ opId: nextId('refuse'), kind: 'refuse', refused: { conn, clientIds, undo, seen: [seen] } }, `refuse ${conn}`)
+        refusing() && core.hold(true)
         return
       }
+      queued.seen.push(seen)
       queued.clientIds = [...new Set([...queued.clientIds, ...clientIds])]
       queued.undo = [queued.undo, undo].filter(update => update.length).reduce((all, update) => all.length ? Y.mergeUpdates([all, update]) : update, new Uint8Array())
     },
     open(outside) {
+      loaded = core.room().saved.y
       outside && addOutside(outside, true)
       queue.open()
     },

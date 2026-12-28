@@ -231,13 +231,51 @@ describe('the action and the queue', () => {
     world.onGo = () => {}
     world.start(restore())
     await world.advance(100)
-    pipeline.refuse('a1', [1], new Uint8Array())
-    pipeline.refuse('a1', [2], new Uint8Array())
-    pipeline.refuse('a2', [3], new Uint8Array())
+    pipeline.refuse('a1', [1], new Uint8Array(), new Uint8Array())
+    pipeline.refuse('a1', [2], new Uint8Array(), new Uint8Array())
+    pipeline.refuse('a2', [3], new Uint8Array(), new Uint8Array())
     world.done('op-1', true)
     await world.advance(2000)
 
     expect(world.of('lock').map(({ opId }) => opId.split(' ')[0])).toEqual(['op-1', 'refuse', 'refuse'])
+  })
+
+  test('a refusal heard while an op waits to lock runs before it', async () => {
+    const { world, pipeline } = ready()
+    world.onGo = () => {}
+    world.start(restore())
+    world.start(restore(), { opId: 'op-2' })
+    await world.advance(100)
+    pipeline.refuse('a1', [1], new Uint8Array(), new Uint8Array())
+    pipeline.refuse('a2', [2], new Uint8Array(), new Uint8Array())
+    world.done('op-1', true)
+    await world.advance(2000)
+    world.done('op-2', true)
+    await world.advance(2000)
+
+    expect(world.of('lock').map(({ opId }) => opId.replace(/ \d+ /, ' '))).toEqual(['op-1', 'refuse 1', 'refuse 2', 'op-2'])
+  })
+
+  test('no save goes out between an op\'s unlock and a refusal waiting behind it', async () => {
+    const { world, pipeline } = ready()
+    world.onGo = () => {}
+    world.start(restore())
+    await world.advance(100)
+    pipeline.refuse('a1', [1], new Uint8Array(), new Uint8Array())
+    world.done('op-1', true)
+    await world.advance(2000)
+
+    expect([world.of('unlock').length, world.holds.indexOf(false), world.holds.length - 1]).toEqual([2, world.holds.length - 1, world.holds.length - 1])
+  })
+
+  test('saves are held from when a refusal waits behind an op until the refusal ends, though that op changes nothing', async () => {
+    const { world, pipeline } = ready()
+    pipeline.outside({ ...outsideAt(1, '<p>Start</p>'), item: { '@id': LIVE, 'draftResource': DRAFT } })
+    pipeline.refuse('a1', [1], new Uint8Array(), new Uint8Array())
+    const atOnce = [...world.holds]
+    await world.advance(2000)
+
+    expect([atOnce, world.of('lock').length, world.holds.indexOf(false), world.holds.length - 1]).toEqual([[true], 1, world.holds.length - 1, world.holds.length - 1])
   })
 
   test('a component gone twice runs one op', async () => {

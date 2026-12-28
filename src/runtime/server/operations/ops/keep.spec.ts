@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { applyUnlock, docOf, LIVE, restore, ROOM, texts } from '../../../../../test/utils/ops-core'
+import { applyUnlock, createOpsWorld, docOf, LIVE, restore, ROOM, texts } from '../../../../../test/utils/ops-core'
 import { ready } from '../../../../../test/utils/ops-run'
+import { createPipeline } from '../pipeline'
 import { MISSED_AN_OP } from '../../../co-editing/protocol'
 
 const keepOf = (html: string, from: Uint8Array, seen = Y.encodeSnapshot(Y.snapshot(docOf(from)))) => {
@@ -76,7 +77,7 @@ describe('keep mine', () => {
     const seen = world.room.saved.y
     world.start(restore(), { opId: 'restore-1', person: 'Ann' })
     await world.advance(2000)
-    pipeline.refuse('b-gone', [], new Uint8Array())
+    pipeline.refuse('b-gone', [], new Uint8Array(), new Uint8Array())
     await world.advance(2000)
     world.start(keepOf('<p>Mine</p>', seen), { opId: 'keep-1', server: 'b', conn: 'b-keeper' })
     await world.advance(2000)
@@ -165,31 +166,32 @@ describe('refuse', () => {
     Y.applyUpdate(other.doc, Y.encodeStateAsUpdate(world.doc), 'sync')
     other.type('<p>Start</p><p>Refused other words</p>')
     const copy = docOf(Y.encodeStateAsUpdate(world.doc))
+    const seen = Y.encodeSnapshot(Y.snapshot(copy))
     copy.transact(() => copy.getXmlFragment('default').delete(1, 1))
     const undo = Y.encodeStateAsUpdate(copy, Y.encodeStateVector(world.doc))
-    return { ...made, refused, other, undo }
+    return { ...made, refused, other, undo, seen }
   }
 
   test('removes that typist\'s unsaved changes, and words another window typed inside them, for everyone (27)', async () => {
-    const { world, pipeline, unlocked, refused, undo } = refusing()
-    pipeline.refuse('a1', [refused.doc.clientID], undo)
+    const { world, pipeline, unlocked, refused, undo, seen } = refusing()
+    pipeline.refuse('a1', [refused.doc.clientID], undo, seen)
     await world.advance(2000)
 
     expect([world.html(), applyUnlock(world.peers.get('b')!.doc, unlocked()!), unlocked()?.notice, world.saves.length]).toEqual(['<p>Start</p>', '<p>Start</p>', 'Edit access removed', 0])
   })
 
   test('takes them out even when that can\'t be saved, so no later save puts them back', async () => {
-    const { world, pipeline, refused, undo } = refusing()
+    const { world, pipeline, refused, undo, seen } = refusing()
     world.core.writeRow = async () => 'refused'
-    pipeline.refuse('a1', [refused.doc.clientID], undo)
+    pipeline.refuse('a1', [refused.doc.clientID], undo, seen)
     await world.advance(2000)
 
     expect(world.html()).toBe('<p>Start</p>')
   })
 
   test('the window whose words a refuse took out is sent them in the prior, so it gets the conflict message, saved or not (27)', async () => {
-    const { world, pipeline, unlocked, refused, undo } = refusing()
-    pipeline.refuse('a1', [refused.doc.clientID], undo)
+    const { world, pipeline, unlocked, refused, undo, seen } = refusing()
+    pipeline.refuse('a1', [refused.doc.clientID], undo, seen)
     await world.advance(2000)
 
     expect(texts.toHtml(Y.createDocFromSnapshot(world.doc, Y.decodeSnapshot(unlocked()!.prior)))).toBe('<p>Start</p><p>Refused other words</p>')
@@ -202,18 +204,100 @@ describe('refuse', () => {
     Y.applyUpdate(b.doc, Y.encodeStateAsUpdate(world.doc), 'sync')
     b.type('<p>Start kept</p><p>Refused</p>')
     const copy = docOf(Y.encodeStateAsUpdate(world.doc))
+    const seen = Y.encodeSnapshot(Y.snapshot(copy))
     copy.transact(() => copy.getXmlFragment('default').delete(1, 1))
     world.state.typist = { server: 'b', conn: 'b1' }
-    pipeline.refuse('a1', [a.doc.clientID], Y.encodeStateAsUpdate(copy, Y.encodeStateVector(world.doc)))
+    pipeline.refuse('a1', [a.doc.clientID], Y.encodeStateAsUpdate(copy, Y.encodeStateVector(world.doc)), seen)
     await world.advance(2000)
 
     expect([world.html(), world.saves.map(({ html, holder }) => [html, holder])]).toEqual(['<p>Start kept</p>', [['<p>Start kept</p>', { server: 'b', conn: 'b1' }]]])
   })
 
+  function refusal(world: ReturnType<typeof ready>['world'], html: string) {
+    const copy = docOf(Y.encodeStateAsUpdate(world.doc))
+    const seen = Y.encodeSnapshot(Y.snapshot(copy))
+    copy.transact(() => texts.replace(copy, html))
+    return { undo: Y.encodeStateAsUpdate(copy, Y.encodeStateVector(world.doc)), seen }
+  }
+
+  test('a refusal\'s undo built before a later op\'s edit takes the typing out and puts back nothing that op removed', async () => {
+    const { world, pipeline } = ready()
+    const a = world.peers.get('a')!
+    a.type('<p>Mine</p>')
+    const { undo, seen } = refusal(world, '<p>Start</p>')
+    world.onGo = () => {}
+    world.start(restore())
+    await world.advance(100)
+    pipeline.refuse('a1', [a.doc.clientID], undo, seen)
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>Restored</p>' })
+    world.done('op-1', true)
+    await world.advance(2000)
+
+    expect([world.html(), world.of('lock').map(({ opId }) => opId.split(' ')[0])]).toEqual(['<p>Restored</p>', ['op-1', 'refuse']])
+  })
+
+  test('a refusal built on a copy without the text as this owner loaded it takes the typing out and puts back nothing', async () => {
+    const world = createOpsWorld()
+    const a = world.peers.get('a')!
+    a.type('<p>Mine</p>')
+    const { undo, seen } = refusal(world, '<p>Start</p>')
+    world.doc.transact(() => texts.replace(world.doc, '<p>Restored</p>'), 'seed')
+    world.room.saved = { y: Y.encodeStateAsUpdate(world.doc), snapshot: Y.snapshot(world.doc), html: '<p>Restored</p>' }
+    const pipeline = world.attach(createPipeline(world.core))
+    pipeline.open()
+    pipeline.refuse('a1', [a.doc.clientID], undo, seen)
+    await world.advance(2000)
+
+    expect([world.html(), world.of('lock').length]).toEqual(['<p>Restored</p>', 1])
+  })
+
+  test('two refusals of one typist folded into one put back nothing when either was built on a copy without the text as this owner loaded it', async () => {
+    const world = createOpsWorld()
+    const a = world.peers.get('a')!
+    a.type('<p>Mine</p>')
+    const { undo, seen } = refusal(world, '<p>Start</p>')
+    const pipeline = world.attach(createPipeline(world.core))
+    pipeline.refuse('a1', [a.doc.clientID], undo, seen)
+    pipeline.refuse('a1', [a.doc.clientID], new Uint8Array(), Y.encodeSnapshot(Y.snapshot(new Y.Doc())))
+    pipeline.open()
+    await world.advance(2000)
+
+    expect([world.html(), world.of('lock').length]).toEqual([null, 1])
+  })
+
+  test('a refusal whose snapshot can\'t be read still takes the typing out, and puts back nothing', async () => {
+    const { world, pipeline } = ready()
+    const a = world.peers.get('a')!
+    a.type('<p>Mine</p>')
+    const { undo } = refusal(world, '<p>Start</p>')
+    pipeline.refuse('a1', [a.doc.clientID], undo, new Uint8Array([1, 2, 3]))
+    await world.advance(2000)
+
+    expect([world.html(), world.of('lock').length]).toEqual([null, 1])
+  })
+
+  test('a refusal built on all the last op put in takes the typing out and puts back what the typist erased', async () => {
+    const { world, pipeline } = ready()
+    world.onGo = (opId, person) => {
+      world.api.set(LIVE, { draft: false, version: 2, html: '<p>Restored</p>' })
+      world.done(opId, true, person)
+    }
+    world.start(restore())
+    await world.advance(2000)
+    const a = world.peers.get('a')!
+    Y.applyUpdate(a.doc, Y.encodeStateAsUpdate(world.doc), 'sync')
+    a.type('<p>Mine</p>')
+    const { undo, seen } = refusal(world, '<p>Restored</p>')
+    pipeline.refuse('a1', [a.doc.clientID], undo, seen)
+    await world.advance(2000)
+
+    expect([world.html(), world.of('lock').map(({ opId }) => opId.split(' ')[0])]).toEqual(['<p>Restored</p>', ['op-1', 'refuse']])
+  })
+
   test('a refused typist with no unsaved changes changes nothing and notices nobody', async () => {
     const { world, pipeline, unlocked } = ready()
     const before = Y.encodeStateVector(world.doc)
-    pipeline.refuse('a1', [1], new Uint8Array())
+    pipeline.refuse('a1', [1], new Uint8Array(), new Uint8Array())
     await world.advance(2000)
 
     expect([Y.encodeStateVector(world.doc), unlocked()?.notice, world.writes]).toEqual([before, undefined, []])

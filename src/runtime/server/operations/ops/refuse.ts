@@ -1,6 +1,24 @@
-// Refuse: takes a typist who may no longer edit's unsaved changes out of the room for everyone, with whatever other windows typed inside them.
-import type { OpDescription } from '../op'
+// Refuse: takes a typist who may no longer edit's unsaved changes out of the room for everyone, with whatever other windows typed inside them, putting back what they erased only when every copy it was built on had seen the room as loaded and the last op's edit.
+import * as Y from 'yjs'
+import type { Edited } from '../edit'
+import type { OpDescription, Started } from '../op'
 import { noticeOf } from '../notice'
+import { missed } from './keep'
+
+function sawLoad(seen: Uint8Array, loaded: Uint8Array) {
+  try {
+    return Y.snapshotContainsUpdate(Y.decodeSnapshot(seen), loaded)
+  }
+  catch {
+    return false
+  }
+}
+
+export function takenOutOnly(refused: NonNullable<Started['refused']>, last: Edited | undefined, loaded: Uint8Array) {
+  if (refused.undo.length && !refused.seen.every(seen => sawLoad(seen, loaded) && !missed(seen, last))) {
+    refused.undo = Y.diffUpdate(refused.undo, Y.encodeStateVectorFromUpdate(refused.undo))
+  }
+}
 
 export function refuseOp(): OpDescription {
   let removed = false

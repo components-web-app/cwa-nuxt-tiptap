@@ -1,4 +1,4 @@
-// Keeps, for each connection a relay holds, what it changed since a save covered it: every client id it typed with, what it deleted, and its undo stack, each only of what the update check accepted from it, from which a refusal builds the update that takes its unsaved changes back out of a copy.
+// Keeps, for each connection a relay holds, what it changed since a save covered it: every client id it typed with, what it deleted, and its undo stack, each only of what the update check accepted from it, from which a refusal builds the update that takes its unsaved changes back out of a copy, with that copy's snapshot.
 import * as Y from 'yjs'
 import { covers, insertsWithin, ofClients, overlap, rangesOf } from '../../co-editing/delete-sets'
 import type { DeleteSet } from '../../co-editing/delete-sets'
@@ -91,9 +91,10 @@ export function createTypists({ connectionOf, claim }: { connectionOf: Connectio
     refuse(conn: string) {
       const typist = typists.get(conn)
       if (!typist) {
-        return { clientIds: [], undo: new Uint8Array() }
+        return { clientIds: [], undo: new Uint8Array(), seen: new Uint8Array() }
       }
       const copy = forkOf(typist.doc)
+      const seen = Y.encodeSnapshot(Y.snapshot(copy))
       const before = Y.encodeStateVector(copy)
       const undo = new Y.UndoManager(copy, { captureTimeout: 0 })
       undo.undoStack = typist.undo.undoStack.map(({ insertions, deletions }) => ({ insertions, deletions, meta: new Map() })) as typeof undo.undoStack
@@ -107,7 +108,7 @@ export function createTypists({ connectionOf, claim }: { connectionOf: Connectio
       const clientIds = [...typist.typed.keys()]
       typist.undo.destroy()
       typists.delete(conn)
-      return { clientIds, undo: update }
+      return { clientIds, undo: update, seen }
     },
     leaving(conn: string) {
       const typist = typists.get(conn)
