@@ -1,4 +1,4 @@
-// Runs a text's saves one at a time, each as the one who typed, or, failing them, someone else on the text, and while an op holds saves keeps who left so they are saved as once it ends, a save asked before the hold that would start during it, or a state an earlier op took, being saved once it ends.
+// Runs a text's saves one at a time, each as the one who typed, or, failing them, someone else on the text, and while an op holds saves keeps who left so they are saved as once it ends, a save asked before the hold that would start during it being saved once it ends.
 import * as Y from 'yjs'
 import type { Holder } from '../saving/proxy'
 import type { OpBody, OwnerTexts, SaveInput, SaveOutcome, Saver, TextRoom } from './core'
@@ -21,12 +21,10 @@ export function createSaveQueue({ clock, people, claims, saver, room, acting, di
 }) {
   let queue: Promise<unknown> = Promise.resolve()
   let held = false
-  let holds = 0
   let leaver: Holder | undefined
   let missed = false
 
   function save(input: SaveInput | undefined, holder?: Holder, alone = false): Promise<SaveOutcome> {
-    const asked = holds
     if (!input && held) {
       holder && (leaver = holder)
       return Promise.resolve('unsaved')
@@ -38,10 +36,6 @@ export function createSaveQueue({ clock, people, claims, saver, room, acting, di
       }
       if (!input && held) {
         holder && (leaver = holder)
-        missed = true
-        return 'unsaved'
-      }
-      if (held && asked !== holds) {
         missed = true
         return 'unsaved'
       }
@@ -81,7 +75,6 @@ export function createSaveQueue({ clock, people, claims, saver, room, acting, di
   return {
     save,
     hold(on: boolean) {
-      on && holds++
       held = on
       if (!on && missed) {
         missed = false
