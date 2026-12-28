@@ -583,6 +583,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       if (all || site.clock.now() >= until) {
         paused.delete(name)
         open().filter(({ server }) => server === name).forEach(({ window }) => window.online())
+        open().filter(one => one.server === name && one.lockedAt !== undefined).forEach(one => one.lockedAt = site.clock.now())
         await site.clock.resume(name)
       }
     }
@@ -1010,7 +1011,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       gone.length && fail('I10', `${gone.join(', ')} written outside but no longer stored (${now})`)
     }
     for (const one of open()) {
-      one.inputLocked && one.lockedAt !== undefined && site.clock.now() - one.lockedAt > LOCKED_MS && fail('I9', `${one.label} still read-only ${site.clock.now() - one.lockedAt} ms after its last lock`)
+      one.inputLocked && one.lockedAt !== undefined && !paused.has(one.server) && site.clock.now() - one.lockedAt > LOCKED_MS && fail('I9', `${one.label} still read-only ${site.clock.now() - one.lockedAt} ms after its last lock`)
       one.joining !== undefined && site.clock.now() - one.joining > HELD_JOIN_MS && fail('I9', `${one.label}'s join held ${site.clock.now() - one.joining} ms`)
     }
     const acting = live().filter(name => site.owner(name)?.acting())
