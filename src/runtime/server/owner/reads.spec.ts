@@ -71,6 +71,12 @@ describe('the owner\'s reads', () => {
     expect(await reads.fresh(DRAFT)).toEqual({ gone: true })
   })
 
+  test('a component the API no longer has is gone, even when its rows can\'t be read', async () => {
+    const { reads } = api(() => ({ status: 404 }))
+
+    expect(await reads.fresh(DRAFT)).toEqual({ gone: true })
+  })
+
   test('a read that fails, of the item or its row, rejects rather than answering with nothing', async () => {
     const item = api(request => request.kind === 'read' ? { status: 503 } : answers(request))
     const rows = api(request => request.kind === 'rows' ? { status: 0 } : answers(request))
