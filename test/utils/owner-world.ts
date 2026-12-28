@@ -630,7 +630,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
 
   function removes(before: string | null | undefined, after: string | null | undefined, beside?: string | null) {
     const kept = new Set([...wordsOf(after), ...wordsOf(beside)])
-    wordsOf(before).filter(word => !kept.has(word)).forEach(word => removedByOp.add(word))
+    wordsOf(before).filter(word => !kept.has(word)).forEach(word => (removedByOp.add(word), discardBack.delete(word)))
     kept.forEach(word => (removedByOp.delete(word), deletedFromDraft.delete(word)))
   }
 
@@ -750,7 +750,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   }
 
   function excuseDiscard(words: string[]) {
-    words.forEach(word => (removedByOp.delete(word), discardBack.add(word)))
+    words.forEach(word => discardBack.add(word))
     words.length && (lastAct += ` UNSHOWN-DISCARD ${words.join(',')}`)
   }
 
@@ -953,7 +953,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   function checkWrites() {
     discardsShown()
     for (const html of ownerWrites.slice(checkedWrites)) {
-      const back = wordsOf(html).filter(word => removedByOp.has(word))
+      const back = wordsOf(html).filter(word => removedByOp.has(word) && !discardBack.has(word))
       back.length && fail('I7', `${back.join(', ')} came back after an op removed them: ${html}`)
     }
     checkedWrites = ownerWrites.length
@@ -989,7 +989,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     if (admins.every(({ finished }) => finished) && !open().some(one => one.keeping.size)) {
       for (const name of live().filter(at => site.owner(at)?.acting())) {
         const room = site.owner(name)!.room()
-        const back = wordsOf(htmlOf(room?.doc)).filter(word => deletedFromDraft.has(word) && removedByOp.has(word))
+        const back = wordsOf(htmlOf(room?.doc)).filter(word => deletedFromDraft.has(word) && removedByOp.has(word) && !discardBack.has(word))
         back.length && fail('I7', `${back.join(', ')} came back into ${name}'s room ${room!.name} after the draft holding them was deleted`)
       }
     }
