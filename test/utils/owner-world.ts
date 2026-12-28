@@ -5,6 +5,7 @@ import { decodeBlob } from './signed-blobs'
 import { afterOp } from '../../src/runtime/co-editing/after-op'
 import { HELLO_MS } from '../../src/runtime/co-editing/fence'
 import { COVER_MS, holds, LOCK_EXPIRES_MS } from '../../src/runtime/co-editing/lock'
+import { LEASE_MS } from '../../src/runtime/server/owner/lease'
 import { deletedIn } from '../../src/runtime/co-editing/delete-sets'
 import { ownChanges } from '../../src/runtime/co-editing/own-changes'
 import type { OwnChanges } from '../../src/runtime/co-editing/own-changes'
@@ -100,6 +101,8 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   const hooked: string[] = []
   let unlockedAt = -Infinity
   let ownerLoadedCall = 0
+  const stalledOwners = new Set<string>()
+  const stalledWords = new Set<string>()
   let unreachableOwnerAt = -Infinity
   const everStored = new Set<string>()
   const ownerWrites: string[] = []
@@ -355,7 +358,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
 
   function lostSilently(one: Seen, before: Y.Doc, after: Y.Doc, at: string) {
     const kept = new Set([...wordsOf(htmlOf(after)), ...one.conflict?.words ?? [], ...keptOf(one)])
-    const lost = wordsOf(htmlOf(before)).filter(word => unsavedMine(one, word) && !erased.has(word) && !kept.has(word))
+    const lost = wordsOf(htmlOf(before)).filter(word => unsavedMine(one, word) && !erased.has(word) && !kept.has(word) && !stalledWords.has(word))
     lost.length && fail('conflict', `${one.label} ${at} without the conflict message, losing ${lost.join(', ')} never saved: ${htmlOf(before)} became ${htmlOf(after)}`)
   }
 
@@ -541,6 +544,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     }
     const word = `w${++words}`
     typed.set(word, one.cookie)
+    stalledOwners.has(one.server) && stalledWords.add(word)
     lastAct += ` TYPE ${word}@${one.label}${one.inputLocked ? ' held' : connected(one) ? '' : ' apart'}`
     one.inputLocked ? one.held.push(word) : typeInto(docOf(one)!, word)
   }
@@ -675,8 +679,13 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     if (!victim) {
       return
     }
-    paused.set(victim, site.clock.now() + choose.between(11, 20) * 1000)
+    const until = site.clock.now() + choose.between(11, 20) * 1000
+    paused.set(victim, until)
     lastAct += ` PAUSE ${victim}`
+    if (until - site.clock.now() >= LEASE_MS && site.owner(victim)?.acting() && site.owner(victim)?.room()) {
+      stalledOwners.add(victim)
+      open().filter(({ server }) => server === victim).forEach(one => unsavedOf(one, htmlOf(docOf(one))).forEach(word => stalledWords.add(word)))
+    }
     site.clock.pause(victim)
     open().filter(({ server }) => server === victim).forEach(({ window }) => window.offline())
   }
@@ -685,6 +694,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     for (const [name, until] of [...paused]) {
       if (all || site.clock.now() >= until) {
         paused.delete(name)
+        stalledOwners.delete(name)
         open().filter(({ server }) => server === name).forEach(({ window }) => window.online())
         open().filter(one => one.server === name && one.lockedAt !== undefined).forEach(one => one.lockedAt = site.clock.now())
         await site.clock.resume(name)
