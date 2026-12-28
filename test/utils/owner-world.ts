@@ -148,6 +148,8 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   let heldSince: number | undefined
   let goneAt: number | undefined
   let goneStored: string | null = null
+  const unshown: { iri: string, words: string[], server: string, term: number }[] = []
+  const discardBack = new Set<string>()
   const histories = new Map<number, Y.Doc>()
   const pendingRows = new Set<string>()
   const watchedRooms = new WeakSet<Y.Doc>()
@@ -717,6 +719,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     if (current && choose.chance(0.25)) {
       checkWrites()
       removes(current.html, now)
+      discardedOutside(current, now)
       site.api.discard()
       note(now)
       lastAct += ' OUTSIDE discard'
@@ -738,6 +741,30 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       lastAct += ` OUTSIDE ${word}`
     }
     choose.chance(0.5) && hint()
+  }
+
+  function discardedOutside(draft: { iri: string, html: string }, now: string) {
+    const words = wordsOf(draft.html).filter(word => removedByOp.has(word) && !wordsOf(now).includes(word))
+    const server = live().find(name => site.owner(name)?.acting() && site.owner(name)!.room()?.target.iri === draft.iri)
+    server ? unshown.push({ iri: draft.iri, words, server, term: site.owner(server)!.term }) : excuseDiscard(words)
+  }
+
+  function excuseDiscard(words: string[]) {
+    words.forEach(word => (removedByOp.delete(word), discardBack.add(word)))
+    words.length && (lastAct += ` UNSHOWN-DISCARD ${words.join(',')}`)
+  }
+
+  function discardsShown() {
+    for (const pending of unshown.splice(0)) {
+      const owner = crashed.has(pending.server) ? undefined : site.owner(pending.server)
+      const outranked = live().some(name => site.owner(name)?.acting() && site.owner(name)!.term > pending.term)
+      if (!owner?.acting() || owner.term !== pending.term || outranked) {
+        excuseDiscard(pending.words)
+      }
+      else if (owner.room()?.target.iri === pending.iri) {
+        unshown.push(pending)
+      }
+    }
   }
 
   function hint() {
@@ -924,6 +951,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   }
 
   function checkWrites() {
+    discardsShown()
     for (const html of ownerWrites.slice(checkedWrites)) {
       const back = wordsOf(html).filter(word => removedByOp.has(word))
       back.length && fail('I7', `${back.join(', ')} came back after an op removed them: ${html}`)
@@ -939,7 +967,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     const all = [now, draft()?.html ?? null, ...open().map(one => htmlOf(docOf(one)))]
     all.forEach((html, at) => {
       const list = wordsOf(html)
-      const twice = list.filter((word, index) => list.indexOf(word) !== index && (moved.get(word)?.size ?? 0) < 2)
+      const twice = list.filter((word, index) => list.indexOf(word) !== index && (moved.get(word)?.size ?? 0) < 2 && !discardBack.has(word))
       twice.length && fail('I2', `${at === 0 ? 'stored' : at === 1 ? 'the draft' : open()[at - 2]!.label} holds ${twice.join(', ')} twice`)
     })
     for (const version of goneAt === undefined ? [site.api.live, site.api.draft] : []) {
