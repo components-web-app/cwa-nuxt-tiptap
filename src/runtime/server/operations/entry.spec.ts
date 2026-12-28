@@ -51,7 +51,7 @@ describe('the entry route', () => {
     const done = send({ type: 'done', opId: 'op-1', ok: true })
     const failed = send({ type: 'start', opId: 'op-2', op: restore() })
     await clock.advance(0)
-    tell('entry-1', { type: 'unlock', opId: 'op-1', ops: 1, changed: true, sv: new Uint8Array(), edit: new Uint8Array(), base: new Uint8Array(), prior: new Uint8Array() })
+    tell('entry-1', { type: 'unlock', opId: 'op-1', ops: 1, changed: true, sv: new Uint8Array(), edit: new Uint8Array(), base: new Uint8Array(), takeOut: new Uint8Array(), prior: new Uint8Array() })
     tell('entry-2', { type: 'fail', opId: 'op-2', reason: 'busy' })
     await clock.advance(0)
 

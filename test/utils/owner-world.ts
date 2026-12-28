@@ -47,6 +47,7 @@ interface Seen {
   built?: { window: Window, own: OwnChanges }
   owner?: OwnerSeen
   base?: Uint8Array
+  takeOut?: Uint8Array
   inputLocked: boolean
   lockedAt?: number
   lock?: { opId: string, at: number, copy: Y.Doc, window: Window, waiting?: { unlock: Unlock, since: number } }
@@ -305,6 +306,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
 
   function saw(one: Seen, unlock: Unlock, checked = false) {
     one.owner &&= { ...one.owner, ops: unlock.ops }
+    one.takeOut = unlock.takeOut
     checked && (one.base = unlock.base)
   }
 
@@ -354,7 +356,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     const { window, hello, held } = pending
     const own = one.built.own
     const old = held ? copyOf(one.lockCopy ?? one.built.window.doc) : one.built.window.doc
-    const decided = rejoin({ old, own, seen: one.owner, base: one.base, fresh: window.doc, hello, changed: pending.changed, textOf: doc => site.texts.toHtml(doc) ?? '' })
+    const decided = rejoin({ old, own, seen: one.owner, base: one.base, fresh: window.doc, hello, changed: pending.changed, takeOut: one.takeOut, textOf: doc => site.texts.toHtml(doc) ?? '' })
     decided.kind === 'merge' && Y.applyUpdate(window.doc, decided.update, MERGED)
     lastAct += ` DECIDED ${one.label} ${decided.kind}`
     build(one, window)
@@ -430,7 +432,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     one.base = unlock.base
     one.inputLocked = false
     one.lockedAt = undefined
-    const shown = afterOp({ copy, own: owns.get(window)!, changed: unlock.changed, sv: unlock.sv, edit: unlock.edit, base: unlock.base, ports: PORTS })
+    const shown = afterOp({ copy, own: owns.get(window)!, changed: unlock.changed, sv: unlock.sv, edit: unlock.edit, base: unlock.base, takeOut: unlock.takeOut, ports: PORTS })
     const held = one.held.splice(0)
     if (shown) {
       shownForNothing(one, copy, window, unlock)

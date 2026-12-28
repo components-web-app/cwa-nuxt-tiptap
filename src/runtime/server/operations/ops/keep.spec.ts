@@ -318,7 +318,7 @@ describe('refuse', () => {
     expect([world.saves.map(({ html }) => html), world.api.get(LIVE)!.html, world.html(), world.of('lock').map(({ opId }) => opId)]).toEqual([['<p>Start</p>'], '<p>Start</p>', '<p>Start</p>', ['op-1']])
   })
 
-  test('a refusal taken into an op gives the windows whose words it took out the conflict check at the op\'s unlock', async () => {
+  test('a refusal taken into an op unlocks with its cut save as base and its take-out apart, so the windows whose words it took out get the conflict message', async () => {
     const { world, pipeline, refused, other, own, undo, seen } = publishingWhileRefused('<p>Start more</p><p>Refused other words</p>')
     const atLock = docOf(Y.encodeStateAsUpdate(other.doc))
     await world.advance(500)
@@ -326,7 +326,60 @@ describe('refuse', () => {
     await world.advance(3000)
     const [unlock, ...more] = world.of('unlock')
 
-    expect([more.length, unlock!.changed, own.lostAt(unlock!.sv, unlock!.base, unlock!.edit, atLock), texts.toHtml(Y.createDocFromSnapshot(world.doc, Y.decodeSnapshot(unlock!.prior))), applyUnlock(other.doc, unlock!)]).toEqual([0, true, true, '<p>Start more</p><p>Refused other words</p>', '<p>Start more</p>'])
+    expect([more.length, unlock!.changed, Y.equalSnapshots(Y.decodeSnapshot(unlock!.base), Y.decodeSnapshot(world.saves[0]!.input.snapshot)), own.lostAt(unlock!.sv, unlock!.base, unlock!.edit, atLock, unlock!.takeOut), applyUnlock(other.doc, unlock!)]).toEqual([0, true, true, true, '<p>Start more</p>'])
+  })
+
+  test('a Keep mine with a refusal taken in gives no conflict message for words its cut save holds', async () => {
+    const { world, pipeline } = ready({ servers: ['a', 'b'] })
+    const [a, b] = [world.peers.get('a')!, world.peers.get('b')!]
+    const from = world.room.saved.y
+    a.type('<p>Start</p><p>Refused</p>')
+    Y.applyUpdate(b.doc, Y.encodeStateAsUpdate(world.doc), 'sync')
+    const own = ownChanges(b.doc, origin => origin === 'sync')
+    b.type('<p>Start kept</p><p>Refused</p>')
+    const copy = docOf(Y.encodeStateAsUpdate(world.doc))
+    const seen = Y.encodeSnapshot(Y.snapshot(copy))
+    copy.transact(() => copy.getXmlFragment('default').delete(1, 1))
+    const undo = Y.encodeStateAsUpdate(copy, Y.encodeStateVector(world.doc))
+    const atLock = docOf(Y.encodeStateAsUpdate(b.doc))
+    b.ackAfter = 1000
+    world.start(keepOf('<p>Mine</p>', from), { server: 'b', conn: 'b-keeper' })
+    await world.advance(500)
+    pipeline.refuse('a1', [a.doc.clientID], undo, seen)
+    await world.advance(3000)
+    const unlock = world.of('unlock')[0]!
+
+    expect([world.html(), unlock.changed, own.lostAt(unlock.sv, unlock.base, unlock.edit, atLock, unlock.takeOut)]).toEqual(['<p>Mine</p>', true, false])
+  })
+
+  test('two refusals taken into one op send both take-outs in its unlock', async () => {
+    const made = ready({ draft: DRAFT, servers: ['a', 'b'] })
+    const { world, pipeline } = made
+    const [a, b] = [world.peers.get('a')!, world.peers.get('b')!]
+    a.type('<p>Start</p><p>One</p><p>Two</p>')
+    Y.applyUpdate(b.doc, Y.encodeStateAsUpdate(world.doc), 'sync')
+    b.type('<p>Start</p><p>One b1</p><p>Two b2</p>')
+    const atLock = docOf(Y.encodeStateAsUpdate(world.doc))
+    const seen = Y.encodeSnapshot(Y.snapshot(atLock))
+    const without = (index: number) => {
+      const copy = docOf(Y.encodeStateAsUpdate(world.doc))
+      copy.transact(() => copy.getXmlFragment('default').delete(index, 1))
+      return Y.encodeStateAsUpdate(copy, Y.encodeStateVector(world.doc))
+    }
+    world.onGo = (opId, person) => {
+      world.api.set(LIVE, { draft: false, version: 2, html: world.api.get(DRAFT)!.html })
+      world.done(opId, true, person)
+    }
+    b.ackAfter = 1000
+    world.start(publish())
+    await world.advance(500)
+    pipeline.refuse('a1', [a.doc.clientID], without(1), seen)
+    pipeline.refuse('a2', [a.doc.clientID], without(2), seen)
+    await world.advance(3000)
+    const unlock = world.of('unlock')[0]!
+    const outOnly = Y.createDocFromSnapshot(atLock, Y.createSnapshot(Y.decodeSnapshot(unlock.takeOut).ds, Y.decodeStateVector(Y.encodeStateVector(atLock))))
+
+    expect([world.html(), texts.toHtml(outOnly), world.of('lock').map(({ opId }) => opId)]).toEqual(['<p>Start</p>', '<p>Start</p>', ['op-1']])
   })
 
   test('a refusal taken into an op, built on a copy without the text as this owner loaded it, puts back nothing', async () => {

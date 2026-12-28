@@ -176,6 +176,21 @@ describe('the base rule: a window shows the conflict message only for its own ch
     expect(own.pastBase(saveOf(room.doc), Y.encodeSnapshot(Y.emptySnapshot))).toBe(false)
   })
 
+  test('an own word a take-out removed before the save its unlock names is lost at that unlock', () => {
+    const room = owner()
+    const { window, own } = windowOn(room, 11)
+    window.set(D(P('alpha beta mine')))
+    sync(window, room)
+    const copy = copyOf(window.doc)
+    const atLock = Y.encodeStateVector(room.doc)
+    let takenOut: Y.Snapshot['ds'] | undefined
+    room.doc.once('afterTransaction', (transaction: Y.Transaction) => takenOut = transaction.deleteSet)
+    room.set(D(P('alpha beta')), 'take-out')
+    const cutSave = saveOf(room.doc)
+
+    expect(own.lostAt(Y.encodeStateVector(room.doc), cutSave, Y.encodeStateAsUpdate(room.doc, atLock), copy, Y.encodeSnapshot(Y.createSnapshot(takenOut!, new Map())))).toBe(true)
+  })
+
   test('own words an op removes from the cut, alive in the base, never show it', () => {
     const room = owner()
     const prior = saveOf(room.doc)

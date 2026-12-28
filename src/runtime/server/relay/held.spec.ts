@@ -97,7 +97,7 @@ describe('a text a relay holds', () => {
     held.conns.add('w1')
     const empty = new Uint8Array([0, 0])
 
-    hear(encodeMessage('op', { type: 'unlock', opId: 'op-1', room: 'example.com/c/1#html@0', ops: 1, changed: true, sv: new Uint8Array([0]), edit: empty, base: empty, prior: empty, term: 1 }) as unknown as string)
+    hear(encodeMessage('op', { type: 'unlock', opId: 'op-1', room: 'example.com/c/1#html@0', ops: 1, changed: true, sv: new Uint8Array([0]), edit: empty, base: empty, takeOut: empty, prior: empty, term: 1 }) as unknown as string)
     hear(encodeMessage('op', { type: 'owner', term: 3, server: 'b' }) as unknown as string)
     await new Promise(resolve => setTimeout(resolve, 0))
 

@@ -1,6 +1,7 @@
-// Runs a text's operations one at a time on its owner, each through the same steps: lock every window and server, cover their typing, save the cut, run the op's action, make its edit and save it, put it into the room only once saved unless it only takes typing out, and unlock with the edit itself, or with none and the target as it was when its save fails; an outside write of another version than the room's target is read again from the target first, one that is the room's own saved past is no change, the target moving on to it when it is newer, a Keep mine decided before the last op's edit reached its window fails at once, a refusal goes ahead of every op still waiting, with saves held while it waits, and one heard while an op is locked but before its save is taken into that op, which fails if its starter was refused, and an op its starter gave up on while queued is dropped; an outside op that takes nothing in goes first again after a wait, with saves held meanwhile while the room's target is already that write's version, and its owner stands down after the last try.
+// Runs a text's operations one at a time on its owner, each through the same steps: lock every window and server, cover their typing, save the cut, run the op's action, make its edit and save it, put it into the room only once saved unless it only takes typing out, and unlock with the edit itself, or with none and the target as it was when its save fails; an outside write of another version than the room's target is read again from the target first, one that is the room's own saved past is no change, the target moving on to it when it is newer, a Keep mine decided before the last op's edit reached its window fails at once, a refusal goes ahead of every op still waiting, with saves held while it waits, and one heard while an op is locked but before its save is taken into that op, its unlock sending what it took out apart from the base, which fails if its starter was refused, and an op its starter gave up on while queued is dropped; an outside op that takes nothing in goes first again after a wait, with saves held meanwhile while the room's target is already that write's version, and its owner stands down after the last try.
 import * as Y from 'yjs'
 import { MISSED_AN_OP } from '../../co-editing/protocol'
+import { lackedBy } from '../../co-editing/delete-sets'
 import type { Fresh, OwnerCore, Pipeline, Target } from '../owner/core'
 import { latest, ReadFailed, settledRead } from '../owner/reads'
 import type { Holder } from '../saving/proxy'
@@ -28,6 +29,8 @@ const WORK_MS = 30_000
 type Outside = Extract<Fresh, { gone: false }>
 
 const joined = (first: Edited | undefined, then: Edited): Edited => first?.changed ? { ...then, changed: true, prior: first.prior } : then
+
+const takeOutOf = (taken: Edited | undefined) => Y.encodeSnapshot(Y.createSnapshot(taken?.changed ? lackedBy(taken.state.snapshot.ds, Y.decodeSnapshot(taken.prior).ds) : Y.createDeleteSet(), new Map()))
 
 const namesDraft = (fresh: Outside) => typeof (fresh.item as { draftResource?: unknown } | undefined)?.draftResource === 'string'
 
@@ -189,7 +192,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
       }
       const ctx: OpContext = { core, started, cut: await cutSave(core, current, desc, addGone), go: goOnce(current) }
       const settled = core.room().target
-      taken?.changed || (base = Y.encodeSnapshot(core.room().saved.snapshot))
+      base = Y.encodeSnapshot(core.room().saved.snapshot)
       await desc.before?.(ctx)
       const ok = desc.action === 'go' ? await ctx.go() : true
       acting()
@@ -245,7 +248,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
       notice = said
       started.kind === 'keep' && !landed && fail(started, 'unsaved')
     }
-    unlock(core, { opId: started.opId, ops, edited: edited ?? joined(taken, applyEdit(core, undefined, from)), base, notice: edited && said, actor: started.person })
+    unlock(core, { opId: started.opId, ops, edited: edited ?? joined(taken, applyEdit(core, undefined, from)), base, takeOut: takeOutOf(taken), notice: edited && said, actor: started.person })
     core.log('unlock', { op: started.opId, kind: started.kind })
     edited && desc.readOnly && core.send({ type: 'gone' })
     return !!edited
