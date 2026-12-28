@@ -17,11 +17,12 @@ export function restoreOp(): OpDescription {
       if (iri !== target.iri && iri !== core.text.iri) {
         return undefined
       }
-      const { fresh, draftGone } = await latest(core.fresh, target.iri, core.text.iri)
+      const first = await core.fresh(target.iri)
+      const fresh = first.gone ? (await latest(core.fresh, core.text.iri, core.text.iri)).fresh : first
       if (fresh.gone) {
         return undefined
       }
-      restored = draftGone ? 'outside' : 'restore'
+      restored = first.gone ? 'outside' : 'restore'
       core.retarget(targetOf(core, fresh))
       return { html: fresh.html }
     },
