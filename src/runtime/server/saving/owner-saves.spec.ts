@@ -4,7 +4,7 @@ import { decompressRelay } from '../linking/relay-write'
 import { HOCUSPOCUS_REDIS, storeNothing } from '../owner/hocuspocus'
 import { createOwnerSite, LIVE, rowFor, SITE } from '../../../../test/utils/owner-site'
 import { createStateBlobs } from '../text/state-blob'
-import { answersLocks, DRAFT, publish, restore, runOp, startOp } from '../../../../test/utils/owner-ops'
+import { answersLocks, DRAFT, heardOn, publish, restore, runOp, startOp } from '../../../../test/utils/owner-ops'
 import { TEST_TEXT } from '../../../../test/utils/signed-blobs'
 import type { Call, OwnerSite } from '../../../../test/utils/owner-site'
 import type { ApiResponse } from '../owner/ports'
@@ -360,5 +360,26 @@ describe('a row that can\'t be used, met while saving', () => {
     await site.advance(10_000)
 
     expect([site.stored(), site.projected(), site.storedState()?.lineage]).toEqual(['<p>Changed</p>', '<p>Changed</p>', 'l-1'])
+  })
+})
+
+describe('a draft deleted outside the editor', () => {
+  test('is found gone by a save as someone on a server that never wrote to it, so their typing meets the change from outside instead of never saving', async () => {
+    const site = await createOwnerSite({ publishable: true })
+    const heard = heardOn(site)
+    const bob = await site.open('b', 'bob', { prepare: answersLocks })
+    await site.advance(1000)
+    bob.type('drafted')
+    await site.advance(3000)
+    const alice = await site.open('a', 'alice', { prepare: answersLocks })
+    await site.advance(1000)
+    bob.close()
+    await site.advance(15_000)
+    const drafted = site.api.draft?.html
+    site.api.discard()
+    alice.type('mine')
+    await site.advance(15_000)
+
+    expect([drafted, site.owners(), site.owner('b')?.room()?.target.iri, heard.of('unlock').map(({ notice }) => notice), site.owner('b')?.room()?.target.html]).toEqual(['<p>Start drafted</p>', ['b'], LIVE, ['Changed outside the editor'], '<p>Start</p>'])
   })
 })
