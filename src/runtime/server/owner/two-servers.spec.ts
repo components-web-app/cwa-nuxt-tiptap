@@ -79,6 +79,20 @@ describe('a Redis gap', () => {
     expect([site.owners(), site.stored(), bob.closed]).toEqual([['b'], '<p>Start</p><p>outside</p>', 'redis'])
   })
 
+  test('an owner that hears a Redis restart checks its lease at once, standing down without saying it owns the text again when Redis no longer holds it', async () => {
+    const site = await createOwnerSite()
+    const heard = spy(site)
+    await site.open('a', 'bob')
+    await site.advance(1000)
+    const term = site.owner('a')!.term
+    heard.length = 0
+
+    site.redis.restart()
+    await site.advance(100)
+
+    expect([heard.some(message => message.type === 'owner' && message.term === term), site.owners().some(name => site.owner(name)!.term === term)]).toEqual([false, false])
+  })
+
   test('an owner whose subscriber reconnects says it owns the text again for its term, so a hello Redis dropped meanwhile is asked again and answered', async () => {
     const site = await createOwnerSite()
     const heard = spy(site)

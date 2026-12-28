@@ -1,4 +1,4 @@
-// Owns one shared text for this server while it holds the lease, hearing the relays from before it takes it: loads its one room, saves as someone who typed, runs its operations with each one's lock kept in Redis until it unlocks, answers windows' hellos, says it owns the text again after Redis may have dropped messages, and stands down at once when it can no longer be sure it owns the text.
+// Owns one shared text for this server while it holds the lease, hearing the relays from before it takes it: loads its one room, saves as someone who typed, runs its operations with each one's lock kept in Redis until it unlocks, answers windows' hellos, says it owns the text again after Redis may have dropped messages once its lease is renewed, and stands down at once when it can no longer be sure it owns the text.
 import { randomUUID } from 'node:crypto'
 import * as Y from 'yjs'
 import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
@@ -243,7 +243,7 @@ export function createOwner(deps: OwnerDeps) {
     unwatch = () => doc.off('update', changed)
     hooks.log?.('loaded', { room: room.name, term: term.term, outside: !!loaded.outside })
     sendOp({ type: 'owner', server })
-    stopGaps = bus.onGap(() => sendOp({ type: 'owner', server }))
+    stopGaps = bus.onGap(() => term.renew().then(() => sendOp({ type: 'owner', server })))
     loaded.compactedFrom && sendOp({ type: 'lineage', room: loaded.compactedFrom, gen: room.gen })
     nobodyHere.start()
     pipeline.open(loaded.outside)
