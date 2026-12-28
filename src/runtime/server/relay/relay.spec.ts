@@ -228,7 +228,7 @@ describe('typing and leaving', () => {
     await world.say({ type: 'lock', opId: 'op-old', room: alice.room, until: 60_000 }, 2)
     alice.locked('op-old')
     await world.say({ type: 'owner', server: 'b' }, 3)
-    const unlock = (opId: string) => ({ type: 'unlock' as const, opId, room: alice.room, ops: 1, sv: Y.encodeStateVector(world.roomDoc()), edit: Y.encodeStateAsUpdate(world.roomDoc()), base: Y.encodeSnapshot(Y.emptySnapshot), prior: Y.encodeSnapshot(Y.emptySnapshot) })
+    const unlock = (opId: string) => ({ type: 'unlock' as const, opId, room: alice.room, ops: 1, changed: true, sv: Y.encodeStateVector(world.roomDoc()), edit: Y.encodeStateAsUpdate(world.roomDoc()), base: Y.encodeSnapshot(Y.emptySnapshot), prior: Y.encodeSnapshot(Y.emptySnapshot) })
 
     await world.say({ type: 'lock', opId: 'op-old', room: alice.room, until: 65_000 }, 2)
     await world.say(unlock('op-other'), 2)
@@ -252,7 +252,7 @@ describe('refusals', () => {
     await world.say({ type: 'owner', server: 'b' }, 2)
     const again = world.of('refused').length
     await world.say({ type: 'lock', opId: 'op-refuse', room: alice.room, until: 60_000 }, 2)
-    await world.say({ type: 'unlock', opId: 'op-refuse', room: alice.room, ops: 1, sv: Y.encodeStateVector(world.roomDoc()), edit: new Uint8Array([0, 0]), base: Y.encodeSnapshot(Y.emptySnapshot), prior: Y.encodeSnapshot(Y.emptySnapshot) }, 2)
+    await world.say({ type: 'unlock', opId: 'op-refuse', room: alice.room, ops: 1, changed: true, sv: Y.encodeStateVector(world.roomDoc()), edit: new Uint8Array([0, 0]), base: Y.encodeSnapshot(Y.emptySnapshot), prior: Y.encodeSnapshot(Y.emptySnapshot) }, 2)
     await world.say({ type: 'owner', server: 'c' }, 3)
 
     expect([alice.closed, world.of('refused').map(({ conn, clientIds }) => [conn, clientIds]), again]).toEqual(['refused', [[alice.id, [alice.doc.clientID]], [alice.id, [alice.doc.clientID]]], 2])

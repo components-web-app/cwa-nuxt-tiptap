@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
+import { encodeMessage } from '../../co-editing/protocol'
 import type { Fresh, Op, OpBody, Pipeline, TextRoom } from './core'
 import { createOwnerSite, LIVE } from '../../../../test/utils/owner-site'
 import { createClaims } from './claims'
@@ -27,7 +28,7 @@ function world({ loaded = true, fresh = { gone: false, iri: '/c/2', draft: true,
   const deps = { now: () => now, room: () => room, term: () => 5, ops: () => 7, origin: 'server', people, claims, pipeline, reads: { fresh: vi.fn(async (_iri: string) => fresh) }, changed: vi.fn(), save: vi.fn(async ({ conn }: { conn: string }) => {
     saves.push(`${conn} usable:${people.readers().some(({ conn: held }) => held === conn)}`)
     return 'saved' as const
-  }), send: (message: OpBody) => sent.push(message), standDown: vi.fn() }
+  }), send: (message: OpBody) => sent.push(message), outranked: vi.fn() }
   const heard = createHeard(deps)
   loaded && heard.loaded()
   return { heard, sent, pipeline, people, claims, deps, saves, later: (ms: number) => (now += ms), room: () => room, load: (next = roomOf()) => {
@@ -231,12 +232,29 @@ describe('what a text\'s owner hears', () => {
     expect([pipeline.refuse.mock.calls, people.readers()]).toEqual([[['c1', [4], undo]], []])
   })
 
-  test('a newer owner makes this one stand down, and an older one doesn\'t', () => {
-    const { heard, deps } = world()
+  test('any message naming a term above this owner\'s outranks it at once, unacted on, and one at or below its term doesn\'t', () => {
+    const { heard, deps, pipeline } = world()
+    const start = (opId: string, term: number) => op({ type: 'start', opId, server: 'b', conn: 'c1', person: 'p1', op: { kind: 'publish', iri: '/c/1', targetIri: '/c/2' }, term })
     heard.heard(op({ type: 'owner', server: 'b', term: 5 }))
-    heard.heard(op({ type: 'owner', server: 'b', term: 6 }))
+    heard.heard(start('older', 4))
+    heard.heard(start('same', 5))
+    heard.heard(start('newer', 6))
 
-    expect(deps.standDown.mock.calls.length).toBe(1)
+    expect([deps.outranked.mock.calls, pipeline.start.mock.calls.map(([started]) => started.opId)]).toEqual([[[6]], ['older', 'same']])
+  })
+
+  test('an owner outranked by a message stops, raises the term counter to that term and frees the lease, so the next owner\'s term is above it', async () => {
+    const stoodDown = vi.fn()
+    const site = await createOwnerSite({ hooks: () => ({ stoodDown }) })
+    await site.open('a')
+    await site.advance(1000)
+    const names = namesOf(site.text)
+    await site.redis.client('test:say').publish(names.op, encodeMessage('op', { type: 'here', server: 'c', conns: {}, term: 7 }))
+    await site.settle()
+    const stopped = [stoodDown.mock.calls.length, site.owner('a'), await site.lease(), await site.redis.client('test:get').get(names.term)]
+    await site.advance(5000)
+
+    expect([stopped, site.owners().map(name => site.owner(name)?.term)]).toEqual([[1, undefined, null, '7'], [8]])
   })
 
   test('the same op message heard from this server\'s relay and over Redis counts once, and again after 5 s', () => {

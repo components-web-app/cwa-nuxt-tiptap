@@ -5,7 +5,7 @@ import { ownChanges } from '../../co-editing/own-changes'
 import type { Messages } from '../../co-editing/protocol'
 import { createOwnerSite } from '../../../../test/utils/owner-site'
 import type { OwnerSite, Window } from '../../../../test/utils/owner-site'
-import { answersLocks, restore, runOp, startOp, untilGo } from '../../../../test/utils/owner-ops'
+import { answersLocks, heardOn, restore, runOp, startOp, untilGo } from '../../../../test/utils/owner-ops'
 
 type Unlock = Extract<Messages['toWindow'], { type: 'unlock' }>
 
@@ -21,7 +21,7 @@ function asTheBrowser(window: Window) {
     }
     if (message.type === 'unlock' && copy) {
       const unlock = message as Unlock
-      const conflict = afterOp({ copy, own, sv: unlock.sv, edit: unlock.edit, base: unlock.base, ports: { heldText: () => 'held', unlockInput: () => {}, clearUndo: () => {} } as never, ...(unlock.notice && { notice: unlock.notice }) })
+      const conflict = afterOp({ copy, own, changed: unlock.changed, sv: unlock.sv, edit: unlock.edit, base: unlock.base, ports: { heldText: () => 'held', unlockInput: () => {}, clearUndo: () => {} } as never, ...(unlock.notice && { notice: unlock.notice }) })
       shown.push(conflict?.text)
     }
   }
@@ -85,6 +85,19 @@ describe('what a window shows at an unlock, from the owner\'s base and prior', (
     await site.advance(3000)
 
     expect([bob.inbox.map(({ type }) => type), bob.html()]).toEqual([['lock', 'unlock'], '<p>Start</p>'])
+  })
+
+  test('an op\'s lock sent after the clock stepped back still has an until above the last lock of the term, so no relay takes it for a stale one', async () => {
+    const site = await createOwnerSite()
+    answersLocks(await site.open('a', 'alice'))
+    await site.advance(1000)
+    const heard = heardOn(site)
+    await runOp(site, 'a', restore(), () => {}, { opId: 'op-1' })
+    const last = heard.of('lock').at(-1)!.until
+    site.redis.time.advance(-2000)
+    await runOp(site, 'a', restore(), () => {}, { opId: 'op-2' })
+
+    expect(heard.of('lock').filter(({ opId }) => opId === 'op-2').map(({ until }) => until - last)).toEqual([1])
   })
 
   test('M4: a window joining a server after an op unlocked is not locked by it', async () => {

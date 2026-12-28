@@ -51,7 +51,7 @@ function wrapper(targets: Target[], answers: OpAnswer[] = []) {
   return { wrapped, posted }
 }
 
-const unlockOf = (opId: string): Messages['toWindow'] => ({ type: 'unlock', opId, ops: 1, sv: new Uint8Array(), edit: new Uint8Array(), base: new Uint8Array(), prior: new Uint8Array() })
+const unlockOf = (opId: string): Messages['toWindow'] => ({ type: 'unlock', opId, ops: 1, changed: true, sv: new Uint8Array(), edit: new Uint8Array(), base: new Uint8Array(), prior: new Uint8Array() })
 const startOf = (sent: Messages['fromWindow'][]) => sent.find(message => message.type === 'start') as Extract<Messages['fromWindow'], { type: 'start' }>
 
 describe('the action wrapper', () => {

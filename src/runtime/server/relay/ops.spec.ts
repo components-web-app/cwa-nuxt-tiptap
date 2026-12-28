@@ -18,7 +18,7 @@ function editOf(doc: Y.Doc, words: string) {
   return { sv: Y.encodeStateVector(owner), edit: Y.encodeStateAsUpdate(owner, before) }
 }
 
-const unlockOf = (opId: string, { sv, edit }: { sv: Uint8Array, edit: Uint8Array }, more: { notice?: string, actor?: string } = {}) => ({ type: 'unlock' as const, opId, room: ROOM, ops: 1, sv, edit, base: Y.encodeSnapshot(Y.emptySnapshot), prior: Y.encodeSnapshot(Y.emptySnapshot), ...more })
+const unlockOf = (opId: string, { sv, edit }: { sv: Uint8Array, edit: Uint8Array }, more: { notice?: string, actor?: string, changed?: boolean } = {}) => ({ type: 'unlock' as const, opId, room: ROOM, ops: 1, changed: true, sv, edit, base: Y.encodeSnapshot(Y.emptySnapshot), prior: Y.encodeSnapshot(Y.emptySnapshot), ...more })
 
 const covers = (doc: Y.Doc, sv: Uint8Array) => [...Y.decodeStateVector(sv)].every(([client, clock]) => (Y.decodeStateVector(Y.encodeStateVector(doc)).get(client) ?? 0) >= clock)
 const holdsAll = (sv: Uint8Array, doc: Y.Doc) => [...Y.decodeStateVector(Y.encodeStateVector(doc))].every(([client, clock]) => (Y.decodeStateVector(sv).get(client) ?? 0) >= clock)
@@ -204,18 +204,18 @@ describe('a relay\'s part in an unlock', () => {
     expect([held, textIn(world.roomDoc()), textIn(alice.doc)]).toEqual([[true], 'Start edited', 'Start edited'])
   })
 
-  test('passes the unlock on with its edit, state vector, base, prior and op count, and its notice to all but whoever acted', async () => {
+  test('passes the unlock on with its edit, state vector, base, prior, op count and whether it changed the text, and its notice to all but whoever acted', async () => {
     const world = await createRelayWorld()
     const actor = await world.open({ cookie: 'session=actor' })
     const other = await world.open({ cookie: 'session=other' })
     const op = editOf(world.roomDoc(), 'Restored')
     const person = (await import('../access/access')).personKey(world.text.site, 'session=actor')
 
-    await world.say(unlockOf('op-1', op, { notice: 'Restored by Ann', actor: person }))
+    await world.say(unlockOf('op-1', op, { notice: 'Restored by Ann', actor: person, changed: false }))
 
     const [mine] = actor.told('unlock')
     const [theirs] = other.told('unlock')
-    expect([mine?.notice, theirs?.notice, theirs?.ops, theirs && [...theirs.edit], theirs && [...theirs.sv]]).toEqual([undefined, 'Restored by Ann', 1, [...op.edit], [...op.sv]])
+    expect([mine?.notice, theirs?.notice, theirs?.ops, theirs && [...theirs.edit], theirs && [...theirs.sv], mine?.changed, theirs?.changed]).toEqual([undefined, 'Restored by Ann', 1, [...op.edit], [...op.sv], false, false])
   })
 
   test('tells its windows an unlock and the next op\'s lock in the order it heard them, while the unlock still waits for its flush', async () => {
@@ -289,6 +289,23 @@ describe('a relay\'s part in an unlock', () => {
     const late = await world.open()
 
     expect([alice.closed, elsewhere.closed, late.told('lock').map(({ opId }) => opId)]).toEqual(['expired', undefined, ['op-2']])
+  })
+
+  test('a lock older than the newest it heard on the text, by term and then until, locks nobody and ends no other lock, while a newer term\'s lock with an earlier until is taken', async () => {
+    const late = await createRelayWorld()
+    const alice = await late.open()
+    await lock(late, 'op-2', 60_000)
+    await lock(late, 'op-1', 59_999)
+    const older = await createRelayWorld()
+    const bob = await older.open()
+    await older.say({ type: 'lock', opId: 'op-2', room: ROOM, until: 60_000 }, 2)
+    await older.say({ type: 'lock', opId: 'op-1', room: ROOM, until: 90_000 }, 1)
+    const newer = await createRelayWorld()
+    const carol = await newer.open()
+    await newer.say({ type: 'lock', opId: 'op-1', room: ROOM, until: 60_000 }, 1)
+    await newer.say({ type: 'lock', opId: 'op-2', room: ROOM, until: 30_000 }, 2)
+
+    expect([alice, bob, carol].map(one => [one.told('lock').map(({ opId }) => opId), one.closed])).toEqual([[['op-2'], undefined], [['op-2'], undefined], [['op-1', 'op-2'], 'expired']])
   })
 
   test('a lock that expires with no renewal or unlock ends each of its windows\' joins, rather than unlocking them in place', async () => {

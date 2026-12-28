@@ -1,4 +1,4 @@
-// One relay's part in a text's operations: each lock passed to its windows in the room unless its unlock was already heard, a lock for another op ending any whose unlock it missed as expired, a window joining during it locked too, the ack sent once every answer is covered or cut, the unlock's edit applied to its doc before the unlock is passed on, an expired lock ending its windows' joins, and go and fail passed to the starter.
+// One relay's part in a text's operations: a lock older than the newest heard, by term and then until, ignored, each lock passed to its windows in the room unless its unlock was already heard, a lock for another op ending any whose unlock it missed as expired, a window joining during it locked too, the ack sent once every answer is covered or cut, the unlock's edit applied to its doc before the unlock is passed on, an expired lock ending its windows' joins, and go and fail passed to the starter.
 import * as Y from 'yjs'
 import type { Messages, Operation } from '../../co-editing/protocol'
 import type { Clock } from '../owner/ports'
@@ -58,7 +58,12 @@ export function createRelayOps({ server, clock, conns, docOf, send, tell, close,
     lock.answers.add(conn)
   }
 
+  let newest = { term: -Infinity, until: -Infinity }
   function lock(message: OpOf<'lock'>) {
+    if (message.term < newest.term || (message.term === newest.term && message.until < newest.until)) {
+      return
+    }
+    newest = { term: message.term, until: message.until }
     if (seen.has(`unlock ${message.opId}`) || !once(`lock ${message.opId} ${message.until}`)) {
       return
     }
@@ -94,8 +99,8 @@ export function createRelayOps({ server, clock, conns, docOf, send, tell, close,
     const doc = docOf(message.room)
     doc && Y.applyUpdate(doc, message.edit, UNLOCK_ORIGIN)
     await flush(message.room).catch(() => {})
-    const { opId, ops, sv, edit, base, prior, notice, actor } = message
-    conns().filter(conn => conn.open && (!conn.doc || conn.room === message.room)).forEach(conn => tell(conn.id, { type: 'unlock', opId, ops, sv, edit, base, prior, ...(notice && conn.person !== actor && { notice }) }))
+    const { opId, ops, changed, sv, edit, base, prior, notice, actor } = message
+    conns().filter(conn => conn.open && (!conn.doc || conn.room === message.room)).forEach(conn => tell(conn.id, { type: 'unlock', opId, ops, changed, sv, edit, base, prior, ...(notice && conn.person !== actor && { notice }) }))
     end(opId)
   }
 

@@ -1,4 +1,4 @@
-// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under, follows its name and whether it is edited alone, rejoins after any end through the fence, locks and unlocks with each op, and shows the conflict message when a window's own words were lost or the room would not take them.
+// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under, follows its name and whether it is edited alone, rejoins after any end through the fence, locks and unlocks with each op, and shows the conflict message when a change lost a window's own words or the room would not take them.
 import { ref, shallowRef, watch } from 'vue'
 import { WebSocketStatus } from '@hocuspocus/provider'
 import * as Y from 'yjs'
@@ -219,7 +219,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     fence.saved(unlock.base)
     locked.value = false
     ladder.end('locked')
-    const shown = afterOp({ copy, own: join.own, sv: unlock.sv, edit: unlock.edit, base: unlock.base, ports, ...(unlock.notice && { notice: unlock.notice }) })
+    const shown = afterOp({ copy, own: join.own, changed: unlock.changed, sv: unlock.sv, edit: unlock.edit, base: unlock.base, ports, ...(unlock.notice && { notice: unlock.notice }) })
     shown ? conflicts.show(shown, copy) : notice.value = unlock.notice
     conflicts.unlocked(unlock.opId, deps.textOf(join.doc))
   }
