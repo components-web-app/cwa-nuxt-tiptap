@@ -1,4 +1,4 @@
-// The fence a session rejoins through: the join its editor was last built on, or the record of unsaved words an earlier session of its person on its text left in the tab, its person being the one the server last said the cookie names, every record of anyone else dropped, whose own changes each next join takes on, even one built without deciding, what the window last saw of the owner and its last save, an unlock's save taken as that only once the window checked its words against the op's edit, the lock-time copy of a join that ended locked, which a rejoin decides on, a rejoin's wait for the owner's hello before it builds, taking no save heard meanwhile as its last, merges only its own words, or shows them in the conflict message, and then settles any Keep mine still pending against the fresh doc, and the record it leaves in the tab when it ends with words unsaved.
+// The fence a session rejoins through: the join its editor was last built on, or the record of unsaved words an earlier session of its person on its text left in the tab, its person being the one the server last said the cookie names, every record of anyone else dropped, whose own changes each next join takes on, even one built without deciding, what the window last saw of the owner, its last save and the last unlock's take-out, an unlock's save taken as that only once the window checked its words against the op's edit, the lock-time copy of a join that ended locked, which a rejoin decides on, a rejoin's wait for the owner's hello before it builds, taking no save heard meanwhile as its last, merges only its own words, or shows them in the conflict message, and then settles any Keep mine still pending against the fresh doc, and the record it leaves in the tab when it ends with words unsaved.
 import * as Y from 'yjs'
 import type { Conflict, Hello, Seen, TextSessionDeps } from './contracts'
 import { copyOf } from './copy'
@@ -28,6 +28,7 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps }: Fence
   let carried: Built | undefined
   let seen: Seen | undefined
   let base: Uint8Array | undefined
+  let takeOut: Uint8Array | undefined
   let waiting: Waiting | undefined
   let user: string | undefined
   let lockedCopy: Y.Doc | undefined
@@ -73,7 +74,7 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps }: Fence
     const own = built.own
     const old = held ? copyOf(lockedCopy ?? built.doc) : built.doc
     const textOf = held ? deps.ports.heldText : deps.textOf
-    const decided = rejoin({ old, own, seen, base, fresh: join.doc, hello, changed: pending.changed, textOf })
+    const decided = rejoin({ old, own, seen, base, fresh: join.doc, hello, changed: pending.changed, takeOut, textOf })
     decided.kind === 'merge' && Y.applyUpdate(join.doc, decided.update, MERGED)
     build(join)
     decided.kind === 'conflict' && show({ text: decided.text, ...(decided.notice && { notice: decided.notice }) }, old)
@@ -95,6 +96,7 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps }: Fence
       lockedCopy = undefined
       seen = undefined
       base = undefined
+      takeOut = undefined
       waiting && clearTimeout(waiting.timer)
       waiting = undefined
     },
@@ -127,8 +129,9 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps }: Fence
     saved(next: Uint8Array) {
       waiting || (base = next)
     },
-    saw(unlock: { ops: number }) {
+    saw(unlock: { ops: number, takeOut: Uint8Array }) {
       seen &&= { ...seen, ops: unlock.ops }
+      takeOut = unlock.takeOut
     },
     ended(join: OpenJoin, copy: Y.Doc | undefined) {
       join === built && (lockedCopy = copy)

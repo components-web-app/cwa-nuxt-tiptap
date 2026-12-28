@@ -1,9 +1,9 @@
-// Runs a text's operations one at a time, first in, first out but for one put first, from the owner's memory, failing any a window waits on that waits more than 12 s.
+// Runs a text's operations one at a time, first in, first out but for urgent ones, which go ahead of all others waiting in the order they came, and then one put first, from the owner's memory, failing any a window waits on that waits more than 12 s.
 import type { Clock } from '../owner/ports'
 
 const QUEUE_MS = 12_000
 
-export interface Job { id: string, run: () => Promise<void>, fail: (reason: string) => void, patient?: boolean }
+export interface Job { id: string, run: () => Promise<void>, fail: (reason: string) => void, patient?: boolean, urgent?: boolean }
 
 export function createQueue(clock: Clock) {
   const waiting: { job: Job, cancel: () => void }[] = []
@@ -40,7 +40,8 @@ export function createQueue(clock: Clock) {
               }
             }),
       }
-      first ? waiting.unshift(entry) : waiting.push(entry)
+      const at = first || job.urgent ? waiting.findIndex(waits => !waits.job.urgent) : -1
+      waiting.splice(at < 0 ? waiting.length : at, 0, entry)
       next()
     },
     waiting: (which: (job: Job) => boolean) => waiting.some(({ job }) => which(job)),

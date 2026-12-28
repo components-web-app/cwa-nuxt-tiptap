@@ -4,9 +4,10 @@ import { decompressRelay } from '../linking/relay-write'
 import { HOCUSPOCUS_REDIS, storeNothing } from '../owner/hocuspocus'
 import { createOwnerSite, LIVE, rowFor, SITE } from '../../../../test/utils/owner-site'
 import { createStateBlobs } from '../text/state-blob'
-import { DRAFT, publish, runOp } from '../../../../test/utils/owner-ops'
+import { answersLocks, DRAFT, publish, restore, runOp, startOp } from '../../../../test/utils/owner-ops'
 import { TEST_TEXT } from '../../../../test/utils/signed-blobs'
 import type { Call, OwnerSite } from '../../../../test/utils/owner-site'
+import type { ApiResponse } from '../owner/ports'
 
 const isState = ({ url }: Call) => url.includes('/_/collaboration_states')
 const component = (call: Call) => !isState(call) && call.request.method === 'PATCH'
@@ -297,6 +298,23 @@ describe('the one-write save', () => {
       [alice.room, { saving: true }, undefined],
       [alice.room, { failed: 403 }, alice.id],
     ])
+  })
+
+  test('a cut save its op gave up on never writes into a target a later op moved to', async () => {
+    const { site, alice } = await ready()
+    answersLocks(alice)
+    site.fault(component, () => new Promise<ApiResponse>(resolve => site.clock.after(15_000, () => resolve({ status: 500, headers: {}, body: { detail: 'fault' } }))) as never)
+    alice.type('slow')
+    await site.advance(1000)
+    alice.type('cut')
+    const op = await startOp(site, 'a', restore())
+    await site.advance(11_000)
+    const from = site.writes().length
+    site.api.live = { html: '<p>Outside</p>', version: site.api.live.version + 1 }
+    alice.send({ type: 'refresh' })
+    await site.advance(10_000)
+
+    expect([op.told('fail').length, site.writes().slice(from).filter(component).map(({ request }) => request.body), site.stored()]).toEqual([1, [], '<p>Outside</p>'])
   })
 })
 

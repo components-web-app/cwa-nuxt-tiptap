@@ -1,4 +1,4 @@
-// Reads and combines Yjs delete sets: their ranges, overlaps, coverage, and the parts a doc or a snapshot holds.
+// Reads and combines Yjs delete sets: their ranges, overlaps, coverage, and the parts another delete set holds or lacks.
 import * as Y from 'yjs'
 
 export type DeleteSet = Y.Snapshot['ds']
@@ -49,20 +49,24 @@ export function anyDeleted(set: DeleteSet, found: (id: Y.ID) => boolean) {
   }))
 }
 
-export function heldIn(set: DeleteSet, ds: DeleteSet) {
+function partOf(set: DeleteSet, ds: DeleteSet, held: boolean) {
   const kept = Y.createDeleteSet()
   rangesOf(set).forEach((ranges, client) => {
     const runs: DeleteItem[] = []
     ranges.forEach(({ clock, len }) => {
       for (let at = clock; at < clock + len; at++) {
         const last = runs.at(-1)
-        Y.isDeleted(ds, Y.createID(client, at)) && (last && last.clock + last.len === at ? last.len++ : runs.push({ clock: at, len: 1 }))
+        Y.isDeleted(ds, Y.createID(client, at)) === held && (last && last.clock + last.len === at ? last.len++ : runs.push({ clock: at, len: 1 }))
       }
     })
     runs.length && rangesOf(kept).set(client, runs)
   })
   return kept
 }
+
+export const heldIn = (set: DeleteSet, ds: DeleteSet) => partOf(set, ds, true)
+
+export const lackedBy = (set: DeleteSet, ds: DeleteSet) => partOf(set, ds, false)
 
 export function deletedIn(item: Y.Item, ds: DeleteSet) {
   for (let clock = item.id.clock; clock < item.id.clock + item.length; clock++) {

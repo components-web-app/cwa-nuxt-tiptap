@@ -54,4 +54,17 @@ describe('the queue', () => {
 
     expect(log).toEqual(['start long', 'end long', 'start patient', 'end patient'])
   })
+
+  test('urgent jobs go ahead of every job waiting, in the order they came, and a job put first waits behind them', async () => {
+    const { clock, queue, log, job } = queued()
+    queue.open()
+    queue.add(job('running', 1000))
+    queue.add(job('waiting', 1000))
+    queue.add({ ...job('urgent 1', 1000), urgent: true })
+    queue.add(job('first', 1000), true)
+    queue.add({ ...job('urgent 2', 1000), urgent: true })
+    await clock.advance(10_000)
+
+    expect(log.filter(entry => entry.startsWith('start'))).toEqual(['start running', 'start urgent 1', 'start urgent 2', 'start first', 'start waiting'])
+  })
 })

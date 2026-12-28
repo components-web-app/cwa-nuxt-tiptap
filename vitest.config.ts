@@ -24,7 +24,7 @@ export default defineConfig({
           name: 'node',
           environment: 'node',
           server: { deps: { inline: ['@cwa/nuxt', 'y-protocols', 'lib0'] } },
-          setupFiles: ['test/utils/awareness-clock.ts'],
+          setupFiles: ['test/utils/seeded-random.ts', 'test/utils/awareness-clock.ts'],
           include: ['src/runtime/server/**/*.spec.ts', 'src/runtime/co-editing/**/*.spec.ts', 'src/build/**/*.spec.ts', 'test/*.spec.ts', 'test/contract/**/*.spec.ts', 'test/scripts/**/*.spec.ts'],
           exclude: [...nuxtSpecs, ...domSpecs],
         },

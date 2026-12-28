@@ -60,6 +60,13 @@ describe('the base rule at an unlock', () => {
     expect(unlocked()?.text).toBe('alpha beta lost +held')
   })
 
+  test('unsaved words an op that changed the text left in place never show the message', () => {
+    const { room, unlocked } = locked('alpha beta mine')
+    room.set(D(P('alpha beta mine theirs')), 'outside')
+
+    expect(unlocked()).toBeUndefined()
+  })
+
   test('typing that never reached the server before the lock never shows the message after an op that changed nothing, and the keys replay', () => {
     const { ports, unlocked } = locked('alpha beta lost', { reached: false })
 

@@ -263,10 +263,10 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
       const leaving = [...held.conns].flatMap(other => conns.get(other) ?? []).filter(other => other !== conn && other.leaving && other.person === conn.person)
       const refused = [conn, ...leaving]
       for (const one of refused) {
-        const { clientIds, undo } = typists.refuse(one.id)
+        const { clientIds, undo, seen } = typists.refuse(one.id)
         held.ops.leaving(one)
         one.open = false
-        held.refusals.add({ type: 'refused', conn: one.id, room: one.room, clientIds, undo }, held.ops.lockIds())
+        held.refusals.add({ type: 'refused', conn: one.id, room: one.room, clientIds, undo, seen }, held.ops.lockIds())
       }
       held.presence.renew()
       refused.forEach(one => drop(one.id))

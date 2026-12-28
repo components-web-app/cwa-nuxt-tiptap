@@ -78,7 +78,7 @@ describe('the cut save', () => {
     const { world, pipeline } = ready()
     world.peers.get('a')!.type('<p>Start word</p>')
     kind === 'outside' && pipeline.outside({ gone: false, iri: LIVE, draft: false, version: 2, html: '<p>Theirs</p>', row: undefined, item: {} })
-    kind === 'refuse' && pipeline.refuse('a1', [1], new Uint8Array())
+    kind === 'refuse' && pipeline.refuse('a1', [1], new Uint8Array(), new Uint8Array())
     kind === 'gone' && pipeline.gone()
     await world.advance(2000)
 

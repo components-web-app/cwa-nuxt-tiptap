@@ -219,7 +219,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     fence.saved(unlock.base)
     locked.value = false
     ladder.end('locked')
-    const shown = afterOp({ copy, own: join.own, changed: unlock.changed, sv: unlock.sv, edit: unlock.edit, base: unlock.base, ports, ...(unlock.notice && { notice: unlock.notice }) })
+    const shown = afterOp({ copy, own: join.own, changed: unlock.changed, sv: unlock.sv, edit: unlock.edit, base: unlock.base, takeOut: unlock.takeOut, ports, ...(unlock.notice && { notice: unlock.notice }) })
     shown ? conflicts.show(shown, copy) : notice.value = unlock.notice
     conflicts.unlocked(unlock.opId, deps.textOf(join.doc))
   }
