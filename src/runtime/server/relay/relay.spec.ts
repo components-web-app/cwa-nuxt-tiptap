@@ -58,7 +58,7 @@ describe('presence', () => {
     await world.relay().run(alice.id, { kind: 'write', iri: LIVE, background: false, body: {} }, 1)
     await world.advance(0)
 
-    expect(world.heard.slice(told).map(message => message.type === 'here' ? [message.type, message.conns] : [message.type])).toEqual([['refused'], ['here', {}]])
+    expect(world.heard.slice(told).map(message => message.type === 'here' ? [message.type, message.conns] : [message.type])).toEqual([['refused'], ['here', {}], ['barred']])
   })
 
   test('a relay takes the lease of a text nobody owns', async () => {
@@ -156,6 +156,45 @@ describe('typing and leaving', () => {
 
     expect([answer.status, still.status, open.status, fetch.mock.calls.length, world.of('refused').map(({ conn }) => conn).sort(), room.getXmlFragment('default').toString()]).toEqual([MISDIRECTED, 200, 200, 2, [earlier.id, later.id].sort(), expect.not.stringMatching(/before|after/)])
     expect(room.getXmlFragment('default').toString()).toMatch(/bob.*carol|carol.*bob/)
+  })
+
+  test('a person refused on one server has their window still leaving the text on another let go, so nothing more is saved as them', async () => {
+    const fetch = vi.fn<ApiFetch>(async () => ({ status: 200, headers: {}, body: {} }))
+    const world = await createRelayWorld({ servers: ['a', 'b'], fetch })
+    const leaving = await world.open({ server: 'b', cookie: 'session=alice' })
+    const stays = await world.open({ server: 'a', cookie: 'session=bob' })
+    const refused = await world.open({ server: 'a', cookie: 'session=alice' })
+    await world.say({ type: 'owner', server: 'owner' }, 1)
+    leaving.type('before ')
+    await world.advance(0)
+    leaving.close()
+    await world.advance(0)
+    const from = world.heard.length
+
+    world.relay('a').refuse(refused.id)
+    await world.advance(0)
+    const answer = await world.relay('b').run(leaving.id, { kind: 'write', iri: LIVE, background: false, body: {} }, 1)
+    const open = await world.relay('a').run(stays.id, { kind: 'write', iri: LIVE, background: false, body: {} }, 1)
+    const heard = world.heard.slice(from)
+
+    expect([answer.status, open.status, fetch.mock.calls.length, heard.flatMap(message => message.type === 'refused' ? [message.conn] : []).sort(), heard.flatMap(message => message.type === 'here' ? [message.server] : []).sort()]).toEqual([MISDIRECTED, 200, 1, [leaving.id, refused.id].sort(), ['a', 'b']])
+  })
+
+  test('a person refused on one server keeps their open window on another until that window\'s own check, even when a save as it fails', async () => {
+    const fetch = vi.fn<ApiFetch>(async () => ({ status: 503, headers: {}, body: {} }))
+    const world = await createRelayWorld({ servers: ['a', 'b'], fetch })
+    const open = await world.open({ server: 'b', cookie: 'session=alice' })
+    const refused = await world.open({ server: 'a', cookie: 'session=alice' })
+    await world.say({ type: 'owner', server: 'owner' }, 1)
+    open.type('typed ')
+    await world.advance(0)
+
+    world.relay('a').refuse(refused.id)
+    await world.advance(0)
+    const answer = await world.relay('b').run(open.id, { kind: 'write', iri: LIVE, background: false, body: {} }, 1)
+    await world.advance(0)
+
+    expect([answer.status, world.relay('b').holds(open.id), world.of('refused').map(({ conn }) => conn)]).toEqual([503, true, [refused.id]])
   })
 
   test('a connection refused in its leaving grace is refused once', async () => {

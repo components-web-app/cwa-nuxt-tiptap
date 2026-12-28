@@ -26,6 +26,7 @@ describe('a text a relay holds', () => {
       own: vi.fn(),
       lost: vi.fn(),
       unlocked: vi.fn(),
+      barred: vi.fn(),
     }
 
     const held = await holdText({ site: 'example.com', iri: '/c/1', field: 'html' }, deps)
@@ -57,6 +58,7 @@ describe('a text a relay holds', () => {
       own: vi.fn(),
       lost: vi.fn(),
       unlocked: vi.fn(),
+      barred: vi.fn(),
     }
     const held = await holdText({ site: 'example.com', iri: '/c/1', field: 'html' }, deps)
     held.conns.add('w5')
@@ -92,6 +94,7 @@ describe('a text a relay holds', () => {
       own: vi.fn(),
       lost: vi.fn(),
       unlocked: vi.fn(),
+      barred: vi.fn(),
     }
     const held = await holdText({ site: 'example.com', iri: '/c/1', field: 'html' }, deps)
     held.conns.add('w1')

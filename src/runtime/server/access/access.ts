@@ -5,7 +5,7 @@ import type { Extension } from '@hocuspocus/server'
 import { statusOf } from '../saving/api-errors'
 
 export const RECHECK_MS = 15_000
-const REFUSED = [401, 403]
+export const REFUSED = [401, 403]
 
 export function personKey(host: string, cookie: string) {
   return createHash('sha256').update(`${host} ${cookie}`).digest('base64url')
