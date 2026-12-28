@@ -717,7 +717,6 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     if (current && choose.chance(0.25)) {
       checkWrites()
       removes(current.html, now)
-      wordsOf(current.html).filter(word => removedByOp.has(word)).forEach(word => deletedFromDraft.add(word))
       site.api.discard()
       note(now)
       lastAct += ' OUTSIDE discard'
