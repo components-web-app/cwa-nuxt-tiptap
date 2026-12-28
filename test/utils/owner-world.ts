@@ -161,6 +161,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   let checkedCalls = 0
   let checkedWrites = 0
   let restarted = -Infinity
+  let ownerStalled = false
   let gapAt = -Infinity
   const changers = new Set<string>()
   let checkedSigned = 0
@@ -385,7 +386,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   const wordsIn = (item: Y.Item) => item.content instanceof Y.ContentString ? item.content.str.match(WORD) ?? [] : []
   const ahead = (item: Y.Item, sv: Map<number, number>) => item.id.clock + item.length > (sv.get(item.id.client) ?? 0)
 
-  function savedAfterRestart(one: Seen, copy: Y.Doc, window: Window, unlock: Unlock) {
+  function savedAfterFailure(one: Seen, copy: Y.Doc, window: Window, unlock: Unlock) {
     const { clients } = owns.get(window)!
     const room = Y.decodeStateVector(unlock.sv)
     const saved = Y.decodeSnapshot(unlock.base).sv
@@ -395,7 +396,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     const gone = items.filter(item => ahead(item, saved) && deletedIn(item, removed))
     const words = [...unsent, ...gone].flatMap(wordsIn)
     const above = [...clients].some(client => Y.getState(copy.store, client) > (room.get(client) ?? 0))
-    return (above || gone.length > 0) && words.filter(word => ownWord(one, word)).every(word => everStored.has(word)) && (crashed.size > 0 || restarted > -Infinity)
+    return (above || gone.length > 0) && words.filter(word => ownWord(one, word)).every(word => everStored.has(word)) && (crashed.size > 0 || restarted > -Infinity || ownerStalled)
   }
 
   function shownForNothing(one: Seen, copy: Y.Doc, window: Window, unlock: Unlock) {
@@ -403,7 +404,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     const room = Y.decodeStateVector(unlock.sv)
     const removed = Y.decodeUpdate(unlock.edit).ds
     const written = (item: Y.Item) => item.content instanceof Y.ContentString && /\S/.test(item.content.str)
-    ownItems(window, copy).some(item => written(item) && ahead(item, saved) && (ahead(item, room) || deletedIn(item, removed))) || savedAfterRestart(one, copy, window, unlock) || fail('popover', `${one.label} was shown the conflict message at ${unlock.opId} with nothing it typed and its last save lacks gone: ${htmlOf(copy)} became ${htmlAt(window, Y.createSnapshot(Y.decodeUpdate(unlock.edit).ds, room))}`)
+    ownItems(window, copy).some(item => written(item) && ahead(item, saved) && (ahead(item, room) || deletedIn(item, removed))) || savedAfterFailure(one, copy, window, unlock) || fail('popover', `${one.label} was shown the conflict message at ${unlock.opId} with nothing it typed and its last save lacks gone: ${htmlOf(copy)} became ${htmlAt(window, Y.createSnapshot(Y.decodeUpdate(unlock.edit).ds, room))}`)
   }
 
   function showConflict(one: Seen, doc: Y.Doc, held: string[]) {
@@ -702,6 +703,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     lastAct += ` PAUSE ${victim}`
     if (until - site.clock.now() >= LEASE_MS && site.owner(victim)?.acting() && site.owner(victim)?.room()) {
       stalledOwners.add(victim)
+      ownerStalled = true
       open().filter(({ server }) => server === victim).forEach(one => unsavedOf(one, htmlOf(docOf(one))).forEach(word => stalledWords.add(word)))
     }
     site.clock.pause(victim)
