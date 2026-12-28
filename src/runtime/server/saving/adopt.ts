@@ -15,9 +15,9 @@ export function adopts(fresh: Read, { savedHtml, lineage }: Ours, hash: (html: H
   return fresh.html === savedHtml && (!fresh.row || (fresh.row.lineage === lineage && !staleRow(fresh.row, fresh, hash)))
 }
 
-export function pastOfRoom(fresh: Read, { doc, lineage, target }: { doc: Y.Doc, lineage: string, target: Target }, hash: (html: Html) => string): Past | undefined {
+export function pastOfRoom(fresh: Read, { doc, lineage, target, saved: last }: { doc: Y.Doc, lineage: string, target: Target, saved: Saved }, hash: (html: Html) => string): Past | undefined {
   const { row, version, html } = fresh
-  if (!row || row.lineage !== lineage || row.forVersion !== version || row.htmlHash !== hash(html) || !holdsAll(doc, row.y)) {
+  if (!row || row.lineage !== lineage || row.forVersion !== version || row.htmlHash !== hash(html) || !holdsAll(doc, row.y) || Y.snapshotContainsUpdate(last.snapshot, row.y)) {
     return undefined
   }
   const copy = forkOf(row.y)
