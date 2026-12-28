@@ -20,7 +20,7 @@ import { restoreOp } from './ops/restore'
 import { pastOfRoom } from '../saving/adopt'
 import { movedOnly, outsideOp } from './ops/outside'
 import { keepOp, missed } from './ops/keep'
-import { refuseOp, takenOutOnly, takeOut } from './ops/refuse'
+import { refuseOp, withoutStalePutBacks, takeOut } from './ops/refuse'
 import { goneOp } from './ops/gone'
 
 const WORK_MS = 30_000
@@ -83,7 +83,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
       }
       waiting.delete(key)
       queue.drop(job => job.id === queued.opId)
-      takenOutOnly(queued.refused, last, loaded)
+      withoutStalePutBacks(queued.refused, last, loaded)
       starter ||= queued.refused.conn === started.conn
       const change = takeOut(queued.refused)
       change && (taken = joined(taken, applyEdit(core, change, from)))
@@ -113,7 +113,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
     if (started.op?.kind === 'keep' && missed(started.op.seen, last)) {
       return fail(started, MISSED_AN_OP)
     }
-    started.refused && takenOutOnly(started.refused, last, loaded)
+    started.refused && withoutStalePutBacks(started.refused, last, loaded)
     if (started.outside) {
       const settled = await settle(started, started.outside)
       if (settled !== 'run') {

@@ -14,7 +14,7 @@ function sawLoad(seen: Uint8Array, loaded: Uint8Array) {
   }
 }
 
-export function takenOutOnly(refused: NonNullable<Started['refused']>, last: Edited | undefined, loaded: Uint8Array) {
+export function withoutStalePutBacks(refused: NonNullable<Started['refused']>, last: Edited | undefined, loaded: Uint8Array) {
   if (refused.undo.length && !refused.seen.every(seen => sawLoad(seen, loaded) && !missed(seen, last))) {
     refused.undo = Y.diffUpdate(refused.undo, Y.encodeStateVectorFromUpdate(refused.undo))
   }
