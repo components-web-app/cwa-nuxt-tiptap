@@ -157,7 +157,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   let heldSince: number | undefined
   let goneAt: number | undefined
   let goneStored: string | null = null
-  const unshown: { iri: string, words: string[], server: string, term: number }[] = []
+  const unshown: { iri: string, words: string[], server: string, term: number, folding?: Set<string> }[] = []
   const discardBack = new Set<string>()
   const gapCut = new Map<string, number>()
   const gapBack = new Set<string>()
@@ -865,6 +865,10 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       }
       else if (owner.room()?.target.iri === pending.iri) {
         unshown.push(pending)
+      }
+      else {
+        pending.folding ??= new Set(running.get(pending.server))
+        ;[...pending.folding].some(op => running.get(pending.server)?.has(op)) && unshown.push(pending)
       }
     }
   }
