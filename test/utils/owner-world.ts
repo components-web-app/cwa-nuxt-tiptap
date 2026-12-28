@@ -1,4 +1,4 @@
-// A seeded world of three servers, their windows, the fake API and the fake Redis co-editing one text in its one room through its owner: a chooser picks typing, erasing, splits, closes, refusals, restores, publishes, deletes of the draft, deletes of the component, Keep mine, Use theirs, outside writes that add, remove or change nothing, mid-op and at a takeover, refresh hints, message delivery and drops, time, pauses, crashes, Redis restarts and API faults; windows lock, unlock, end their joins and rejoin through the fence as the browser does, and the invariants are checked after every step.
+// A seeded world of three servers, their windows, the fake API and the fake Redis co-editing one text in its one room through its owner: a chooser picks typing, erasing, splits, closes, refusals, restores, publishes, deletes of the draft, deletes of the component, Keep mine, Use theirs, outside writes that add, remove or change nothing, mid-op and at a takeover, refresh hints, message delivery and gaps in which a connection to Redis loses what was on its way to it, time, pauses, crashes, Redis restarts and API faults; windows lock, unlock, end their joins and rejoin through the fence as the browser does, and the invariants are checked after every step.
 import { appendFileSync } from 'node:fs'
 import * as Y from 'yjs'
 import { decodeBlob } from './signed-blobs'
@@ -493,8 +493,10 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     site.texts.replace(window.doc, `${html.slice(0, at)}</p><p>${html.slice(at + 1)}`)
   }
 
+  const awake = () => site.redis.messages.waiting.filter(({ to }) => !paused.has(to.split(':')[0]!) && !paused.has(to.replace('rooms:', '')))
+
   function deliver() {
-    const waiting = site.redis.messages.waiting.filter(({ to }) => !paused.has(to.split(':')[0]!) && !paused.has(to.replace('rooms:', '')))
+    const waiting = awake()
     if (!waiting.length) {
       return
     }
@@ -509,14 +511,15 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     }
   }
 
-  function drop() {
-    const waiting = site.redis.messages.waiting
+  function gap() {
+    const waiting = awake()
     if (!waiting.length) {
       return
     }
-    const one = choose.pick(waiting)
-    lastAct += ` DROP ${one.channel}->${one.to}`
-    site.redis.messages.drop(message => message === one)
+    const { to } = choose.pick(waiting)
+    lastAct += ` GAP ${to}`
+    site.redis.disconnect(name => name === to)
+    site.redis.reconnect(name => name === to)
   }
 
   function fault() {
@@ -877,7 +880,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       deliver()
     }
     else if (roll < 72) {
-      drop()
+      gap()
     }
     else if (roll < 75) {
       fault()

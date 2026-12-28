@@ -79,7 +79,7 @@ export async function createRelayWorld({ servers: names = ['a'], fetch = vi.fn<A
   let term = 1
 
   for (const name of names) {
-    const rooms = createFakeRooms(redis, name, () => undefined)
+    const rooms = createFakeRooms(redis, name, () => undefined, clock.for(name))
     const relay = await createRelay({
       site: SITE,
       server: name,
