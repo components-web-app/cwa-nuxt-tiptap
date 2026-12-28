@@ -6,6 +6,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
+- A window opening a draft whose saved state the API failed to return reads it again, rather than loading the published version's text in its place [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - What a window sends while its join is still being checked is no longer lost [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A Publish or Restore that ends as soon as it starts no longer locks the windows for 30 seconds afterwards [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A text someone opens just as the server lets it go is kept for them [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
