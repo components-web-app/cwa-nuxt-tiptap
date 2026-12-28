@@ -1,4 +1,4 @@
-// Runs a text's saves one at a time, each as the one who typed, or, failing them, someone else on the text, one built before it runs carrying how often ops had moved the room's target when it was asked, and while an op holds saves keeps who left so they are saved as once it ends, a save asked before the hold that would start during it being saved once it ends.
+// Runs a text's saves one at a time, each as the one who typed, or, failing them, someone else on the text, a state given to it sent only while no later op has locked, the room saved in its place otherwise, and every save going no further once a later op locks, and while an op holds saves keeps who left so they are saved as once it ends, a save asked before the hold that would start during it being saved once it ends.
 import * as Y from 'yjs'
 import type { Holder } from '../saving/proxy'
 import type { OpBody, OwnerTexts, SaveInput, SaveOutcome, Saver, TextRoom } from './core'
@@ -7,13 +7,13 @@ import type { People } from './people'
 
 const SAVE_TRIES = 2
 
-export function createSaveQueue({ clock, people, claims, saver, room, moved, acting, dirty, texts, send, log }: {
+export function createSaveQueue({ clock, people, claims, saver, room, ops, acting, dirty, texts, send, log }: {
   clock: { now: () => number }
   people: Pick<People, 'readers'>
   claims: Pick<Claims, 'typist' | 'saved' | 'left'>
   saver: () => Saver
   room: () => TextRoom | undefined
-  moved: () => number
+  ops: () => number
   acting: () => boolean
   dirty: () => boolean
   texts: OwnerTexts
@@ -30,24 +30,27 @@ export function createSaveQueue({ clock, people, claims, saver, room, moved, act
       holder && (leaver = holder)
       return Promise.resolve('unsaved')
     }
-    const asked = input && moved()
+    const asked = ops()
     const run = queue.then(async (): Promise<SaveOutcome> => {
       const now = room()
       if (!now || !acting()) {
         return 'stopped'
       }
-      if (!input && held) {
+      const current = ops() === asked ? input : undefined
+      if (!current && held) {
         holder && (leaver = holder)
         missed = true
         return 'unsaved'
       }
-      if (!input && !dirty()) {
+      if (!current && !dirty()) {
         return 'nothing'
       }
       const given = holder ?? leaver
       leaver = undefined
-      const taken = input ?? { y: Y.encodeStateAsUpdate(now.doc), snapshot: Y.encodeSnapshot(Y.snapshot(now.doc)), html: texts.toHtml(now.doc) }
+      const taken = current ?? { y: Y.encodeStateAsUpdate(now.doc), snapshot: Y.encodeSnapshot(Y.snapshot(now.doc)), html: texts.toHtml(now.doc) }
       const takenAt = clock.now()
+      const since = ops()
+      const stale = () => ops() !== since
       const passed = new Set<string>()
       for (let tries = 0; tries < SAVE_TRIES; tries++) {
         const chosen = given ?? claims.typist()
@@ -55,7 +58,7 @@ export function createSaveQueue({ clock, people, claims, saver, room, moved, act
         if (!by) {
           return 'unsaved'
         }
-        const outcome = await saver().save(taken, by, { alone, background: !chosen, asked })
+        const outcome = await saver().save(taken, by, { alone, background: !chosen, stale })
         const after = room()
         if (outcome === 'saved' && after) {
           claims.saved(takenAt)

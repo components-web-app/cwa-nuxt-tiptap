@@ -120,7 +120,7 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
   const world = {
     acting: true,
     term: 1,
-    moves: 0,
+    ops: 0,
   }
   const relay = createRelayWrites({ apiUrl: API_URL, fetch, connection: id => connections.get(id), highestTerm: () => true })
   const request = (build: Parameters<SaverDeps['request']>[0], _iri: string, holder: Holder): Promise<Answer> => relay.run(holder.conn, build, world.term)
@@ -179,8 +179,7 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
     origin,
     room: () => room,
     term: () => world.term,
-    ops: () => 0,
-    moved: () => world.moves,
+    ops: () => world.ops,
     acting: () => world.acting,
     request,
     fresh,
@@ -201,6 +200,7 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
     log: (event, fields) => heard.logs.push({ event, fields }),
   }
   const saver = createSaver(deps)
+  const staleFrom = (since: number) => () => world.ops !== since
   const alice = connect('alice')
 
   function input(from = doc): SaveInput {
@@ -232,10 +232,10 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
     rowOf,
     targetOf,
     writes: () => calls.filter(isWrite),
-    save: (holder: Holder = alice, options?: SaveOptions) => saver.save(input(), holder, options),
-    saveInput: (given: SaveInput, holder: Holder = alice, options?: SaveOptions) => saver.save(given, holder, options),
+    save: (holder: Holder = alice, options?: SaveOptions) => saver.save(input(), holder, { stale: staleFrom(world.ops), ...options }),
+    saveInput: (given: SaveInput, holder: Holder = alice, options?: SaveOptions) => saver.save(given, holder, { stale: staleFrom(world.ops), ...options }),
     moveTarget(target: Target, saved?: Saved) {
-      world.moves++
+      world.ops++
       deps.retarget(target, saved)
     },
     fault(when: (call: Call) => boolean, then: Then, times = 1) {
