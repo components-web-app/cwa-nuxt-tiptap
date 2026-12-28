@@ -4,6 +4,7 @@ import { applyUnlock, createOpsWorld, docOf, DRAFT, LIVE, publish, restore, ROOM
 import { ready } from '../../../../../test/utils/ops-run'
 import { createPipeline } from '../pipeline'
 import { MISSED_AN_OP } from '../../../co-editing/protocol'
+import { ownChanges } from '../../../co-editing/own-changes'
 
 const keepOf = (html: string, from: Uint8Array, seen = Y.encodeSnapshot(Y.snapshot(docOf(from)))) => {
   const copy = docOf(from)
@@ -164,12 +165,13 @@ describe('refuse', () => {
     const [refused, other] = [world.peers.get('a')!, world.peers.get('b')!]
     refused.type('<p>Start</p><p>Refused words</p>')
     Y.applyUpdate(other.doc, Y.encodeStateAsUpdate(world.doc), 'sync')
+    const own = ownChanges(other.doc, origin => origin === 'sync')
     other.type('<p>Start</p><p>Refused other words</p>')
     const copy = docOf(Y.encodeStateAsUpdate(world.doc))
     const seen = Y.encodeSnapshot(Y.snapshot(copy))
     copy.transact(() => copy.getXmlFragment('default').delete(1, 1))
     const undo = Y.encodeStateAsUpdate(copy, Y.encodeStateVector(world.doc))
-    return { ...made, refused, other, undo, seen }
+    return { ...made, refused, other, own, undo, seen }
   }
 
   test('removes that typist\'s unsaved changes, and words another window typed inside them, for everyone (27)', async () => {
@@ -294,9 +296,10 @@ describe('refuse', () => {
     expect([world.html(), world.of('lock').map(({ opId }) => opId.split(' ')[0])]).toEqual(['<p>Restored</p>', ['op-1', 'refuse']])
   })
 
-  function publishingWhileRefused() {
+  function publishingWhileRefused(also?: string) {
     const made = refusing({ draft: DRAFT })
     const { world } = made
+    also && made.other.type(also)
     world.onGo = (opId, person) => {
       world.api.set(LIVE, { draft: false, version: 2, html: world.api.get(DRAFT)!.html })
       world.done(opId, true, person)
@@ -316,13 +319,14 @@ describe('refuse', () => {
   })
 
   test('a refusal taken into an op gives the windows whose words it took out the conflict check at the op\'s unlock', async () => {
-    const { world, pipeline, refused, other, undo, seen } = publishingWhileRefused()
+    const { world, pipeline, refused, other, own, undo, seen } = publishingWhileRefused('<p>Start more</p><p>Refused other words</p>')
+    const atLock = docOf(Y.encodeStateAsUpdate(other.doc))
     await world.advance(500)
     pipeline.refuse('a1', [refused.doc.clientID], undo, seen)
     await world.advance(3000)
-    const unlocks = world.of('unlock')
+    const [unlock, ...more] = world.of('unlock')
 
-    expect([unlocks.length, unlocks[0]!.changed, texts.toHtml(Y.createDocFromSnapshot(world.doc, Y.decodeSnapshot(unlocks[0]!.prior))), applyUnlock(other.doc, unlocks[0]!)]).toEqual([1, true, '<p>Start</p><p>Refused other words</p>', '<p>Start</p>'])
+    expect([more.length, unlock!.changed, own.lostAt(unlock!.sv, unlock!.base, unlock!.edit, atLock), texts.toHtml(Y.createDocFromSnapshot(world.doc, Y.decodeSnapshot(unlock!.prior))), applyUnlock(other.doc, unlock!)]).toEqual([0, true, true, '<p>Start more</p><p>Refused other words</p>', '<p>Start more</p>'])
   })
 
   test('a refusal taken into an op, built on a copy without the text as this owner loaded it, puts back nothing', async () => {

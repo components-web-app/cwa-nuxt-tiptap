@@ -189,7 +189,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
       }
       const ctx: OpContext = { core, started, cut: await cutSave(core, current, desc, addGone), go: goOnce(current) }
       const settled = core.room().target
-      base = Y.encodeSnapshot(core.room().saved.snapshot)
+      taken?.changed || (base = Y.encodeSnapshot(core.room().saved.snapshot))
       await desc.before?.(ctx)
       const ok = desc.action === 'go' ? await ctx.go() : true
       acting()
