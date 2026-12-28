@@ -1,4 +1,4 @@
-// One server's side of every shared text it holds windows on: each window's session and its messages, those sent while it is still joining heard once it is in, each text kept held while a join to it is in progress, the typing claims and cookies kept for the owner's writes, a refused typist's undo, and that of its person's connections still leaving the text, sent to each new owner until an op after it unlocks, each window's closing told to whoever joined it, each window's flush answered once a save holds its typing, and every session closed when Redis is lost.
+// One server's side of every shared text it holds windows on: each window's session and its messages, those sent while it is still joining heard once it is in, each text kept held while a join to it is in progress, the typing claims and cookies kept for the owner's writes, a refused typist's undo, and that of its person's connections still leaving the text, sent to each new owner until an op after it unlocks, each window's closing told to whoever joined it, each window's flush answered once a save holds its typing, and every session closed when Redis is lost or may have dropped what was sent to this server.
 import type * as Y from 'yjs'
 import { encodeMessage } from '../../co-editing/protocol'
 import type { Messages } from '../../co-editing/protocol'
@@ -287,6 +287,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
     claimed: (id: string) => typists.claimed(id),
     holds: (id: string) => conns.has(id),
   }
+  bus.onGap(() => relay.lost())
   return relay
 }
 

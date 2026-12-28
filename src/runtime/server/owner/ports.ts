@@ -13,7 +13,10 @@ export interface Redis {
 export interface Subscriber {
   subscribe: (...channels: string[]) => Promise<unknown>
   unsubscribe: (...channels: string[]) => Promise<unknown>
-  on: (event: 'message', handler: (channel: string, message: string) => void) => unknown
+  on: {
+    (event: 'message', handler: (channel: string, message: string) => void): unknown
+    (event: 'ready', handler: () => void): unknown
+  }
 }
 
 export interface Clock {

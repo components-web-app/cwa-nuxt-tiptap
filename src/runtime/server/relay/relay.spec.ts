@@ -79,6 +79,20 @@ describe('presence', () => {
     expect([alice.closed, bob.closed, RENEW_MS < PRESENCE_MS / 2 + 1]).toEqual(['redis', 'redis', true])
   })
 
+  test('13: a relay whose Redis subscriber reconnects closes every session it holds, so each window rejoins with what it missed', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    const bob = await world.open()
+    world.redis.disconnect(name => name === 'a:subscriber')
+    await world.advance(1000)
+    const away = [alice.closed, bob.closed]
+
+    world.redis.reconnect(name => name === 'a:subscriber')
+    await world.advance(0)
+
+    expect([away, alice.closed, bob.closed]).toEqual([[undefined, undefined], 'redis', 'redis'])
+  })
+
   test('13: losing Redis as the linking notices it closes every session at once', async () => {
     const world = await createRelayWorld()
     const alice = await world.open()

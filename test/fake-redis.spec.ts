@@ -193,4 +193,28 @@ describe('the fake Redis: pub/sub', () => {
 
     expect(await settled().then(() => heard)).toEqual([])
   })
+
+  test('a client that loses its connection misses what is sent meanwhile, its commands fail, and once back it hears ready and its channels again', async () => {
+    const redis = createFakeRedis()
+    const [a, b, c] = [redis.client('a'), redis.client('b'), redis.client('c')]
+    const heard: string[] = []
+    b.on('message', (_channel, message) => heard.push(`b ${message}`))
+    c.on('message', (_channel, message) => heard.push(`c ${message}`))
+    b.on('ready', () => heard.push('b ready'))
+    c.on('ready', () => heard.push('c ready'))
+    await b.subscribe('ch')
+    await c.subscribe('ch')
+    redis.messages.hold()
+    await a.publish('ch', 'in flight')
+
+    redis.disconnect(name => name === 'b')
+    const failed = await b.get('k').catch((error: Error) => error.message)
+    await a.publish('ch', 'missed')
+    redis.messages.release()
+    redis.reconnect(name => name === 'b')
+    await a.publish('ch', 'after')
+    await settled()
+
+    expect([failed, heard]).toEqual(['Connection is closed.', ['c in flight', 'c missed', 'b ready', 'b after', 'c after']])
+  })
 })

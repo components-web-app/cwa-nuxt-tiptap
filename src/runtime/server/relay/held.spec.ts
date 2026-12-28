@@ -11,7 +11,7 @@ describe('a text a relay holds', () => {
       server: 'a',
       clock: { now: () => 0, after: () => () => {} },
       redis: createLoneRedis().redis,
-      bus: { publish: async () => true, listen: async (_channel, heard) => {
+      bus: { publish: async () => true, onGap: () => () => {}, listen: async (_channel, heard) => {
         heard(encodeMessage('op', { type: 'owner', term: 3, server: 'b' }))
         return () => {}
       } },
@@ -42,7 +42,7 @@ describe('a text a relay holds', () => {
       server: 'a',
       clock: { now: () => 0, after: () => () => {} },
       redis: createLoneRedis().redis,
-      bus: { publish: async () => true, listen: async (_channel, heard) => {
+      bus: { publish: async () => true, onGap: () => () => {}, listen: async (_channel, heard) => {
         hear = heard as (raw: string) => void
         return () => {}
       } },
@@ -75,7 +75,7 @@ describe('a text a relay holds', () => {
       server: 'a',
       clock: { now: () => 0, after: () => () => {} },
       redis: createLoneRedis().redis,
-      bus: { publish: async () => true, listen: async (_channel, heard) => {
+      bus: { publish: async () => true, onGap: () => () => {}, listen: async (_channel, heard) => {
         hear = heard as (raw: string) => void
         return () => {}
       } },
