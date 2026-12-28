@@ -5,7 +5,7 @@ import * as Y from 'yjs'
 import type { TextSession, TextSessionDeps } from './contracts'
 import { afterOp } from './after-op'
 import { useConflict } from './conflict'
-import { useFence } from './fence'
+import { EMPTY, useFence } from './fence'
 import { heldOpen } from './held-open'
 import { openJoin } from './join'
 import type { JoinHandlers, OpenJoin } from './join'
@@ -23,7 +23,6 @@ export { JOIN_MS }
 export { COVER_MS, LOCK_EXPIRES_MS } from './lock'
 export const REFUSED_MESSAGE = 'You can no longer edit this text. Sign in again to go on.'
 export const UNREACHABLE_MESSAGE = 'The server for this text can\'t be reached.'
-const EMPTY = Y.encodeSnapshot(Y.emptySnapshot)
 const CLOSES_FORGOTTEN_MS = 30_000
 
 type Unlock = Extract<Messages['toWindow'], { type: 'unlock' }>

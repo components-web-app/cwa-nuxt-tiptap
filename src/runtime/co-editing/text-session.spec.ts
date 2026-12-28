@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { freshServer } from '../../../test/utils/session-server'
 import type { SessionServer } from '../../../test/utils/session-server'
-import { room, sessionWindow, stubPage, TEXT, typeInto } from '../../../test/utils/session-window'
+import { ANN, BOB, room, sessionWindow, stubPage, TEXT, typeInto } from '../../../test/utils/session-window'
 import type { SessionWindow } from '../../../test/utils/session-window'
 import { MISSED_AN_OP } from './protocol'
 import { REDIS_REASON, UNAPPLIED_REASON } from './shared-text'
@@ -1372,6 +1372,159 @@ describe('the conflict message', () => {
     await window.settle()
 
     expect(window.session.conflict.value?.text).toBe('mine Hello')
+  })
+})
+
+describe('a window\'s unsaved words across its sessions in one tab', () => {
+  const OTHER = '/component/2#html'
+
+  async function remountedOffline(words: string, options: Parameters<typeof sessionWindow>[0] = {}) {
+    const window = await sessionWindow(options)
+    server.socket().drop()
+    window.type(words)
+    window.session.disconnect()
+    return window
+  }
+
+  async function mountedOnline(options: Parameters<typeof sessionWindow>[0] = {}) {
+    const window = await sessionWindow(options)
+    server.socket().back()
+    await window.settle()
+    return window
+  }
+
+  test('1: a window\'s unsaved words come back after its field remounts, as after a Publish', async () => {
+    await remountedOffline('offline ')
+
+    const again = await mountedOnline()
+
+    expect([again.text(), server.text(room()), again.session.conflict.value]).toEqual(['offline Hello', 'offline Hello', undefined])
+  })
+
+  test('2: a window\'s unsaved words come back after Edit live is turned on and off', async () => {
+    const window = await sessionWindow()
+    server.socket().drop()
+    window.type('offline ')
+    window.alone.value = true
+    await window.settle()
+    window.alone.value = false
+    await window.settle()
+
+    server.socket().back()
+    await window.settle()
+
+    expect([window.text(), server.text(room()), window.session.conflict.value]).toEqual(['offline Hello', 'offline Hello', undefined])
+  })
+
+  test('3: a record with nothing unsaved isn\'t kept, so the next session builds at once, without waiting for the owner', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    server.tell(room(), { type: 'saved', base: server.save(room()) })
+    await window.settle()
+    window.session.disconnect()
+    server.answer.hello = () => undefined
+
+    const again = await sessionWindow()
+
+    expect([again.builds.length, again.text()]).toEqual([1, 'mine Hello'])
+  })
+
+  test('4: another text\'s session never takes a window\'s record', async () => {
+    await remountedOffline('offline ')
+
+    const other = await mountedOnline({ text: OTHER })
+    const again = await mountedOnline()
+
+    expect([other.text(), server.text(room(0, OTHER)), again.text()]).toEqual(['Hello', 'Hello', 'offline Hello'])
+  })
+
+  test('5: a window\'s unsaved words are never offered to the next person to sign in on that tab', async () => {
+    await remountedOffline('offline ')
+    closeTabSocket()
+
+    const next = await sessionWindow({ user: BOB })
+
+    expect([next.text(), server.text(room()), next.session.conflict.value]).toEqual(['Hello', 'Hello', undefined])
+  })
+
+  test('5: a window\'s unsaved words go when its person signs out, so their next sign-in on that tab never gets them either', async () => {
+    await remountedOffline('offline ')
+    closeTabSocket()
+
+    const next = await sessionWindow({ user: ANN })
+
+    expect([next.text(), server.text(room())]).toEqual(['Hello', 'Hello'])
+  })
+
+  test('5: a window\'s unsaved words are never offered to someone else the tab finds signed in, though it never heard its person sign out', async () => {
+    await remountedOffline('offline ')
+
+    const next = await mountedOnline({ user: BOB })
+
+    expect([next.text(), server.text(room())]).toEqual(['Hello', 'Hello'])
+  })
+
+  test('5: a window whose person the tab doesn\'t know keeps no record, so nobody else is ever offered its words', async () => {
+    await remountedOffline('offline ', { user: null })
+
+    const next = await mountedOnline({ user: null })
+
+    expect([next.text(), server.text(room())]).toEqual(['Hello', 'Hello'])
+  })
+
+  test('a session that takes the record its last join left names no ID whose words that record\'s last save holds', async () => {
+    const window = await sessionWindow()
+    window.type('one ')
+    await window.settle()
+    server.tell(room(), { type: 'saved', base: server.save(room()) })
+    await window.settle()
+    server.socket().drop()
+    server.socket().back()
+    await window.settle()
+    const second = window.doc().clientID
+    server.socket().drop()
+    window.type('two ')
+    window.alone.value = true
+    await window.settle()
+    window.alone.value = false
+    await window.settle()
+
+    server.socket().back()
+    await window.settle()
+
+    expect([window.provider().tokens.at(-1)!.split(',').map(pair => Number(pair.split('.')[0])), window.text()]).toEqual([[second + 1, second], 'two one Hello'])
+  })
+
+  test('a session rejoining after a join the room would not take keeps its own words, and leaves the tab\'s record for the next session', async () => {
+    const window = await sessionWindow()
+    await remountedOffline('offline ')
+    server.socket().back()
+    await window.settle()
+    window.type('mine ')
+    await window.settle()
+    server.close(window.provider(), UNAPPLIED_REASON)
+    await window.settle()
+    const before = server.text(room())
+
+    await mountedOnline()
+
+    expect([before, server.text(room())]).toEqual(['mine Hello', 'offline mine Hello'])
+  })
+
+  test('6: two fields on one text in one tab each get their own unsaved words back after both remount', async () => {
+    const one = await sessionWindow()
+    const two = await sessionWindow()
+    server.socket().drop()
+    one.type('one ')
+    two.type('two ')
+    one.session.disconnect()
+    two.session.disconnect()
+
+    const three = await sessionWindow()
+    const four = await mountedOnline()
+
+    expect([server.text(room()).split(' ').sort(), three.text(), four.text(), three.session.conflict.value, four.session.conflict.value]).toEqual([['Hello', 'one', 'two'], server.text(room()), server.text(room()), undefined, undefined])
   })
 })
 
