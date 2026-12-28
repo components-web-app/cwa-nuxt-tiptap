@@ -5,6 +5,8 @@ import type { Answer, OwnerRequest } from '../linking/relay-write'
 import type { Holder } from '../saving/proxy'
 import type { StateBlob, TextBlobs } from '../text/state-blob'
 import type { Row, Unread } from '../text/state-row'
+import type { Change } from '../saving/contributors'
+import type { DeleteSet } from '../../co-editing/delete-sets'
 import type { Text } from './names'
 import type { Clock } from './ports'
 
@@ -83,6 +85,8 @@ export interface SaverDeps {
   refuse: (holder: Holder) => void
   higher: (row: Row) => void
   later: (holder: Holder) => void
+  credit: (change: Change) => void
+  contributors: (base: Y.Snapshot, now: Y.Snapshot, wait: boolean) => Promise<string[]>
   reportSaving: () => void
   reportSaved: (item: unknown) => void
   reportFailed: (status: number, holder: Holder) => void
@@ -92,6 +96,7 @@ export interface SaverDeps {
 export interface SaveOptions {
   alone?: boolean
   background?: boolean
+  wait?: boolean
   stale?: () => boolean
 }
 
@@ -116,6 +121,8 @@ export interface OwnerCore {
   hold: (on: boolean) => void
   save: (input: SaveInput, holder?: Holder, alone?: boolean) => Promise<SaveOutcome>
   typist: () => Holder | undefined
+  erasedBesides: (conn: string) => DeleteSet
+  credit: (change: Change, user?: string) => void
   fresh: (iri: string) => Promise<Fresh>
   request: (build: OwnerRequest, iri: string) => Promise<Answer>
   writeRow: (target: Target, y: Uint8Array, html: Html, label?: Label) => Promise<Written>
@@ -132,7 +139,7 @@ export interface Pipeline {
   heard: (message: Extract<Op, { type: 'ack' | 'done' }>) => void
   outside: (fresh: Extract<Fresh, { gone: false }>) => void
   gone: () => void
-  refuse: (conn: string, clientIds: number[], undo: Uint8Array, seen: Uint8Array) => void
+  refuse: (conn: string, clientIds: number[], undo: Uint8Array, seen: Uint8Array, copies?: number[]) => void
   open: (outside?: Extract<Fresh, { gone: false }>) => void
   stop: (reason: string) => void
   readonly running: boolean

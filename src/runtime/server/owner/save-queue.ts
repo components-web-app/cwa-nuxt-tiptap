@@ -1,4 +1,4 @@
-// Runs a text's saves one at a time, each as the one who typed, or, failing them, someone else on the text, a state given to it sent only while no later op has locked, the room saved in its place otherwise, and every save going no further once a later op locks, and while an op holds saves keeps who left so they are saved as once it ends, a save asked before the hold that would start during it being saved once it ends.
+// Runs a text's saves one at a time, an autosave waiting a little for the credits of what it holds, each as the one who typed, or, failing them, someone else on the text, a state given to it sent only while no later op has locked, the room saved in its place otherwise, and every save going no further once a later op locks, and while an op holds saves keeps who left so they are saved as once it ends, a save asked before the hold that would start during it being saved once it ends.
 import * as Y from 'yjs'
 import type { Holder } from '../saving/proxy'
 import type { OpBody, OwnerTexts, SaveInput, SaveOutcome, Saver, TextRoom } from './core'
@@ -25,7 +25,7 @@ export function createSaveQueue({ clock, people, claims, saver, room, ops, actin
   let leaver: Holder | undefined
   let missed = false
 
-  function save(input: SaveInput | undefined, holder?: Holder, alone = false): Promise<SaveOutcome> {
+  function save(input: SaveInput | undefined, holder?: Holder, alone = false, wait = false): Promise<SaveOutcome> {
     if (!input && held) {
       holder && (leaver = holder)
       return Promise.resolve('unsaved')
@@ -58,10 +58,10 @@ export function createSaveQueue({ clock, people, claims, saver, room, ops, actin
         if (!by) {
           return 'unsaved'
         }
-        const outcome = await saver().save(taken, by, { alone, background: !chosen, stale })
+        const outcome = await saver().save(taken, by, { alone, background: !chosen, wait, stale })
         const after = room()
         if (outcome === 'saved' && after) {
-          claims.saved(takenAt)
+          claims.saved(takenAt, Y.decodeSnapshot(taken.snapshot))
           send({ type: 'saved', room: after.name, version: after.target.row?.version ?? 0, snapshot: taken.snapshot })
           log?.('saved', { room: after.name, version: after.target.version })
         }

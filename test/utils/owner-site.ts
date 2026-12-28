@@ -13,7 +13,7 @@ import type { ApiFetch, ApiRequest, ApiResponse } from '../../src/runtime/server
 import type { Messages } from '../../src/runtime/co-editing/protocol'
 import { createFakeRedis } from './fake-redis'
 import { createFakeClock, settled } from './fake-clock'
-import { createFakeCwaApi } from './fake-cwa-api'
+import { bodyOf, createFakeCwaApi, userOf } from './fake-cwa-api'
 import type { FakeApiOptions } from './fake-cwa-api'
 import { connectionOf, connectWindow, createFakeRooms } from './fake-rooms'
 
@@ -141,7 +141,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
     if (crashed.has(server)) {
       return new Promise(() => {})
     }
-    const call: Call = { server, url, request, at: clock.now() }
+    const call: Call = { server, url, request: { ...request, body: bodyOf(request.body) }, at: clock.now() }
     calls.push(call)
     const at = faults.findIndex(({ when }) => when(call))
     const fault = at >= 0 ? faults[at]!.fault : undefined
@@ -212,7 +212,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
       const inbox: ToWindow[] = []
       asked.set(id, { inbox })
       const room = roomName({ site: SITE, iri: LIVE, field: 'html', gen: genOf() })
-      await server(at).owning.relay.join({ id, text, iri, room, cookie, canWrite: true })
+      await server(at).owning.relay.join({ id, text, iri, room, cookie, user: userOf(cookie), canWrite: true })
       await settled()
       return { id, cookie, room, inbox, send: (message: Messages['fromWindow']) => server(at).owning.relay.heard(id, message), close: () => server(at).owning.relay.leave(id) }
     },
@@ -255,7 +255,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
       }
       stories.set(id, window)
       prepare?.(window)
-      const joined = window.joined = hosted.owning.relay.join({ id, text, iri, room, doc: seat.document, cookie, canWrite })
+      const joined = window.joined = hosted.owning.relay.join({ id, text, iri, room, doc: seat.document, cookie, user: userOf(cookie), canWrite })
       joined.then(({ lineage }) => lineage === undefined && !unlinked && (link = connectWindow(doc, seat.document, id)))
       await settled()
       return window as Window

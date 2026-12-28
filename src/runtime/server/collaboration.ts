@@ -1,4 +1,4 @@
-// Sets up the site's own Hocuspocus for co-editing: linked to the other servers through Redis, an editor ID and its grant issued to whoever the API names as a user, answered with that user, or, refused by the API, told to its site's relay, each window's session let in once by the join guard and by its cookie with the IDs its grants name and the fresh one claimed, or, refused by the API, told to its site's relay, each update taken only if it applies whole under those IDs and its awareness only for them, named as its user, loaded, joined, heard and let go by the hooks, its access checked again while it stays, and an admin's plain request to start or finish an action.
+// Sets up the site's own Hocuspocus for co-editing: linked to the other servers through Redis, an editor ID and its grant issued to whoever the API names as a user, answered with that user, or, refused by the API, told to its site's relay, each window's session let in once by the join guard and by its cookie with the IDs its grants name and the fresh one claimed, or, refused by the API, told to its site's relay, each update taken only if it applies whole under those IDs and its awareness only for them, named as its user, loaded, joined, heard and let go by the hooks, its access checked again while it stays, and an admin's plain request to start or finish an action, as the user the API names them.
 import { randomUUID } from 'node:crypto'
 import { hostname } from 'node:os'
 import { Hocuspocus } from '@hocuspocus/server'
@@ -135,11 +135,11 @@ export async function createCollaboration(secret: string) {
       }
     },
     async operate({ site, cookie, iri, field, body, closed }: OpRequest & { site: string, cookie: string, closed: Promise<unknown> }): Promise<EntryAnswer> {
-      const known = await textAccess.textOf(site, cookie, iri, field).catch(() => undefined)
-      if (!known) {
+      const [known, user] = await Promise.all([textAccess.textOf(site, cookie, iri, field).catch(() => undefined), textAccess.userOf(site, cookie).catch(() => undefined)])
+      if (!known || !user) {
         return { fail: 'refused' }
       }
-      return (await sites.of(site)).entry.handle({ text: known.text, iri, cookie, body, closed })
+      return (await sites.of(site)).entry.handle({ text: known.text, iri, cookie, user, body, closed })
     },
     async stop() {
       clearInterval(rechecks)

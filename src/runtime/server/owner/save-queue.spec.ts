@@ -5,12 +5,13 @@ import type { OwnerTexts, SaveOutcome, TextRoom } from './core'
 import { createClaims } from './unsaved'
 import { createPeople } from './people'
 import { createSaveQueue } from './save-queue'
+import { typedBy } from '../../../../test/utils/credits'
 
 function queueOver(answers: Record<string, SaveOutcome | Promise<SaveOutcome>>, local = ['a1', 'a2', 'a3']) {
   const doc = new Y.Doc()
   doc.getText('t').insert(0, 'typed')
   const room = { name: 'room', doc, target: { version: 1 }, saved: { snapshot: Y.emptySnapshot } } as unknown as TextRoom
-  const clock = { now: () => 0 }
+  const clock = { now: () => 0, after: () => () => {} }
   const people = createPeople({ server: 'a', clock, here: () => local.map(conn => ({ server: 'a', conn })) })
   const claims = createClaims({ server: 'a', clock, people })
   const asked: string[] = []
@@ -40,14 +41,14 @@ function queueOver(answers: Record<string, SaveOutcome | Promise<SaveOutcome>>, 
 describe('the save queue', () => {
   test('a typist who cannot be saved as is passed over for someone else on the text at once, and no more than once', async () => {
     const { queue, claims, asked } = queueOver({ a2: 'unsaved', a1: 'unsaved' })
-    claims.typed({ server: 'a', conn: 'a2' })
+    claims.typed(typedBy('a', 'a2'))
 
     expect([await queue.save(undefined), asked]).toEqual(['unsaved', ['a2', 'a1']])
   })
 
   test('the next one on the text saves it when the typist cannot', async () => {
     const { queue, claims, asked } = queueOver({ a2: 'unsaved' })
-    claims.typed({ server: 'a', conn: 'a2' })
+    claims.typed(typedBy('a', 'a2'))
 
     expect([await queue.save(undefined), asked]).toEqual(['saved', ['a2', 'a1']])
   })

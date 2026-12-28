@@ -34,7 +34,7 @@ describe('a refused typist', () => {
     bob.refuse()
     await site.advance(100)
 
-    expect(heard.filter(({ type }) => type === 'refused').map(({ undo, seen, ...rest }) => [rest, undo.length > 0, seen.length > 0])).toEqual([[{ type: 'refused', term: 0, conn: bob.id, room: bob.room, clientIds: [bob.doc.clientID] }, true, true]])
+    expect(heard.filter(({ type }) => type === 'refused').map(({ undo, seen, change, ...rest }) => [rest, undo.length > 0, seen.length > 0, change.length > 0])).toEqual([[{ type: 'refused', term: 0, conn: bob.id, room: bob.room, clientIds: [bob.doc.clientID], copies: [] }, true, true, true]])
   })
 
   test('a refused person\'s unsaved typing is undone with their own UndoManager, keeping everyone else\'s', async () => {
@@ -196,7 +196,8 @@ describe('a refused typist', () => {
 
 function lagging() {
   const room = new Y.Doc({ gc: false })
-  const typists = createTypists({ connectionOf, claim: () => {} })
+  const claims: string[] = []
+  const typists = createTypists({ connectionOf, claim: conn => claims.push(conn) })
   typists.watch('bob', 'room', room)
   const person = (client: number, from?: Y.Doc) => {
     const doc = new Y.Doc({ gc: false })
@@ -208,13 +209,18 @@ function lagging() {
   const since = (doc: Y.Doc, from: Y.Doc) => Y.encodeStateAsUpdate(doc, Y.encodeStateVector(from))
   const early = (doc: Y.Doc, from: Y.Doc) => Y.applyUpdate(room, since(doc, from), REDIS)
   const bobSends = (update = Y.encodeStateAsUpdate(bob, Y.encodeStateVector(room))) => Y.applyUpdate(room, update, connectionOrigin('bob', acceptedIfWhole(room, update)))
+  const credit = () => {
+    const { seq, credit, erased } = typists.creditOf('bob')!
+    const { sv, ds } = Y.decodeSnapshot(credit)
+    return { seq, sv: [...sv], ds: [...ds.clients].map(([client, items]) => [client, items.map(({ clock, len }) => [clock, len])]), erased: [...Y.decodeSnapshot(erased).ds.clients].map(([client, items]) => [client, items.map(({ clock, len }) => [clock, len])]) }
+  }
   const takenOut = () => {
     const { clientIds, undo } = typists.refuse('bob')
     const copy = person(99, room)
     Y.applyUpdate(copy, undo)
     return [clientIds, copy.getText('t').toString()]
   }
-  return { room, typists, person, bob, early, bobSends, takenOut }
+  return { room, typists, person, bob, early, bobSends, takenOut, credit, claims }
 }
 
 describe('a typist whose update lets in words that reached the room early', () => {
@@ -293,5 +299,126 @@ describe('a typist whose update lets in words that reached the room early', () =
     const { seen } = typists.refuse('bob')
 
     expect(Y.equalSnapshots(Y.decodeSnapshot(seen), Y.snapshot(room))).toBe(true)
+  })
+})
+
+describe('a typist\'s credit', () => {
+  test('a credit holds the editor IDs the window typed under and what its own transactions took out, with a count that rises at every send', () => {
+    const { room, person, bob, early, bobSends, credit } = lagging()
+    const carol = person(31)
+    carol.getText('t').insert(0, 'carol')
+    early(carol, person(0))
+    Y.applyUpdate(bob, Y.encodeStateAsUpdate(room))
+    bob.getText('t').insert(5, ' bob')
+    bob.getText('t').delete(0, 2)
+    bobSends()
+
+    expect([credit(), credit().seq]).toEqual([{ seq: 1, sv: [[21, 4]], ds: [[31, [[0, 2]]]], erased: [[31, [[0, 2]]]] }, 2])
+  })
+
+  test('a change the update check didn\'t take from a connection is never in its credit', () => {
+    const { room, bob, typists, credit } = lagging()
+    bob.getText('t').insert(0, 'bob')
+    const update = Y.encodeStateAsUpdate(bob)
+    Y.applyUpdate(room, update, connectionOrigin('bob', { clients: [], deletes: Y.createDeleteSet(), synced: false }))
+
+    expect([room.getText('t').toString(), credit().sv, typists.claimed('bob')]).toEqual(['bob', [], false])
+  })
+
+  test('what a window erased that someone else took out first is what it erased, never what it deleted', () => {
+    const { room, person, bob, early, bobSends, credit } = lagging()
+    const carol = person(31)
+    carol.getText('t').insert(0, 'carol')
+    early(carol, person(0))
+    Y.applyUpdate(bob, Y.encodeStateAsUpdate(room))
+    const alice = person(11, room)
+    alice.getText('t').delete(0, 2)
+    early(alice, room)
+    bob.getText('t').delete(0, 3)
+    bobSends()
+
+    expect([credit().ds, credit().erased]).toEqual([[[31, [[2, 1]]]], [[31, [[0, 3]]]]])
+  })
+
+  test('a window\'s sync never counts what it already knew was deleted as erased by it', () => {
+    const { room, person, bob, early, credit } = lagging()
+    const carol = person(31)
+    carol.getText('t').insert(0, 'carol')
+    carol.getText('t').delete(0, 2)
+    early(carol, person(0))
+    Y.applyUpdate(bob, Y.encodeStateAsUpdate(room))
+    bob.getText('t').insert(0, 'b')
+    const update = Y.encodeStateAsUpdate(bob, Y.encodeStateVector(room))
+    const accepted = acceptedIfWhole(room, update)!
+    Y.applyUpdate(room, update, connectionOrigin('bob', { ...accepted, synced: true }))
+
+    expect([credit().sv, credit().erased]).toEqual([[[21, 1]], []])
+  })
+
+  test('a credit sent once a save holds the window\'s words still holds what it erased that the save doesn\'t', () => {
+    const { room, person, bob, early, bobSends, typists, credit } = lagging()
+    const carol = person(31)
+    carol.getText('t').insert(0, 'carol')
+    early(carol, person(0))
+    Y.applyUpdate(bob, Y.encodeStateAsUpdate(room))
+    const before = Y.snapshot(room)
+    const alice = person(11, room)
+    alice.getText('t').delete(0, 2)
+    early(alice, room)
+    bob.getText('t').delete(0, 2)
+    bob.getText('t').insert(0, 'b')
+    bobSends()
+    typists.saved('room', Y.encodeSnapshot(Y.createSnapshot(before.ds, Y.decodeStateVector(Y.encodeStateVector(room)))))
+
+    expect([typists.claimed('bob'), credit().sv, credit().erased]).toEqual([false, [], [[31, [[0, 2]]]]])
+  })
+
+  test('a window that only erased what someone else took out first still sends its credit, and is no typist for it', () => {
+    const { room, person, bob, early, bobSends, typists, credit, claims } = lagging()
+    const carol = person(31)
+    carol.getText('t').insert(0, 'carol')
+    early(carol, person(0))
+    Y.applyUpdate(bob, Y.encodeStateAsUpdate(room))
+    const alice = person(11, room)
+    alice.getText('t').delete(0, 2)
+    early(alice, room)
+    bob.getText('t').delete(0, 2)
+    bobSends()
+
+    expect([claims, typists.claimed('bob'), credit().erased]).toEqual([['bob'], false, [[31, [[0, 2]]]]])
+  })
+
+  test('a save that holds what a window that typed nothing erased clears it from the window\'s credit', () => {
+    const { room, person, bob, early, bobSends, typists, credit } = lagging()
+    const carol = person(31)
+    carol.getText('t').insert(0, 'carol')
+    early(carol, person(0))
+    Y.applyUpdate(bob, Y.encodeStateAsUpdate(room))
+    const alice = person(11, room)
+    alice.getText('t').delete(0, 2)
+    early(alice, room)
+    bob.getText('t').delete(0, 2)
+    bobSends()
+    typists.saved('room', Y.encodeSnapshot(Y.snapshot(room)))
+
+    expect(credit().erased).toEqual([])
+  })
+
+  test('a refused typist\'s take-out names which item each word it puts back copies, and its own change', () => {
+    const { room, person, bob, early, bobSends, typists } = lagging()
+    const carol = person(31)
+    carol.getText('t').insert(0, 'carol')
+    early(carol, person(0))
+    Y.applyUpdate(bob, Y.encodeStateAsUpdate(room))
+    bob.getText('t').delete(1, 2)
+    bob.getText('t').insert(0, 'b')
+    bobSends()
+    const { undo, copies, change } = typists.refuse('bob')
+    const copy = person(99, room)
+    Y.applyUpdate(copy, undo)
+    const [client, clock, len, copyClient, copyClock] = copies
+    const taken = Y.decodeSnapshot(change)
+
+    expect([copy.getText('t').toString(), [client, clock, len], Y.getItem(copy.store, Y.createID(copyClient!, copyClock!)).content.getContent(), [...taken.sv.keys()], Y.isDeleted(taken.ds, Y.createID(21, 0))]).toEqual(['carol', [31, 1, 2], ['a', 'r'], [copyClient], true])
   })
 })

@@ -13,7 +13,7 @@ const MIN_CALL_MS = 500
 const HISTORY = '/_/change_history_entries'
 const WRITES: RequestKind[] = ['write', 'writeRow', 'createRow']
 
-export interface OwnerRequest { kind: RequestKind, iri: string, row?: string, published?: boolean, ifMatch?: string, background: boolean, body?: Record<string, unknown>, within?: number }
+export interface OwnerRequest { kind: RequestKind, iri: string, row?: string, published?: boolean, ifMatch?: string, background: boolean, body?: Record<string, unknown>, within?: number, contributors?: string[] }
 
 export interface Answer { status: number, etag?: string, body?: unknown }
 
@@ -24,6 +24,7 @@ export interface HeldConnection {
   iri: string
   field: string
   cookie: string
+  user: string
   canWrite: boolean
   open: boolean
   leaving: boolean

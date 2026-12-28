@@ -1,4 +1,4 @@
-// Reads and combines Yjs delete sets: their ranges, size, overlaps, differences, coverage, the part of them a state vector holds, and the parts another delete set holds or lacks.
+// Reads and combines Yjs delete sets: their ranges, size, overlaps, differences, coverage, the part of them a state vector holds, the parts another delete set holds or lacks, and the copies an undo made of a part of them.
 import * as Y from 'yjs'
 
 export type DeleteSet = Y.Snapshot['ds']
@@ -65,6 +65,19 @@ export function below(set: DeleteSet, sv: Map<number, number>) {
     kept.length && rangesOf(held).set(client, kept)
   })
   return held
+}
+
+export function copiesOf(copies: readonly number[], set: DeleteSet) {
+  const made = new Map<number, DeleteItem[]>()
+  for (let at = 0; at + 4 < copies.length; at += 5) {
+    const [client, clock, len, copyClient, copyClock] = copies.slice(at, at + 5) as [number, number, number, number, number]
+    const original = Y.createDeleteSet()
+    rangesOf(original).set(client, [{ clock, len }])
+    rangesOf(overlap(original, set)).get(client)?.forEach(part => made.set(copyClient, [...made.get(copyClient) ?? [], { clock: copyClock + part.clock - clock, len: part.len }]))
+  }
+  const merged = Y.createDeleteSet()
+  made.forEach((items, client) => rangesOf(merged).set(client, inOrder(items)))
+  return merged
 }
 
 export const sizeOf = (set: DeleteSet) => [...rangesOf(set).values()].reduce((all, items) => items.reduce((sum, { len }) => sum + len, all), 0)

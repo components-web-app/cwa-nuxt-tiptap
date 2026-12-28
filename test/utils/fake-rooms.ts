@@ -105,12 +105,17 @@ export function createFakeRooms(redis: FakeRedis, server: string, load: (name: s
 export function connectWindow(window: Y.Doc, server: Y.Doc, id: string) {
   let online = true
   const send = (update: Uint8Array) => Y.applyUpdate(server, update, connectionOrigin(id, acceptedIfWhole(server, update)))
+  const sync = () => {
+    const update = Y.encodeStateAsUpdate(window, Y.encodeStateVector(server))
+    const accepted = acceptedIfWhole(server, update)
+    Y.applyUpdate(server, update, connectionOrigin(id, accepted && { ...accepted, synced: true }))
+  }
   const toServer = (update: Uint8Array, origin: unknown) => online && origin !== FROM_SERVER && send(update)
   const toWindow = (update: Uint8Array, origin: unknown) => online && connectionOf(origin)?.id !== id && Y.applyUpdate(window, update, FROM_SERVER)
   window.on('update', toServer)
   server.on('update', toWindow)
   Y.applyUpdate(window, Y.encodeStateAsUpdate(server), FROM_SERVER)
-  send(Y.encodeStateAsUpdate(window, Y.encodeStateVector(server)))
+  sync()
   return {
     offline() {
       online = false
@@ -118,7 +123,7 @@ export function connectWindow(window: Y.Doc, server: Y.Doc, id: string) {
     online() {
       online = true
       Y.applyUpdate(window, Y.encodeStateAsUpdate(server), FROM_SERVER)
-      send(Y.encodeStateAsUpdate(window, Y.encodeStateVector(server)))
+      sync()
     },
     close() {
       online = false

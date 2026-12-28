@@ -18,7 +18,7 @@ const DRAFT = `${LIVE}-draft-1`
 const STATE_ROW = '/_/collaboration_states/7'
 
 function held(more: Partial<HeldConnection> = {}): HeldConnection {
-  return { id: 'conn-1', text: `${SITE}:${LIVE}#html`, published: LIVE, iri: LIVE, field: 'html', cookie: 'session=bob', canWrite: true, open: true, leaving: false, ...more }
+  return { id: 'conn-1', text: `${SITE}:${LIVE}#html`, published: LIVE, iri: LIVE, field: 'html', cookie: 'session=bob', user: '/_api/users/bob', canWrite: true, open: true, leaving: false, ...more }
 }
 
 function relay(connection: HeldConnection | undefined, answer: { status: number, headers: Record<string, string>, body: Record<string, unknown> } = { status: 200, headers: { 'etag': '"2"', 'set-cookie': 'session=new', 'x-powered-by': 'php' }, body: { '@id': LIVE, '_metadata': { version: 2 } } }) {
@@ -30,7 +30,7 @@ function relay(connection: HeldConnection | undefined, answer: { status: number,
 async function ready() {
   const fetch = vi.fn<ApiFetch>(async () => ({ status: 200, headers: { etag: '"2"' }, body: { '@id': LIVE, '_metadata': { version: 2 } } }))
   const world = await createRelayWorld({ servers: ['b'], fetch })
-  const bob = await world.open({ server: 'b', cookie: 'session=bob' })
+  const bob = await world.open({ server: 'b', cookie: 'session=bob', user: '/_api/_/users/bob' })
   const heard: { channel: string, raw: string }[] = []
   const client = world.redis.client('test:channels')
   client.on('message', (channel, raw) => heard.push({ channel, raw }))

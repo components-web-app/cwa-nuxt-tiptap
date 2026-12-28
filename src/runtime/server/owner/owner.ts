@@ -69,7 +69,7 @@ export function createOwner(deps: OwnerDeps) {
 
   const term = createTerm({ redis, clock, names, server, lost: () => standDown() })
   const people = createPeople({ server, clock, here })
-  const claims = createClaims({ server, clock, people })
+  const claims = createClaims({ server, clock, people, log: hooks.log })
   const closed = (conn: string) => {
     people.closed(conn)
     claims.closed(conn)
@@ -79,7 +79,7 @@ export function createOwner(deps: OwnerDeps) {
   const acting = term.acting
   const dirty = () => !!room && !Y.equalSnapshots(Y.snapshot(room.doc), room.saved.snapshot)
   const autosave = createAutosave({ clock, dirty, save: (holder) => {
-    save(undefined, holder)
+    save(undefined, holder, false, true)
   } })
   const windows = (conn?: string) => ({ all: (message: string) => room && hooks.report?.(room.name, message), own: (message: string) => room && hooks.report?.(room.name, message, conn) })
 
@@ -142,12 +142,17 @@ export function createOwner(deps: OwnerDeps) {
     retarget,
     outside: fresh => pipeline.outside(fresh),
     gone: () => pipeline.gone(),
-    refuse: holder => closed(holder.conn),
+    refuse(holder) {
+      closed(holder.conn)
+      claims.disown(holder.conn, [])
+    },
     higher(row) {
       others.seen(row)
       standDown()
     },
     later: holder => autosave.later(holder),
+    credit: change => claims.own(change),
+    contributors: (base, now, wait) => claims.contributors(base, now, wait),
     reportSaving: () => reportSaving(windows()),
     reportSaved: item => reportSaved(windows(), item),
     reportFailed: (status, holder) => reportFailed(windows(holder.conn), { status }),
@@ -178,6 +183,8 @@ export function createOwner(deps: OwnerDeps) {
     },
     save,
     typist: () => claims.typist(),
+    erasedBesides: conn => claims.erasedBesides(conn),
+    credit: (change, user) => claims.own(change, user),
     fresh: iri => reads.fresh(iri),
     request: build => requests.any(build),
     writeRow,

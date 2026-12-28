@@ -1,4 +1,4 @@
-// Closes a join whose first message shows its doc lacks words the room already holds under its fresh editor ID, and takes a window's update only if it applies whole in its own transaction: items only under the editor IDs its join's grants name as its own, none waiting for items the room lacks, for a later item of its own ID or in a ring across IDs, and deletes only of items the room holds or the update brings, with what it took kept on the connection for the typing it credits.
+// Closes a join whose first message shows its doc lacks words the room already holds under its fresh editor ID, and takes a window's update only if it applies whole in its own transaction: items only under the editor IDs its join's grants name as its own, none waiting for items the room lacks, for a later item of its own ID or in a ring across IDs, and deletes only of items the room holds or the update brings, with what it took kept on the connection for the typing it credits, and whether it came as the sync of a join, whose deletes name all the window knew of, not only its own.
 import * as Y from 'yjs'
 import type { Extension } from '@hocuspocus/server'
 import { closeError, SESSION_CLOSES } from '../hooks/closes'
@@ -35,7 +35,7 @@ function inRing(waits: Map<number, Set<number>>) {
   return [...waits.keys()].some(visit)
 }
 
-export interface Accepted { clients: number[], deletes: ReturnType<typeof Y.decodeUpdate>['ds'] }
+export interface Accepted { clients: number[], deletes: ReturnType<typeof Y.decodeUpdate>['ds'], synced: boolean }
 
 export function acceptedIfWhole(doc: Y.Doc, update: Uint8Array): Accepted | undefined {
   let decoded: ReturnType<typeof Y.decodeUpdate>
@@ -75,7 +75,7 @@ export function acceptedIfWhole(doc: Y.Doc, update: Uint8Array): Accepted | unde
   }
   const missing = structs.some(struct => struct instanceof Y.Item && !(found(struct, struct.origin) && found(struct, struct.rightOrigin) && (!(struct.parent instanceof Y.ID) || found(struct, struct.parent))))
   const deletesAhead = [...ds.clients].some(([client, ranges]) => ranges.some(({ clock, len }) => clock + len > reachOf(client)))
-  return missing || inRing(waits) || deletesAhead ? undefined : { clients: [...new Set(structs.map(struct => struct.id.client))], deletes: ds }
+  return missing || inRing(waits) || deletesAhead ? undefined : { clients: [...new Set(structs.map(struct => struct.id.client))], deletes: ds, synced: false }
 }
 
 function knownUnder(type: number, payload: Uint8Array, client: number) {
@@ -104,7 +104,7 @@ export function guardUpdates(): Extension {
       if (!accepted || !isPerson(context) || !accepted.clients.every(client => context.ids.has(client))) {
         throw closeError(SESSION_CLOSES.unapplied)
       }
-      context.accepted = accepted
+      context.accepted = { ...accepted, synced: type === SYNC_STEP_2 }
     },
   }
 }

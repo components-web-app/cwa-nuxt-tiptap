@@ -8,6 +8,7 @@ import type { Row } from '../../src/runtime/server/text/state-row'
 import type { OwnerRequest } from '../../src/runtime/server/linking/relay-write'
 import { createFakeRedis } from './fake-redis'
 import { createFakeClock } from './fake-clock'
+import type { Change } from '../../src/runtime/server/saving/contributors'
 
 export const LIVE = '/_/components/text'
 export const DRAFT = '/_/components/text-draft'
@@ -50,8 +51,9 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
   const saves: { input: SaveInput, holder?: Holder, html: Html }[] = []
   const retargets: Target[] = []
   const holds: boolean[] = []
+  const credits: { change: Change, user?: string }[] = []
   const logs: { event: string, fields?: Record<string, unknown> }[] = []
-  const state = { acting: true, ops: 0, typist: { server: 'a', conn: 'a1' } as Holder | undefined, history: 'Ann' as string | undefined, present: [...servers], keyed: [] as string[], stoodDown: false }
+  const state = { acting: true, ops: 0, typist: { server: 'a', conn: 'a1' } as Holder | undefined, history: 'Ann' as string | undefined, present: [...servers], keyed: [] as string[], stoodDown: false, erased: Y.createDeleteSet() }
   let pipeline: Pipeline | undefined
   const snapshot = () => Y.snapshot(doc)
   const room: TextRoom = {
@@ -103,6 +105,7 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
     saves,
     retargets,
     holds,
+    credits,
     logs,
     state,
     peers,
@@ -125,9 +128,9 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
       return made
     },
     done: (opId: string, ok: boolean, person = 'admin') => pipeline?.heard({ type: 'done', term: 1, opId, ok, person }),
-    start(op: Operation, { opId = 'op-1', person = 'admin', server = 'a', conn = 'a-admin' } = {}) {
+    start(op: Operation, { opId = 'op-1', person = 'admin', server = 'a', conn = 'a-admin', user }: { opId?: string, person?: string, server?: string, conn?: string, user?: string } = {}) {
       persons.set(opId, person)
-      pipeline!.start({ type: 'start', term: 1, server, conn, person, opId, op })
+      pipeline!.start({ type: 'start', term: 1, server, conn, person, user: user ?? `/_api/_/users/${person}`, opId, op })
     },
     html: () => texts.toHtml(doc),
     advance: (ms: number) => clock.advance(ms),
@@ -169,6 +172,8 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
       return world.saving(input, holder)
     },
     typist: () => state.typist,
+    erasedBesides: () => state.erased,
+    credit: (change, user) => credits.push({ change, user }),
     fresh: async (iri): Promise<Fresh> => {
       const known = api.get(iri)
       return known ? { gone: false, iri, draft: known.draft, version: known.version, html: known.html, row: known.row, item: { '@id': iri, ...(known.draftResource && { draftResource: known.draftResource }) } } : { gone: true }

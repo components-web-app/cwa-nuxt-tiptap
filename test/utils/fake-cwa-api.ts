@@ -18,6 +18,10 @@ type Owner = 'component' | 'pageData'
 type Role = 'admin' | 'user' | 'anonymous'
 
 export interface Request { cookie: string, method: string, request: string, background: boolean }
+
+export const bodyOf = (body: unknown): Record<string, any> | undefined => typeof body === 'string' ? JSON.parse(body) : body as Record<string, any> | undefined
+
+export const userOf = (cookie: string) => `${API}/_/users/${cookie}`
 export interface FetchOptions { method?: string, headers?: Record<string, string>, body?: any, query?: Record<string, unknown> }
 
 export interface FakeApiOptions {
@@ -335,7 +339,8 @@ export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1
     return itemOf(api.add(`${collection}/made-${++made.resources}`, body?.[mainField] ?? null, { publishable: kind }), resources.get(`${collection}/made-${made.resources}`)!, false)
   }
 
-  function handle(cookie: string, request: string, { method = 'GET', headers = {}, body, query = {} }: FetchOptions = {}) {
+  function handle(cookie: string, request: string, { method = 'GET', headers = {}, body: sent, query = {} }: FetchOptions = {}) {
+    const body = bodyOf(sent)
     api.requests.push({ cookie, method, request, background: Object.keys(headers).some(name => name.toLowerCase() === 'x-cwa-background') })
     const refused = api.refuse[cookie]
     if (api.down) {
@@ -357,7 +362,7 @@ export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1
       return { entries, totalItems: entries.length, itemsPerPage: 30, page: 1 }
     }
     if (iri === ME && method === 'GET') {
-      const user = api.users[cookie] === undefined ? `${API}/_/users/${cookie}` : api.users[cookie]
+      const user = api.users[cookie] === undefined ? userOf(cookie) : api.users[cookie]
       if (role === 'anonymous' || !user) {
         throw refusedAs(401, request, method)
       }

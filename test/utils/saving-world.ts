@@ -9,10 +9,11 @@ import type { Answer, HeldConnection } from '../../src/runtime/server/linking/re
 import type { ApiRequest, ApiResponse } from '../../src/runtime/server/owner/ports'
 import type { Fresh, Html, SaveInput, SaveOptions, Saved, SaverDeps, Target, TextRoom } from '../../src/runtime/server/owner/core'
 import type { Holder } from '../../src/runtime/server/saving/proxy'
+import type { Change } from '../../src/runtime/server/saving/contributors'
 import { createSaver } from '../../src/runtime/server/saving/saver'
 import { createApiWrites } from '../../src/runtime/server/saving/api-writes'
 import { createReads } from '../../src/runtime/server/owner/reads'
-import { createFakeCwaApi } from './fake-cwa-api'
+import { bodyOf, createFakeCwaApi, userOf } from './fake-cwa-api'
 import type { FakeApiOptions } from './fake-cwa-api'
 import { deferred } from './deferred'
 
@@ -65,7 +66,7 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
     const path = new URL(url).pathname
     const query = request.query ?? {}
     const search = new URLSearchParams(query).toString()
-    const call: Call = { method: request.method, path: search ? `${path}?${search}` : path, ifMatch: request.headers['if-match'], cookie: request.headers.cookie ?? '', background: request.headers['x-cwa-background'] === '1', body: structuredClone(request.body) as Record<string, any> | undefined }
+    const call: Call = { method: request.method, path: search ? `${path}?${search}` : path, ifMatch: request.headers['if-match'], cookie: request.headers.cookie ?? '', background: request.headers['x-cwa-background'] === '1', body: structuredClone(bodyOf(request.body)) as Record<string, any> | undefined }
     calls.push(call)
     const at = faults.findIndex(({ when }) => when(call))
     const then = at >= 0 ? faults[at]!.then : undefined
@@ -95,7 +96,7 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
 
   function answer(call: Call, path: string, request: ApiRequest, query: Record<string, string>): ApiResponse {
     try {
-      const body = fake.handle(call.cookie, path, { method: request.method, headers: request.headers, body: structuredClone(request.body), query })
+      const body = fake.handle(call.cookie, path, { method: request.method, headers: request.headers, body: structuredClone(bodyOf(request.body)), query })
       const item = body as { '@id'?: string, '_metadata'?: { version?: number } } | undefined
       const version = item?._metadata?.version
       item?.['@id'] && version !== undefined && (seen.get(item['@id']) ?? seen.set(item['@id'], new Set()).get(item['@id'])!).add(`"${version}"`)
@@ -114,13 +115,14 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
 
   const connections = new Map<string, HeldConnection>()
   const connect = (conn: string, cookie = conn): Holder => {
-    connections.set(conn, { id: conn, text: `${SITE}:${P}#${FIELD}`, published: P, iri: P, field: FIELD, cookie, canWrite: true, open: true, leaving: false })
+    connections.set(conn, { id: conn, text: `${SITE}:${P}#${FIELD}`, published: P, iri: P, field: FIELD, cookie, user: userOf(cookie), canWrite: true, open: true, leaving: false })
     return { server: 'a', conn }
   }
   const world = {
     acting: true,
     term: 1,
     ops: 0,
+    contributors: [] as string[],
   }
   const relay = createRelayWrites({ apiUrl: API_URL, fetch, connection: id => connections.get(id), highestTerm: () => true })
   const request = (build: Parameters<SaverDeps['request']>[0], _iri: string, holder: Holder): Promise<Answer> => relay.run(holder.conn, build, world.term)
@@ -164,6 +166,8 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
     reports: [] as unknown[][],
     retargets: [] as { target: Target, saved?: Saved }[],
     logs: [] as { event: string, fields: Record<string, unknown> }[],
+    credits: [] as Change[],
+    named: [] as { base: Y.Snapshot, now: Y.Snapshot, wait: boolean }[],
   }
 
   const readers = () => [...connections.values()].filter(({ open }) => open).map(({ id }): Holder => ({ server: 'a', conn: id }))
@@ -194,6 +198,11 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
     refuse: holder => heard.refused.push(holder),
     higher: row => heard.higher.push(row),
     later: holder => heard.later.push(holder),
+    credit: change => heard.credits.push(change),
+    contributors: async (base, now, wait) => {
+      heard.named.push({ base, now, wait })
+      return world.contributors
+    },
     reportSaving: () => heard.reports.push(['saving']),
     reportSaved: item => heard.reports.push(['saved', item]),
     reportFailed: (status, holder) => heard.reports.push(['failed', status, holder.conn]),

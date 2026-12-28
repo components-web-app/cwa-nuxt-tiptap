@@ -1,4 +1,4 @@
-// Runs a text's saves one at a time, each with only the cookie it was given: sends its write while the owner holds the text, follows the API's answer to its one next step, and puts what the API stored into the room, with the op's edit a save carries, in one change once it lands; a save carrying an edit writes its HTML alone, then its row with the state it saved, and puts the edit in only once that row write wasn't refused, and is sent again when a re-read shows it never landed; a write found landed late that isn't the save's own is taken as the room's saved past only when the room holds all of it, and the save's words are then written over it; a save its queue calls stale, or whose target moved, once its write is out goes no further, and is tried again later from the room.
+// Runs a text's saves one at a time, each with only the cookie it was given: sends its write while the owner holds the text, follows the API's answer to its one next step, and puts what the API stored into the room, with the op's edit a save carries, in one change once it lands; a save carrying an edit writes its HTML alone, then its row with the state it saved, and puts the edit in only once that row write wasn't refused, and is sent again when a re-read shows it never landed; a write found landed late that isn't the save's own is taken as the room's saved past only when the room holds all of it, and the save's words are then written over it; a save its queue calls stale, or whose target moved, once its write is out goes no further, and is tried again later from the room; a content write names whom it changes the text for, worked out once, a background one waiting a little for them, and the cleaning rule's change is the server's own.
 import * as Y from 'yjs'
 import { StateTooLarge } from '../text/state-blob'
 import { readRow } from '../text/state-row'
@@ -60,6 +60,7 @@ export function createSaver(deps: SaverDeps): Saver {
     let saved: Saved = { y: write.input.y, snapshot: Y.decodeSnapshot(write.input.snapshot), html: at.html }
     uncleaned = undefined
     const clean = write.request.kind === 'write' && at.html !== write.input.html ? cleaned(Y.mergeUpdates([deps.room().saved.y, write.input.y]), at.html, deps.texts) : undefined
+    clean && deps.credit(clean.change)
     const into = [write.input.edit, clean?.update].filter((update): update is Uint8Array => !!update)
     const next: Target = { iri: at.iri, draft: at.draft, publishable: target.publishable, version: at.version, html: at.html, row }
     if (write.input.edit) {
@@ -101,7 +102,7 @@ export function createSaver(deps: SaverDeps): Saver {
     return { fresh, kind: draftGone ? 'draftGone' as const : step.judge }
   }
 
-  async function attempt(input: SaveInput, holder: Holder, { alone = false, background = false, stale = () => false }: SaveOptions): Promise<SaveOutcome> {
+  async function attempt(input: SaveInput, holder: Holder, { alone = false, background = false, wait = false, stale = () => false }: SaveOptions): Promise<SaveOutcome> {
     if (!deps.acting()) {
       return 'stopped'
     }
@@ -110,6 +111,7 @@ export function createSaver(deps: SaverDeps): Saver {
     }
     deps.reportSaving()
     const sent = new Map<string, Write>()
+    let listed: string[] | undefined
     for (let tries = 0; tries < TRIES; tries++) {
       const target = deps.room().target
       let write: Write
@@ -123,6 +125,13 @@ export function createSaver(deps: SaverDeps): Saver {
         deps.log?.('tooLarge', { size: error.size })
         deps.reportFailed(413, holder)
         return 'failed'
+      }
+      if (write.request.kind === 'write') {
+        listed ??= await deps.contributors(deps.room().saved.snapshot, Y.decodeSnapshot(input.snapshot), wait)
+        if (!deps.acting()) {
+          return 'stopped'
+        }
+        write = listed.length ? { ...write, request: { ...write.request, contributors: listed } } : write
       }
       sent.set(write.state, write)
       const answer = await sendWrite(deps, write.request, holder)
@@ -143,7 +152,7 @@ export function createSaver(deps: SaverDeps): Saver {
         case 'fail':
           if (!invalidReported) {
             deps.reportFailed(step.status, holder)
-            deps.log?.('invalid', { status: step.status, reason: step.reason })
+            deps.log?.('invalid', { status: step.status, reason: step.reason, signed: !!write.request.contributors })
           }
           invalidReported = true
           return 'failed'

@@ -15,7 +15,7 @@ type OpBody = Op extends infer M ? M extends Op ? Omit<M, 'term'> : never : neve
 
 export type CloseWhy = 'refused' | 'cut' | 'gone' | 'expired' | 'lineage' | 'redis'
 
-export interface OpConnection { id: string, room: string, open: boolean, person: string, doc?: Y.Doc }
+export interface OpConnection { id: string, room: string, open: boolean, person: string, user: string, doc?: Y.Doc }
 
 interface Lock { opId: string, room: string, until: number, answers: ReturnType<typeof createAnswers>, expire: () => void }
 
@@ -34,7 +34,7 @@ export interface RelayOpsDeps {
 export function createRelayOps({ server, clock, conns, docOf, send, tell, close, flush, unlocked = () => {} }: RelayOpsDeps) {
   const locks = new Map<string, Lock>()
   const seen = new Set<string>()
-  const starts = new Map<string, { conn: string, person: string, op: Operation, went: boolean }>()
+  const starts = new Map<string, { conn: string, person: string, user: string, op: Operation, went: boolean }>()
 
   const once = (key: string) => !seen.has(key) && !!seen.add(key)
   const windowsOn = (room: string) => conns().filter(conn => conn.open && conn.doc && conn.room === room)
@@ -147,11 +147,11 @@ export function createRelayOps({ server, clock, conns, docOf, send, tell, close,
       })
     },
     start(conn: OpConnection, opId: string, op: Operation) {
-      starts.set(opId, { conn: conn.id, person: conn.person, op, went: false })
-      send({ type: 'start', server, conn: conn.id, person: conn.person, opId, op })
+      starts.set(opId, { conn: conn.id, person: conn.person, user: conn.user, op, went: false })
+      send({ type: 'start', server, conn: conn.id, person: conn.person, user: conn.user, opId, op })
     },
     restart() {
-      starts.forEach((started, opId) => started.went || send({ type: 'start', server, conn: started.conn, person: started.person, opId, op: started.op }))
+      starts.forEach((started, opId) => started.went || send({ type: 'start', server, conn: started.conn, person: started.person, user: started.user, opId, op: started.op }))
     },
     done(conn: OpConnection, opId: string, ok: boolean) {
       send({ type: 'done', opId, ok, person: conn.person })

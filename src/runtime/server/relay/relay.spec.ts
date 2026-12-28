@@ -344,7 +344,7 @@ describe('a window\'s starts and their access checks', () => {
   function hearing({ throwing = '' } = {}) {
     const checks: ReturnType<typeof deferred<boolean>>[] = []
     const heard: string[] = []
-    const conn: Window = { id: 'conn-1', room: roomAt(), open: true, person: 'alice', iri: LIVE, canWrite: true }
+    const conn: Window = { id: 'conn-1', room: roomAt(), open: true, person: 'alice', user: '/_api/users/alice', iri: LIVE, canWrite: true }
     const ops = {
       start: (_conn: Window, opId: string) => {
         if (opId === throwing) {
@@ -456,7 +456,7 @@ describe('a join while the text is let go', () => {
       const alice = await world.open()
       const bob = await world.open({
         joining: () => {
-          void world.relay().join({ id: 'loader', text: world.text, iri: LIVE, room: roomAt(), cookie: 'loader', canWrite: true })
+          void world.relay().join({ id: 'loader', text: world.text, iri: LIVE, room: roomAt(), cookie: 'loader', user: '/_api/users/loader', canWrite: true })
           world.relay().leave('loader')
           later(depth, () => alice.close())
         },
