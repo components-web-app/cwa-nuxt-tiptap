@@ -174,6 +174,24 @@ describe('what a text\'s owner hears', () => {
     expect([deleted.pipeline.gone.mock.calls.length, deleted.pipeline.outside.mock.calls.length, drafted.pipeline.gone.mock.calls.length, drafted.pipeline.outside.mock.calls]).toEqual([1, 0, 0, [[live]]])
   })
 
+  test('a refresh that finds the draft gone and cannot read the live version changes nothing and throws nothing', async () => {
+    const { heard, pipeline, deps } = world()
+    const unhandled = vi.fn()
+    process.on('unhandledRejection', unhandled)
+    deps.reads.fresh.mockImplementation(async (iri: string) => {
+      if (iri === '/c/1') {
+        throw new Error('Reading /c/1 answered 0')
+      }
+      return { gone: true }
+    })
+    heard.heard(op({ type: 'refresh', iri: '/c/1' }))
+    await new Promise(resolve => setImmediate(resolve))
+    await new Promise(resolve => setImmediate(resolve))
+    process.off('unhandledRejection', unhandled)
+
+    expect([pipeline.gone.mock.calls.length, pipeline.outside.mock.calls.length, unhandled.mock.calls.length]).toEqual([0, 0, 0])
+  })
+
   test('a refresh runs an outside op only when the stored HTML isn\'t the room\'s last saved HTML', async () => {
     const same = world()
     const other = world({ fresh: { gone: false, iri: '/c/2', draft: true, version: 3, html: '<p>Elsewhere</p>', row: undefined, item: {} } })

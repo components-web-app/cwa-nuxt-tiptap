@@ -105,7 +105,7 @@ export function createHeard(deps: HeardDeps) {
             return pipeline.gone()
           }
           live.html !== now.saved.html && pipeline.outside(live)
-        }, () => {})
+        }).catch(() => {})
       case 'owner':
         message.term > deps.term() && deps.standDown()
     }
