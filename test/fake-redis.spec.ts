@@ -122,10 +122,11 @@ describe('the fake Redis: the term raise', () => {
     const a = createFakeRedis().client('a')
     const fresh = await a.eval(RAISE, 1, 'site:term:t', 3)
     const lower = await a.eval(RAISE, 1, 'site:term:t', 2)
+    const same = await a.eval(RAISE, 1, 'site:term:t', 3)
     const kept = await a.get('site:term:t')
     const higher = await a.eval(RAISE, 1, 'site:term:t', 7)
 
-    expect([fresh, lower, kept, higher, await a.get('site:term:t'), await a.incr('site:term:t')]).toEqual(['OK', 0, '3', 'OK', '7', 8])
+    expect([fresh, lower, same, kept, higher, await a.get('site:term:t'), await a.incr('site:term:t')]).toEqual(['OK', 0, 0, '3', 'OK', '7', 8])
   })
 })
 
