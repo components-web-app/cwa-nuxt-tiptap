@@ -1,6 +1,8 @@
-// The tab's one WebSocket to the site's server, how long a join or the ask before it may take, the editor ID it asks the server for before each join, a session-aware provider with a fresh document for each join that writes under that ID and names it and the pairs it kept, the same at every sign-in, the joins an action may hold open, and the gen the server last named to the tab for each text.
+// The tab's one WebSocket to the site's server, how long a join or the ask before it may take, the editor ID it asks the server for before each join, a session-aware provider with a fresh document for each join that writes under that ID and names it and the pairs it kept, the same at every sign-in, the joins an action may hold open, the gen the server last named to the tab for each text, and each ended session's record of its person's unsaved words on its text, until a session builds on it or the tab signs out.
 import { HocuspocusProvider, HocuspocusProviderWebsocket, WebSocketStatus } from '@hocuspocus/provider'
 import * as Y from 'yjs'
+import type { Seen } from './contracts'
+import type { OwnChanges } from './own-changes'
 import { COLLABORATION_ROUTE, ID_ROUTE, pairOf, routeUnder } from './shared-text'
 import type { Issued } from './shared-text'
 
@@ -38,10 +40,14 @@ type SocketEvent = 'status' | 'disconnect'
 
 interface Held { text: string, provider: HocuspocusProvider, holders: number }
 
+export interface WindowRecord { doc: Y.Doc, own: OwnChanges, seen?: Seen, base?: Uint8Array }
+
 function createTab() {
   let socket: HocuspocusProviderWebsocket | undefined
   const opened = new Set<Held>()
   const gens = new Map<string, number>()
+  const records = new Map<string, WindowRecord[]>()
+  const recordKey = (user: string, text: string) => JSON.stringify([user, text])
 
   function tabSocket(baseURL: string) {
     return socket ??= new HocuspocusProviderWebsocket({
@@ -103,13 +109,28 @@ function createTab() {
     genOf: (text: string) => gens.get(text) ?? 0,
     noteGen: (text: string, gen: number) => gens.set(text, gen),
     knownTexts: () => [...new Set([...gens.keys(), ...[...opened].map(held => held.text)])],
+    keepRecord(user: string, text: string, record: WindowRecord) {
+      if (import.meta.server) {
+        return
+      }
+      const key = recordKey(user, text)
+      records.set(key, [...records.get(key) ?? [], record])
+    },
+    takeRecord(user: string, text: string) {
+      const key = recordKey(user, text)
+      const kept = records.get(key)
+      const record = kept?.pop()
+      kept?.length || records.delete(key)
+      return record
+    },
     closeTabSocket() {
       opened.forEach(destroy)
       gens.clear()
+      records.clear()
       socket?.destroy()
       socket = undefined
     },
   }
 }
 
-export const { open, connected, onSocket, holdSynced, genOf, noteGen, knownTexts, closeTabSocket } = createTab()
+export const { open, connected, onSocket, holdSynced, genOf, noteGen, knownTexts, keepRecord, takeRecord, closeTabSocket } = createTab()
