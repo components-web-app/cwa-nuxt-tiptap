@@ -54,6 +54,7 @@ interface Seen {
   pending?: { window: Window, hello?: Hello, synced: boolean, deadline?: number, timedOut: boolean, changed: boolean, held: boolean }
   joining?: number
   conflict?: { words: string[], doc: Y.Doc }
+  lockCopy?: Y.Doc
   keeping: Map<string, Keeping>
   again: Shown[]
 }
@@ -61,7 +62,7 @@ interface Seen {
 interface Shown { words: string[], doc: Y.Doc }
 interface Keeping extends Shown { removed: string[] }
 
-interface AdminOp { request: Awaited<ReturnType<OwnerSite['request']>>, opId: string, server: string, kind: 'restore' | 'publish' | 'delete', acted: boolean, finished: boolean }
+interface AdminOp { request: Awaited<ReturnType<OwnerSite['request']>>, opId: string, server: string, kind: 'restore' | 'publish' | 'delete', acted: boolean, finished: boolean, removed?: Set<string> }
 
 const wordsOf = (html: string | null | undefined): string[] => (html ?? '').match(WORD) ?? []
 const keptOf = (one: Seen) => [...one.keeping.values(), ...one.again].flatMap(({ words }) => words)
@@ -224,6 +225,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   }
 
   function endJoin(one: Seen, window: Window, why: string) {
+    one.lock?.window === window && window === one.built?.window && (one.lockCopy = one.lock.copy)
     one.lock?.window === window && (one.lock = undefined)
     lastAct += ` END ${window.id} ${why}`
     window.close()
@@ -240,6 +242,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
 
   function ended(one: Seen, window: Window, why: CloseWhy) {
     trace?.(`CLOSED ${window.id} ${why}${window === one.window ? '' : ' old'}`)
+    one.lock?.window === window && window === one.built?.window && (one.lockCopy = one.lock.copy)
     one.lock?.window === window && (one.lock = undefined)
     window.close()
     if (window !== one.window || one.closed !== undefined || one.lost) {
@@ -282,6 +285,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       one.built.own.stop()
     }
     one.built = { window, own: owns.get(window)! }
+    one.lockCopy = undefined
     one.joining = undefined
   }
 
@@ -295,9 +299,9 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     replay ? held.forEach(word => typeInto(docOf(one)!, word)) : trace?.(`DROPPED ${one.label} ${held.join(',')}`)
   }
 
-  function saw(one: Seen, unlock: Unlock) {
+  function saw(one: Seen, unlock: Unlock, checked = false) {
     one.owner &&= { ...one.owner, ops: unlock.ops }
-    one.base = unlock.base
+    checked && (one.base = unlock.base)
   }
 
   function ownerSaid(one: Seen, hello: Hello) {
@@ -325,7 +329,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     one.pending = undefined
     const { window, hello, held } = pending
     const own = one.built.own
-    const old = held ? copyOf(one.built.window.doc) : one.built.window.doc
+    const old = held ? copyOf(one.lockCopy ?? one.built.window.doc) : one.built.window.doc
     const decided = rejoin({ old, own, seen: one.owner, base: one.base, fresh: window.doc, hello, changed: pending.changed, textOf: doc => site.texts.toHtml(doc) ?? '' })
     decided.kind === 'merge' && Y.applyUpdate(window.doc, decided.update, MERGED)
     lastAct += ` DECIDED ${one.label} ${decided.kind}`
@@ -376,7 +380,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       endJoin(one, window, 'uncovered')
       return
     }
-    one.lock = { opId, at: site.clock.now(), copy: copyOf(window.doc), window }
+    one.lock = { opId, at: site.clock.now(), copy: lock?.window === window ? lock.copy : copyOf(window.doc), window }
     queueMicrotask(() => window.closed || window.send({ type: 'locked', opId, sv: Y.encodeStateVector(window.doc) }))
   }
 
@@ -399,6 +403,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       decide(one)
       return
     }
+    one.base = unlock.base
     one.inputLocked = false
     one.lockedAt = undefined
     const shown = afterOp({ copy, own: owns.get(window)!, sv: unlock.sv, edit: unlock.edit, base: unlock.base, ports: PORTS })
@@ -614,7 +619,8 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   function notKept(keeping: Keeping) {
     const others = [...seen.values()].flatMap(other => [...other.keeping.values()]).filter(other => other !== keeping)
     const rooms = live().filter(name => site.owner(name)?.acting()).flatMap(name => wordsOf(htmlOf(site.owner(name)!.room()?.doc)))
-    for (const word of keeping.removed.filter(word => !wordsOf(storedHtml()).includes(word) && !rooms.includes(word))) {
+    const removing = (word: string) => admins.some(({ finished, removed }) => !finished && removed?.has(word))
+    for (const word of keeping.removed.filter(word => !wordsOf(storedHtml()).includes(word) && (!rooms.includes(word) || removing(word)))) {
       const other = others.find(other => other.words.includes(word))
       other ? other.removed.push(word) : removedByOp.add(word)
     }
@@ -628,6 +634,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
 
   function act(admin: AdminOp) {
     const roll = choose.between(0, 9)
+    const before = new Set(removedByOp)
     if (goneAt !== undefined) {
       admin.request.send({ type: 'done', opId: admin.opId, ok: false })
       lastAct += ` UNDONE ${admin.opId}`
@@ -668,6 +675,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     else {
       lastAct += ` SILENT ${admin.opId}`
     }
+    admin.removed = new Set([...removedByOp].filter(word => !before.has(word)))
     admin.acted = true
   }
 

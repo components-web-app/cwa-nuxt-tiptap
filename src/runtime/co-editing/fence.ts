@@ -1,4 +1,4 @@
-// The fence a session rejoins through: the join its editor was last built on, or the record of unsaved words an earlier session of its person on its text left in the tab, its person being the one the server last said the cookie names, every record of anyone else dropped, whose own changes each next join takes on, even one built without deciding, what the window last saw of the owner and its last save, a rejoin's wait for the owner's hello before it builds, merges only its own words, or shows them in the conflict message, and then settles any Keep mine still pending against the fresh doc, and the record it leaves in the tab when it ends with words unsaved.
+// The fence a session rejoins through: the join its editor was last built on, or the record of unsaved words an earlier session of its person on its text left in the tab, its person being the one the server last said the cookie names, every record of anyone else dropped, whose own changes each next join takes on, even one built without deciding, what the window last saw of the owner and its last save, an unlock's save taken as that only once the window checked its words against the op's edit, the lock-time copy of a join that ended locked, which a rejoin decides on, a rejoin's wait for the owner's hello before it builds, merges only its own words, or shows them in the conflict message, and then settles any Keep mine still pending against the fresh doc, and the record it leaves in the tab when it ends with words unsaved.
 import * as Y from 'yjs'
 import type { Conflict, Hello, Seen, TextSessionDeps } from './contracts'
 import { copyOf } from './copy'
@@ -30,6 +30,7 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps }: Fence
   let base: Uint8Array | undefined
   let waiting: Waiting | undefined
   let user: string | undefined
+  let lockedCopy: Y.Doc | undefined
 
   function build(join: OpenJoin) {
     const before = built ?? carried
@@ -70,7 +71,7 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps }: Fence
     waiting = undefined
     const { join, hello, held } = pending
     const own = built.own
-    const old = held ? copyOf(built.doc) : built.doc
+    const old = held ? copyOf(lockedCopy ?? built.doc) : built.doc
     const textOf = held ? deps.ports.heldText : deps.textOf
     const decided = rejoin({ old, own, seen, base, fresh: join.doc, hello, changed: pending.changed, textOf })
     decided.kind === 'merge' && Y.applyUpdate(join.doc, decided.update, MERGED)
@@ -91,6 +92,7 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps }: Fence
       user && last?.own.pastBase(base ?? EMPTY) && keepRecord(user, last.text, { doc: last.doc, own: last.own, seen, base })
       built = undefined
       carried = undefined
+      lockedCopy = undefined
       seen = undefined
       base = undefined
       waiting && clearTimeout(waiting.timer)
@@ -125,9 +127,11 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps }: Fence
     saved(next: Uint8Array) {
       base = next
     },
-    saw(unlock: { ops: number, base: Uint8Array }) {
+    saw(unlock: { ops: number }) {
       seen &&= { ...seen, ops: unlock.ops }
-      base = unlock.base
+    },
+    ended(join: OpenJoin, copy: Y.Doc | undefined) {
+      join === built && (lockedCopy = copy)
     },
     unlocked(join: OpenJoin, unlock: { base: Uint8Array, notice?: string }) {
       if (waiting?.join !== join) {

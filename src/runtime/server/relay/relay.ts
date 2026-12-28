@@ -1,4 +1,4 @@
-// One server's side of every shared text it holds windows on: each window's session and its messages, those sent while it is still joining heard once it is in, each text kept held while a join to it is in progress, the typing claims and cookies kept for the owner's writes, a refused typist's undo sent to each new owner until an op after it unlocks, each window's closing told to whoever joined it, each window's flush answered once a save holds its typing, and every session closed when Redis is lost.
+// One server's side of every shared text it holds windows on: each window's session and its messages, those sent while it is still joining heard once it is in, each text kept held while a join to it is in progress, the typing claims and cookies kept for the owner's writes, a refused typist's undo, and that of its person's connections still leaving the text, sent to each new owner until an op after it unlocks, each window's closing told to whoever joined it, each window's flush answered once a save holds its typing, and every session closed when Redis is lost.
 import type * as Y from 'yjs'
 import { encodeMessage } from '../../co-editing/protocol'
 import type { Messages } from '../../co-editing/protocol'
@@ -260,12 +260,16 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
       if (!conn || !held) {
         return
       }
-      const { clientIds, undo } = typists.refuse(id)
-      held.ops.leaving(conn)
-      conn.open = false
-      held.refusals.add({ type: 'refused', conn: id, room: conn.room, clientIds, undo }, held.ops.lockIds())
+      const leaving = [...held.conns].flatMap(other => conns.get(other) ?? []).filter(other => other !== conn && other.leaving && other.person === conn.person)
+      const refused = [conn, ...leaving]
+      for (const one of refused) {
+        const { clientIds, undo } = typists.refuse(one.id)
+        held.ops.leaving(one)
+        one.open = false
+        held.refusals.add({ type: 'refused', conn: one.id, room: one.room, clientIds, undo }, held.ops.lockIds())
+      }
       held.presence.renew()
-      drop(id)
+      refused.forEach(one => drop(one.id))
       hooks.refused?.(id)
     },
     moved(text: Text, room: string, gen: number) {

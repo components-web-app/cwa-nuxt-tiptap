@@ -3,6 +3,7 @@ import * as Y from 'yjs'
 import { encodeMessage } from '../../co-editing/protocol'
 import { createInbox } from '../linking/inbox'
 import type { Holder } from '../saving/proxy'
+import type { Claims } from './claims'
 import type { Op, OpBody, Pipeline, SaveOutcome, TextRoom } from './core'
 import type { People } from './people'
 import { settledRead } from './reads'
@@ -20,6 +21,7 @@ export interface HeardDeps {
   ops: () => number
   origin: unknown
   people: People
+  claims: Claims
   pipeline: Pipeline
   reads: Pick<Reads, 'fresh'>
   changed: () => void
@@ -29,7 +31,7 @@ export interface HeardDeps {
 }
 
 export function createHeard(deps: HeardDeps) {
-  const { people, pipeline } = deps
+  const { people, claims, pipeline } = deps
   const inbox = createInbox<Op>()
   const recent = new Map<string, number>()
 
@@ -41,6 +43,11 @@ export function createHeard(deps: HeardDeps) {
     recent.forEach((at, key) => now - at >= REPEAT_MS && recent.delete(key))
     const key = encodeMessage('op', message)
     return recent.has(key) || !recent.set(key, now)
+  }
+
+  function closed(conn: string) {
+    people.closed(conn)
+    claims.closed(conn)
   }
 
   function stale(room: TextRoom, name: string) {
@@ -70,6 +77,7 @@ export function createHeard(deps: HeardDeps) {
           return
         }
         people.typed(message)
+        claims.typed(message)
         return deps.changed()
       case 'here':
         people.here(message.server, message.conns)
@@ -80,11 +88,11 @@ export function createHeard(deps: HeardDeps) {
           return
         }
         Y.applyUpdate(room.doc, message.update, deps.origin)
-        people.left(message.conn)
-        deps.save({ server: message.server, conn: message.conn }).finally(() => people.closed(message.conn))
+        claims.left(message.conn)
+        deps.save({ server: message.server, conn: message.conn }).finally(() => closed(message.conn))
         return
       case 'refused':
-        people.closed(message.conn)
+        closed(message.conn)
         return room && message.room === room.name && pipeline.refuse(message.conn, message.clientIds, message.undo)
       case 'refresh':
         return room && settledRead(deps.room, deps.reads.fresh).then(async (fresh) => {
