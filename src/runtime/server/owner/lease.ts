@@ -8,10 +8,6 @@ export const ACTING_MS = 10_000
 export const EXPIRE = `if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end`
 export const DELETE = `if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end`
 
-export function termAbove(counted: number, rowTerms: number[]) {
-  return Math.max(counted, ...rowTerms.map(term => term + 1))
-}
-
 export function createLease({ redis, clock, key, termKey, server, lost }: { redis: Redis, clock: Clock, key: string, termKey: string, server: string, lost: () => void }) {
   let value: string | undefined
   let renewedAt = -Infinity

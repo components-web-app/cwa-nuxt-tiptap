@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'vitest'
 import { createFakeRedis } from '../../../../test/utils/fake-redis'
 import { createFakeClock } from '../../../../test/utils/fake-clock'
-import { ACTING_MS, createLease } from './lease'
+import { ACTING_MS, createLease, LEASE_MS } from './lease'
 import type { Redis } from './ports'
+import { createTerm, Stopped } from './term'
 
 const KEY = 'site:owner:text'
 
@@ -22,6 +23,25 @@ function world({ lands, answerAfter = 0, unread = false }: { lands: boolean, ans
   const lease = createLease({ redis, clock, key: KEY, termKey: 'site:term:text', server: 'a', lost: () => {} })
   return { fake, clock, lease, other: fake.client('b') }
 }
+
+function termWorld() {
+  const fake = createFakeRedis()
+  const clock = createFakeClock(fake)
+  const term = createTerm({ redis: fake.client('a'), clock, names: { lease: KEY, term: 'site:term:text' }, server: 'a', lost: () => {} })
+  return { fake, clock, term, other: fake.client('b') }
+}
+
+function later<T>() {
+  let settle!: (value: T) => void
+  let fail!: (error: unknown) => void
+  const pending = new Promise<T>((resolve, reject) => {
+    settle = resolve
+    fail = reject
+  })
+  return { pending, settle, fail }
+}
+
+const outcome = (pending: Promise<unknown>) => pending.then(value => ['value', value], error => [error instanceof Stopped ? 'stopped' : 'error', error instanceof Stopped ? undefined : String(error)])
 
 describe('the term', () => {
   test('a lease whose answer to taking it is lost is read back, and held only when Redis holds this server\'s value', async () => {
@@ -56,5 +76,78 @@ describe('the term', () => {
     await clock.advance(1)
 
     expect([term, before, lease.acting()]).toEqual([1, true, false])
+  })
+
+  test('an answer that settles after the term ended is never taken', async () => {
+    const held = termWorld()
+    await held.term.take()
+    const kept = later<string>()
+    const keeping = outcome(held.term.answer(kept.pending))
+    const refused = later<string>()
+    const refusing = outcome(held.term.answer(refused.pending))
+    kept.settle('kept')
+    refused.fail(new Error('refused'))
+    const stood = termWorld()
+    await stood.term.take()
+    const late = later<string>()
+    const lateAnswer = outcome(stood.term.answer(late.pending))
+    const lateFailure = later<string>()
+    const lateFailing = outcome(stood.term.answer(lateFailure.pending))
+    stood.term.standDown()
+    late.settle('late')
+    lateFailure.fail(new Error('refused'))
+    const lapsed = termWorld()
+    await lapsed.term.take()
+    const slow = later<string>()
+    const slowAnswer = outcome(lapsed.term.answer(slow.pending))
+    lapsed.fake.down = true
+    await lapsed.clock.advance(ACTING_MS)
+    slow.settle('slow')
+
+    expect(await Promise.all([keeping, refusing, lateAnswer, lateFailing, slowAnswer])).toEqual([['value', 'kept'], ['error', 'Error: refused'], ['stopped', undefined], ['stopped', undefined], ['stopped', undefined]])
+  })
+
+  test('an effect asked for after the term ended never runs', async () => {
+    const ran: string[] = []
+    const { fake, clock, term } = termWorld()
+    const idle = term.act(() => ran.push('idle'))
+    await term.take()
+    const owning = term.act(() => {
+      ran.push('owning')
+      return 'done'
+    })
+    fake.down = true
+    await clock.advance(ACTING_MS)
+    const lapsed = term.act(() => ran.push('lapsed'))
+    const stood = termWorld()
+    await stood.term.take()
+    stood.term.standDown()
+    const after = stood.term.act(() => ran.push('stood down'))
+
+    expect([idle, owning, lapsed, after, ran]).toEqual([undefined, 'done', undefined, undefined, ['owning']])
+  })
+
+  test('a stand-down is final', async () => {
+    const stood = termWorld()
+    await stood.term.take()
+    stood.term.standDown()
+    await stood.term.release()
+    const retaken = await stood.term.take()
+    const leftHeld = await stood.other.get(KEY)
+    await stood.clock.advance(LEASE_MS)
+    const released = termWorld()
+    await released.term.take()
+    await released.term.release()
+    const retakenAfterRelease = await released.term.take()
+    const inFlight = termWorld()
+    const taking = inFlight.term.take()
+    inFlight.term.standDown()
+    const landed = await taking
+
+    expect([
+      [retaken, stood.term.state, stood.term.acting(), leftHeld, await stood.other.get(KEY), await stood.other.get('site:term:text')],
+      [retakenAfterRelease, released.term.state, released.term.acting(), await released.other.get(KEY), await released.other.get('site:term:text')],
+      [landed, inFlight.term.state, inFlight.term.acting(), await inFlight.other.get(KEY)],
+    ]).toEqual([[undefined, 'over', false, 'a:1', null, '1'], [undefined, 'over', false, null, '1'], [undefined, 'over', false, null]])
   })
 })

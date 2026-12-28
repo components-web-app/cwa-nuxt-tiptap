@@ -5,7 +5,6 @@ import type { Written } from '../saving/api-writes'
 import type { Row, Unread } from '../text/state-row'
 import type { Fresh, OwnerTexts, Saved, Target, TextRoom } from './core'
 import type { Fenced } from './fence'
-import { termAbove } from './lease'
 import { planLoad } from './load-rule'
 import type { Found } from './load-rule'
 import type { Text } from './names'
@@ -26,7 +25,7 @@ export interface LoadDeps {
   newLineage: () => string
   ops: { seen: (ops: number) => void, ops: () => number }
   gens: { remembered: () => Promise<number>, present: () => Promise<number[]>, remember: (gen: number) => Promise<unknown> }
-  termed: (term: number) => void
+  raise: (rowTerms: number[]) => number
   fence: (iri: string, row: Row, gen?: number) => Promise<Fenced>
   compact: (target: Target, history: { y: Uint8Array, gen: number }) => Promise<{ y: Uint8Array, gen: number, lineage: string, row: Row } | 'failed' | undefined>
   still: () => boolean
@@ -47,7 +46,7 @@ async function winnerOf(reads: Reads, iri: string, written: Written) {
   return written.is === 'unknown' && written.fresh && !written.fresh.gone ? written.fresh.row : undefined
 }
 
-export async function loadText(deps: LoadDeps, counted: number): Promise<Loaded | NotLoaded> {
+export async function loadText(deps: LoadDeps): Promise<Loaded | NotLoaded> {
   const { text, server, texts, reads } = deps
   const live = await reads.fresh(text.iri)
   if (live.gone) {
@@ -61,8 +60,7 @@ export async function loadText(deps: LoadDeps, counted: number): Promise<Loaded 
   const [liveRead, draftRead] = [usable(live), drafted && usable(drafted)]
   const found: Found = { live: { iri: text.iri, item: live.item as Record<string, unknown> }, liveRow: liveRead.row, liveUnread: liveRead.unread, ...(drafted && { draft: { iri: drafted.iri, item: drafted.item as Record<string, unknown> }, draftRow: draftRead!.row, draftUnread: draftRead!.unread }) }
   const rows = [found.liveRow, found.draftRow].filter((row): row is Row => !!row)
-  const term = termAbove(counted, rows.map(row => row.term))
-  deps.termed(term)
+  const term = deps.raise(rows.map(row => row.term))
   rows.forEach(row => deps.ops.seen(row.ops))
   const plan = planLoad({ found, field: text.field, hash: texts.hash, newLineage: deps.newLineage, remembered: floor, present: await deps.gens.present() })
   const loading = 'load' in plan.history ? plan.history.load : undefined
