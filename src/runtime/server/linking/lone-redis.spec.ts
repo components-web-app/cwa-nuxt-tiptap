@@ -89,4 +89,15 @@ describe('the Redis of a lone server', () => {
 
     expect([published, heard]).toEqual([1, ['site:op:text lock']])
   })
+
+  test('a message on a lone server is never taken for its subscriber reconnecting', async () => {
+    const { redis, subscriber } = createLoneRedis()
+    const ready: string[] = []
+    subscriber.on('ready', () => ready.push('ready'))
+    await subscriber.subscribe('site:op:text')
+    await redis.publish('site:op:text', 'lock')
+    await new Promise(resolve => setTimeout(resolve, 0))
+
+    expect(ready).toEqual([])
+  })
 })

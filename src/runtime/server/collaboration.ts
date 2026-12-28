@@ -82,7 +82,7 @@ export async function createCollaboration(secret: string, contributorsKey?: KeyO
   function sendAway(key: string) {
     sessions.people().filter(person => person.key === key).forEach(async (person) => {
       const connection = sessions.connection(person.id)
-      ;(await sites.of(person.site)).owning.relay.refuse(person.id)
+      ;(await sites.of(person.site)).owning.relay.refuse(person.id, { text: person.text, person: person.key })
       connection && sessions.close(person.id, 'refused')
     })
   }

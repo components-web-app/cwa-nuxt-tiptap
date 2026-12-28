@@ -1,16 +1,18 @@
-// A seeded world of three servers, their windows, the fake API and the fake Redis co-editing one text in its one room through its owner: a chooser picks typing, erasing, splits, closes, refusals, restores, publishes, deletes of the draft, deletes of the component, Keep mine, Use theirs, outside writes that add, remove or change nothing, mid-op and at a takeover, refresh hints, message delivery and drops, time, pauses, crashes, Redis restarts and API faults; windows lock, unlock, end their joins and rejoin through the fence as the browser does, and the invariants are checked after every step.
+// A seeded world of three servers, their windows, the fake API and the fake Redis co-editing one text in its one room through its owner: a chooser picks typing, erasing, splits, closes, refusals, restores, publishes, deletes of the draft, deletes of the component, Keep mine, Use theirs, outside writes that add, remove or change nothing, mid-op and at a takeover, refresh hints, message delivery and gaps in which a connection to Redis loses what was on its way to it, time, pauses, crashes, Redis restarts and API faults; windows lock, unlock, end their joins and rejoin through the fence as the browser does, and the invariants are checked after every step.
 import { appendFileSync } from 'node:fs'
 import * as Y from 'yjs'
 import { decodeBlob } from './signed-blobs'
 import { afterOp } from '../../src/runtime/co-editing/after-op'
 import { HELLO_MS } from '../../src/runtime/co-editing/fence'
 import { COVER_MS, holds, LOCK_EXPIRES_MS } from '../../src/runtime/co-editing/lock'
+import { LEASE_MS } from '../../src/runtime/server/owner/lease'
 import { deletedIn } from '../../src/runtime/co-editing/delete-sets'
 import { ownChanges } from '../../src/runtime/co-editing/own-changes'
 import type { OwnChanges } from '../../src/runtime/co-editing/own-changes'
 import { rejoin } from '../../src/runtime/co-editing/rejoin'
 import { parseRoom } from '../../src/runtime/co-editing/room-name'
 import type { Hello, LockPorts, Seen as OwnerSeen } from '../../src/runtime/co-editing/contracts'
+import { decodeMessage } from '../../src/runtime/co-editing/protocol'
 import type { Messages } from '../../src/runtime/co-editing/protocol'
 import type { CloseWhy } from '../../src/runtime/server/relay/relay'
 import { seedRandom } from './seeded-random'
@@ -56,10 +58,12 @@ interface Seen {
   held: string[]
   pending?: { window: Window, hello?: Hello, synced: boolean, deadline?: number, timedOut: boolean, changed: boolean, held: boolean }
   joining?: number
+  greeting?: { window: Window }
   conflict?: { words: string[], doc: Y.Doc }
   lockCopy?: Y.Doc
   keeping: Map<string, Keeping>
   again: Shown[]
+  splitWhileRejoining?: Map<string, Set<string> | undefined>
 }
 
 interface Shown { words: string[], doc: Y.Doc }
@@ -96,6 +100,11 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   seedRandom(seed)
   const choose = chooser(seed)
   const hooked: string[] = []
+  let unlockedAt = -Infinity
+  let ownerLoadedCall = 0
+  const stalledOwners = new Set<string>()
+  const stalledWords = new Set<string>()
+  let unreachableOwnerAt = -Infinity
   const everStored = new Set<string>()
   const ownerWrites: string[] = []
   const running = new Map<string, Set<string>>()
@@ -114,7 +123,10 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
           running.set(server, new Set([...running.get(server) ?? [], op]))
           fields?.kind === 'outside' && leaversMeetOutside()
         }
-        event === 'unlock' && running.get(server)?.delete(op)
+        if (event === 'unlock') {
+          running.get(server)?.delete(op)
+          unlockedAt = site.clock.now()
+        }
         event === 'abort' && aborted.add(op)
         process.env.OWNER_WORLD_OWNER && hooked.push(`${server} ${event} ${JSON.stringify(fields)}`)
       },
@@ -133,6 +145,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   const removedByOp = new Set<string>()
   const deletedFromDraft = new Set<string>()
   const keepable = new Set<string>()
+  const undecided = new Set<string>()
   const outsideWords = new Set<string>()
   const crashed = new Set<string>()
   const paused = new Map<string, number>()
@@ -157,11 +170,14 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   let heldSince: number | undefined
   let goneAt: number | undefined
   let goneStored: string | null = null
-  const unshown: { iri: string, words: string[], server: string, term: number }[] = []
+  const unshown: { iri: string, words: string[], server: string, term: number, folding?: Set<string> }[] = []
   const discardBack = new Set<string>()
+  const gapCut = new Map<string, number>()
+  const gapBack = new Set<string>()
   const histories = new Map<number, Y.Doc>()
   const pendingRows = new Set<string>()
   const versionHashes = new Map<string, string>()
+  const greeted = new WeakSet<Window>()
   const watchedRooms = new WeakSet<Y.Doc>()
 
   const trace = process.env.OWNER_WORLD_TRACE ? (line: string) => appendFileSync(process.env.OWNER_WORLD_TRACE!, `${line}\n`) : undefined
@@ -256,6 +272,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     trace?.(`CLOSED ${window.id} ${why}${window === one.window ? '' : ' old'}`)
     one.lock?.window === window && window === one.built?.window && (one.lockCopy = one.lock.copy)
     one.lock?.window === window && (one.lock = undefined)
+    why === 'redis' && wordsOf(htmlOf(window.doc)).filter(word => ownWord(one, word)).forEach(word => gapCut.set(word, site.clock.now()))
     window.close()
     if (window !== one.window || one.closed !== undefined || one.lost) {
       return
@@ -299,15 +316,34 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     }
     one.built = { window, own: owns.get(window)! }
     one.lockCopy = undefined
+    if (greeted.has(window)) {
+      one.greeting = undefined
+      one.joining = undefined
+      return
+    }
+    one.greeting = { window }
+    one.inputLocked = true
+  }
+
+  function greet(one: Seen, window: Window) {
+    greeted.add(window)
+    if (one.greeting?.window !== window) {
+      return
+    }
+    one.greeting = undefined
     one.joining = undefined
+    one.lock?.window === window || release(one, true)
   }
 
   function release(one: Seen, replay: boolean) {
     if (!one.inputLocked) {
       return
     }
-    one.inputLocked = false
     one.lockedAt = undefined
+    if (one.greeting && replay) {
+      return
+    }
+    one.inputLocked = !!one.greeting
     const held = one.held.splice(0)
     replay ? held.forEach(word => typeInto(docOf(one)!, word)) : trace?.(`DROPPED ${one.label} ${held.join(',')}`)
   }
@@ -328,7 +364,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
 
   function lostSilently(one: Seen, before: Y.Doc, after: Y.Doc, at: string) {
     const kept = new Set([...wordsOf(htmlOf(after)), ...one.conflict?.words ?? [], ...keptOf(one)])
-    const lost = wordsOf(htmlOf(before)).filter(word => unsavedMine(one, word) && !erased.has(word) && !kept.has(word))
+    const lost = wordsOf(htmlOf(before)).filter(word => unsavedMine(one, word) && !erased.has(word) && !kept.has(word) && !stalledWords.has(word))
     lost.length && fail('conflict', `${one.label} ${at} without the conflict message, losing ${lost.join(', ')} never saved: ${htmlOf(before)} became ${htmlOf(after)}`)
   }
 
@@ -342,28 +378,32 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     return html
   }
 
+  function ownItems(window: Window, copy: Y.Doc) {
+    return [...owns.get(window)!.clients].flatMap(client => (copy.store.clients.get(client) ?? []).filter((struct): struct is Y.Item => struct instanceof Y.Item && !struct.deleted))
+  }
+
+  const wordsIn = (item: Y.Item) => item.content instanceof Y.ContentString ? item.content.str.match(WORD) ?? [] : []
+  const ahead = (item: Y.Item, sv: Map<number, number>) => item.id.clock + item.length > (sv.get(item.id.client) ?? 0)
+
   function savedAfterRestart(one: Seen, copy: Y.Doc, window: Window, unlock: Unlock) {
     const { clients } = owns.get(window)!
     const room = Y.decodeStateVector(unlock.sv)
     const saved = Y.decodeSnapshot(unlock.base).sv
-    const after = copyOf(copy)
-    Y.applyUpdate(after, unlock.edit)
-    const removed = Y.snapshot(after).ds
-    after.destroy()
-    const ahead = (item: Y.Item, sv: Map<number, number>) => item.id.clock + item.length > (sv.get(item.id.client) ?? 0)
-    const items = [...clients].flatMap(client => (copy.store.clients.get(client) ?? []).filter((struct): struct is Y.Item => struct instanceof Y.Item && !struct.deleted))
+    const removed = Y.decodeUpdate(unlock.edit).ds
+    const items = ownItems(window, copy)
     const unsent = items.filter(item => ahead(item, room))
     const gone = items.filter(item => ahead(item, saved) && deletedIn(item, removed))
-    const words = [...unsent, ...gone].flatMap(item => item.content instanceof Y.ContentString ? item.content.str.match(WORD) ?? [] : [])
+    const words = [...unsent, ...gone].flatMap(wordsIn)
     const above = [...clients].some(client => Y.getState(copy.store, client) > (room.get(client) ?? 0))
     return (above || gone.length > 0) && words.filter(word => ownWord(one, word)).every(word => everStored.has(word)) && (crashed.size > 0 || restarted > -Infinity)
   }
 
   function shownForNothing(one: Seen, copy: Y.Doc, window: Window, unlock: Unlock) {
-    const saved = new Set(wordsOf(htmlAt(window, Y.decodeSnapshot(unlock.base))))
-    const room = htmlAt(window, Y.createSnapshot(Y.decodeUpdate(unlock.edit).ds, Y.decodeStateVector(unlock.sv)))
-    const held = new Set(wordsOf(room))
-    wordsOf(htmlOf(copy)).some(word => ownWord(one, word) && !saved.has(word) && !held.has(word)) || savedAfterRestart(one, copy, window, unlock) || fail('popover', `${one.label} was shown the conflict message at ${unlock.opId} with no word of its own its last save lacks gone: ${htmlOf(copy)} became ${room}`)
+    const saved = Y.decodeSnapshot(unlock.base).sv
+    const room = Y.decodeStateVector(unlock.sv)
+    const removed = Y.decodeUpdate(unlock.edit).ds
+    const written = (item: Y.Item) => item.content instanceof Y.ContentString && /\S/.test(item.content.str)
+    ownItems(window, copy).some(item => written(item) && ahead(item, saved) && (ahead(item, room) || deletedIn(item, removed))) || savedAfterRestart(one, copy, window, unlock) || fail('popover', `${one.label} was shown the conflict message at ${unlock.opId} with nothing it typed and its last save lacks gone: ${htmlOf(copy)} became ${htmlAt(window, Y.createSnapshot(Y.decodeUpdate(unlock.edit).ds, room))}`)
   }
 
   function showConflict(one: Seen, doc: Y.Doc, held: string[]) {
@@ -384,6 +424,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     const decided = rejoin({ old, own, seen: one.owner, base: one.base, fresh: window.doc, hello, changed: pending.changed, takeOut: one.takeOut, textOf: doc => site.texts.toHtml(doc) ?? '' })
     decided.kind === 'merge' && Y.applyUpdate(window.doc, decided.update, MERGED)
     lastAct += ` DECIDED ${one.label} ${decided.kind}`
+    decided.kind === 'conflict' || (one.splitWhileRejoining = undefined)
     build(one, window)
     decided.kind === 'conflict' ? showConflict(one, old, held ? one.held.splice(0) : []) : lostSilently(one, old, window.doc, `rejoined by ${decided.kind}`)
     ;[...one.keeping].forEach(([opId, keeping]) => htmlOf(window.doc) === htmlOf(keeping.doc) ? one.keeping.delete(opId) : keepFailed(one, opId))
@@ -407,16 +448,18 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       case 'hello':
         if (one.pending?.window === window) {
           one.pending.hello = message
+          greeted.add(window)
           return decide(one)
         }
-        return ownerSaid(one, message)
+        ownerSaid(one, message)
+        return greet(one, window)
       case 'lineage':
         one.gen = Math.max(one.gen, message.gen)
         return
       case 'fail':
         return keepFailed(one, message.opId)
       case 'saved':
-        one.base = message.base
+        one.pending?.window === window || (one.base = message.base)
     }
   }
 
@@ -432,7 +475,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       return
     }
     one.lock = { opId, at: site.clock.now(), copy: lock?.window === window ? lock.copy : copyOf(window.doc), window }
-    queueMicrotask(() => window.closed || window.send({ type: 'locked', opId, sv: Y.encodeStateVector(window.doc) }))
+    queueMicrotask(() => window.closed || window.send({ type: 'locked', opId, sv: Y.encodeStateVector(window.doc), seen: Y.encodeSnapshot(Y.snapshot(window.doc)) }))
   }
 
   function unlocked(one: Seen, window: Window, unlock: Unlock) {
@@ -455,10 +498,10 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       return
     }
     one.base = unlock.base
-    one.inputLocked = false
+    one.inputLocked = !!one.greeting
     one.lockedAt = undefined
     const shown = afterOp({ copy, own: owns.get(window)!, changed: unlock.changed, sv: unlock.sv, edit: unlock.edit, base: unlock.base, takeOut: unlock.takeOut, ports: PORTS })
-    const held = one.held.splice(0)
+    const held = shown || !one.greeting ? one.held.splice(0) : []
     if (shown) {
       shownForNothing(one, copy, window, unlock)
       showConflict(one, copy, held)
@@ -508,6 +551,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     const word = `w${++words}`
     typed.set(word, one.cookie)
     changers.add(userOf(one.cookie))
+    stalledOwners.has(one.server) && stalledWords.add(word)
     lastAct += ` TYPE ${word}@${one.label}${one.inputLocked ? ' held' : connected(one) ? '' : ' apart'}`
     one.inputLocked ? one.held.push(word) : typeInto(docOf(one)!, word)
   }
@@ -561,13 +605,16 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     const word = wordsOf(html.slice(at))[0]!
     takenOutHow.set(`${word} ${one.label}`, { at: site.clock.now(), apart: !connected(one) })
     changers.add(userOf(one.cookie))
+    one.pending && !one.splitWhileRejoining?.has(word) && (one.splitWhileRejoining ??= new Map()).set(word, moved.get(word) && new Set(moved.get(word)))
     movedBy(word, one)
     lastAct += ` SPLIT ${word}@${one.label}`
     site.texts.replace(window.doc, `${html.slice(0, at)}</p><p>${html.slice(at + 1)}`)
   }
 
+  const awake = () => site.redis.messages.waiting.filter(({ to }) => !paused.has(to.split(':')[0]!) && !paused.has(to.replace('rooms:', '')))
+
   function deliver() {
-    const waiting = site.redis.messages.waiting.filter(({ to }) => !paused.has(to.split(':')[0]!) && !paused.has(to.replace('rooms:', '')))
+    const waiting = awake()
     if (!waiting.length) {
       return
     }
@@ -582,15 +629,18 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     }
   }
 
-  function drop() {
-    const waiting = site.redis.messages.waiting
+  function gap() {
+    const waiting = awake()
     if (!waiting.length) {
       return
     }
-    const one = choose.pick(waiting)
-    lastAct += ` DROP ${one.channel}->${one.to}`
+    const { to } = choose.pick(waiting)
+    lastAct += ` GAP ${to}`
     gapAt = site.clock.now()
-    site.redis.messages.drop(message => message === one)
+    const [server, channel] = to.split(':')
+    channel === 'subscriber' && site.owner(server!)?.room() && site.redis.messages.waiting.filter(held => held.to === to).map(held => decodeMessage('op', held.message)).forEach(message => message?.type === 'left' && [...seen.values()].filter(one => one.window.id === message.conn && one.closed !== undefined).forEach(one => unsavedOf(one, htmlOf(docOf(one))).forEach(word => excused.add(word))))
+    site.redis.disconnect(name => name === to)
+    site.redis.reconnect(name => name === to)
   }
 
   function fault() {
@@ -630,6 +680,9 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       const ownUnsaved = (word: string) => typed.get(word) === one.cookie && !everStored.has(word)
       ;[...wordsOf(htmlOf(docOf(one))), ...one.held, ...one.conflict?.words ?? [], ...keptOf(one)].forEach(word => (!holding && elsewhere.has(word) && !ownUnsaved(word)) || excused.add(word))
     })
+    ;[...seen.values()].filter(({ server, closed, lost, admin }) => server === victim && !lost && !admin && closed !== undefined && site.clock.now() - closed < LEAVING_MS).forEach((one) => {
+      wordsOf(htmlOf(docOf(one))).filter(word => typed.get(word) === one.cookie && !elsewhere.has(word)).forEach(word => excused.add(word))
+    })
     crashed.add(victim)
     running.delete(victim)
     paused.delete(victim)
@@ -644,8 +697,13 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     if (!victim) {
       return
     }
-    paused.set(victim, site.clock.now() + choose.between(11, 20) * 1000)
+    const until = site.clock.now() + choose.between(11, 20) * 1000
+    paused.set(victim, until)
     lastAct += ` PAUSE ${victim}`
+    if (until - site.clock.now() >= LEASE_MS && site.owner(victim)?.acting() && site.owner(victim)?.room()) {
+      stalledOwners.add(victim)
+      open().filter(({ server }) => server === victim).forEach(one => unsavedOf(one, htmlOf(docOf(one))).forEach(word => stalledWords.add(word)))
+    }
     site.clock.pause(victim)
     open().filter(({ server }) => server === victim).forEach(({ window }) => window.offline())
   }
@@ -654,7 +712,9 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     for (const [name, until] of [...paused]) {
       if (all || site.clock.now() >= until) {
         paused.delete(name)
+        stalledOwners.delete(name)
         open().filter(({ server }) => server === name).forEach(({ window }) => window.online())
+        open().filter(one => one.server === name && one.lockedAt !== undefined).forEach(one => one.lockedAt = site.clock.now())
         await site.clock.resume(name)
       }
     }
@@ -696,11 +756,23 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
 
   function notKept(keeping: Keeping) {
     const others = [...seen.values()].flatMap(other => [...other.keeping.values()]).filter(other => other !== keeping)
-    const rooms = live().filter(name => site.owner(name)?.acting()).flatMap(name => wordsOf(htmlOf(site.owner(name)!.room()?.doc)))
     const removing = (word: string) => admins.some(({ finished, removed }) => !finished && removed?.has(word))
-    for (const word of keeping.removed.filter(word => !wordsOf(storedHtml()).includes(word) && (!rooms.includes(word) || removing(word)))) {
+    for (const word of keeping.removed.filter(word => !wordsOf(storedHtml()).includes(word))) {
       const other = others.find(other => other.words.includes(word))
-      other ? other.removed.push(word) : removedByOp.add(word)
+      other ? other.removed.push(word) : roomWords().includes(word) && !removing(word) ? undecided.add(word) : removedByOp.add(word)
+    }
+  }
+
+  function roomWords() {
+    return live().filter(name => site.owner(name)?.acting()).flatMap(name => wordsOf(htmlOf(site.owner(name)!.room()?.doc)))
+  }
+
+  function settleUndecided() {
+    const stored = wordsOf(storedHtml())
+    const rooms = roomWords()
+    for (const word of [...undecided].filter(word => stored.includes(word) || !rooms.includes(word))) {
+      undecided.delete(word)
+      stored.includes(word) || removedByOp.add(word)
     }
   }
 
@@ -797,7 +869,13 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     const current = site.api.draft
     if (current && choose.chance(0.25)) {
       checkWrites()
+      const before = new Set(removedByOp)
       removes(current.html, now)
+      for (const one of seen.values()) {
+        for (const keeping of one.keeping.values()) {
+          keeping.words.filter(word => ownWord(one, word) && removedByOp.has(word) && !before.has(word)).forEach(word => (keeping.removed.push(word), removedByOp.delete(word)))
+        }
+      }
       discardedOutside(current, now)
       site.api.discard()
       note(now)
@@ -816,6 +894,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       const word = `w${++words}`
       typed.set(word, 'outside')
       outsideWords.add(word)
+      stalledOwners.size && stalledWords.add(word)
       writeOutside(`${now}<p>${word}</p>`)
       lastAct += ` OUTSIDE ${word}`
     }
@@ -843,6 +922,10 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       }
       else if (owner.room()?.target.iri === pending.iri) {
         unshown.push(pending)
+      }
+      else {
+        pending.folding ??= new Set(running.get(pending.server))
+        ;[...pending.folding].some(op => running.get(pending.server)?.has(op)) && unshown.push(pending)
       }
     }
   }
@@ -882,11 +965,12 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     if (choose.chance(0.5)) {
       const opId = `keep-${++opCount}`
       checkWrites()
-      const removed = shown.words.filter(word => removedByOp.has(word))
+      const removed = shown.words.filter(word => removedByOp.has(word) || undecided.has(word))
       one.keeping.set(opId, { words: shown.words, doc: shown.doc, removed })
       one.conflict = one.again.shift()
       wordsOf(storedHtml()).forEach(word => shown.words.includes(word) || keepable.add(word))
-      removed.forEach(word => removedByOp.delete(word))
+      removed.forEach(word => (removedByOp.delete(word), undecided.delete(word)))
+      one.splitWhileRejoining = undefined
       changers.add(userOf(one.cookie))
       one.window.send({ type: 'start', opId, op: { kind: 'keep', room: one.window.room, update: Y.encodeStateAsUpdate(shown.doc), seen: Y.encodeSnapshot(Y.snapshot(one.window.doc)) } })
       lastAct += ` KEEP ${one.label} ${opId} ${htmlOf(shown.doc)}`
@@ -894,6 +978,8 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     }
     one.conflict = one.again.shift()
     const still = new Set(wordsOf(htmlOf(docOf(one))))
+    one.splitWhileRejoining?.forEach((before, word) => still.has(word) && (before ? moved.set(word, before) : moved.delete(word)))
+    one.splitWhileRejoining = undefined
     shown.words.forEach(word => everStored.has(word) || still.has(word) || discarded.add(word))
     lastAct += ` THEIRS ${one.label}`
   }
@@ -958,7 +1044,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       deliver()
     }
     else if (roll < 72) {
-      drop()
+      gap()
     }
     else if (roll < 75) {
       fault()
@@ -1004,7 +1090,11 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
         }
         watchedRooms.add(doc)
         Y.applyUpdate(historyOf(gen), Y.encodeStateAsUpdate(doc))
-        doc.on('update', (update: Uint8Array) => Y.applyUpdate(historyOf(gen), update))
+        doc.on('update', (update: Uint8Array, origin: unknown) => {
+          const source = (origin as { source?: string } | null)?.source
+          ;(source === 'redis' || (source === 'local' && !running.get(name)?.size)) && Y.decodeUpdate(update).structs.flatMap(struct => struct instanceof Y.Item && struct.content instanceof Y.ContentString ? struct.content.str.match(WORD) ?? [] : []).filter(word => unlockedAt > (gapCut.get(word) ?? Infinity)).forEach(word => gapBack.add(word))
+          Y.applyUpdate(historyOf(gen), update)
+        })
       }
     }
   }
@@ -1052,7 +1142,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     site.api.claimsRefused > claimsReported && fail('C5', `the API refused ${site.api.claimsRefused - claimsReported} signed claims`)
     claimsReported = site.api.claimsRefused
     for (const html of ownerWrites.slice(checkedWrites)) {
-      const back = wordsOf(html).filter(word => removedByOp.has(word) && !discardBack.has(word))
+      const back = wordsOf(html).filter(word => removedByOp.has(word) && !discardBack.has(word) && !gapBack.has(word))
       back.length && fail('I7', `${back.join(', ')} came back after an op removed them: ${html}`)
     }
     checkedWrites = ownerWrites.length
@@ -1088,18 +1178,26 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     if (admins.every(({ finished }) => finished) && !open().some(one => one.keeping.size)) {
       for (const name of live().filter(at => site.owner(at)?.acting())) {
         const room = site.owner(name)!.room()
-        const back = wordsOf(htmlOf(room?.doc)).filter(word => deletedFromDraft.has(word) && removedByOp.has(word) && !discardBack.has(word))
+        const back = wordsOf(htmlOf(room?.doc)).filter(word => deletedFromDraft.has(word) && removedByOp.has(word) && !discardBack.has(word) && !gapBack.has(word))
         back.length && fail('I7', `${back.join(', ')} came back into ${name}'s room ${room!.name} after the draft holding them was deleted`)
       }
     }
     if (goneAt === undefined) {
+      settleUndecided()
       const present = new Set(wordsOf(storedHtml()))
-      const gone = [...outsideWords].filter(word => !present.has(word) && !removedByOp.has(word) && !erased.has(word) && !keepable.has(word) && ![...seen.values()].some(one => keptOf(one).includes(word)))
+      const gone = [...outsideWords].filter(word => !present.has(word) && !removedByOp.has(word) && !undecided.has(word) && !erased.has(word) && !keepable.has(word) && !stalledWords.has(word) && ![...seen.values()].some(one => keptOf(one).includes(word)))
       gone.length && fail('I10', `${gone.join(', ')} written outside but no longer stored (${now})`)
     }
+    const fenceFailed = (call: Call) => call.request.method === 'PATCH' && call.url.includes('/_/collaboration_states/') && !(call.response && call.response.status >= 200 && call.response.status < 300)
+    if (live().some(name => site.owner(name)?.acting() && site.owner(name)?.room())) {
+      ownerLoadedCall = site.calls.length
+    }
+    else if (site.calls.slice(ownerLoadedCall).some(fenceFailed)) {
+      unreachableOwnerAt = site.clock.now()
+    }
     for (const one of open()) {
-      one.inputLocked && one.lockedAt !== undefined && site.clock.now() - one.lockedAt > LOCKED_MS && fail('I9', `${one.label} still read-only ${site.clock.now() - one.lockedAt} ms after its last lock`)
-      one.joining !== undefined && site.clock.now() - one.joining > HELD_JOIN_MS && fail('I9', `${one.label}'s join held ${site.clock.now() - one.joining} ms`)
+      one.inputLocked && one.lockedAt !== undefined && !paused.has(one.server) && site.clock.now() - one.lockedAt > LOCKED_MS && fail('I9', `${one.label} still read-only ${site.clock.now() - one.lockedAt} ms after its last lock`)
+      one.joining !== undefined && ![...running.values()].some(ops => ops.size) && site.clock.now() - Math.max(one.joining, unlockedAt, unreachableOwnerAt) > HELD_JOIN_MS && fail('I9', `${one.label}'s join held ${site.clock.now() - one.joining} ms, ${site.clock.now() - unlockedAt} ms after the last op unlocked`)
     }
     const acting = live().filter(name => site.owner(name)?.acting())
     acting.forEach(name => terms.add(site.owner(name)!.term))

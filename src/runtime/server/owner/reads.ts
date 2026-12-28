@@ -30,11 +30,14 @@ export function createReads({ field, live, blobs, request, write }: { field: str
   }
 
   async function fresh(iri: string): Promise<Fresh> {
-    const [answer, stored] = await Promise.all([request({ kind: 'read', iri, ...(iri === live && { published: true }), background: true }, iri), storedRow(iri)])
-    const row = readRow(stored, blobs)
+    const [answer, stored] = await Promise.all([request({ kind: 'read', iri, ...(iri === live && { published: true }), background: true }, iri), storedRow(iri).catch((error: unknown) => ({ failed: error }))])
     if (answer.status === 404) {
       return { gone: true }
     }
+    if (stored && typeof stored === 'object' && 'failed' in stored) {
+      throw stored.failed
+    }
+    const row = readRow(stored, blobs)
     if (!ok(answer)) {
       throw new ReadFailed(iri, answer.status)
     }

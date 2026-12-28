@@ -11,7 +11,7 @@ export type RequestKind = 'read' | 'rows' | 'write' | 'writeRow' | 'createRow' |
 
 export interface Messages {
   fromWindow:
-    | { type: 'locked', opId: string, sv: Uint8Array }
+    | { type: 'locked', opId: string, sv: Uint8Array, seen: Uint8Array }
     | { type: 'start', opId: string, op: Operation }
     | { type: 'done', opId: string, ok: boolean }
     | { type: 'hello' }
@@ -29,7 +29,7 @@ export interface Messages {
     | { type: 'typed', term: number, server: string, conn: string, room: string, user: string, seq: number, credit: Uint8Array, erased: Uint8Array }
     | { type: 'saved', term: number, room: string, version: number, snapshot: Uint8Array }
     | { type: 'lock', term: number, opId: string, room: string, until: number }
-    | { type: 'ack', term: number, opId: string, server: string, conns: string[], sv: Uint8Array }
+    | { type: 'ack', term: number, opId: string, server: string, conns: string[], sv: Uint8Array, seen: Uint8Array }
     | { type: 'cut', term: number, opId: string, conns: string[] }
     | { type: 'gone', term: number }
     | { type: 'unlock', term: number, opId: string, room: string, ops: number, changed: boolean, sv: Uint8Array, edit: Uint8Array, base: Uint8Array, takeOut: Uint8Array, prior: Uint8Array, notice?: string, actor?: string }
@@ -43,7 +43,7 @@ export interface Messages {
     | { type: 'left', term: number, server: string, conn: string, room: string, update: Uint8Array }
     | { type: 'refresh', term: number, iri: string }
     | { type: 'ask', term: number, id: string, server: string, conn: string, room: string }
-    | { type: 'hello', term: number, id: string, gen: number, ops: number, base: Uint8Array, notice?: string }
+    | { type: 'hello', term: number, id: string, gen: number, ops: number, base: Uint8Array, holds: Uint8Array, notice?: string }
     | { type: 'lineage', term: number, room: string, gen: number }
   relay:
     | { type: 'write', term: number, id: string, server: string, conn: string, kind: RequestKind, iri: string, row?: string, published?: boolean, ifMatch?: string, background: boolean, body?: Record<string, unknown>, within?: number, contributors?: string[] }
@@ -57,7 +57,7 @@ type Shape = Record<string, Kind | `${Kind}?`>
 
 const shapes: { [H in Hop]: Record<string, Shape> } = {
   fromWindow: {
-    locked: { opId: 'text', sv: 'bytes' },
+    locked: { opId: 'text', sv: 'bytes', seen: 'bytes' },
     start: { opId: 'text', op: 'op' },
     done: { opId: 'text', ok: 'flag' },
     hello: {},
@@ -77,7 +77,7 @@ const shapes: { [H in Hop]: Record<string, Shape> } = {
     typed: { term: 'count', server: 'text', conn: 'text', room: 'text', user: 'text', seq: 'count', credit: 'bytes', erased: 'bytes' },
     saved: { term: 'count', room: 'text', version: 'count', snapshot: 'bytes' },
     lock: { term: 'count', opId: 'text', room: 'text', until: 'count' },
-    ack: { term: 'count', opId: 'text', server: 'text', conns: 'texts', sv: 'bytes' },
+    ack: { term: 'count', opId: 'text', server: 'text', conns: 'texts', sv: 'bytes', seen: 'bytes' },
     cut: { term: 'count', opId: 'text', conns: 'texts' },
     gone: { term: 'count' },
     unlock: { term: 'count', opId: 'text', room: 'text', ops: 'count', changed: 'flag', sv: 'bytes', edit: 'bytes', base: 'bytes', takeOut: 'bytes', prior: 'bytes', notice: 'text?', actor: 'text?' },
@@ -91,7 +91,7 @@ const shapes: { [H in Hop]: Record<string, Shape> } = {
     left: { term: 'count', server: 'text', conn: 'text', room: 'text', update: 'bytes' },
     refresh: { term: 'count', iri: 'text' },
     ask: { term: 'count', id: 'text', server: 'text', conn: 'text', room: 'text' },
-    hello: { term: 'count', id: 'text', gen: 'count', ops: 'count', base: 'bytes', notice: 'text?' },
+    hello: { term: 'count', id: 'text', gen: 'count', ops: 'count', base: 'bytes', holds: 'bytes', notice: 'text?' },
     lineage: { term: 'count', room: 'text', gen: 'count' },
   },
   relay: {

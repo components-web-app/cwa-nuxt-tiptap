@@ -80,7 +80,7 @@ export function createRelayOps({ server, clock, conns, docOf, send, tell, close,
         cut: conn => close(conn, 'cut'),
         acked: (answered) => {
           const doc = docOf(message.room)
-          send({ type: 'ack', opId: message.opId, server, conns: answered, sv: doc ? Y.encodeStateVector(doc) : EMPTY_SV })
+          send({ type: 'ack', opId: message.opId, server, conns: answered, sv: doc ? Y.encodeStateVector(doc) : EMPTY_SV, seen: Y.encodeSnapshot(doc ? Y.snapshot(doc) : Y.emptySnapshot) })
         },
       }),
     }
@@ -136,8 +136,8 @@ export function createRelayOps({ server, clock, conns, docOf, send, tell, close,
     joined(conn: OpConnection) {
       conn.doc && locks.forEach(held => held.room === conn.room && lockOne(held, conn))
     },
-    locked(conn: OpConnection, opId: string, sv: Uint8Array) {
-      locks.get(opId)?.answers.locked(conn.id, sv)
+    locked(conn: OpConnection, opId: string, seen: Uint8Array) {
+      locks.get(opId)?.answers.locked(conn.id, seen)
     },
     leaving(conn: OpConnection) {
       locks.forEach(held => held.answers.gone(conn.id))

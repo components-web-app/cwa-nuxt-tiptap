@@ -1,4 +1,4 @@
-// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under, follows its name and whether it is edited alone, rejoins after any end through the fence, locks and unlocks with each op, and shows the conflict message when a change lost a window's own words or the room would not take them.
+// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, locks and unlocks with each op, and shows the conflict message when a change lost a window's own words or the room would not take them.
 import { ref, shallowRef, watch } from 'vue'
 import { WebSocketStatus } from '@hocuspocus/provider'
 import * as Y from 'yjs'
@@ -6,6 +6,7 @@ import type { TextSession, TextSessionDeps } from './contracts'
 import { afterOp } from './after-op'
 import { useConflict } from './conflict'
 import { EMPTY, useFence } from './fence'
+import { awaitHello } from './greeting'
 import { heldOpen } from './held-open'
 import { openJoin } from './join'
 import type { JoinHandlers, OpenJoin } from './join'
@@ -28,7 +29,8 @@ const CLOSES_FORGOTTEN_MS = 30_000
 type Unlock = Extract<Messages['toWindow'], { type: 'unlock' }>
 
 export function useTextSession(deps: TextSessionDeps): TextSession {
-  const { ports } = deps
+  const greeting = awaitHello({ ports: deps.ports, ms: 2 * JOIN_MS, unreachable: on => handlers.unreachable(on) })
+  const ports = greeting.ports
   const joined = shallowRef<OpenJoin>()
   const locked = ref(false)
   const notice = ref<string>()
@@ -47,7 +49,10 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     tookTheirs: saves.tookTheirs,
     started: opId => ladder.begin(`start:${opId}`),
   })
-  const fence = useFence({ deps, show: conflicts.show, notice: text => notice.value = text, release, lockedOn: join => !!locks.get(join)?.current.value, keeps: { any: conflicts.keeping, rejoined: doc => conflicts.rejoined(deps.textOf(doc)) } })
+  const fence = useFence({ deps: { textOf: deps.textOf, ports, build: (join, focus) => {
+    deps.build(join, focus)
+    greeting.built(join)
+  } }, show: conflicts.show, notice: text => notice.value = text, release, lockedOn: join => !!locks.get(join)?.current.value, keeps: { any: conflicts.keeping, rejoined: doc => conflicts.rejoined(deps.textOf(doc)) } })
   let wanted = false
   let closes = 0
   let lastClose = 0
@@ -60,7 +65,9 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
       locked.value = false
       ladder.end('locked')
       ports.unlockInput(replay)
+      return
     }
+    greeting.settle(replay)
   }
 
   const handlers: JoinHandlers = {
@@ -84,7 +91,8 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
         case 'unlock':
           return locks.get(join)!.unlock(message)
         case 'hello':
-          return fence.heard(message, join)
+          fence.heard(message, join)
+          return greeting.hello(join)
         case 'saved':
           return fence.saved(message.base)
         case 'lineage':
@@ -119,6 +127,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
       }
       if (isGone || reason === 'alone' || reason === 'unmount') {
         gone.value ||= isGone
+        greeting.drop()
         return release(false)
       }
       rejoinAfter(reason === 'closed' || reason === 'cut', locked.value)
@@ -132,6 +141,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
 
   function refuse() {
     const built = fence.built()
+    greeting.drop()
     refused.value = true
     deps.saver().failed(REFUSED_MESSAGE)
     built?.own.pastBase(fence.base() ?? EMPTY) && conflicts.show({ text: deps.textOf(built.doc), copyOnly: true }, built.doc)
@@ -230,6 +240,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     const current = joined.value
     current?.synced && saves.busy() && held.linger(current)
     current?.end(reason)
+    greeting.drop()
     fence.forget()
   }
 

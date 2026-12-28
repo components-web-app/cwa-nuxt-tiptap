@@ -182,6 +182,8 @@ A component not added yet, and the live version shown beside a draft (*Edit live
 
 Each save goes to the API as one admin: one who typed since the save before. With `NUXT_CWA_CONTRIBUTORS_KEY` set (see [Hosting](#hosting)), each save also tells the API, signed, everyone whose typing or erasing it holds, so History names each of them. Without it, History names only the admin who saved, for everything saved then, including what others typed in the same couple of seconds.
 
+While the server taking over a text can't reach the API, windows opened meanwhile stay read-only, saying the server can't be reached, until it can.
+
 **Publish, Delete and Restore.** While one runs, the text is read-only in every window for a moment and says why, such as *Publishing…*. Each window's latest typing is saved first, so History has everyone's work, and what you type meanwhile goes in once it is done. Deleting a draft takes every window to the live version's text. Deleting the component leaves every window on it read-only, with the notice. Moving a component to Trash closes its editor, which saves at once; restoring it from Trash and Add don't lock the text.
 
 **What other admins see.**
@@ -213,6 +215,10 @@ The text stays read-only in your window until you choose. Anyone who had nothing
 - A server that stops being the text's owner just after the API went quiet or failed on saving a Publish, Restore, Keep mine or a change from outside, before its next save, can leave that change to be made again by the next server; if the text was changed from outside in those seconds too, one of the two can be lost or appear twice. History keeps both.
 - A draft deleted outside the editor while the server holding the text is down, before that server has shown the delete, or in the seconds after a save made it before the server heard that save's answer, can leave its words to be saved again by the next server; History keeps them.
 - If Redis or the server holding the text failed just before a Restore or a change from outside, someone whose words were already saved can be shown the conflict message though none of theirs was lost, and those words can appear twice. History keeps them.
+- If Redis restarts just before a Publish, Delete, Restore or change from outside, typing that hadn't yet reached the server holding the text can come back into the text after it, while its writer is also shown it in the conflict message. History keeps it.
+- If Redis restarts while a Publish, Delete, Restore or Keep mine is running, a change from outside made during it, such as the draft being deleted, can be undone by the unsaved words saved straight after. History keeps both.
+- A server holding the text that stalls for longer than a takeover (about 15 s) and then comes back can remove words typed meanwhile inside paragraphs it had removed, or a change made outside meanwhile, without a message.
+- Someone who leaves just as Redis drops messages between servers can have their last typing saved late, or not at all if the draft is deleted outside meanwhile.
 - **Keep mine** replaces what others typed since the change, and they are told who kept their version. History keeps both.
 - Without `NUXT_CWA_CONTRIBUTORS_KEY`, History records only who saved each change. In co-edited text, a save can include other people's typing.
 - With it, a save names at most 50 people; anyone past the first 50 in order isn't named in that save.

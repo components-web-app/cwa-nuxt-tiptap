@@ -1,5 +1,6 @@
 // A site of servers that co-edit one text through its owner: the fake Redis on a fake clock, the fake API, each server's rooms, relay and owner, and windows that type into the text's one room.
 import { createPrivateKey } from 'node:crypto'
+import { personKey } from '../../src/runtime/server/access/access'
 import * as Y from 'yjs'
 import { roomName, parseRoom } from '../../src/runtime/co-editing/room-name'
 import type { TextBlobs } from '../../src/runtime/server/text/state-blob'
@@ -181,7 +182,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
 
   const servers = new Map<string, { owning: OwningServer, rooms: ReturnType<typeof createFakeRooms>, clients: { quit: () => Promise<unknown> }[] }>()
   for (const name of names) {
-    const rooms = createFakeRooms(redis, name, load)
+    const rooms = createFakeRooms(redis, name, load, clock.for(name))
     const clients = [redis.client(`${name}:commands`), redis.client(`${name}:subscriber`)] as const
     const owning = await createOwningServer({ site: SITE, server: name, redis: clients[0], subscriber: clients[1], clock: clock.for(name), apiUrl: API_URL, fetch: fetchOf(name), ...(!unsigned && { contributorsKey: createPrivateKey(BUNDLE_PRIVATE_KEY) }), openRoom: rooms.open, texts, blobs: siteBlobs, origin: { source: 'local' }, lone: false, connectionOf, ownerHooks: () => hooks(name), relayHooks: relayHooks(name), windows })
     servers.set(name, { owning, rooms, clients: [...clients, { quit: rooms.close }] })
@@ -251,13 +252,13 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
         },
         refuse() {
           window.unlink()
-          hosted.owning.relay.refuse(id)
+          hosted.owning.relay.refuse(id, { text, person: personKey(SITE, cookie) })
         },
         reconnect: (to = at) => site.open(to, cookie, { iri, canWrite, doc }),
       }
       stories.set(id, window)
+      const joined = window.joined = seat.ready.then((): Promise<{ lineage?: number }> | { lineage?: number } => unlinked ? {} : hosted.owning.relay.join({ id, text, iri, room, doc: seat.document, cookie, user: userOf(cookie), canWrite }))
       prepare?.(window)
-      const joined = window.joined = hosted.owning.relay.join({ id, text, iri, room, doc: seat.document, cookie, user: userOf(cookie), canWrite })
       joined.then(({ lineage }) => lineage === undefined && !unlinked && (link = connectWindow(doc, seat.document, id)))
       await settled()
       return window as Window

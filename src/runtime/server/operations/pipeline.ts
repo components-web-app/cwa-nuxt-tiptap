@@ -36,7 +36,7 @@ const namesDraft = (fresh: Outside) => typeof (fresh.item as { draftResource?: u
 
 export interface Run {
   started: Started
-  acks: Map<string, { conns: Set<string>, sv: Map<number, number> }>
+  acks: Map<string, { conns: Set<string>, sv: Map<number, number>, seen: Y.Snapshot[] }>
   done?: boolean
   edited: boolean
   folded?: { fresh: Outside, target: Target }
@@ -305,8 +305,10 @@ export function createPipeline(core: OwnerCore): Pipeline {
       }
       if (message.type === 'ack') {
         let sv: Map<number, number>
+        let seen: Y.Snapshot
         try {
           sv = Y.decodeStateVector(message.sv)
+          seen = Y.decodeSnapshot(message.seen)
         }
         catch {
           return
@@ -314,7 +316,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
         const known = run.acks.get(message.server)
         const merged = new Map(known?.sv)
         sv.forEach((clock, client) => merged.set(client, Math.max(clock, merged.get(client) ?? 0)))
-        run.acks.set(message.server, { conns: new Set([...known?.conns ?? [], ...message.conns]), sv: merged })
+        run.acks.set(message.server, { conns: new Set([...known?.conns ?? [], ...message.conns]), sv: merged, seen: [...known?.seen ?? [], seen] })
       }
       else if (message.person === run.started.person && run.done === undefined) {
         run.done = message.ok

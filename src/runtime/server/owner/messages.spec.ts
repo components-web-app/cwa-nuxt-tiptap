@@ -58,11 +58,12 @@ describe('what a text\'s owner hears', () => {
     expect([site.stored(), site.writes().filter(({ url }) => url.endsWith(LIVE)).map(({ request }) => request.headers.cookie)]).toEqual(['<p>Start Bye</p>', [bob.cookie]])
   })
 
-  test('an ask for the current room is answered with its generation, count of operations, last saved snapshot and the last op\'s notice', () => {
+  test('an ask for the current room is answered with its generation, count of operations, last saved snapshot, the room\'s snapshot as it is now and the last op\'s notice', () => {
     const { heard, sent, room } = world()
+    room()!.doc.getText('t').insert(5, ' and typed')
     heard.heard(op({ type: 'ask', id: 'w1', server: 'b', conn: 'c1', room: NAME }))
 
-    expect(sent).toEqual([{ type: 'hello', id: 'w1', gen: 2, ops: 7, base: Y.encodeSnapshot(room()!.saved.snapshot), notice: 'Published' }])
+    expect(sent).toEqual([{ type: 'hello', id: 'w1', gen: 2, ops: 7, base: Y.encodeSnapshot(room()!.saved.snapshot), holds: Y.encodeSnapshot(Y.snapshot(room()!.doc)), notice: 'Published' }])
   })
 
   test('an ask, a claim or a presence for an older room is told the current generation, and the claim isn\'t counted', () => {
@@ -174,6 +175,24 @@ describe('what a text\'s owner hears', () => {
     await new Promise(resolve => setImmediate(resolve))
 
     expect([deleted.pipeline.gone.mock.calls.length, deleted.pipeline.outside.mock.calls.length, drafted.pipeline.gone.mock.calls.length, drafted.pipeline.outside.mock.calls]).toEqual([1, 0, 0, [[live]]])
+  })
+
+  test('a refresh that finds the draft gone and cannot read the live version changes nothing and throws nothing', async () => {
+    const { heard, pipeline, deps } = world()
+    const unhandled = vi.fn()
+    process.on('unhandledRejection', unhandled)
+    deps.reads.fresh.mockImplementation(async (iri: string) => {
+      if (iri === '/c/1') {
+        throw new Error('Reading /c/1 answered 0')
+      }
+      return { gone: true }
+    })
+    heard.heard(op({ type: 'refresh', iri: '/c/1' }))
+    await new Promise(resolve => setImmediate(resolve))
+    await new Promise(resolve => setImmediate(resolve))
+    process.off('unhandledRejection', unhandled)
+
+    expect([pipeline.gone.mock.calls.length, pipeline.outside.mock.calls.length, unhandled.mock.calls.length]).toEqual([0, 0, 0])
   })
 
   test('a refresh runs an outside op only when the stored HTML isn\'t the room\'s last saved HTML', async () => {

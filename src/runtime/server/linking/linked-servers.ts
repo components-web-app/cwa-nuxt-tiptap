@@ -25,7 +25,7 @@ interface RedisLike {
 interface RedisClient extends Redis, Subscriber {
   status: string
   duplicate: () => RedisClient
-  on: ((event: 'message', handler: (channel: string, message: string) => void) => unknown) & ((event: 'error', handler: () => void) => unknown)
+  on: ((event: 'message', handler: (channel: string, message: string) => void) => unknown) & ((event: 'ready' | 'error', handler: () => void) => unknown)
   once: (event: 'ready' | 'error', handler: () => void) => unknown
 }
 

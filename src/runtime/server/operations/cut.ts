@@ -1,8 +1,9 @@
-// Saves what everyone typed before an operation's lock, as someone who typed: the op runs only if this save lands, and a save that meets an outside write is dropped, its write settling the target and becoming the op's edit.
+// Saves what everyone typed before an operation's lock, as someone who typed: the op runs only if this save lands, and a save that meets an outside write is dropped, its write, the live version's when the draft went, settling the target and becoming the op's edit.
 import type { OwnerCore } from '../owner/core'
 import type { OpContext, OpDescription } from './op'
 import type { Run } from './pipeline'
 import { inputOf, stateOf, targetOf } from './edit'
+import { latest } from '../owner/reads'
 
 const CUT_SAVE_MS = 10_000
 
@@ -29,7 +30,7 @@ export async function cutSave(core: OwnerCore, run: Run, desc: OpDescription, go
   if (outcome !== 'outside') {
     throw new Aborted(outcome)
   }
-  const fresh = await core.fresh(core.room().target.iri)
+  const { fresh } = await latest(core.fresh, core.room().target.iri, core.text.iri)
   if (fresh.gone) {
     gone()
     throw new Aborted('gone')

@@ -128,7 +128,7 @@ describe('writes through another server', () => {
     expect([(await relay(held({ canWrite: false })).run({})).status, (await relay(undefined).run({})).status, (await relay(held()).run({})).status]).toEqual([MISDIRECTED, MISDIRECTED, 200])
   })
 
-  test('a relay writes to an address it has not seen only once the API, read with that connection\'s cookie, names it as the text\'s draft, and refuses any other', async () => {
+  test('a relay writes to an address it has not seen only once the API, read with that connection\'s cookie, names it as the text\'s draft, and answers any other as gone, writing nothing to it', async () => {
     const fetch = vi.fn(async (url: string, _request: { method: string, headers: Record<string, string> }) => ({ status: 200, headers: {}, body: url.endsWith(LIVE) ? { '@id': LIVE, 'draftResource': DRAFT } : { '@id': DRAFT } }))
     const writes = createRelayWrites({ apiUrl: API_URL, fetch, connection: () => held(), highestTerm: () => true })
     const run = (iri: string) => writes.run('conn-1', { kind: 'write', iri, background: false, body: { html: '<p>A</p>' } }, 1)
@@ -136,7 +136,7 @@ describe('writes through another server', () => {
     const other = await run('/_api/component/html_contents/2')
     const draft = await run(DRAFT)
 
-    expect([other.status, draft.status, fetch.mock.calls.map(([url, request]) => [request.method, url.slice(API_URL.length), request.headers.cookie])]).toEqual([MISDIRECTED, 200, [['GET', LIVE, 'session=bob'], ['PATCH', DRAFT, 'session=bob']]])
+    expect([other.status, draft.status, fetch.mock.calls.map(([url, request]) => [request.method, url.slice(API_URL.length), request.headers.cookie])]).toEqual([404, 200, [['GET', LIVE, 'session=bob'], ['PATCH', DRAFT, 'session=bob']]])
   })
 
   test('a relay asked to write to an address it has not seen, when the text\'s published version reads as gone, answers that it is gone and writes nothing', async () => {

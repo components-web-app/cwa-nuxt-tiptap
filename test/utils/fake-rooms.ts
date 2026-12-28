@@ -1,5 +1,7 @@
-// Hocuspocus's rooms on one server: a doc per room name, loaded as onLoadDocument would, kept in step with the other servers' through the fake Redis as the Redis extension does, and unloaded once the last connection to it closes, and windows connected to a server's doc.
+// Hocuspocus's rooms on one server: a doc per room name, loaded as onLoadDocument would and handed over once another server holding it has sent its state or the Redis extension's wait for it runs out, kept in step with the other servers' through the fake Redis as the extension does, their states exchanged again once this server's Redis connection is back, each copy counted behind while it lacks the others' state, and unloaded once the last connection to it closes, and windows connected to a server's doc.
 import * as Y from 'yjs'
+import { HOCUSPOCUS_REDIS } from '../../src/runtime/server/owner/hocuspocus'
+import type { Clock } from '../../src/runtime/server/owner/ports'
 import { acceptedIfWhole } from '../../src/runtime/server/text/update-guard'
 import type { Accepted } from '../../src/runtime/server/text/update-guard'
 import type { FakeRedis } from './fake-redis'
@@ -17,13 +19,17 @@ export const connectionOf = (origin: unknown) => {
 const encode = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64')
 const decode = (text: string) => new Uint8Array(Buffer.from(text, 'base64'))
 
-export function createFakeRooms(redis: FakeRedis, server: string, load: (name: string) => Uint8Array | undefined) {
+export function createFakeRooms(redis: FakeRedis, server: string, load: (name: string) => Uint8Array | undefined, clock: Pick<Clock, 'after'>) {
   const client = redis.client(`rooms:${server}`)
   const docs = new Map<string, Y.Doc>()
+  const ready = new Map<Y.Doc, Promise<void>>()
+  const waiting = new Map<Y.Doc, () => void>()
+  const behind = new Set<Y.Doc>()
   const seats = new Map<string, number>()
   const channel = (name: string) => `hocuspocus:${name}`
 
   const share = (name: string, doc: Y.Doc) => client.publish(channel(name), JSON.stringify({ from: server, update: encode(Y.encodeStateAsUpdate(doc)) })).catch(() => {})
+  const ask = (name: string) => client.publish(channel(name), JSON.stringify({ from: server, ask: true })).catch(() => {})
 
   client.on('message', (from, text) => {
     const name = from.slice('hocuspocus:'.length)
@@ -32,9 +38,36 @@ export function createFakeRooms(redis: FakeRedis, server: string, load: (name: s
     if (!doc || message.from === server) {
       return
     }
-    message.update && Y.applyUpdate(doc, decode(message.update), REDIS)
+    if (message.update) {
+      Y.applyUpdate(doc, decode(message.update), REDIS)
+      behind.delete(doc)
+      waiting.get(doc)?.()
+    }
     message.ask && share(name, doc)
   })
+
+  client.on('ready', () => docs.forEach((doc, name) => {
+    behind.add(doc)
+    share(name, doc)
+    ask(name)
+  }))
+
+  async function peers(name: string, doc: Y.Doc) {
+    await client.subscribe(channel(name))
+    const [, count] = await client.pubsub('NUMSUB', channel(name)).catch((): [string, number] => [channel(name), 2])
+    if (count <= 1) {
+      await ask(name)
+      return
+    }
+    behind.add(doc)
+    const heard = new Promise<void>((resolve) => {
+      waiting.set(doc, resolve)
+      clock.after(HOCUSPOCUS_REDIS.awaitInitialSyncTimeout, resolve)
+    })
+    await ask(name)
+    await heard
+    waiting.delete(doc)
+  }
 
   function doc(name: string) {
     const known = docs.get(name)
@@ -46,7 +79,7 @@ export function createFakeRooms(redis: FakeRedis, server: string, load: (name: s
     const stored = load(name)
     stored && Y.applyUpdate(made, stored, LOADED)
     made.on('update', (_update: Uint8Array, origin: unknown) => docs.get(name) === made && origin !== REDIS && share(name, made))
-    client.subscribe(channel(name)).then(() => client.publish(channel(name), JSON.stringify({ from: server, ask: true }))).catch(() => {})
+    ready.set(made, peers(name, made).catch(() => {}))
     return made
   }
 
@@ -65,6 +98,7 @@ export function createFakeRooms(redis: FakeRedis, server: string, load: (name: s
     let left = false
     return {
       document,
+      ready: ready.get(document)!,
       leave() {
         if (left || docs.get(name) !== document) {
           return
@@ -84,9 +118,11 @@ export function createFakeRooms(redis: FakeRedis, server: string, load: (name: s
     docs,
     direct,
     seat,
+    behind: (name: string) => !!docs.get(name) && behind.has(docs.get(name)!),
     open: async (name: string) => {
-      const { document, leave } = seat(name)
+      const { document, ready, leave } = seat(name)
       direct.opened.push(name)
+      await ready
       return {
         document,
         transact: async (change: (doc: Y.Doc) => void) => document.transact(() => change(document), { source: 'local' }),

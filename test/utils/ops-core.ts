@@ -93,7 +93,7 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
 
   const persons = new Map<string, string>()
   const acked = new Set<string>()
-  const ack = (made: Peer, opId: string) => pipeline?.heard({ type: 'ack', term: 1, opId, server: made.server, conns: made.conns, sv: Y.encodeStateVector(made.doc) })
+  const ack = (made: Peer, opId: string) => pipeline?.heard({ type: 'ack', term: 1, opId, server: made.server, conns: made.conns, sv: Y.encodeStateVector(made.doc), seen: Y.encodeSnapshot(Y.snapshot(made.doc)) })
 
   const world = {
     clock,

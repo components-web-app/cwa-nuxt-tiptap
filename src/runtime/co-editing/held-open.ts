@@ -27,7 +27,7 @@ export function heldOpen({ saves, open, joining }: HeldOpenDeps) {
 
   const quiet: JoinHandlers = {
     synced: () => saves().joined(),
-    message: (join, message) => message.type === 'lock' && join.provider.sendStateless(encodeMessage('fromWindow', { type: 'locked', opId: message.opId, sv: Y.encodeStateVector(join.doc) })),
+    message: (join, message) => message.type === 'lock' && join.provider.sendStateless(encodeMessage('fromWindow', { type: 'locked', opId: message.opId, sv: Y.encodeStateVector(join.doc), seen: Y.encodeSnapshot(Y.snapshot(join.doc)) })),
     payload: heard,
     updated: () => {},
     ended: () => {},

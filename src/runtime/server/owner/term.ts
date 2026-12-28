@@ -38,6 +38,7 @@ export function createTerm({ redis, clock, names, server, lost }: { redis: Redis
         throw error
       })
     },
+    renew: () => lease.renew(),
     act<T>(effect: () => T): T | undefined {
       return acting() ? effect() : undefined
     },

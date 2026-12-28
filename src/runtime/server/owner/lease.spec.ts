@@ -67,7 +67,10 @@ describe('the lease', () => {
     await site.open('a')
     await site.advance(1000)
     await site.open('b')
+    site.redis.disconnect(name => name.startsWith('a:'))
     site.redis.restart()
+    await site.advance(10_000)
+    site.redis.reconnect(name => name.startsWith('a:'))
     await site.advance(10_000)
 
     expect([site.owners(), (await site.lease())?.split(':')[0]]).toEqual([['b'], 'b'])

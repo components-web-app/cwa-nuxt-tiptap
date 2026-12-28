@@ -166,6 +166,12 @@ describe('claims and saved', () => {
     site.redis.messages.hold()
     const toA = ({ channel, message, to }: HeldMessage) => to.startsWith('a:') ? channel === OP && decodeMessage('op', message)?.type === 'here' : channel.startsWith('hocuspocus:') && to === 'rooms:a'
     const bob = await site.open('b', 'bob')
+    const roomState = ({ channel, message, to }: HeldMessage) => channel.startsWith('hocuspocus:') && (to === 'rooms:b' || JSON.parse(message).ask === true)
+    for (let round = 0; round < 3; round++) {
+      site.redis.messages.deliver(roomState)
+      await site.settle()
+    }
+    await bob.joined
     bob.type('bob')
     alice.close()
     await passing(site, 6000, toA)
