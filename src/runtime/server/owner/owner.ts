@@ -13,7 +13,6 @@ import { compactOnLoad, markForCompaction } from './compaction'
 import type { Bus } from './bus'
 import type { Fresh, Html, Op, OpBody, OwnerCore, OwnerTexts, Pipeline, Saved, Saver, SaverDeps, Target, TextRoom } from './core'
 import { fenceRow } from './fence'
-import { createLease } from './lease'
 import { createNobodyHere } from './nobody-here'
 import { createHeard } from './messages'
 import { loadText, savedOf } from './load'
@@ -26,6 +25,7 @@ import type { Clock, DirectRoom, OpenRoom, Redis } from './ports'
 import { createReads } from './reads'
 import { createRequests } from './requests'
 import { createSaveQueue } from './save-queue'
+import { createTerm } from './term'
 import { twoServers } from './two-servers'
 
 export interface OwnerHooks {
@@ -60,25 +60,23 @@ export function createOwner(deps: OwnerDeps) {
   const { text, server, bus, redis, clock, openRoom, proxy, texts, blobs, origin, lone, here, local: toRelay = () => {}, hooks = {}, newLineage = randomUUID } = deps
   const names = namesOf(text)
   const textBlobs = blobs.of(text)
-  let term = 0
-  let state: 'idle' | 'owning' | 'over' = 'idle'
   let room: TextRoom | undefined
   let direct: DirectRoom | undefined
   let stopListening = () => {}
   let unwatch = () => {}
 
-  const lease = createLease({ redis, clock, key: names.lease, termKey: names.term, server, lost: () => standDown() })
+  const term = createTerm({ redis, clock, names, server, lost: () => standDown() })
   const people = createPeople({ server, clock, here })
   const counter = createOpsCounter({ redis, key: names.ops })
   const others = twoServers({ lone, server, warn: message => hooks.warn?.(message) })
-  const acting = () => state === 'owning' && lease.acting()
+  const acting = term.acting
   const dirty = () => !!room && !Y.equalSnapshots(Y.snapshot(room.doc), room.saved.snapshot)
   const autosave = createAutosave({ clock, dirty, save: (holder) => {
     save(undefined, holder)
   } })
   const windows = (conn?: string) => ({ all: (message: string) => room && hooks.report?.(room.name, message), own: (message: string) => room && hooks.report?.(room.name, message, conn) })
 
-  const requests = createRequests({ server, proxy, people, term: () => term, acting })
+  const requests = createRequests({ server, proxy, people, term: () => term.term, acting })
   const writes = createApiWrites({ acting, send: requests.as, readers: () => people.readers() })
   const reads = createReads({ field: text.field, live: text.iri, blobs: textBlobs, request: requests.any, write: writes.write })
   const readsAs = (holder: Holder) => createReads({ field: text.field, live: text.iri, blobs: textBlobs, request: build => requests.as(build, holder), write: writes.write })
@@ -94,20 +92,20 @@ export function createOwner(deps: OwnerDeps) {
     if (!room) {
       return undefined
     }
-    const written = await reads.writeRow(target, { y, gen: room.gen, lineage: room.lineage, term, server, ops: counter.ops() }, texts.hash(html))
+    const written = await reads.writeRow(target, { y, gen: room.gen, lineage: room.lineage, term: term.term, server, ops: counter.ops() }, texts.hash(html))
     const row = typeof written === 'string' ? undefined : written
     row && room.target.iri === target.iri && (room.target = { ...room.target, row })
     return row
   }
 
   function sendOp(body: OpBody) {
-    const message = { ...body, term } as Op
-    if (acting()) {
+    const message = { ...body, term: term.term } as Op
+    term.act(() => {
       message.type === 'lock' && redis.set(names.lock, encodeMessage('op', message), 'PX', message.until - clock.now()).catch(() => null)
       message.type === 'unlock' && redis.set(names.lock, '', 'PX', 1).catch(() => null)
       bus.publish(names.op, encodeMessage('op', message))
       toRelay(message)
-    }
+    })
   }
 
   const saver = deps.saver({
@@ -117,7 +115,7 @@ export function createOwner(deps: OwnerDeps) {
     blobs: textBlobs,
     origin,
     room: () => room!,
-    term: () => term,
+    term: () => term.term,
     ops: counter.ops,
     acting,
     request: (build, _iri, holder) => requests.as(build, holder),
@@ -147,7 +145,7 @@ export function createOwner(deps: OwnerDeps) {
     origin,
     texts,
     acting,
-    term: () => term,
+    term: () => term.term,
     ops: counter.ops,
     nextOps: counter.next,
     send: sendOp,
@@ -169,10 +167,10 @@ export function createOwner(deps: OwnerDeps) {
     log: (event, fields) => hooks.log?.(event, fields),
   }
   const pipeline = deps.pipeline(core)
-  const messages = createHeard({ now: clock.now, room: () => room, term: () => term, ops: counter.ops, origin, people, pipeline, reads, changed: () => autosave.changed(), save: holder => save(undefined, holder), send: sendOp, standDown: () => standDown() })
+  const messages = createHeard({ now: clock.now, room: () => room, term: () => term.term, ops: counter.ops, origin, people, pipeline, reads, changed: () => autosave.changed(), save: holder => save(undefined, holder), send: sendOp, standDown: () => standDown() })
 
   async function fence(iri: string, row: Row, gen?: number) {
-    const fenced = await fenceRow({ iri, row, term, server, gen, blobs: textBlobs, write: write => writes.write(write, 'any'), readBack: () => reads.fresh(iri), reread: () => reads.rowOf(iri) })
+    const fenced = await fenceRow({ iri, row, term: term.term, server, gen, blobs: textBlobs, write: write => writes.write(write, 'any'), readBack: () => reads.fresh(iri), reread: () => reads.rowOf(iri) })
     'higher' in fenced && others.seen(fenced.higher)
     return fenced
   }
@@ -186,35 +184,28 @@ export function createOwner(deps: OwnerDeps) {
       seed: () => texts.seed(target.html),
       html: y => savedOf(y, texts).html,
       newLineage,
-      write: (y, gen, lineage) => reads.writeRow(target, { y, gen, lineage, term, server, ops: counter.ops() }, texts.hash(target.html)).then(row => typeof row === 'string' ? undefined : row),
+      write: (y, gen, lineage) => reads.writeRow(target, { y, gen, lineage, term: term.term, server, ops: counter.ops() }, texts.hash(target.html)).then(row => typeof row === 'string' ? undefined : row),
       reread: () => reads.rowOf(target.iri),
     })
   }
 
   async function take() {
-    if (state !== 'idle') {
-      return false
-    }
-    const counted = await lease.take()
+    const counted = await term.take()
     if (counted === undefined) {
       return false
     }
-    state = 'owning'
-    term = counted
-    hooks.log?.('lease', { term, server })
+    hooks.log?.('lease', { term: counted, server })
     await counter.counted()
     stopListening = await bus.listen(names.op, (raw) => {
       const message = decodeMessage('op', raw)
-      message && state === 'owning' && messages.heard(message)
+      message && term.state === 'owning' && messages.heard(message)
     })
-    const loaded = await loadText({ text, server, texts, origin, reads, openRoom, newLineage, ops: counter, gens: { remembered: () => rememberedGen(redis, text), present: () => presentGens(redis, names.present), remember: gen => redis.set(names.gen, String(gen)) }, fence, compact: compactLoaded, termed: (next) => {
-      term = next
-    }, still: () => state === 'owning' }, counted).catch((error: unknown) => {
+    const loaded = await loadText({ text, server, texts, origin, reads, openRoom, newLineage, ops: counter, gens: { remembered: () => rememberedGen(redis, text), present: () => presentGens(redis, names.present), remember: gen => redis.set(names.gen, String(gen)) }, fence, compact: compactLoaded, raise: term.raise, still: () => term.state === 'owning' }).catch((error: unknown) => {
       hooks.log?.('load failed', { room: names.id, error: error instanceof Error ? error.message : String(error) })
       return 'failed' as const
     })
-    if (typeof loaded === 'string' || state !== 'owning') {
-      loaded === 'gone' && state === 'owning' && sendOp({ type: 'gone' })
+    if (typeof loaded === 'string' || term.state !== 'owning') {
+      loaded === 'gone' && term.state === 'owning' && sendOp({ type: 'gone' })
       loaded === 'higher' ? standDown() : await release()
       typeof loaded === 'string' || loaded.direct.disconnect().catch(() => {})
       return false
@@ -225,7 +216,7 @@ export function createOwner(deps: OwnerDeps) {
     const changed = () => autosave.changed()
     doc.on('update', changed)
     unwatch = () => doc.off('update', changed)
-    hooks.log?.('loaded', { room: room.name, term, outside: !!loaded.outside })
+    hooks.log?.('loaded', { room: room.name, term: term.term, outside: !!loaded.outside })
     sendOp({ type: 'owner', server })
     loaded.compactedFrom && sendOp({ type: 'lineage', room: loaded.compactedFrom, gen: room.gen })
     nobodyHere.start()
@@ -238,7 +229,7 @@ export function createOwner(deps: OwnerDeps) {
     clock,
     present: () => people.present().length > 0,
     stillHere: () => people.stillHere(at => redis.get(names.here(at)).then(value => value !== null, () => true)),
-    busy: () => pipeline.running || state !== 'owning',
+    busy: () => pipeline.running || term.state !== 'owning',
     dirty,
     save: () => save(undefined),
     mark: async () => {
@@ -260,22 +251,20 @@ export function createOwner(deps: OwnerDeps) {
   }
 
   function standDown() {
-    if (state === 'over') {
+    if (term.state === 'over') {
       return
     }
-    state = 'over'
-    hooks.log?.('stand-down', { term, server })
-    lease.standDown()
+    term.standDown()
+    hooks.log?.('stand-down', { term: term.term, server })
     unload('stood down')
     hooks.stoodDown?.()
   }
 
   async function release() {
-    if (state === 'over') {
+    if (term.state === 'over') {
       return
     }
-    state = 'over'
-    await lease.release()
+    await term.release()
     unload('released')
     hooks.released?.()
   }
@@ -287,17 +276,17 @@ export function createOwner(deps: OwnerDeps) {
 
   return {
     take,
-    heardLocal: (message: Op) => state === 'owning' && messages.heard(message),
+    heardLocal: (message: Op) => term.state === 'owning' && messages.heard(message),
     flush,
     release,
     standDown,
     acting,
     room: () => room,
     get term() {
-      return term
+      return term.term
     },
     get state() {
-      return state
+      return term.state
     },
     async shutdown(within: number, warn: (names: string[]) => void) {
       const stopping = createStopping<TextRoom>({ name: held => held.name, unsaved: () => dirty() })
