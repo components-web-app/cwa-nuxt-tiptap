@@ -713,7 +713,15 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     const kind = choose.pick(['add', 'add', 'same', 'remove'] as const)
     const now = site.stored() ?? ''
     const last = now.lastIndexOf('<p>')
-    if (kind === 'same' || (kind === 'remove' && last <= 0)) {
+    const current = site.api.draft
+    if (current && choose.chance(0.25)) {
+      checkWrites()
+      removes(current.html, now)
+      site.api.discard()
+      note(now)
+      lastAct += ' OUTSIDE discard'
+    }
+    else if (kind === 'same' || (kind === 'remove' && last <= 0)) {
       site.api.live = { html: now, version: site.api.live.version + 1 }
       lastAct += ' OUTSIDE same'
     }
