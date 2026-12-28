@@ -1,4 +1,4 @@
-// Runs a text's saves one at a time, each with only the cookie it was given: sends its write while the owner holds the text, follows the API's answer to its one next step, and puts what the API stored into the room, with the op's edit a save carries, in one change once it lands; a save carrying an edit writes its HTML alone, then its row with the state it saved, and puts the edit in only once that row write wasn't refused, is sent again when a re-read shows it never landed, and once given up on is never taken for the room's own.
+// Runs a text's saves one at a time, each with only the cookie it was given: sends its write while the owner holds the text, follows the API's answer to its one next step, and puts what the API stored into the room, with the op's edit a save carries, in one change once it lands; a save carrying an edit writes its HTML alone, then its row with the state it saved, and puts the edit in only once that row write wasn't refused, and is sent again when a re-read shows it never landed; a write found landed late that isn't the save's own is taken as the room's saved past only when the room holds all of it, and the save's words are then written over it.
 import * as Y from 'yjs'
 import { StateTooLarge } from '../text/state-blob'
 import { readRow } from '../text/state-row'
@@ -7,6 +7,7 @@ import type { Html, SaveInput, SaveOptions, SaveOutcome, Saved, Saver, SaverDeps
 import { latest } from '../owner/reads'
 import type { Holder } from './proxy'
 import { meaningOf } from './answer'
+import { pastOfRoom } from './adopt'
 import { judge, stepOf } from './next-step'
 import type { Step } from './next-step'
 import { cleaned } from './cleaning'
@@ -21,7 +22,6 @@ const ok = (status: number) => status >= 200 && status < 300
 
 export function createSaver(deps: SaverDeps): Saver {
   const { field, iri: published } = deps.text
-  const sent = new Map<string, Write>()
   let queue: Promise<unknown> = Promise.resolve()
   let cleanedLogged = false
   let uncleaned: string | undefined
@@ -58,7 +58,6 @@ export function createSaver(deps: SaverDeps): Saver {
     const target = deps.room().target
     let row = at.row === 'read' ? await readRowOf(at.iri, holder) : at.row
     let saved: Saved = { y: write.input.y, snapshot: Y.decodeSnapshot(write.input.snapshot), html: at.html }
-    sent.clear()
     uncleaned = undefined
     const clean = write.request.kind === 'write' && at.html !== write.input.html ? cleaned(Y.mergeUpdates([deps.room().saved.y, write.input.y]), at.html, deps.texts) : undefined
     const into = [write.input.edit, clean?.update].filter((update): update is Uint8Array => !!update)
@@ -110,6 +109,7 @@ export function createSaver(deps: SaverDeps): Saver {
       return 'nothing'
     }
     deps.reportSaving()
+    const sent = new Map<string, Write>()
     for (let tries = 0; tries < TRIES; tries++) {
       const target = deps.room().target
       let write: Write
@@ -177,9 +177,15 @@ export function createSaver(deps: SaverDeps): Saver {
             return later(0, holder, alone)
           }
           break
-        case 'outside':
+        case 'outside': {
+          const past = pastOfRoom(judged.fresh, room, deps.texts.hash)
+          if (past) {
+            past.moved && deps.retarget(past.target, past.saved)
+            break
+          }
           alone || deps.outside(judged.fresh)
           return 'outside'
+        }
         case 'adopt':
           deps.retarget(judged.target)
       }
@@ -189,11 +195,7 @@ export function createSaver(deps: SaverDeps): Saver {
 
   return {
     save(input, holder, options = {}) {
-      const run = queue.then(async () => {
-        const outcome = await attempt(input, holder, options)
-        outcome === 'saved' || !input.edit || sent.forEach((write, state) => write.input === input && sent.delete(state))
-        return outcome
-      })
+      const run = queue.then(() => attempt(input, holder, options))
       queue = run.catch(() => {})
       return run
     },
