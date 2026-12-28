@@ -6,6 +6,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
+- What windows send while a server takes over a text is no longer lost, so a leaver's last words are saved [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A Publish, Restore or Delete draft whose answer from the admin's window is lost is stopped, and if the change went in anyway everyone is shown it as a change from outside [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A Publish or Restore that unlocks after another server took the text over now shows anyone whose unsaved words it removed the conflict message [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A change made outside the editor that also made a draft is read from the draft, so no one's saved words come back after it [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
