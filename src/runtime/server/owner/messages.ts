@@ -1,4 +1,4 @@
-// Handles what a text's owner hears from the relays, held from before it takes the lease until its room loads and then in the order heard, once each though this server's relay also passes it on directly: operations, claims of typing, presence, leavers, refusals, refresh hints that find the text changed or gone, hellos asked, and a newer owner.
+// Handles what a text's owner hears from the relays, held from before it takes the lease until its room loads and then in the order heard, once each though this server's relay also passes it on directly: operations, claims of typing, presence, leavers, refusals, refresh hints that find the text changed or gone, and hellos asked; any message naming a higher term outranks it, unacted on.
 import * as Y from 'yjs'
 import { encodeMessage } from '../../co-editing/protocol'
 import { createInbox } from '../linking/inbox'
@@ -27,7 +27,7 @@ export interface HeardDeps {
   changed: () => void
   save: (holder: Holder) => Promise<SaveOutcome>
   send: (message: OpBody) => void
-  standDown: () => void
+  outranked: (term: number) => void
 }
 
 export function createHeard(deps: HeardDeps) {
@@ -61,6 +61,10 @@ export function createHeard(deps: HeardDeps) {
 
   function heard(message: Op) {
     const room = deps.room()
+    if (message.term > deps.term()) {
+      deps.outranked(message.term)
+      return
+    }
     if (repeated(message)) {
       return
     }
@@ -106,8 +110,6 @@ export function createHeard(deps: HeardDeps) {
           }
           live.html !== now.saved.html && pipeline.outside(live)
         }, () => {})
-      case 'owner':
-        message.term > deps.term() && deps.standDown()
     }
   }
 

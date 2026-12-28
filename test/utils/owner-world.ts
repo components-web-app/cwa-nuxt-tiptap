@@ -124,6 +124,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   const typed = new Map<string, string>()
   const erased = new Set<string>()
   const moved = new Map<string, Set<string>>()
+  const erasedBy = new Map<string, Set<string>>()
   const excused = new Set<string>()
   const discarded = new Set<string>()
   const removedByOp = new Set<string>()
@@ -256,6 +257,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     }
     if (why === 'refused') {
       one.refused = true
+      refusedMoves(one)
       one.closed = site.clock.now()
       one.closedCall = site.calls.length
       wordsNotShownSavedGoWhenTheyLeave(one)
@@ -474,7 +476,19 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     lastAct += ` ERASE${last}@${one.label}`
     window.erase(last.length)
     const after = new Set(wordsOf(window.html()))
-    before.forEach(word => after.has(word) || erased.add(word))
+    ;[...before].filter(word => !after.has(word)).forEach((word) => {
+      erased.add(word)
+      erasedBy.set(word, new Set([...erasedBy.get(word) ?? [], one.label]))
+    })
+  }
+
+  function movedBy(word: string, one: Seen) {
+    moved.set(word, new Set([...[...moved.get(word) ?? []].filter(label => label !== one.label), one.label]))
+  }
+
+  function refusedMoves(one: Seen) {
+    const others = (labels?: Set<string>) => [...labels ?? []].some(label => label !== one.label)
+    erasedBy.forEach((by, word) => by.has(one.label) && (others(moved.get(word)) || others(by)) && movedBy(word, one))
   }
 
   function split(one: Seen) {
@@ -488,7 +502,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       return
     }
     const word = wordsOf(html.slice(at))[0]!
-    moved.set(word, new Set([...[...moved.get(word) ?? []].filter(label => label !== one.label), one.label]))
+    movedBy(word, one)
     lastAct += ` SPLIT ${word}@${one.label}`
     site.texts.replace(window.doc, `${html.slice(0, at)}</p><p>${html.slice(at + 1)}`)
   }
@@ -553,7 +567,8 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       one.lost = true
       one.closed = site.clock.now()
       one.closedCall = site.calls.length
-      ;[...wordsOf(htmlOf(docOf(one))), ...one.held, ...one.conflict?.words ?? [], ...keptOf(one)].forEach(word => (!holding && elsewhere.has(word)) || excused.add(word))
+      const ownUnsaved = (word: string) => typed.get(word) === one.cookie && !everStored.has(word)
+      ;[...wordsOf(htmlOf(docOf(one))), ...one.held, ...one.conflict?.words ?? [], ...keptOf(one)].forEach(word => (!holding && elsewhere.has(word) && !ownUnsaved(word)) || excused.add(word))
     })
     crashed.add(victim)
     running.delete(victim)
@@ -596,6 +611,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     ;(heldSince !== undefined || one.lock !== undefined || noOwnerToSave || onOlderGen || goneAt !== undefined) && wordsNotShownSavedGoWhenTheyLeave(one)
     if (refuse) {
       one.refused = true
+      refusedMoves(one)
       wordsNotShownSavedGoWhenTheyLeave(one)
       one.window.refuse()
       return

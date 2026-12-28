@@ -291,6 +291,23 @@ describe('a relay\'s part in an unlock', () => {
     expect([alice.closed, elsewhere.closed, late.told('lock').map(({ opId }) => opId)]).toEqual(['expired', undefined, ['op-2']])
   })
 
+  test('a lock older than the newest it heard on the text, by term and then until, locks nobody and ends no other lock, while a newer term\'s lock with an earlier until is taken', async () => {
+    const late = await createRelayWorld()
+    const alice = await late.open()
+    await lock(late, 'op-2', 60_000)
+    await lock(late, 'op-1', 59_999)
+    const older = await createRelayWorld()
+    const bob = await older.open()
+    await older.say({ type: 'lock', opId: 'op-2', room: ROOM, until: 60_000 }, 2)
+    await older.say({ type: 'lock', opId: 'op-1', room: ROOM, until: 90_000 }, 1)
+    const newer = await createRelayWorld()
+    const carol = await newer.open()
+    await newer.say({ type: 'lock', opId: 'op-1', room: ROOM, until: 60_000 }, 1)
+    await newer.say({ type: 'lock', opId: 'op-2', room: ROOM, until: 30_000 }, 2)
+
+    expect([alice, bob, carol].map(one => [one.told('lock').map(({ opId }) => opId), one.closed])).toEqual([[['op-2'], undefined], [['op-2'], undefined], [['op-1', 'op-2'], 'expired']])
+  })
+
   test('a lock that expires with no renewal or unlock ends each of its windows\' joins, rather than unlocking them in place', async () => {
     const world = await createRelayWorld()
     const alice = await world.open()
