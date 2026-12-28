@@ -803,8 +803,9 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   }
 
   function discardedOutside(draft: { iri: string, html: string }, now: string) {
-    const words = wordsOf(draft.html).filter(word => removedByOp.has(word) && !wordsOf(now).includes(word))
     const server = live().find(name => site.owner(name)?.acting() && site.owner(name)!.room()?.target.iri === draft.iri)
+    const roomHeld = server ? wordsOf(htmlOf(site.owner(server)!.room()?.doc)) : []
+    const words = [...new Set([...wordsOf(draft.html), ...roomHeld])].filter(word => removedByOp.has(word) && !wordsOf(now).includes(word))
     server ? unshown.push({ iri: draft.iri, words, server, term: site.owner(server)!.term }) : excuseDiscard(words)
   }
 
