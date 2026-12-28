@@ -192,7 +192,10 @@ describe('an owner paused after its op\'s edit reached its room, that edit held 
     await restoring(site, (at) => {
       armed = true
       at.fault((call) => {
-        armed && call.request.method === 'GET' && call.url.endsWith(LIVE) && (armed = false, at.redis.messages.hold())
+        if (armed && call.request.method === 'GET' && call.url.endsWith(LIVE)) {
+          armed = false
+          at.redis.messages.hold()
+        }
         return false
       }, 'hang', 1000)
       at.fault((call) => {
