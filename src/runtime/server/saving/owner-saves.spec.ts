@@ -121,6 +121,15 @@ describe('the one-write save', () => {
     expect([site.stored(), site.projected()]).toEqual(['<p>Start one two</p>', '<p>Start one two</p>'])
   })
 
+  test('typing whose save met a new version still holding the room\'s HTML is saved again at once, with nothing typed since', async () => {
+    const { site, alice } = await ready()
+    site.api.live = { ...site.api.live, version: site.api.live.version + 1 }
+    alice.type('one')
+    await site.advance(2000)
+
+    expect(site.stored()).toBe('<p>Start one</p>')
+  })
+
   test('a flush is answered once the owner\'s write for it lands', async () => {
     const { site, alice } = await ready()
     site.fault(component, { delay: 3000 })

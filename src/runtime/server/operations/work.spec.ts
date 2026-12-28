@@ -22,6 +22,17 @@ describe('the action and the queue', () => {
     expect([go, waiting, world.of('unlock').length]).toEqual([[{ type: 'go', opId: 'op-1' }], 0, 1])
   })
 
+  test('a restore whose `done` never comes is aborted, unlocked with nothing changed and no notice, and its starter failed', async () => {
+    const { world, unlocked } = ready()
+    world.onGo = () => {
+      world.api.set(LIVE, { draft: false, version: 2, html: '<p>Restored</p>' })
+    }
+    world.start(restore())
+    await world.advance(31_000)
+
+    expect([world.html(), unlocked()?.notice, world.of('fail'), world.logs.filter(({ event }) => event === 'abort').map(({ fields }) => fields?.reason)]).toEqual(['<p>Start</p>', undefined, [{ type: 'fail', opId: 'op-1', reason: 'undone' }], ['undone']])
+  })
+
   test('`done` is taken only from the person who started the op', async () => {
     const { world } = ready()
     world.onGo = (opId) => {
@@ -169,6 +180,17 @@ describe('the action and the queue', () => {
     world.api.set(DRAFT, { draft: true, version: 1, html: '<p>Start mine</p>' })
     world.core.retarget({ iri: DRAFT, draft: true, publishable: true, version: 1, html: '<p>Start mine</p>', row: undefined }, { y: Y.encodeStateAsUpdate(world.doc), snapshot: Y.snapshot(world.doc), html: '<p>Start mine</p>' })
     pipeline.outside(outsideAt(1, '<p>Start</p>'))
+    await world.advance(5000)
+
+    expect([world.html(), world.room.target.iri, world.of('lock').length]).toEqual(['<p>Start mine</p>', DRAFT, 0])
+  })
+
+  test('an outside write of the live version naming a draft the room never heard was made reads the draft, and runs nothing when the room holds the draft\'s text', async () => {
+    const { world, pipeline } = ready()
+    world.peers.get('a')!.type('<p>Start mine</p>')
+    world.api.set(DRAFT, { draft: true, version: 1, html: '<p>Start mine</p>' })
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>Start theirs</p>', draftResource: DRAFT })
+    pipeline.outside({ ...outsideAt(2, '<p>Start theirs</p>'), item: { '@id': LIVE, 'draftResource': DRAFT } })
     await world.advance(5000)
 
     expect([world.html(), world.room.target.iri, world.of('lock').length]).toEqual(['<p>Start mine</p>', DRAFT, 0])

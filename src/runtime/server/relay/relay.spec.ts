@@ -5,6 +5,7 @@ import { createRelayWorld, LIVE, roomAt, SITE } from '../../../../test/utils/rel
 import type { RelayWindow, RelayWorld } from '../../../../test/utils/relay-world'
 import type { Messages } from '../../co-editing/protocol'
 import { personKey } from '../access/access'
+import { MISDIRECTED } from '../linking/relay-write'
 import { RENEW_MS } from '../owner/lease'
 import { namesOf } from '../owner/names'
 import type { ApiFetch } from '../owner/ports'
@@ -125,6 +126,52 @@ describe('typing and leaving', () => {
     expect([alice.told('saved'), bob.told('saved')]).toEqual([[{ type: 'saved', base: snapshot }], [{ type: 'saved', base: snapshot }]])
   })
 
+  test('a refused person\'s earlier connection, still in its leaving grace, never saves with their cookie, and its unsaved typing is taken out too', async () => {
+    const fetch = vi.fn<ApiFetch>(async () => ({ status: 200, headers: {}, body: {} }))
+    const world = await createRelayWorld({ fetch })
+    const earlier = await world.open({ cookie: 'session=alice' })
+    const other = await world.open({ cookie: 'session=bob' })
+    const otherLeaving = await world.open({ cookie: 'session=bob' })
+    const tab = await world.open({ cookie: 'session=alice' })
+    other.type('bob ')
+    otherLeaving.type('carol ')
+    earlier.type('before ')
+    await world.advance(0)
+    earlier.close()
+    otherLeaving.close()
+    await world.advance(0)
+    const later = await world.open({ cookie: 'session=alice' })
+    later.type('after ')
+    await world.advance(0)
+
+    world.relay().refuse(later.id)
+    world.relay().refuse(later.id)
+    await world.advance(0)
+    const answer = await world.relay().run(earlier.id, { kind: 'write', iri: LIVE, background: false, body: {} }, 1)
+    const still = await world.relay().run(otherLeaving.id, { kind: 'write', iri: LIVE, background: false, body: {} }, 1)
+    const open = await world.relay().run(tab.id, { kind: 'write', iri: LIVE, background: false, body: {} }, 1)
+    const room = new Y.Doc()
+    Y.applyUpdate(room, Y.encodeStateAsUpdate(world.roomDoc()))
+    world.of('refused').forEach(({ undo }) => undo.length && Y.applyUpdate(room, undo))
+
+    expect([answer.status, still.status, open.status, fetch.mock.calls.length, world.of('refused').map(({ conn }) => conn).sort(), room.getXmlFragment('default').toString()]).toEqual([MISDIRECTED, 200, 200, 2, [earlier.id, later.id].sort(), expect.not.stringMatching(/before|after/)])
+    expect(room.getXmlFragment('default').toString()).toMatch(/bob.*carol|carol.*bob/)
+  })
+
+  test('a connection refused in its leaving grace is refused once', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    alice.type('leaving')
+    await world.advance(0)
+    alice.close()
+    await world.advance(0)
+
+    world.relay().refuse(alice.id)
+    await world.advance(0)
+
+    expect(world.of('refused').map(({ conn }) => conn)).toEqual([alice.id])
+  })
+
   test('a window leaving with typing unsaved hands it to the owner to save as them', async () => {
     const world = await createRelayWorld()
     const alice = await world.open()
@@ -159,6 +206,21 @@ describe('typing and leaving', () => {
     await world.say({ type: 'lock', opId: 'op-old', room: alice.room, until: 60_000 }, 2)
 
     expect(alice.told('lock')).toEqual([])
+  })
+
+  test('an older owner\'s unlock of a lock its windows still hold reaches them, though a newer owner spoke first, and nothing else of that owner\'s does', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    await world.say({ type: 'lock', opId: 'op-old', room: alice.room, until: 60_000 }, 2)
+    alice.locked('op-old')
+    await world.say({ type: 'owner', server: 'b' }, 3)
+    const unlock = (opId: string) => ({ type: 'unlock' as const, opId, room: alice.room, ops: 1, sv: Y.encodeStateVector(world.roomDoc()), edit: Y.encodeStateAsUpdate(world.roomDoc()), base: Y.encodeSnapshot(Y.emptySnapshot), prior: Y.encodeSnapshot(Y.emptySnapshot) })
+
+    await world.say({ type: 'lock', opId: 'op-old', room: alice.room, until: 65_000 }, 2)
+    await world.say(unlock('op-other'), 2)
+    await world.say(unlock('op-old'), 2)
+
+    expect([alice.told('lock').map(({ until }) => until), alice.told('unlock').map(({ opId }) => opId)]).toEqual([[60_000], ['op-old']])
   })
 })
 

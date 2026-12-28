@@ -1,7 +1,9 @@
 import { describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import type { Fresh, Op, OpBody, Pipeline, TextRoom } from './core'
+import { createOwnerSite, LIVE } from '../../../../test/utils/owner-site'
 import { createHeard } from './messages'
+import { namesOf } from './names'
 import { createPeople } from './people'
 
 const NAME = 'example.com/c/1#html@2'
@@ -24,15 +26,33 @@ function world({ loaded = true, fresh = { gone: false, iri: '/c/2', draft: true,
     return 'saved' as const
   }), send: (message: OpBody) => sent.push(message), standDown: vi.fn() }
   const heard = createHeard(deps)
-  return { heard, sent, pipeline, people, deps, saves, later: (ms: number) => (now += ms), room: () => room, load: () => {
-    room = roomOf()
-    heard.loaded(room)
+  loaded && heard.loaded()
+  return { heard, sent, pipeline, people, deps, saves, later: (ms: number) => (now += ms), room: () => room, load: (next = roomOf()) => {
+    room = next
+    heard.loaded()
   } }
 }
 
 const op = (message: Record<string, unknown>) => ({ term: 5, ...message }) as Op
 
 describe('what a text\'s owner hears', () => {
+  test('an owner hears what relays sent while it took the lease and loaded', async () => {
+    const site = await createOwnerSite()
+    const lease = site.redis.client('test:ghost')
+    await lease.set(namesOf(site.text).lease, 'ghost:1', 'PX', 60_000)
+    await site.open('a')
+    const bob = await site.open('b')
+    bob.type('Bye')
+    await site.settle()
+    await lease.del(namesOf(site.text).lease)
+
+    site.server('a').owning.own(site.text)
+    bob.close()
+    await site.advance(1000)
+
+    expect([site.stored(), site.writes().filter(({ url }) => url.endsWith(LIVE)).map(({ request }) => request.headers.cookie)]).toEqual(['<p>Start</p><p>Bye</p>', [bob.cookie]])
+  })
+
   test('an ask for the current room is answered with its generation, count of operations, last saved snapshot and the last op\'s notice', () => {
     const { heard, sent, room } = world()
     heard.heard(op({ type: 'ask', id: 'w1', server: 'b', conn: 'c1', room: NAME }))
@@ -57,6 +77,65 @@ describe('what a text\'s owner hears', () => {
     load()
 
     expect([before, sent.map(message => message.type)]).toEqual([0, ['hello']])
+  })
+
+  test('a server that doesn\'t get the lease stops listening to the relays', async () => {
+    const site = await createOwnerSite({ servers: ['a'] })
+    const probe = site.redis.client('test:probe')
+    await probe.set(namesOf(site.text).lease, 'ghost:1', 'PX', 60_000)
+
+    site.server('a').owning.own(site.text)
+    await site.advance(1000)
+
+    expect([site.owner('a'), await probe.publish(namesOf(site.text).op, 'x')]).toEqual([undefined, 0])
+  })
+
+  test('what relays sent before the room loaded is handled once it has, in the order heard', () => {
+    const { heard, sent, pipeline, people, load } = world({ loaded: false })
+    people.here('b', { c1: NAME })
+    const old = 'example.com/c/1#html@1'
+    const undo = new Uint8Array([1])
+    heard.heard(op({ type: 'typed', server: 'b', conn: 'c2', room: old }))
+    heard.heard(op({ type: 'refused', conn: 'c1', room: NAME, clientIds: [4], undo }))
+    heard.heard(op({ type: 'ask', id: 'w1', server: 'b', conn: 'c3', room: NAME }))
+    const before = [sent.length, pipeline.refuse.mock.calls.length, people.readers().length]
+    load()
+
+    expect([before, sent.map(message => message.type), pipeline.refuse.mock.calls, people.claimed('c2'), people.readers()]).toEqual([[0, 0, 1], ['lineage', 'hello'], [['c1', [4], undo]], false, []])
+  })
+
+  test('a leaver\'s last typing heard while the owner loads goes into the room and is saved as them once it has', async () => {
+    const { heard, people, saves, room, load } = world({ loaded: false })
+    const loading = roomOf()
+    people.here('b', { c1: NAME })
+    const other = new Y.Doc()
+    Y.applyUpdate(other, loading.saved.y)
+    other.getText('t').insert(5, ' and more')
+    heard.heard(op({ type: 'left', server: 'b', conn: 'c1', room: NAME, update: Y.encodeStateAsUpdate(other, Y.encodeStateVector(loading.doc)) }))
+    await Promise.resolve()
+    const before = [loading.doc.getText('t').toString(), [...saves]]
+    load(loading)
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect([before, room()!.doc.getText('t').toString(), saves, people.readers()]).toEqual([['Saved', []], 'Saved and more', ['c1 usable:true'], []])
+  })
+
+  test('a refresh still reading holds back nothing heard after it', () => {
+    const { heard, sent, deps } = world()
+    deps.reads.fresh.mockImplementationOnce(() => new Promise<Fresh>(() => {}))
+    heard.heard(op({ type: 'refresh', iri: '/c/1' }))
+    heard.heard(op({ type: 'ask', id: 'w1', server: 'b', conn: 'c1', room: NAME }))
+
+    expect(sent.map(message => message.type)).toEqual(['hello'])
+  })
+
+  test('an owner that has let its text go handles nothing it hears after', () => {
+    const { heard, pipeline } = world()
+    heard.close()
+    heard.heard(op({ type: 'start', opId: 'o', server: 'b', conn: 'c1', person: 'p1', op: { kind: 'publish', iri: '/c/1', targetIri: '/c/2' } }))
+
+    expect(pipeline.start.mock.calls).toEqual([])
   })
 
   test('a claim of typing in the current room is counted, and may start a save', () => {

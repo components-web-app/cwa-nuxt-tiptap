@@ -6,6 +6,16 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
+- Someone whose access is taken away while a window of theirs is closing has nothing of theirs saved from it [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- Typing left unsaved when a change from outside or an op only let saves go again is saved at once, without waiting for more typing [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- A save whose answer was lost while the text changed outside is no longer taken as refused, so its op never leaves the saved state ahead of the room [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- Typing on another server after the component was deleted is told it is gone, rather than every save through that server failing [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- A window that missed an op's unlock and then rejoined shows the unsaved words that op removed in the conflict message [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- What windows send while a server takes over a text is no longer lost, so a leaver's last words are saved [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- A Publish, Restore or Delete draft whose answer from the admin's window is lost is stopped, and if the change went in anyway everyone is shown it as a change from outside [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- A Publish or Restore that unlocks after another server took the text over now shows anyone whose unsaved words it removed the conflict message [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- A change made outside the editor that also made a draft is read from the draft, so no one's saved words come back after it [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- Keep mine chosen before another change reached that window fails, even when something that changed nothing ran after that change [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A Publish, Restore or Keep mine whose saved state failed to write is never saved over a later change [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - Two servers opening a text for the first time at once no longer leave its owner standing down when the first save of its state landed but its answer was lost [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - Words you haven't saved yet are never shown to someone else who signed in on the same browser in another tab [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)

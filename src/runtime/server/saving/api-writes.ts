@@ -1,4 +1,4 @@
-// Sends a text owner's writes to the API, each with If-Match on the version it read: one that gets no answer, or a row write the API failed on, read back, landed only when its row holds its state for the version just read and that version's HTML, sent again over the same version when it may be, a create never sent twice, a content write never moved to another holder while its outcome is unknown, and no answer taken once the term has ended.
+// Sends a text owner's writes to the API, each with If-Match on the version it read: one that gets no answer, or a row write the API failed on, read back, landed only when its row holds its state for the version just read and that version's HTML, refused only when a re-read shows its row never took it, sent again over the same version when it may be, a create never sent twice, a content write never moved to another holder while its outcome is unknown, and no answer taken once the term has ended.
 import type { Answer, OwnerRequest } from '../linking/relay-write'
 import { MISDIRECTED } from '../linking/relay-write'
 import type { Fresh } from '../owner/core'
@@ -28,6 +28,10 @@ const reasonOf = (answer: Answer) => (answer.body as { reason?: string } | undef
 function landedIn(fresh: Fresh | undefined, { request, state }: WriteOf) {
   const { htmlHash, forVersion } = request.body ?? {}
   return !!fresh && !fresh.gone && fresh.row?.state === state && fresh.row.htmlHash === htmlHash && (forVersion === undefined || (fresh.row.forVersion === forVersion && fresh.version === forVersion))
+}
+
+function holdsOurs(fresh: Fresh, { state }: WriteOf) {
+  return !fresh.gone && fresh.row?.state === state
 }
 
 export function createApiWrites({ acting, send, readers }: { acting: () => boolean, send: (request: OwnerRequest, holder: Holder) => Promise<Answer>, readers: () => Holder[] }) {
@@ -75,7 +79,7 @@ export function createApiWrites({ acting, send, readers }: { acting: () => boole
         return read
       }
       if (!lost) {
-        return fresh && !create ? { is: 'answered', answer } : { is: 'unknown', fresh }
+        return fresh && !create && !holdsOurs(fresh, of) ? { is: 'answered', answer } : { is: 'unknown', fresh }
       }
       if (!of.resend || fresh?.gone) {
         return { is: 'unknown', fresh }

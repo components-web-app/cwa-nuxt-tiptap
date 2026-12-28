@@ -110,6 +110,13 @@ describe('the API writes', () => {
     ]).toEqual([{ is: 'landed', body: undefined, fresh: fresh() }, [NEAR, FAR], { is: 'answered', answer: { status: 412 } }, { is: 'answered', answer: { status: 412 } }, 0])
   })
 
+  test('a write sent again and refused, whose row a re-read shows holding its state though the version moved on since, is unknown, never refused', async () => {
+    const movedOn = fresh({ version: 4, html: '<p>A</p><p>B</p>' })
+    const { writes, of } = world([status(0), status(412)], [() => before, () => movedOn])
+
+    expect(await writes.write(of(), 'any')).toEqual({ is: 'unknown', fresh: movedOn })
+  })
+
   test('a content write with no answer never goes through another holder, even when its holder then can\'t send it', async () => {
     const write = { request: { kind: 'write', iri: D, ifMatch: '"3"', background: true, body: { html: '<p>A</p>' } } as OwnerRequest }
     const unsent = world([status(421, { body: { reason: 'closed' } })])
