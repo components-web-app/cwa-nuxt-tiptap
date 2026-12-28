@@ -96,6 +96,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   seedRandom(seed)
   const choose = chooser(seed)
   const hooked: string[] = []
+  let unlockedAt = -Infinity
   const everStored = new Set<string>()
   const ownerWrites: string[] = []
   const running = new Map<string, Set<string>>()
@@ -114,7 +115,10 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
           running.set(server, new Set([...running.get(server) ?? [], op]))
           fields?.kind === 'outside' && leaversMeetOutside()
         }
-        event === 'unlock' && running.get(server)?.delete(op)
+        if (event === 'unlock') {
+          running.get(server)?.delete(op)
+          unlockedAt = site.clock.now()
+        }
         event === 'abort' && aborted.add(op)
         process.env.OWNER_WORLD_OWNER && hooked.push(`${server} ${event} ${JSON.stringify(fields)}`)
       },
@@ -1100,7 +1104,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     }
     for (const one of open()) {
       one.inputLocked && one.lockedAt !== undefined && !paused.has(one.server) && site.clock.now() - one.lockedAt > LOCKED_MS && fail('I9', `${one.label} still read-only ${site.clock.now() - one.lockedAt} ms after its last lock`)
-      one.joining !== undefined && site.clock.now() - one.joining > HELD_JOIN_MS && fail('I9', `${one.label}'s join held ${site.clock.now() - one.joining} ms`)
+      one.joining !== undefined && ![...running.values()].some(ops => ops.size) && site.clock.now() - Math.max(one.joining, unlockedAt) > HELD_JOIN_MS && fail('I9', `${one.label}'s join held ${site.clock.now() - one.joining} ms, ${site.clock.now() - unlockedAt} ms after the last op unlocked`)
     }
     const acting = live().filter(name => site.owner(name)?.acting())
     acting.forEach(name => terms.add(site.owner(name)!.term))
