@@ -1,18 +1,18 @@
-// One window's text session over the fake server, as the person signed in on its tab or nobody the tab knows, the page's requests for editor IDs answered by it, with a recording saver, a stand-in editor whose ports lock input and hold keys as the real one does, and typing into whichever doc the editor was last built on.
+// One window's text session over the fake server, signing the page's cookie in as someone else when told, the page's requests for editor IDs answered by it, with a recording saver, a stand-in editor whose ports lock input and hold keys as the real one does, and typing into whichever doc the editor was last built on.
 import { vi } from 'vitest'
 import { ref } from 'vue'
 import * as Y from 'yjs'
 import { useTextSession } from '../../src/runtime/co-editing/text-session'
 import type { Join, TextSession } from '../../src/runtime/co-editing/contracts'
-import { issuingFetch } from './session-server'
+import { issuingFetch, signIn } from './session-server'
 import type { FakeProvider } from './session-server'
 import { peer } from './y-peers'
+
+export { ANN, BOB } from './session-server'
 
 export const LIVE = '/component/1'
 export const TEXT = `${LIVE}#html`
 export const HOST = 'site.test'
-export const ANN = '/_/users/ann'
-export const BOB = '/_/users/bob'
 export const room = (gen = 0, text = TEXT) => `${HOST}${text}@${gen}`
 
 export const textOf = (doc: Y.Doc) => peer(0, Y.encodeStateAsUpdate(doc)).text()
@@ -26,7 +26,8 @@ export function stubPage() {
   vi.stubGlobal('fetch', issuingFetch)
 }
 
-export async function sessionWindow({ text = TEXT, alone = false, connect = true, user = ANN as string | null } = {}) {
+export async function sessionWindow({ text = TEXT, alone = false, connect = true, user = undefined as string | undefined } = {}) {
+  user && signIn(user)
   const name = ref(text)
   const isAlone = ref(alone)
   const calls: unknown[][] = []
@@ -70,7 +71,6 @@ export async function sessionWindow({ text = TEXT, alone = false, connect = true
   const built = () => builds.at(-1)
   const session: TextSession = useTextSession({
     name: () => name.value,
-    user: () => user ?? undefined,
     alone: () => isAlone.value,
     baseURL: '/',
     saver: () => saver as never,

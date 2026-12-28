@@ -130,13 +130,13 @@ describe('the providers a tab opens', () => {
 describe('the editor ID a tab asks for before each join', () => {
   const answering = (status: number, body: unknown = {}) => vi.fn(async (_url: string, _init?: RequestInit) => ({ ok: status === 200, status, json: async () => body }))
 
-  test('is asked of the site\'s server under its base URL, as a POST naming the text and gen, with the page\'s cookie and kept by no cache, and is the ID and grant it answers', async () => {
-    const asked = answering(200, { clientId: Number.MAX_SAFE_INTEGER, grant: 'g' })
+  test('is asked of the site\'s server under its base URL, as a POST naming the text and gen, with the page\'s cookie and kept by no cache, and is the ID, grant and user it answers', async () => {
+    const asked = answering(200, { clientId: Number.MAX_SAFE_INTEGER, grant: 'g', user: '/_/users/ann' })
     vi.stubGlobal('fetch', asked)
 
     const issued = await askEditorId('/_api/a#html', 3, '/sub/')
 
-    expect([issued, asked.mock.calls]).toEqual([{ clientId: Number.MAX_SAFE_INTEGER, grant: 'g' }, [['/sub/_cwa/collaboration/id', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: '/_api/a#html', gen: 3 }), credentials: 'same-origin', cache: 'no-store', signal: expect.any(AbortSignal) }]]])
+    expect([issued, asked.mock.calls]).toEqual([{ clientId: Number.MAX_SAFE_INTEGER, grant: 'g', user: '/_/users/ann' }, [['/sub/_cwa/collaboration/id', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: '/_api/a#html', gen: 3 }), credentials: 'same-origin', cache: 'no-store', signal: expect.any(AbortSignal) }]]])
   })
 
   test('given no answer in 10 s is no ID, to be asked for again', async () => {
@@ -164,9 +164,10 @@ describe('the editor ID a tab asks for before each join', () => {
 
   test.each([
     ['answered 503', answering(503)],
-    ['answered with no grant', answering(200, { clientId: 7 })],
-    ['answered with an ID of 0', answering(200, { clientId: 0, grant: 'g' })],
-    ['answered with an ID past 2^53 - 1', answering(200, { clientId: 2 ** 53, grant: 'g' })],
+    ['answered with no grant', answering(200, { clientId: 7, user: '/_/users/ann' })],
+    ['answered with no user', answering(200, { clientId: 7, grant: 'g' })],
+    ['answered with an ID of 0', answering(200, { clientId: 0, grant: 'g', user: '/_/users/ann' })],
+    ['answered with an ID past 2^53 - 1', answering(200, { clientId: 2 ** 53, grant: 'g', user: '/_/users/ann' })],
     ['that can\'t reach the server', vi.fn(async () => Promise.reject(new TypeError('Failed to fetch')))],
   ])('%s is no ID, to be asked for again', async (_, asked) => {
     vi.stubGlobal('fetch', asked)

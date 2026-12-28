@@ -45,7 +45,7 @@ export interface Messages {
     | { type: 'hello', term: number, id: string, gen: number, ops: number, base: Uint8Array, notice?: string }
     | { type: 'lineage', term: number, room: string, gen: number }
   relay:
-    | { type: 'write', term: number, id: string, server: string, conn: string, kind: RequestKind, iri: string, row?: string, published?: boolean, ifMatch?: string, background: boolean, body?: Record<string, unknown> }
+    | { type: 'write', term: number, id: string, server: string, conn: string, kind: RequestKind, iri: string, row?: string, published?: boolean, ifMatch?: string, background: boolean, body?: Record<string, unknown>, within?: number }
     | { type: 'written', id: string, status: number, etag?: string, body?: unknown }
 }
 
@@ -93,7 +93,7 @@ const shapes: { [H in Hop]: Record<string, Shape> } = {
     lineage: { term: 'count', room: 'text', gen: 'count' },
   },
   relay: {
-    write: { term: 'count', id: 'text', server: 'text', conn: 'text', kind: 'request', iri: 'text', row: 'text?', published: 'flag?', ifMatch: 'text?', background: 'flag', body: 'object?' },
+    write: { term: 'count', id: 'text', server: 'text', conn: 'text', kind: 'request', iri: 'text', row: 'text?', published: 'flag?', ifMatch: 'text?', background: 'flag', body: 'object?', within: 'count?' },
     written: { id: 'text', status: 'count', etag: 'text?', body: 'json?' },
   },
 }

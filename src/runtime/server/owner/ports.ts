@@ -29,7 +29,7 @@ export interface DirectRoom {
 
 export type OpenRoom = (name: string) => Promise<DirectRoom>
 
-export interface ApiRequest { method: 'GET' | 'PATCH' | 'POST', headers: Record<string, string>, query?: Record<string, string>, body?: unknown }
+export interface ApiRequest { method: 'GET' | 'PATCH' | 'POST', headers: Record<string, string>, query?: Record<string, string>, body?: unknown, timeout?: number }
 
 export interface ApiResponse { status: number, headers: Record<string, string>, body?: unknown }
 

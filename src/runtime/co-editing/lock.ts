@@ -2,6 +2,7 @@
 import { shallowRef } from 'vue'
 import * as Y from 'yjs'
 import type { LockPorts } from './contracts'
+import { copyOf } from './copy'
 import { anyDeleted } from './delete-sets'
 import type { Messages } from './protocol'
 
@@ -75,9 +76,7 @@ export function windowLock({ doc, ports, send, expired, uncovered, unlocked }: W
       }
       stopWaiting()
       ports.lockInput()
-      const copy = new Y.Doc()
-      Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc))
-      current.value = { opId, copy }
+      current.value = { opId, copy: copyOf(doc) }
       send({ type: 'locked', opId, sv: Y.encodeStateVector(doc) })
     },
     unlock(unlock: Unlock) {

@@ -550,6 +550,14 @@ describe('a window\'s update, on the site\'s Hocuspocus', { timeout: 20_000 }, (
     expect([one.document.clientID !== two.document.clientID, one.closedWith, two.closedWith, [...new Set(world.writes().filter(({ request }) => !request.includes('collaboration_states')).map(({ cookie }) => cookie))]]).toEqual([true, undefined, undefined, ['session=a']])
   })
 
+  test('an editor ID is answered with the user its cookie names, the caller\'s own, so the window keeps its unsaved words for that person alone', async () => {
+    const world = await start()
+
+    const [ann, ben] = await Promise.all(['session=a', 'session=b'].map(cookie => world.collaboration.issue({ site: HOST, cookie, iri: LIVE, field: 'html', gen: 0, address: '127.0.0.1' })))
+
+    expect([(ann as { user?: string }).user, (ben as { user?: string }).user]).toEqual(['/_api/_/users/session=a', '/_api/_/users/session=b'])
+  })
+
   test('an editor ID is issued after asking the API one thing, who the cookie names', async () => {
     const world = await start()
     const before = site.fake.api.requests.length

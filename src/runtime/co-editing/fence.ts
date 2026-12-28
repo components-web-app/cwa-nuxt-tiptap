@@ -1,9 +1,10 @@
-// The fence a session rejoins through: the join its editor was last built on, or the record of unsaved words an earlier session of its person on its text left in the tab, whose own changes each next join takes on, even one built without deciding, what the window last saw of the owner and its last save, a rejoin's wait for the owner's hello before it builds, merges only its own words, or shows them in the conflict message, and then settles any Keep mine still pending against the fresh doc, and the record it leaves in the tab when it ends with words unsaved.
+// The fence a session rejoins through: the join its editor was last built on, or the record of unsaved words an earlier session of its person on its text left in the tab, its person being the one the server last said the cookie names, every record of anyone else dropped, whose own changes each next join takes on, even one built without deciding, what the window last saw of the owner and its last save, a rejoin's wait for the owner's hello before it builds, merges only its own words, or shows them in the conflict message, and then settles any Keep mine still pending against the fresh doc, and the record it leaves in the tab when it ends with words unsaved.
 import * as Y from 'yjs'
 import type { Conflict, Hello, Seen, TextSessionDeps } from './contracts'
+import { copyOf } from './copy'
 import type { OpenJoin } from './join'
 import { rejoin } from './rejoin'
-import { keepRecord, takeRecord } from './socket'
+import { keepRecord, keepRecordsOf, takeRecord } from './socket'
 
 export const HELLO_MS = 2000
 export const EMPTY = Y.encodeSnapshot(Y.emptySnapshot)
@@ -14,18 +15,12 @@ type Built = Pick<OpenJoin, 'text' | 'doc' | 'own'>
 interface Waiting { join: OpenJoin, hello?: Hello, timedOut: boolean, changed: boolean, held: boolean, timer?: ReturnType<typeof setTimeout> }
 
 export interface FenceDeps {
-  deps: Pick<TextSessionDeps, 'build' | 'textOf' | 'ports' | 'user'>
+  deps: Pick<TextSessionDeps, 'build' | 'textOf' | 'ports'>
   show: (shown: Conflict, words: Y.Doc) => void
   notice: (text: string | undefined) => void
   release: (replay: boolean) => void
   lockedOn: (join: OpenJoin) => boolean
   keeps: { any: () => boolean, rejoined: (doc: Y.Doc) => void }
-}
-
-function copyOf(doc: Y.Doc) {
-  const copy = new Y.Doc()
-  Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc))
-  return copy
 }
 
 export function useFence({ deps, show, notice, release, lockedOn, keeps }: FenceDeps) {
@@ -34,6 +29,7 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps }: Fence
   let seen: Seen | undefined
   let base: Uint8Array | undefined
   let waiting: Waiting | undefined
+  let user: string | undefined
 
   function build(join: OpenJoin) {
     const before = built ?? carried
@@ -46,9 +42,8 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps }: Fence
     deps.build(join, deps.ports.focused())
   }
 
-  function restore(text: string) {
-    const user = deps.user()
-    const record = user ? takeRecord(user, text) : undefined
+  function restore(text: string, person: string) {
+    const record = takeRecord(person, text)
     if (record) {
       built = { text, doc: record.doc, own: record.own }
       seen = record.seen
@@ -92,7 +87,6 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps }: Fence
     heard,
     forget() {
       const last = built ?? carried
-      const user = deps.user()
       last?.own.stop()
       user && last?.own.pastBase(base ?? EMPTY) && keepRecord(user, last.text, { doc: last.doc, own: last.own, seen, base })
       built = undefined
@@ -108,9 +102,11 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps }: Fence
       waiting && clearTimeout(waiting.timer)
       waiting = undefined
     },
-    expect(join: OpenJoin, held: boolean) {
+    expect(join: OpenJoin, held: boolean, person: string) {
       waiting && clearTimeout(waiting.timer)
-      built || carried || restore(join.text)
+      user = person
+      keepRecordsOf(person)
+      built || carried || restore(join.text, person)
       waiting = built && built.text === join.text ? { join, timedOut: false, changed: false, held: held || waiting?.held === true } : undefined
     },
     synced(join: OpenJoin) {

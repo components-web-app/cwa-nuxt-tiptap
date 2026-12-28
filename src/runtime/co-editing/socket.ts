@@ -1,4 +1,4 @@
-// The tab's one WebSocket to the site's server, how long a join or the ask before it may take, the editor ID it asks the server for before each join, a session-aware provider with a fresh document for each join that writes under that ID and names it and the pairs it kept, the same at every sign-in, the joins an action may hold open, the gen the server last named to the tab for each text, and each ended session's record of its person's unsaved words on its text, until a session builds on it or the tab signs out.
+// The tab's one WebSocket to the site's server, how long a join or the ask before it may take, the editor ID it asks the server for before each join, answered with the user the server found the cookie names, a session-aware provider with a fresh document for each join that writes under that ID and names it and the pairs it kept, the same at every sign-in, the joins an action may hold open, the gen the server last named to the tab for each text, and each ended session's record of its person's unsaved words on its text, until a session builds on it, a session of someone else joins, or the tab signs out.
 import { HocuspocusProvider, HocuspocusProviderWebsocket, WebSocketStatus } from '@hocuspocus/provider'
 import * as Y from 'yjs'
 import type { Seen } from './contracts'
@@ -13,16 +13,18 @@ export function collaborationUrl(page: Pick<Location, 'protocol' | 'host'>, base
 
 export const JOIN_MS = 10_000
 
-const isIssued = (body: unknown): body is Issued => Number.isSafeInteger((body as Issued | undefined)?.clientId) && (body as Issued).clientId >= 1 && typeof (body as Issued).grant === 'string'
+export interface IdAnswer extends Issued { user: string }
 
-export async function askEditorId(text: string, gen: number, baseURL: string): Promise<Issued | 'refused' | undefined> {
+const isAnswer = (body: unknown): body is IdAnswer => Number.isSafeInteger((body as IdAnswer | undefined)?.clientId) && (body as IdAnswer).clientId >= 1 && typeof (body as IdAnswer).grant === 'string' && typeof (body as IdAnswer).user === 'string'
+
+export async function askEditorId(text: string, gen: number, baseURL: string): Promise<IdAnswer | 'refused' | undefined> {
   try {
     const response = await fetch(routeUnder(baseURL, ID_ROUTE), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, gen }), credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(JOIN_MS) })
     if (response.status === 401 || response.status === 403) {
       return 'refused'
     }
     const body: unknown = await response.json()
-    return isIssued(body) ? body : undefined
+    return isAnswer(body) ? body : undefined
   }
   catch {
     return undefined
@@ -46,8 +48,7 @@ function createTab() {
   let socket: HocuspocusProviderWebsocket | undefined
   const opened = new Set<Held>()
   const gens = new Map<string, number>()
-  const records = new Map<string, WindowRecord[]>()
-  const recordKey = (user: string, text: string) => JSON.stringify([user, text])
+  const records = new Map<string, Map<string, WindowRecord[]>>()
 
   function tabSocket(baseURL: string) {
     return socket ??= new HocuspocusProviderWebsocket({
@@ -113,16 +114,13 @@ function createTab() {
       if (import.meta.server) {
         return
       }
-      const key = recordKey(user, text)
-      records.set(key, [...records.get(key) ?? [], record])
+      const texts = records.get(user) ?? records.set(user, new Map()).get(user)!
+      texts.set(text, [...texts.get(text) ?? [], record])
     },
-    takeRecord(user: string, text: string) {
-      const key = recordKey(user, text)
-      const kept = records.get(key)
-      const record = kept?.pop()
-      kept?.length || records.delete(key)
-      return record
+    keepRecordsOf(user: string) {
+      ;[...records.keys()].forEach(other => other === user || records.delete(other))
     },
+    takeRecord: (user: string, text: string) => records.get(user)?.get(text)?.pop(),
     closeTabSocket() {
       opened.forEach(destroy)
       gens.clear()
@@ -133,4 +131,4 @@ function createTab() {
   }
 }
 
-export const { open, connected, onSocket, holdSynced, genOf, noteGen, knownTexts, keepRecord, takeRecord, closeTabSocket } = createTab()
+export const { open, connected, onSocket, holdSynced, genOf, noteGen, knownTexts, keepRecord, keepRecordsOf, takeRecord, closeTabSocket } = createTab()

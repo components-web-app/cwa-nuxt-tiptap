@@ -1401,6 +1401,15 @@ describe('a window\'s unsaved words across its sessions in one tab', () => {
     expect([again.text(), server.text(room()), again.session.conflict.value]).toEqual(['offline Hello', 'offline Hello', undefined])
   })
 
+  test('1: a window\'s unsaved words come back to the person the server named when they were kept, whoever that is', async () => {
+    server.issuing.user = BOB
+    await remountedOffline('offline ')
+
+    const again = await mountedOnline()
+
+    expect([again.text(), server.text(room())]).toEqual(['offline Hello', 'offline Hello'])
+  })
+
   test('2: a window\'s unsaved words come back after Edit live is turned on and off', async () => {
     const window = await sessionWindow()
     server.socket().drop()
@@ -1465,12 +1474,38 @@ describe('a window\'s unsaved words across its sessions in one tab', () => {
     expect([next.text(), server.text(room())]).toEqual(['Hello', 'Hello'])
   })
 
-  test('5: a window whose person the tab doesn\'t know keeps no record, so nobody else is ever offered its words', async () => {
-    await remountedOffline('offline ', { user: null })
+  test('a record kept for one person is never offered after the cookie becomes another person\'s, even when the tab\'s auth still names the first', async () => {
+    await remountedOffline('offline ')
+    server.issuing.user = BOB
 
-    const next = await mountedOnline({ user: null })
+    const next = await mountedOnline()
 
-    expect([next.text(), server.text(room())]).toEqual(['Hello', 'Hello'])
+    expect([next.text(), server.text(room()), next.session.conflict.value]).toEqual(['Hello', 'Hello', undefined])
+  })
+
+  test('every record kept for one person goes once a window on any text joins as another, so none is offered when the cookie names the first again', async () => {
+    await remountedOffline('offline ')
+    server.issuing.user = BOB
+    await mountedOnline({ text: OTHER })
+    server.issuing.user = ANN
+
+    const again = await mountedOnline()
+
+    expect([again.text(), server.text(room())]).toEqual(['Hello', 'Hello'])
+  })
+
+  test('every record kept for one person goes once a window that joined as them rejoins as another', async () => {
+    await remountedOffline('offline ')
+    const other = await mountedOnline({ text: OTHER })
+    server.issuing.user = BOB
+    server.socket().drop()
+    server.socket().back()
+    await other.settle()
+    server.issuing.user = ANN
+
+    const again = await mountedOnline()
+
+    expect([again.text(), server.text(room())]).toEqual(['Hello', 'Hello'])
   })
 
   test('a session that takes the record its last join left names no ID whose words that record\'s last save holds', async () => {

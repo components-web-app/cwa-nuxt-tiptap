@@ -6,6 +6,8 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
+- Words you haven't saved yet are never shown to someone else who signed in on the same browser in another tab [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- A save another server makes for you is never started after the server that asked stopped waiting, so it can't land unseen [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A window joining a text just as the server lets it go is joined properly, never to a text nobody listens on [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - Words you haven't saved yet come back after a Publish rebuilds the field or Edit live is turned off and on, and never to someone else signing in on that tab [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A window opening a draft whose saved state the API failed to return reads it again, rather than loading the published version's text in its place [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
