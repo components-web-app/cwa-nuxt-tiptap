@@ -5,6 +5,7 @@ import { decodeBlob } from './signed-blobs'
 import { afterOp } from '../../src/runtime/co-editing/after-op'
 import { HELLO_MS } from '../../src/runtime/co-editing/fence'
 import { COVER_MS, holds, LOCK_EXPIRES_MS } from '../../src/runtime/co-editing/lock'
+import { deletedIn } from '../../src/runtime/co-editing/delete-sets'
 import { ownChanges } from '../../src/runtime/co-editing/own-changes'
 import type { OwnChanges } from '../../src/runtime/co-editing/own-changes'
 import { rejoin } from '../../src/runtime/co-editing/rejoin'
@@ -155,6 +156,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   const discardBack = new Set<string>()
   const histories = new Map<number, Y.Doc>()
   const pendingRows = new Set<string>()
+  const versionHashes = new Map<string, string>()
   const watchedRooms = new WeakSet<Y.Doc>()
 
   const trace = process.env.OWNER_WORLD_TRACE ? (line: string) => appendFileSync(process.env.OWNER_WORLD_TRACE!, `${line}\n`) : undefined
@@ -334,11 +336,28 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     return html
   }
 
+  function savedAfterRestart(one: Seen, copy: Y.Doc, window: Window, unlock: Unlock) {
+    const { clients } = owns.get(window)!
+    const room = Y.decodeStateVector(unlock.sv)
+    const saved = Y.decodeSnapshot(unlock.base).sv
+    const after = copyOf(copy)
+    Y.applyUpdate(after, unlock.edit)
+    const removed = Y.snapshot(after).ds
+    after.destroy()
+    const ahead = (item: Y.Item, sv: Map<number, number>) => item.id.clock + item.length > (sv.get(item.id.client) ?? 0)
+    const items = [...clients].flatMap(client => (copy.store.clients.get(client) ?? []).filter((struct): struct is Y.Item => struct instanceof Y.Item && !struct.deleted))
+    const unsent = items.filter(item => ahead(item, room))
+    const gone = items.filter(item => ahead(item, saved) && deletedIn(item, removed))
+    const words = [...unsent, ...gone].flatMap(item => item.content instanceof Y.ContentString ? item.content.str.match(WORD) ?? [] : [])
+    const above = [...clients].some(client => Y.getState(copy.store, client) > (room.get(client) ?? 0))
+    return (above || gone.length > 0) && words.filter(word => ownWord(one, word)).every(word => everStored.has(word)) && (crashed.size > 0 || restarted > -Infinity)
+  }
+
   function shownForNothing(one: Seen, copy: Y.Doc, window: Window, unlock: Unlock) {
     const saved = new Set(wordsOf(htmlAt(window, Y.decodeSnapshot(unlock.base))))
     const room = htmlAt(window, Y.createSnapshot(Y.decodeUpdate(unlock.edit).ds, Y.decodeStateVector(unlock.sv)))
     const held = new Set(wordsOf(room))
-    wordsOf(htmlOf(copy)).some(word => ownWord(one, word) && !saved.has(word) && !held.has(word)) || fail('popover', `${one.label} was shown the conflict message at ${unlock.opId} with no word of its own its last save lacks gone: ${htmlOf(copy)} became ${room}`)
+    wordsOf(htmlOf(copy)).some(word => ownWord(one, word) && !saved.has(word) && !held.has(word)) || savedAfterRestart(one, copy, window, unlock) || fail('popover', `${one.label} was shown the conflict message at ${unlock.opId} with no word of its own its last save lacks gone: ${htmlOf(copy)} became ${room}`)
   }
 
   function showConflict(one: Seen, doc: Y.Doc, held: string[]) {
@@ -703,6 +722,9 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       const current = site.api.draft
       if (current && admin.kind === 'publish') {
         removes(site.stored(), current.html)
+        for (const keeping of [...seen.values()].flatMap(one => [...one.keeping.values()])) {
+          keeping.words.filter(word => removedByOp.has(word) && !before.has(word)).forEach(word => (keeping.removed.push(word), removedByOp.delete(word)))
+        }
         site.api.publish()
       }
       else if (current) {
@@ -1004,12 +1026,14 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
 
   function rowsHeld(strict: boolean) {
     heldByRooms()
-    for (const [iri, version, state] of goneAt === undefined ? [[LIVE, site.api.live, site.api.state], [site.api.draft?.iri, site.api.draft, site.api.draftState]] as const : []) {
+    const versions = goneAt === undefined ? [[LIVE, site.api.live, site.api.state], [site.api.draft?.iri, site.api.draft, site.api.draftState]] as const : []
+    versions.forEach(([iri, version]) => version && versionHashes.set(`${iri} v${version.version}`, site.texts.hash(version.html)))
+    for (const [iri, version, state] of versions) {
       const blob = state && decodeBlob(state.state, state.htmlHash)
       if (!version || !blob || Y.snapshotContainsUpdate(heldIn(blob.gen), blob.y) || seedOfUnopened(blob, state.htmlHash)) {
         continue
       }
-      const stored = pendingRows.has(state.state) || (state.forVersion === version.version && state.htmlHash === site.texts.hash(version.html))
+      const stored = pendingRows.has(state.state) || versionHashes.get(`${iri} v${state.forVersion}`) === state.htmlHash
       stored && pendingRows.add(state.state)
       const loaded = live().some(name => site.owner(name)?.acting() && site.owner(name)?.room()?.target.iri === iri)
       const projected = new Y.Doc()

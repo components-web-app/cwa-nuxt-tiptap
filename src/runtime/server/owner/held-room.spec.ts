@@ -46,6 +46,12 @@ async function until(site: OwnerSite, done: () => boolean, within = 30_000) {
 const textOf = (site: OwnerSite, doc: Y.Doc) => site.texts.toHtml(doc)
 const forkIn = (site: OwnerSite) => site.storedState()!.y
 
+function forked(y: Uint8Array) {
+  const doc = new Y.Doc()
+  Y.applyUpdate(doc, y)
+  return doc
+}
+
 function converged(site: OwnerSite, servers: string[], windows: Window[]) {
   return [...servers.map(name => textOf(site, site.server(name).rooms.docs.get(ROOM) ?? new Y.Doc())), ...windows.map(window => window.html()), site.stored(), site.projected()]
 }
@@ -250,6 +256,30 @@ describe('an owner that stood down after a Delete draft\'s go, with its edit\'s 
     await site.advance(10_000)
 
     expect([drafted, site.owners(), outsideOps(heard), contentWrites(site, from), site.api.draft, converged(site, ['a'], [again])]).toEqual(['<p>Start drafted</p>', ['a'], ['Changed outside the editor'], [], undefined, Array.from({ length: 4 }, () => '<p>Start</p>')])
+  })
+
+  test('whose row write lands only after a change from outside, takes the text again with the row\'s edit in once and the change from outside in by an outside op', async () => {
+    const site = await createOwnerSite({ publishable: true })
+    const heard = heardOn(site)
+    const alice = await site.open('a', 'alice', { prepare: answersLocks })
+    await site.advance(1000)
+    alice.type('drafted')
+    await site.advance(3000)
+    const request = await startOp(site, 'a', deleteDraft())
+    await untilGo(site, request)
+    site.api.discard()
+    site.fault(isLiveEditRow(site), { delay: 20_000, landsAt: 3000 })
+    request.send({ type: 'done', opId: request.opId, ok: true })
+    await site.advance(1000)
+    site.api.live = { html: '<p>Start</p><p>Outside</p>', version: site.api.live.version + 1 }
+    await site.advance(3000)
+    const row = site.storedState()!
+    site.redis.restart()
+    await site.advance(30_000)
+    const again = await site.open('a', 'alice', { doc: alice.doc, prepare: answersLocks })
+    await site.advance(10_000)
+
+    expect([site.texts.toHtml(forked(row.y)), site.owners(), Y.snapshotContainsUpdate(Y.snapshot(site.server('a').rooms.doc(ROOM)), row.y), outsideOps(heard), site.api.draft, converged(site, ['a'], [again])]).toEqual(['<p>Start</p>', ['a'], true, ['Changed outside the editor'], undefined, Array.from({ length: 4 }, () => '<p>Start</p><p>Outside</p>')])
   })
 
   test.each([['before', 'first'], ['after', 'last']] as const)('on another server, with the peers\' state arriving %s the outside read, takes the text and puts the live text in by an outside op, never saving the deleted draft\'s words', async (_when, peers) => {
