@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { Hocuspocus } from '@hocuspocus/server'
 import * as Y from 'yjs'
-import { encodeMessage } from '../co-editing/protocol'
+import { decodeMessage, encodeMessage } from '../co-editing/protocol'
+import type { Messages } from '../co-editing/protocol'
 import { createFakeCwaApi } from '../../../test/utils/fake-cwa-api'
 import { fakeApi, HOST, LIVE, roomOf, serve, texts, type, until } from '../../../test/utils/site-collaboration'
 import type { FakeCwaApi } from '../../../test/utils/fake-cwa-api'
@@ -19,6 +20,8 @@ import { createGrants, GRANT_MS } from './access/grants'
 import type { GrantScope } from './access/grants'
 import { seedClientId } from './text/y-document'
 import { namesOf } from './owner/names'
+import { personKey } from './access/access'
+import type { Collaboration } from './collaboration'
 
 const issuing = vi.hoisted(() => ({ next: [] as number[] }))
 const site = vi.hoisted(() => ({ fake: undefined as unknown as FakeCwaApi, settings: {} as Record<string, unknown>, linking: undefined as undefined | (() => Promise<never>), lone: undefined as undefined | { redis: import('./owner/ports').Redis } }))
@@ -264,6 +267,67 @@ describe('the site\'s Hocuspocus, on the owner, relay and pipeline', { timeout: 
     await until(() => visitor.refused && elsewhere.refused)
 
     expect([visitor.synced, elsewhere.synced, visitor.pair]).toEqual([false, false, undefined])
+  })
+
+  async function barring() {
+    const world = await start()
+    const stays = await world.open('session=b')
+    await world.synced(stays)
+    const redis = site.lone!.redis
+    const publish = redis.publish.bind(redis)
+    const told: Messages['op'][] = []
+    redis.publish = (channel, message) => {
+      channel === namesOf(TEXT).op && told.push(decodeMessage('op', message)!)
+      return publish(channel, message)
+    }
+    const barred = () => told.filter((message): message is Extract<Messages['op'], { type: 'barred' }> => message.type === 'barred')
+    const ask = () => world.collaboration.issue({ site: HOST, cookie: 'session=a', iri: LIVE, field: 'html', gen: 0, address: '127.0.0.1' })
+    return { world, barred, ask }
+  }
+
+  test('someone signed out who asks for an editor ID again is told to the text\'s relays, so their windows still leaving the text save nothing more as them', async () => {
+    const { barred, ask } = await barring()
+    site.fake.api.users['session=a'] = null
+
+    const issued = await ask()
+    await until(() => barred().length > 0)
+
+    expect([issued, barred()]).toEqual(['refused', [{ type: 'barred', term: 0, person: personKey(HOST, 'session=a') }]])
+  })
+
+  test.each([
+    ['a server error', 'unreachable', async () => {
+      site.fake.api.down = true
+    }],
+    ['no network', 'unreachable', async () => {
+      site.fake.handle = () => {
+        throw new Error('down')
+      }
+    }],
+    ['too many failed asks from its address', 'refused', async (collaboration: Collaboration) => {
+      site.fake.api.users['session=x'] = null
+      for (let at = 0; at < 300; at++) {
+        await collaboration.issue({ site: HOST, cookie: 'session=x', iri: LIVE, field: 'html', gen: 0, address: '127.0.0.1' })
+      }
+    }],
+  ])('an ask for an editor ID that meets %s tells no relay of that person, so their windows still leaving the text are saved as them', async (_, answered, given) => {
+    const { world, barred, ask } = await barring()
+    await given(world.collaboration)
+
+    const issued = await ask()
+    await new Promise(resolve => setTimeout(resolve, 50))
+
+    expect([issued, barred().filter(({ person }) => person === personKey(HOST, 'session=a'))]).toEqual([answered, []])
+  })
+
+  test('a window the API refuses as it comes back is told to its text\'s relays, so that person\'s windows still leaving the text save nothing more as them', async () => {
+    const { world, barred } = await barring()
+    site.fake.api.roles['session=a'] = 'user'
+    const refused = await world.open('session=a')
+
+    await until(() => refused.refused && barred().length > 0)
+
+    expect(barred()).toEqual([{ type: 'barred', term: 0, person: personKey(HOST, 'session=a') }])
   })
 
   test('a window whose typing the API refuses to save is told it is refused, so it goes read-only at once', async () => {

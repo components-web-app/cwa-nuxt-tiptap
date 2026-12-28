@@ -26,7 +26,7 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 0))
 async function world() {
   const fake = fakeApi()
   const real = createApiFetch(cookie => serverFetchOver(() => fake)({ cookie }) as never)
-  const auth = createAuth({ textAccess: createTextAccess(async () => real), joins: createJoinThrottle({ limit: 300, windowMs: 60_000 }), claim: () => true, letIn: () => {}, known: () => false, log: () => {}, grants, now: () => NOW })
+  const auth = createAuth({ textAccess: createTextAccess(async () => real), joins: createJoinThrottle({ limit: 300, windowMs: 60_000 }), claim: () => true, letIn: () => {}, known: () => false, log: () => {}, grants, refused: () => {}, now: () => NOW })
   const token = pairOf(grants.issue({ site: HOST, iri: LIVE, field: 'html', gen: 0, user: '/_api/_/users/session=a' }, NOW, 7))
   const context = { ...await auth({ requestHeaders: new Headers({ 'cookie': 'session=a', 'x-forwarded-host': HOST }), documentName: roomOf(), context: { address: '127.0.0.1' }, token }) }
 

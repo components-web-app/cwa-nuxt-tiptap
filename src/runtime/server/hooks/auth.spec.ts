@@ -1,10 +1,14 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { fakeApi, HOST, LIVE, roomOf, serverFetchOver } from '../../../../test/utils/site-collaboration'
+import { createRelayWorld, roomAt, SITE } from '../../../../test/utils/relay-world'
 import { TEST_SECRET } from '../../../../test/utils/signed-blobs'
 import { createApiFetch } from '../saving/api'
 import { createJoinThrottle } from '../access/join-throttle'
 import { createTextAccess } from '../access/text-of'
-import type { ApiResponse } from '../owner/ports'
+import type { ApiFetch, ApiResponse } from '../owner/ports'
+import type { Text } from '../owner/names'
+import { MISDIRECTED } from '../linking/relay-write'
+import type { Answer } from '../linking/relay-write'
 import { createGrants, GRANT_MS } from '../access/grants'
 import { pairOf as pairFor, REDIS_REASON, UNAPPLIED_REASON } from '../../co-editing/shared-text'
 import { createAuth } from './auth'
@@ -16,7 +20,7 @@ const SCOPE = { site: HOST, iri: LIVE, field: 'html', gen: 0, user: USER }
 const grants = createGrants(TEST_SECRET)
 const pairOf = (scope = SCOPE, clientId = 7, at = NOW) => pairFor(grants.issue(scope, at, clientId))
 
-function world({ limit = 300, claim = (_: number) => true, status }: { limit?: number, claim?: (id: number) => boolean, status?: number | Error } = {}) {
+function world({ limit = 300, claim = (_: number) => true, status, refused = () => {} }: { limit?: number, claim?: (id: number) => boolean, status?: number | Error, refused?: (text: Text, person: string) => void } = {}) {
   const fake = fakeApi()
   const real = createApiFetch(cookie => serverFetchOver(() => fake)({ cookie }) as never)
   const textAccess = createTextAccess(async () => status === undefined ? real : async () => status instanceof Error ? Promise.reject(status) : { status, headers: {} })
@@ -30,9 +34,10 @@ function world({ limit = 300, claim = (_: number) => true, status }: { limit?: n
     known: () => false,
     log: () => {},
     grants,
+    refused,
     now: () => NOW,
   })
-  const join = (cookie = 'session=a', token = pairOf(), documentName = roomOf()) => auth({ requestHeaders: new Headers({ 'cookie': cookie, 'x-forwarded-host': HOST }), documentName, context: { address: '127.0.0.1' }, token })
+  const join = (cookie = 'session=a', token = pairOf(), documentName = roomOf(), host = HOST) => auth({ requestHeaders: new Headers({ 'cookie': cookie, 'x-forwarded-host': host }), documentName, context: { address: '127.0.0.1' }, token })
   return { fake, join, letIn, claimed }
 }
 
@@ -192,5 +197,63 @@ describe('a join\'s fresh editor ID, the first its token names', () => {
     const person = await join('session=a', [pairOf({ ...SCOPE, user: '/_api/_/users/session=b' }, 8), pairOf(SCOPE, 7)].join(','))
 
     expect([person.fresh, claimed]).toEqual([undefined, []])
+  })
+})
+
+describe('someone the API refuses as they come back', () => {
+  const WRITE = { kind: 'write', iri: LIVE, background: false, body: {} } as const
+
+  async function leftTyping({ servers = ['a'], at = 'a' }: { servers?: string[], at?: string } = {}) {
+    const fetch = vi.fn<ApiFetch>(async () => ({ status: 200, headers: {}, body: {} }))
+    const relays = await createRelayWorld({ servers, fetch })
+    const leaving = await relays.open({ server: at, cookie: 'session=a' })
+    await relays.say({ type: 'owner', server: 'owner' }, 1)
+    leaving.type('unsaved ')
+    await relays.advance(0)
+    leaving.close()
+    await relays.advance(0)
+    return { relays, leaving, fetch }
+  }
+
+  test('a window refused when it comes back lets go of the same person\'s leaving window on that server, so nothing more is saved as them', async () => {
+    const { relays, leaving, fetch } = await leftTyping()
+    let saving: Promise<Answer> | undefined
+    const { fake, join } = world({ refused: (text, person) => {
+      relays.relay().barred(text, person)
+      saving = relays.relay().run(leaving.id, WRITE, 1)
+    } })
+    fake.api.refuse['session=a'] = { all: 403 }
+
+    await join('session=a', '', roomAt(), SITE).catch(() => {})
+    const answer = await saving!
+
+    expect([answer.status, fetch.mock.calls.length, relays.of('refused').map(({ conn, undo }) => [conn, undo.length > 0])]).toEqual([MISDIRECTED, 0, [[leaving.id, true]]])
+  })
+
+  test('a window refused when it comes back lets go of the same person\'s leaving window on another server, so nothing more is saved as them', async () => {
+    const { relays, leaving, fetch } = await leftTyping({ servers: ['a', 'b'], at: 'b' })
+    const { fake, join } = world({ refused: (text, person) => relays.relay('a').barred(text, person) })
+    fake.api.refuse['session=a'] = { all: 401 }
+
+    await join('session=a', '', roomAt(), SITE).catch(() => {})
+    await relays.advance(0)
+    const answer = await relays.relay('b').run(leaving.id, WRITE, 1)
+
+    expect([answer.status, fetch.mock.calls.length, relays.of('refused').map(({ conn, undo }) => [conn, undo.length > 0])]).toEqual([MISDIRECTED, 0, [[leaving.id, true]]])
+  })
+
+  test.each([
+    ['a server error', { status: 502 }],
+    ['no network', { status: new Error('down') }],
+    ['too many failed joins from its address', { limit: 0 }],
+  ])('a window that can\'t connect for another reason, here %s, leaves the same person\'s leaving window to be saved as them', async (_, given) => {
+    const { relays, leaving, fetch } = await leftTyping()
+    const { join } = world({ ...given, refused: (text, person) => relays.relay().barred(text, person) })
+
+    await join('session=a', '', roomAt(), SITE).catch(() => {})
+    await relays.advance(0)
+    const answer = await relays.relay().run(leaving.id, WRITE, 1)
+
+    expect([answer.status, fetch.mock.calls.length, relays.of('refused')]).toEqual([200, 1, []])
   })
 })

@@ -23,7 +23,7 @@ export const LIVE = '/_api/component/html_contents/1'
 
 export interface Call { server: string, url: string, request: ApiRequest, response?: ApiResponse, at: number }
 
-type Fault = 'lost' | 'hang' | 'lands-late' | number | { delay: number, landsAt?: number } | ((call: Call) => ApiResponse | undefined)
+type Fault = 'lost' | 'hang' | 'lands-late' | number | { delay: number, landsAt?: number, status?: number } | ((call: Call) => ApiResponse | undefined)
 
 type ToWindow = Messages['toWindow']
 
@@ -157,7 +157,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
       return new Promise((_, reject) => clock.after(fault.delay, () => reject(new Error('timeout'))))
     }
     if (typeof fault === 'object') {
-      return new Promise(resolve => clock.after(fault.delay, () => resolve(call.response = answer(call))))
+      return new Promise(resolve => clock.after(fault.delay, () => resolve(call.response = fault.status === undefined ? answer(call) : { status: fault.status, headers: {}, body: { detail: 'fault' } })))
     }
     if (typeof fault === 'number') {
       call.response = { status: fault, headers: {}, body: { detail: 'fault' } }
