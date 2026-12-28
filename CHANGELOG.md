@@ -6,6 +6,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
+- Deleting a draft while its server stops can no longer bring the draft's words back as typing [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - Someone whose access is taken away while a window of theirs is closing has nothing of theirs saved from it [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - Typing left unsaved when a change from outside or an op only let saves go again is saved at once, without waiting for more typing [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A save whose answer was lost while the text changed outside is no longer taken as refused, so its op never leaves the saved state ahead of the room [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
