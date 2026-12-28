@@ -71,6 +71,19 @@ describe('keep mine', () => {
     expect([world.html(), world.of('lock').map(({ opId }) => opId), world.of('fail').map(({ opId, reason }) => [opId, reason])]).toEqual(['<p>Earlier</p>', ['restore-1'], [['keep-1', MISSED_AN_OP]]])
   })
 
+  test('a keep decided before an op\'s edit reached its window fails, though an op that changed nothing ran after that edit', async () => {
+    const { world, pipeline } = restoredFirst()
+    const seen = world.room.saved.y
+    world.start(restore(), { opId: 'restore-1', person: 'Ann' })
+    await world.advance(2000)
+    pipeline.refuse('b-gone', [], new Uint8Array())
+    await world.advance(2000)
+    world.start(keepOf('<p>Mine</p>', seen), { opId: 'keep-1', server: 'b', conn: 'b-keeper' })
+    await world.advance(2000)
+
+    expect([world.html(), world.of('fail').map(({ opId, reason }) => [opId, reason])]).toEqual(['<p>Earlier</p>', [['keep-1', MISSED_AN_OP]]])
+  })
+
   test('a keep whose window holds the last op\'s edit replaces what others typed since', async () => {
     const { world } = restoredFirst()
     world.start(restore(), { opId: 'restore-1', person: 'Ann' })

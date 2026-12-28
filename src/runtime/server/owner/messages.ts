@@ -1,6 +1,7 @@
-// Handles what a text's owner hears from the relays, once each though this server's relay also passes it on directly: operations, claims of typing, presence, leavers, refusals, refresh hints that find the text changed or gone, hellos asked, and a newer owner.
+// Handles what a text's owner hears from the relays, held from before it takes the lease until its room loads and then in the order heard, once each though this server's relay also passes it on directly: operations, claims of typing, presence, leavers, refusals, refresh hints that find the text changed or gone, hellos asked, and a newer owner.
 import * as Y from 'yjs'
 import { encodeMessage } from '../../co-editing/protocol'
+import { createInbox } from '../linking/inbox'
 import type { Holder } from '../saving/proxy'
 import type { Op, OpBody, Pipeline, SaveOutcome, TextRoom } from './core'
 import type { People } from './people'
@@ -29,7 +30,7 @@ export interface HeardDeps {
 
 export function createHeard(deps: HeardDeps) {
   const { people, pipeline } = deps
-  let asks: Ask[] = []
+  const inbox = createInbox<Op>()
   const recent = new Map<string, number>()
 
   function repeated(message: Op) {
@@ -63,7 +64,7 @@ export function createHeard(deps: HeardDeps) {
       case 'done':
         return pipeline.heard(message)
       case 'ask':
-        return room ? answer(message, room) : asks.push(message)
+        return room && answer(message, room)
       case 'typed':
         if (room && stale(room, message.room)) {
           return
@@ -103,10 +104,12 @@ export function createHeard(deps: HeardDeps) {
   }
 
   return {
-    heard,
-    loaded(room: TextRoom) {
-      asks.forEach(ask => answer(ask, room))
-      asks = []
+    heard: (message: Op) => inbox.put(message),
+    loaded() {
+      inbox.open((message) => {
+        heard(message)
+      })
     },
+    close: () => inbox.close(),
   }
 }

@@ -26,6 +26,8 @@ const WORK_MS = 30_000
 
 type Outside = Extract<Fresh, { gone: false }>
 
+const namesDraft = (fresh: Outside) => typeof (fresh.item as { draftResource?: unknown } | undefined)?.draftResource === 'string'
+
 export interface Run {
   started: Started
   acks: Map<string, { conns: Set<string>, sv: Map<number, number> }>
@@ -95,7 +97,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
   async function settle(started: Started, outside: Outside): Promise<'run' | 'none' | 'again'> {
     try {
       started.tries && await new Promise(resolve => core.clock.after(outsideWait(started.tries!)!, () => resolve(undefined)))
-      if (started.tries || outside.iri !== core.room().target.iri) {
+      if (started.tries || outside.iri !== core.room().target.iri || namesDraft(outside)) {
         const fresh = await settledRead(core.room, iri => latest(core.fresh, iri, core.text.iri).then(read => read.fresh))
         if (!fresh || fresh.gone) {
           fresh && addGone()
@@ -156,6 +158,9 @@ export function createPipeline(core: OwnerCore): Pipeline {
       const ok = desc.action === 'go' ? await ctx.go() : true
       acting()
       ok || await desc.failed?.(ctx)
+      if (!ok && current.done === undefined) {
+        throw new Aborted('undone')
+      }
       const untouched = core.room().target
       const own: Change = ok ? await desc.edit(ctx) : undefined
       const moved = core.room().target
@@ -175,7 +180,8 @@ export function createPipeline(core: OwnerCore): Pipeline {
         }
         putEdit(core, planned)
       }
-      edited = last = planned
+      edited = planned
+      planned.changed && (last = planned)
       await desc.after?.(ctx)
       said = desc.notice(ctx) ?? (folded && edited.changed ? noticeOf('outside') : undefined)
     }

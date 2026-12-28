@@ -1,4 +1,4 @@
-// One text as one relay holds it: its windows, the highest owner term it has heard, its op channel heard one message at a time in the order it came, so no message passes an unlock still flushing, and the lock of an operation already running, read when it began to listen and again as each window joins, and its part in the text's locks, hellos, saves, lineage, presence and refusals.
+// One text as one relay holds it: its windows, the highest owner term it has heard, below which it takes only the unlock of a lock it still holds, its op channel heard one message at a time in the order it came, so no message passes an unlock still flushing, and the lock of an operation already running, read when it began to listen and again as each window joins, and its part in the text's locks, hellos, saves, lineage, presence and refusals.
 import type * as Y from 'yjs'
 import { decodeMessage } from '../../co-editing/protocol'
 import type { Messages } from '../../co-editing/protocol'
@@ -6,6 +6,7 @@ import { namesOf } from '../owner/names'
 import type { Text } from '../owner/names'
 import type { Bus } from '../owner/bus'
 import type { Clock, Redis } from '../owner/ports'
+import { createInbox } from '../linking/inbox'
 import { createRelayOps } from './ops'
 import type { CloseWhy, OpConnection } from './ops'
 import { createHellos } from './hello'
@@ -59,18 +60,12 @@ export async function holdText(text: Text, deps: HeldDeps) {
     lost: deps.lost,
   })
 
-  let behind: Promise<void> | undefined
-  function heard(message: Op) {
-    const turn = behind ? behind.then(() => hear(message)) : hear(message)
-    if (turn) {
-      const next = turn.catch(() => {})
-      behind = next
-      next.then(() => behind === next && (behind = undefined))
-    }
-  }
+  const inbox = createInbox<Op>()
+  inbox.open(hear)
+  const heard = (message: Op) => inbox.put(message)
 
   function hear(message: Op) {
-    if (message.term < held.highest) {
+    if (message.term < held.highest && !(message.type === 'unlock' && ops.lockIds().includes(message.opId))) {
       return undefined
     }
     const passed = ops.heard(message)
@@ -79,6 +74,7 @@ export async function holdText(text: Text, deps: HeldDeps) {
         held.highest = message.term
         deps.claims(conns)
         refusals.resend()
+        hellos.resend()
         ops.restart()
         break
       case 'saved':
