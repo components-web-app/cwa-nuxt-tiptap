@@ -56,14 +56,6 @@ describe('compaction on load', () => {
     expect([await run(), writes]).toEqual([undefined, []])
   })
 
-  test('a write with no answer that landed counts as compacted', async () => {
-    const landed = { iri: '/s/1', version: 5, lineage: 'l-new' } as Row
-    const { run } = world({ write: async () => undefined, reread: async () => landed })
-    const made = await run()
-
-    expect(made !== 'failed' && made && [made.gen, made.row]).toEqual([3, landed])
-  })
-
   test('a write that failed with the row still as fenced loads the history as it is', async () => {
     const { run } = world({ write: async () => undefined })
 

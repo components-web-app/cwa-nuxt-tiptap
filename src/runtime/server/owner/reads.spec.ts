@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
 import { blobs, TEST_TEXT } from '../../../../test/utils/signed-blobs'
 import type { Answer, OwnerRequest } from '../linking/relay-write'
+import { createApiWrites } from '../saving/api-writes'
 import { createReads, ReadFailed } from './reads'
 import { createStateBlobs } from '../text/state-blob'
 
@@ -14,10 +15,12 @@ const stored = (version = 4) => ({ '@id': ROW, 'state': blobs.encode(blob, 'h'),
 
 function api(answer: (request: OwnerRequest) => Answer) {
   const sent: OwnerRequest[] = []
-  const reads = createReads({ field: 'html', live: LIVE, blobs, request: async (request) => {
+  const request = async (request: OwnerRequest) => {
     sent.push(request)
     return answer(request)
-  } })
+  }
+  const writes = createApiWrites({ acting: () => true, send: request, readers: () => [{ server: 's', conn: 'c' }] })
+  const reads = createReads({ field: 'html', live: LIVE, blobs, request, write: writes.write })
   return { reads, sent }
 }
 
@@ -26,8 +29,8 @@ const items: Record<string, Record<string, unknown>> = {
   [DRAFT]: { '@id': DRAFT, 'html': '<p>Draft</p>', '_metadata': { version: 1 } },
 }
 
-const answers = (request: OwnerRequest): Answer => request.kind === 'rows'
-  ? { status: 200, body: { member: request.iri === DRAFT ? [stored()] : [] } }
+const answers = (request: OwnerRequest, row: unknown = stored()): Answer => request.kind === 'rows'
+  ? { status: 200, body: { member: request.iri === DRAFT ? [row] : [] } }
   : { status: 200, body: items[request.iri] }
 
 describe('the owner\'s reads', () => {
@@ -104,8 +107,8 @@ describe('the owner\'s reads', () => {
   test('a row write whose answer never came is read back, and has landed when the row holds what was sent', async () => {
     let held = stored(4)
     const { reads, sent } = api((request) => {
-      if (request.kind === 'rows') {
-        return { status: 200, body: { member: [held] } }
+      if (request.kind !== 'writeRow') {
+        return answers(request, held)
       }
       held = { ...stored(5), state: request.body!.state as string, htmlHash: 'hash' }
       return { status: 0 }
@@ -131,8 +134,8 @@ describe('the owner\'s reads', () => {
     let held = stored(4)
     let writes = 0
     const { reads } = api((request) => {
-      if (request.kind === 'rows') {
-        return { status: 200, body: { member: [held] } }
+      if (request.kind !== 'writeRow') {
+        return answers(request, held)
       }
       if (++writes === 1) {
         return { status: 0 }
@@ -148,6 +151,6 @@ describe('the owner\'s reads', () => {
   test('a new row whose answer never came is read back, but never created again', async () => {
     const { reads, sent } = api(request => request.kind === 'rows' ? { status: 200, body: { member: [] } } : { status: 0 })
 
-    expect([await reads.writeRow({ iri: DRAFT, version: 1, row: undefined }, blob, 'hash'), sent.map(({ kind }) => kind)]).toEqual([undefined, ['createRow', 'rows']])
+    expect([await reads.writeRow({ iri: DRAFT, version: 1, row: undefined }, blob, 'hash'), sent.map(({ kind }) => kind)]).toEqual([undefined, ['createRow', 'read', 'rows']])
   })
 })

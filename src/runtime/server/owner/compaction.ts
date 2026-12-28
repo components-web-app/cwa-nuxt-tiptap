@@ -35,8 +35,5 @@ export async function compactOnLoad({ redis, key, history, fenced, seed, html, n
     return { ...made, row }
   }
   const now = await reread().catch(() => undefined)
-  if (now?.lineage === made.lineage) {
-    return { ...made, row: now }
-  }
   return now && now.version === fenced?.version ? undefined : 'failed'
 }

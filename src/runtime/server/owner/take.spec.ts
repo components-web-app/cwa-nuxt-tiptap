@@ -348,6 +348,37 @@ describe('taking a text', () => {
     expect([window.html(), site.owners()]).toEqual(['<p>Winner</p>', ['a']])
   })
 
+  test('a seed written over a row it couldn\'t read, refused because another server wrote the row first, loads that row', async () => {
+    const site = await createOwnerSite({ live: { html: '<p>Start</p>', version: 1 }, state: rowFor(['Old'], { signedWith: createStateBlobs('another secret, of at least 32 characters').of(TEST_TEXT) }) })
+    site.fault(call => isState(call) && call.request.method === 'PATCH', () => {
+      site.api.state = { ...row(0, ['Winner']), forVersion: 1, version: 7 }
+      return { status: 412, headers: {}, body: {} }
+    })
+    const window = await site.open('a')
+    await site.advance(1000)
+
+    expect([window.html(), site.owners()]).toEqual(['<p>Winner</p>', ['a']])
+  })
+
+  test('a new row whose create was refused, and that lands only after it was read back, is never taken for another server\'s', async () => {
+    const logs: string[] = []
+    const site = await createOwnerSite({ live: { html: '<p>Start</p>', version: 1 }, hooks: () => ({ log: event => logs.push(event) }) })
+    let created: Record<string, unknown> | undefined
+    site.fault(call => isState(call) && call.request.method === 'POST', (call) => {
+      created = call.request.body as Record<string, unknown>
+      return { status: 503, headers: {}, body: {} }
+    })
+    site.fault(call => isState(call) && call.request.method === 'GET' && !!created, () => undefined)
+    site.fault(call => isState(call) && call.request.method === 'GET' && !!created, () => {
+      site.api.state = { ...created, version: 1 } as typeof site.api.state
+      return undefined
+    })
+    await site.open('a')
+    await site.advance(1000)
+
+    expect([logs.includes('stand-down'), await site.lease()]).toEqual([false, null])
+  })
+
   test('a 500 creating the row, with none stored after it, fails the load', async () => {
     const site = await createOwnerSite()
     site.fault(call => isState(call) && call.request.method === 'POST', 500)

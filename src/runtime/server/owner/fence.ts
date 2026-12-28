@@ -1,32 +1,29 @@
-// Fences a text's row for a new term: a write of the term and this server, and a new generation when given one, with If-Match on the row just read and no forVersion, read again and tried again while the row's term is lower, and given up once a higher term holds it.
+// Fences a text's row for a new term: a write of the term and this server, and a new generation when given one, with If-Match on the row just read and no forVersion, read again and tried again while the row's term is lower, and given up once a higher term holds it or the write's outcome stays unknown.
 import type { TextBlobs } from '../text/state-blob'
 import { readRow } from '../text/state-row'
 import type { Row } from '../text/state-row'
-import type { Answer, OwnerRequest } from '../linking/relay-write'
+import { MISDIRECTED } from '../linking/relay-write'
+import type { WriteOf, Written } from '../saving/api-writes'
+import type { Fresh } from './core'
 
 const TRIES = 5
 
 export type Fenced = { row: Row } | { higher: Row } | { failed: number }
 
-export async function fenceRow({ iri, row, term, server, gen, blobs, send, reread }: { iri: string, row: Row, term: number, server: string, gen?: number, blobs: TextBlobs, send: (request: OwnerRequest) => Promise<Answer>, reread: () => Promise<Row | undefined> }): Promise<Fenced> {
+export async function fenceRow({ iri, row, term, server, gen, blobs, write, readBack, reread }: { iri: string, row: Row, term: number, server: string, gen?: number, blobs: TextBlobs, write: (write: WriteOf) => Promise<Written>, readBack: () => Promise<Fresh>, reread: () => Promise<Row | undefined> }): Promise<Fenced> {
   let held: Row | undefined = row
-  const sent = new Set<string>()
   for (let tries = 0; held && tries < TRIES; tries++) {
-    if (held.term === term && sent.has(held.state)) {
-      return { row: held }
-    }
     if (held.term >= term) {
       return { higher: held }
     }
     const state = blobs.encode({ y: held.y, gen: gen ?? held.gen, lineage: held.lineage, term, server, ops: held.ops }, held.htmlHash)
-    sent.add(state)
-    const answer = await send({ kind: 'writeRow', iri, row: held.iri, ifMatch: `"${held.version}"`, background: true, body: { state, htmlHash: held.htmlHash } })
-    const written = answer.status < 300 && answer.status >= 200 ? readRow(answer.body, blobs) : undefined
-    if (written) {
-      return { row: written }
+    const written = await write({ request: { kind: 'writeRow', iri, row: held.iri, ifMatch: `"${held.version}"`, background: true, body: { state, htmlHash: held.htmlHash } }, state, resend: false, readBack })
+    if (written.is === 'landed') {
+      const landed = written.fresh ? !written.fresh.gone && written.fresh.row : readRow(written.body, blobs)
+      return landed ? { row: landed } : { failed: 0 }
     }
-    if (answer.status !== 412 && answer.status !== 0) {
-      return { failed: answer.status }
+    if (written.is !== 'answered' || written.answer.status !== 412) {
+      return { failed: written.is === 'answered' ? written.answer.status : written.is === 'unsent' ? MISDIRECTED : 0 }
     }
     held = await reread()
   }
