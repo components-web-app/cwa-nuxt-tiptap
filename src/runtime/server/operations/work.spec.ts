@@ -24,7 +24,9 @@ describe('the action and the queue', () => {
 
   test('a restore whose `done` never comes is aborted, unlocked with nothing changed and no notice, and its starter failed', async () => {
     const { world, unlocked } = ready()
-    world.onGo = () => world.api.set(LIVE, { draft: false, version: 2, html: '<p>Restored</p>' })
+    world.onGo = () => {
+      world.api.set(LIVE, { draft: false, version: 2, html: '<p>Restored</p>' })
+    }
     world.start(restore())
     await world.advance(31_000)
 
