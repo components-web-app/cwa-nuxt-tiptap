@@ -1,4 +1,4 @@
-// The contracts between a field's editor and its text's session: the join it builds on, the lock it obeys, the conflict it shows, and the ports the editor lends so this folder never imports TipTap.
+// The contracts between a field's editor and its text's session: the join it builds on, the person it edits as, the lock it obeys, the conflict it shows, and the ports the editor lends so this folder never imports TipTap.
 import type { Ref, ShallowRef } from 'vue'
 import type * as Y from 'yjs'
 import type { Awareness } from 'y-protocols/awareness'
@@ -48,6 +48,7 @@ export interface LockPorts {
 
 export interface TextSessionDeps {
   name: () => string
+  user: () => string | undefined
   alone: () => boolean
   baseURL: string
   saver: () => CwaFieldSaver

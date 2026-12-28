@@ -1,4 +1,4 @@
-// Joins the field's shared text through co-editing's session, lends it the editor's lock, and says when the field edits alone, through its model, instead.
+// Joins the field's shared text through co-editing's session as the person signed in, lends it the editor's lock, and says when the field edits alone, through its model, instead.
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { LockPorts } from '../co-editing/contracts'
 import { encodeMessage } from '../co-editing/protocol'
@@ -82,6 +82,7 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
   const saver = useCwaFieldSaver(() => aloneByDesign.value || signedOut.value ? undefined : iri(), field, { flush: () => session.flush(), label })
   const session = useTextSession({
     name: () => name.value,
+    user: () => $cwa.auth.user?.['@id'],
     alone: () => aloneByDesign.value || offline.value,
     baseURL: useRuntimeConfig().app.baseURL,
     saver: () => saver,
