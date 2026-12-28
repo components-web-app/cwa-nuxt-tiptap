@@ -1,4 +1,4 @@
-// Joins a window's session to its text on this server's relay once the guard lets it in, as the person keyed by its socket, room and session, and lets go of the holder its room's load used.
+// Joins a window's session to its text on this server's relay once the guard lets it in, as the person keyed by its socket, room and session, then opens its inbox to the relay, closed on a refusal, and lets go of the holder its room's load used.
 import type { Connection, connectedPayload } from '@hocuspocus/server'
 import type { Relay } from '../relay/relay'
 import type { CollaborationLog } from '../collaboration-log'
@@ -15,13 +15,16 @@ export function createJoin({ refusal, sessions, siteOf, log }: { refusal: (conne
     const refused = await refusal(connection)
     if (refused) {
       connection.close(refused)
+      context.inbox?.close()
       context.loader && relay.leave(context.loader)
       return
     }
     context.id = sessionIdOf(connection)
     sessions.add(context, connection)
     log('opened', { document: documentName })
-    await relay.join({ id: context.id, text: context.text, iri: context.iri, room: documentName, doc: connection.document, cookie: context.cookie, canWrite: true })
+    const id = context.id
+    await relay.join({ id, text: context.text, iri: context.iri, room: documentName, doc: connection.document, cookie: context.cookie, canWrite: true })
+    context.inbox?.open(sent => 'message' in sent ? relay.heard(id, sent.message) : void relay.flush(id).then(sent.flushed))
     context.loader && relay.leave(context.loader)
     context.loader = undefined
   }
