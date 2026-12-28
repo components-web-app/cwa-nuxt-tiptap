@@ -1057,7 +1057,7 @@ describe('a lock', () => {
     server.set(room(), 'Restored')
     server.unlock(room(), { saved: prior })
     await window.settle()
-    window.session.conflict.value = undefined
+    window.session.useTheirs()
     window.type('more ')
     await window.settle()
     server.socket().drop()
