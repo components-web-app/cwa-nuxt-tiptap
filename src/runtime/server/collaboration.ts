@@ -109,7 +109,7 @@ export async function createCollaboration(secret: string) {
     onLoadDocument: createLoad({ server, clock, blobs, remembered: text => rememberedGen(redis, text), siteOf: relayOf }),
     connected: createJoin({ refusal: guard.refusal, sessions, siteOf: relayOf, log }),
     onDisconnect: createLeave({ sessions, siteOf: relayOf, forget: key => access.forget(key), log }),
-    onStateless: createStateless({ siteOf: relayOf }),
+    onStateless: createStateless(),
     async afterUnloadDocument({ documentName }) {
       log('unloaded', { document: documentName })
     },

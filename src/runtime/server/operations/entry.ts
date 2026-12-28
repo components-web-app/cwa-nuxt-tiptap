@@ -1,7 +1,8 @@
-// Answers the plain request a socketless admin sends to start or finish an operation: only a publish, delete or restore is read from it, the open request is a connection of its own on the relay, a start is answered at go or fail, and a done once the operation unlocks.
+// Answers the plain request a socketless admin sends to start or finish an operation: only a publish, delete or restore is read from it, the open request is a connection of its own on the relay whose start or done is heard once it has joined, a start is answered at go or fail, and a done once the operation unlocks.
 import { roomName } from '../../co-editing/room-name'
 import { decodeMessage, isCount } from '../../co-editing/protocol'
 import type { Messages, Operation } from '../../co-editing/protocol'
+import { createInbox } from '../linking/inbox'
 import type { Text } from '../owner/names'
 import type { Clock } from '../owner/ports'
 
@@ -67,8 +68,10 @@ export function createOpEntry({ relay, clock, newId }: { relay: EntryRelay, cloc
         })
         closed.then(() => finish({ fail: 'closed' }), () => finish({ fail: 'closed' }))
       })
+      const inbox = createInbox<Messages['fromWindow']>()
+      inbox.put(body.type === 'start' ? { type: 'start', opId: body.opId, op: body.op } : { type: 'done', opId: body.opId, ok: body.ok })
       await relay.join({ id, text, iri, room, cookie, canWrite: true })
-      relay.heard(id, body.type === 'start' ? { type: 'start', opId: body.opId, op: body.op } : { type: 'done', opId: body.opId, ok: body.ok })
+      inbox.open(message => relay.heard(id, message))
       const result = await answer
       relay.leave(id)
       return result

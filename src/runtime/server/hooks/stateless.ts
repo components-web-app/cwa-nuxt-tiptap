@@ -1,7 +1,6 @@
-// Hands each co-editing message a window sends to the relay as that window's, and answers its flush with the stored item once a save holds its typing.
+// Puts each co-editing message and flush a window sends into its session's inbox, the flush with its answer: the stored item once a save holds its typing.
 import type { onStatelessPayload } from '@hocuspocus/server'
 import { decodeMessage } from '../../co-editing/protocol'
-import type { Relay } from '../relay/relay'
 import { isPerson } from './sessions'
 
 function readFlush(payload: string) {
@@ -14,22 +13,18 @@ function readFlush(payload: string) {
   }
 }
 
-export function createStateless({ siteOf }: { siteOf: (site: string) => Promise<{ relay: Relay }> }) {
+export function createStateless() {
   return async function onStateless({ payload, connection }: Pick<onStatelessPayload, 'payload' | 'connection'>) {
     const person = connection.context
-    if (!isPerson(person) || !person.id) {
+    if (!isPerson(person)) {
       return
     }
-    const { relay } = await siteOf(person.site)
     const message = decodeMessage('fromWindow', payload)
     if (message) {
-      relay.heard(person.id, message)
+      person.inbox?.put({ message })
       return
     }
     const flush = readFlush(payload)
-    if (flush) {
-      const saved = await relay.flush(person.id)
-      connection.sendStateless(JSON.stringify(saved ? { flushed: flush, saved } : { flushed: flush, failed: 0 }))
-    }
+    flush && person.inbox?.put({ flushed: saved => connection.sendStateless(JSON.stringify(saved ? { flushed: flush, saved } : { flushed: flush, failed: 0 })) })
   }
 }

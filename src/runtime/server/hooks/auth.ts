@@ -1,4 +1,4 @@
-// Lets a window in by its cookie: a room named for the site it reached and by its text's published IRI, a text the API lets that person edit, the user the API names them, as its own editor IDs those its token names whose grant verifies for that room and user, the first of them claimed as its fresh one, an address that failed to join too often refused first, and a join the API could not answer for closed to be tried again.
+// Lets a window in by its cookie, with an inbox for what it sends: a room named for the site it reached and by its text's published IRI, a text the API lets that person edit, the user the API names them, as its own editor IDs those its token names whose grant verifies for that room and user, the first of them claimed as its fresh one, an address that failed to join too often refused first, and a join the API could not answer for closed to be tried again.
 import type { onAuthenticatePayload } from '@hocuspocus/server'
 import { parseRoom } from '../../co-editing/room-name'
 import { personKey } from '../access/access'
@@ -9,8 +9,9 @@ import { isRefusal, Refused } from '../access/text-of'
 import type { TextAccess } from '../access/text-of'
 import type { createJoinThrottle } from '../access/join-throttle'
 import type { CollaborationLog } from '../collaboration-log'
+import { createInbox } from '../linking/inbox'
 import { closeError, SESSION_CLOSES } from './closes'
-import type { Person } from './sessions'
+import type { Person, Sent } from './sessions'
 
 export function createAuth({ textAccess, joins, letIn, known, log, grants, claim, now = Date.now }: {
   textAccess: TextAccess
@@ -36,7 +37,7 @@ export function createAuth({ textAccess, joins, letIn, known, log, grants, claim
         }
         const { text, target, user } = await textAccess.editorOf(site, cookie, room.iri, room.field)
         const ids = grants.verified(pairs, { site, iri: room.iri, field: room.field, gen: room.gen, user }, now())
-        return { id: '', key, user, cookie, site, text, iri: room.iri, room: documentName, target, ids }
+        return { id: '', key, user, cookie, site, text, iri: room.iri, room: documentName, target, ids, inbox: createInbox<Sent>() }
       }, known(key))
     }
     catch (error) {

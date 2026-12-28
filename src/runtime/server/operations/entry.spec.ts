@@ -5,14 +5,18 @@ import type { EntryBody, EntryRelay } from './entry'
 import { createFakeRedis } from '../../../../test/utils/fake-redis'
 import { createFakeClock } from '../../../../test/utils/fake-clock'
 import { LIVE, restore } from '../../../../test/utils/ops-core'
+import { deferred } from '../../../../test/utils/deferred'
 
 const text = { site: 'site.test', iri: LIVE, field: 'html' }
 
-function entryOn() {
+function entryOn(entering: (log: unknown[]) => Promise<unknown> = async () => {}) {
   const clock = createFakeClock(createFakeRedis())
   const log: unknown[] = []
   const relay: EntryRelay = {
-    join: async joining => void log.push(['join', joining]),
+    join: async (joining) => {
+      log.push(['join', joining])
+      await entering(log)
+    },
     heard: (id, message) => void log.push(['heard', id, message]),
     leave: id => void log.push(['leave', id]),
   }
@@ -66,6 +70,28 @@ describe('the entry route', () => {
     await clock.advance(200)
 
     expect([closing(), early, silent()]).toEqual([{ fail: 'closed' }, undefined, { fail: 'timeout' }])
+  })
+
+  test.each([
+    ['at once', async () => {}],
+    ['a turn later', () => new Promise(resolve => setTimeout(resolve, 0))],
+    ['after a hold and a renewal', async () => {
+      const held = deferred()
+      setTimeout(held.resolve, 0)
+      await held.promise
+      await Promise.resolve()
+    }],
+  ])('an admin\'s start is heard after its join, whatever order the join\'s awaits settle in: %s', async (_, settles) => {
+    const { clock, log, send, tell } = entryOn(async (log) => {
+      await settles()
+      log.push(['in'])
+    })
+    const started = send({ type: 'start', opId: 'op-1', op: restore() })
+    await new Promise(resolve => setTimeout(resolve, 5))
+    tell('entry-1', { type: 'go', opId: 'op-1' })
+    await clock.advance(0)
+
+    expect([started(), log.map(entry => (entry as unknown[])[0])]).toEqual([{ go: true }, ['join', 'in', 'heard', 'leave']])
   })
 })
 
