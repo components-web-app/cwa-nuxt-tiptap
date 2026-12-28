@@ -103,6 +103,18 @@ describe('the edit and the unlock', () => {
     expect([applyUnlock(b, unlocked()!), unlocked()!.sv, unlocked()!.notice, world.writes.length]).toEqual(['<p>Start</p>', Y.encodeStateVector(world.doc), undefined, 0])
   })
 
+  test('the unlock says whether the op\'s edit changed the room', async () => {
+    const { world, unlocked } = ready()
+    world.start(restore('/_/components/other'))
+    await world.advance(1000)
+    const unchanged = unlocked()!.changed
+    restoredTo(world, '<p>Earlier</p>')
+    world.start(restore())
+    await world.advance(1000)
+
+    expect([unchanged, unlocked()!.changed]).toEqual([false, true])
+  })
+
   test('the pipeline gives the last op\'s notice for the owner\'s hello answers', async () => {
     const { world, pipeline } = ready()
     restoredTo(world, '<p>Earlier</p>')

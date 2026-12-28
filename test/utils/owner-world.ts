@@ -311,10 +311,27 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     one.base = hello.base
   }
 
+  const unsavedMine = (one: Seen, word: string) => (moved.has(word) ? [...moved.get(word)!].at(-1) === one.label : typed.get(word) === one.cookie) && !everStored.has(word)
+
   function lostSilently(one: Seen, before: Y.Doc, after: Y.Doc, at: string) {
     const kept = new Set([...wordsOf(htmlOf(after)), ...one.conflict?.words ?? [], ...keptOf(one)])
-    const lost = wordsOf(htmlOf(before)).filter(word => (moved.has(word) ? [...moved.get(word)!].at(-1) === one.label : typed.get(word) === one.cookie) && !everStored.has(word) && !erased.has(word) && !kept.has(word))
+    const lost = wordsOf(htmlOf(before)).filter(word => unsavedMine(one, word) && !erased.has(word) && !kept.has(word))
     lost.length && fail('conflict', `${one.label} ${at} without the conflict message, losing ${lost.join(', ')} never saved: ${htmlOf(before)} became ${htmlOf(after)}`)
+  }
+
+  function roomAt(window: Window, unlock: Unlock) {
+    const whole = new Y.Doc({ gc: false })
+    Y.applyUpdate(whole, Y.encodeStateAsUpdate(window.doc))
+    const room = Y.createDocFromSnapshot(whole, Y.createSnapshot(Y.decodeUpdate(unlock.edit).ds, Y.decodeStateVector(unlock.sv)))
+    whole.destroy()
+    return room
+  }
+
+  function shownForNothing(one: Seen, copy: Y.Doc, window: Window, unlock: Unlock) {
+    const room = roomAt(window, unlock)
+    const held = new Set(wordsOf(htmlOf(room)))
+    wordsOf(htmlOf(copy)).some(word => unsavedMine(one, word) && !held.has(word)) || fail('popover', `${one.label} was shown the conflict message at ${unlock.opId} with no unsaved word of its own gone: ${htmlOf(copy)} became ${htmlOf(room)}`)
+    room.destroy()
   }
 
   function showConflict(one: Seen, doc: Y.Doc, held: string[]) {
@@ -408,9 +425,10 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     one.base = unlock.base
     one.inputLocked = false
     one.lockedAt = undefined
-    const shown = afterOp({ copy, own: owns.get(window)!, sv: unlock.sv, edit: unlock.edit, base: unlock.base, ports: PORTS })
+    const shown = afterOp({ copy, own: owns.get(window)!, changed: unlock.changed, sv: unlock.sv, edit: unlock.edit, base: unlock.base, ports: PORTS })
     const held = one.held.splice(0)
     if (shown) {
+      shownForNothing(one, copy, window, unlock)
       showConflict(one, copy, held)
     }
     else {

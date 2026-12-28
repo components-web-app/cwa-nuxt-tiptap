@@ -311,9 +311,9 @@ export function createSessionServer() {
       state.ops++
       tell(name, { type: 'lock', opId, until: Date.now() + 5000 })
     },
-    unlock(name: string, { opId = 'op-1', saved, notice }: { opId?: string, saved: Uint8Array, notice?: string }, only?: FakeProvider) {
+    unlock(name: string, { opId = 'op-1', saved, notice, changed = true }: { opId?: string, saved: Uint8Array, notice?: string, changed?: boolean }, only?: FakeProvider) {
       const doc = room(name).owner.doc
-      tell(name, { type: 'unlock', opId, ops: state.ops, sv: Y.encodeStateVector(doc), edit: Y.encodeStateAsUpdate(doc), base: saved, prior: saveOf(doc), ...(notice && { notice }) }, only)
+      tell(name, { type: 'unlock', opId, ops: state.ops, changed, sv: Y.encodeStateVector(doc), edit: Y.encodeStateAsUpdate(doc), base: saved, prior: saveOf(doc), ...(notice && { notice }) }, only)
     },
     hold(session: FakeProvider) {
       held.set(session, [])

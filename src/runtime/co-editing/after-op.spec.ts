@@ -18,7 +18,7 @@ function locked(typed?: string, { reached = true } = {}) {
   Y.applyUpdate(copy, Y.encodeStateAsUpdate(window.doc))
   const atLock = Y.encodeStateVector(room.doc)
   const ports = { lockInput: vi.fn(), heldText: vi.fn((doc: Y.Doc) => `${peer(0, Y.encodeStateAsUpdate(doc)).text()} +held`), unlockInput: vi.fn(), clearUndo: vi.fn(), focused: () => false }
-  const unlocked = (base = saved, notice?: string) => afterOp({ copy, own, sv: Y.encodeStateVector(room.doc), edit: Y.encodeStateAsUpdate(room.doc, atLock), base, ports, ...(notice && { notice }) })
+  const unlocked = (base = saved, notice?: string, changed = true) => afterOp({ copy, own, changed, sv: Y.encodeStateVector(room.doc), edit: Y.encodeStateAsUpdate(room.doc, atLock), base, ports, ...(notice && { notice }) })
   return { room, saved, window, copy, ports, unlocked }
 }
 
@@ -53,16 +53,30 @@ describe('the base rule at an unlock', () => {
     expect(unlocked(saveOf(room.doc))).toBeUndefined()
   })
 
-  test('typing that never reached the server before the lock shows the message, even with no edit', () => {
-    const { unlocked } = locked('alpha beta lost', { reached: false })
+  test('typing that never reached the server before the lock shows the message after an op that changed the text', () => {
+    const { room, unlocked } = locked('alpha beta lost', { reached: false })
+    room.set(D(P('restored')), 'restore')
 
     expect(unlocked()?.text).toBe('alpha beta lost +held')
+  })
+
+  test('typing that never reached the server before the lock never shows the message after an op that changed nothing, and the keys replay', () => {
+    const { ports, unlocked } = locked('alpha beta lost', { reached: false })
+
+    expect([unlocked(undefined, undefined, false), ports.unlockInput.mock.calls]).toEqual([undefined, [[true]]])
   })
 
   test('an op that changed nothing, as one aborted at its cut save, never shows the message to a window whose typing reached the room unsaved', () => {
     const { ports, unlocked } = locked('alpha beta unsaved')
 
-    expect([unlocked(), ports.unlockInput.mock.calls]).toEqual([undefined, [[true]]])
+    expect([unlocked(undefined, undefined, false), ports.unlockInput.mock.calls]).toEqual([undefined, [[true]]])
+  })
+
+  test('unsaved words someone else erased while an op that changed nothing held the lock never show the message', () => {
+    const { room, ports, unlocked } = locked('alpha beta mine')
+    room.set(D(P('alpha beta')), 'theirs')
+
+    expect([unlocked(undefined, undefined, false), ports.clearUndo.mock.calls.length, ports.unlockInput.mock.calls]).toEqual([undefined, 1, [[true]]])
   })
 
   test('unsaved words an edit left in place never show the message, though other text changed', () => {
