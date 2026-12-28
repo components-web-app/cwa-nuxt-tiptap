@@ -1,6 +1,7 @@
 // The fence a session rejoins through: the join its editor was last built on, or the record of unsaved words an earlier session of its person on its text left in the tab, its person being the one the server last said the cookie names, every record of anyone else dropped, whose own changes each next join takes on, even one built without deciding, what the window last saw of the owner and its last save, a rejoin's wait for the owner's hello before it builds, merges only its own words, or shows them in the conflict message, and then settles any Keep mine still pending against the fresh doc, and the record it leaves in the tab when it ends with words unsaved.
 import * as Y from 'yjs'
 import type { Conflict, Hello, Seen, TextSessionDeps } from './contracts'
+import { copyOf } from './copy'
 import type { OpenJoin } from './join'
 import { rejoin } from './rejoin'
 import { keepRecord, keepRecordsOf, takeRecord } from './socket'
@@ -20,12 +21,6 @@ export interface FenceDeps {
   release: (replay: boolean) => void
   lockedOn: (join: OpenJoin) => boolean
   keeps: { any: () => boolean, rejoined: (doc: Y.Doc) => void }
-}
-
-function copyOf(doc: Y.Doc) {
-  const copy = new Y.Doc()
-  Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc))
-  return copy
 }
 
 export function useFence({ deps, show, notice, release, lockedOn, keeps }: FenceDeps) {
