@@ -627,6 +627,9 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       const ownUnsaved = (word: string) => typed.get(word) === one.cookie && !everStored.has(word)
       ;[...wordsOf(htmlOf(docOf(one))), ...one.held, ...one.conflict?.words ?? [], ...keptOf(one)].forEach(word => (!holding && elsewhere.has(word) && !ownUnsaved(word)) || excused.add(word))
     })
+    ;[...seen.values()].filter(({ server, closed, lost, admin }) => server === victim && !lost && !admin && closed !== undefined && site.clock.now() - closed < LEAVING_MS).forEach((one) => {
+      wordsOf(htmlOf(docOf(one))).filter(word => typed.get(word) === one.cookie && !elsewhere.has(word)).forEach(word => excused.add(word))
+    })
     crashed.add(victim)
     running.delete(victim)
     paused.delete(victim)
