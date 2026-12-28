@@ -663,6 +663,9 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       const current = site.api.draft
       if (current && admin.kind === 'publish') {
         removes(site.stored(), current.html)
+        for (const keeping of [...seen.values()].flatMap(one => [...one.keeping.values()])) {
+          keeping.words.filter(word => removedByOp.has(word) && !before.has(word)).forEach(word => (keeping.removed.push(word), removedByOp.delete(word)))
+        }
         site.api.publish()
       }
       else if (current) {
