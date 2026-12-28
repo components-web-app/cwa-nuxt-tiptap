@@ -153,6 +153,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   const discardBack = new Set<string>()
   const histories = new Map<number, Y.Doc>()
   const pendingRows = new Set<string>()
+  const versionHashes = new Map<string, string>()
   const watchedRooms = new WeakSet<Y.Doc>()
 
   const trace = process.env.OWNER_WORLD_TRACE ? (line: string) => appendFileSync(process.env.OWNER_WORLD_TRACE!, `${line}\n`) : undefined
@@ -960,12 +961,14 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
 
   function rowsHeld(strict: boolean) {
     heldByRooms()
-    for (const [iri, version, state] of goneAt === undefined ? [[LIVE, site.api.live, site.api.state], [site.api.draft?.iri, site.api.draft, site.api.draftState]] as const : []) {
+    const versions = goneAt === undefined ? [[LIVE, site.api.live, site.api.state], [site.api.draft?.iri, site.api.draft, site.api.draftState]] as const : []
+    versions.forEach(([iri, version]) => version && versionHashes.set(`${iri} v${version.version}`, site.texts.hash(version.html)))
+    for (const [iri, version, state] of versions) {
       const blob = state && decodeBlob(state.state, state.htmlHash)
       if (!version || !blob || Y.snapshotContainsUpdate(heldIn(blob.gen), blob.y) || seedOfUnopened(blob, state.htmlHash)) {
         continue
       }
-      const stored = pendingRows.has(state.state) || (state.forVersion === version.version && state.htmlHash === site.texts.hash(version.html))
+      const stored = pendingRows.has(state.state) || versionHashes.get(`${iri} v${state.forVersion}`) === state.htmlHash
       stored && pendingRows.add(state.state)
       const loaded = live().some(name => site.owner(name)?.acting() && site.owner(name)?.room()?.target.iri === iri)
       const projected = new Y.Doc()
