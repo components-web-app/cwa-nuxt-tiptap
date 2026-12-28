@@ -276,11 +276,12 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
       send(held, { type: 'left', term: held.highest, server, conn: id, room: conn.room, update })
       clock.after(LEAVING_MS, () => conns.get(id) === conn && (held.refusals.answered(conn, 0) ? turnAway(held, [conn]) : drop(id)))
     },
-    refuse(id: string) {
+    refuse(id: string, unheld?: { text: Text, person: string }) {
       joining.delete(id)
       const conn = conns.get(id)
       const held = heldOf(id)
       if (!conn || !held) {
+        unheld && relay.barred(unheld.text, unheld.person)
         return
       }
       barIn(held, conn.person, [conn])
