@@ -532,8 +532,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     site.texts.replace(window.doc, `${html.slice(0, at)}</p><p>${html.slice(at + 1)}`)
   }
 
-  const serverOf = (to: string) => to.startsWith('rooms:') ? to.slice('rooms:'.length) : to.split(':')[0]!
-  const awake = () => site.redis.messages.waiting.filter(({ to }) => !paused.has(serverOf(to)))
+  const awake = () => site.redis.messages.waiting.filter(({ to }) => !paused.has(to.split(':')[0]!) && !paused.has(to.replace('rooms:', '')))
 
   function deliver() {
     const waiting = awake()
@@ -623,7 +622,6 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     for (const [name, until] of [...paused]) {
       if (all || site.clock.now() >= until) {
         paused.delete(name)
-        site.redis.messages.deliver(({ to }) => serverOf(to) === name)
         open().filter(({ server }) => server === name).forEach(({ window }) => window.online())
         open().filter(one => one.server === name && one.lockedAt !== undefined).forEach(one => one.lockedAt = site.clock.now())
         await site.clock.resume(name)
