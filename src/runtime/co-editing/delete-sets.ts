@@ -1,4 +1,4 @@
-// Reads and combines Yjs delete sets: their ranges, overlaps, coverage, and the parts another delete set holds or lacks.
+// Reads and combines Yjs delete sets: their ranges, size, overlaps, differences, coverage, the part of them a state vector holds, and the parts another delete set holds or lacks.
 import * as Y from 'yjs'
 
 export type DeleteSet = Y.Snapshot['ds']
@@ -33,6 +33,41 @@ export function overlap(set: DeleteSet, other: DeleteSet) {
   })
   return both
 }
+
+const inOrder = (items: DeleteItem[]) => [...items].sort((one, other) => one.clock - other.clock)
+
+export function minus(set: DeleteSet, other: DeleteSet) {
+  const left = Y.createDeleteSet()
+  rangesOf(set).forEach((items, client) => {
+    const cuts = inOrder(rangesOf(other).get(client) ?? [])
+    const kept = inOrder(items).flatMap(({ clock, len }) => {
+      const runs: DeleteItem[] = []
+      let from = clock
+      for (const cut of cuts) {
+        if (cut.clock < clock + len && cut.clock + cut.len > from) {
+          cut.clock > from && runs.push({ clock: from, len: cut.clock - from })
+          from = Math.max(from, cut.clock + cut.len)
+        }
+      }
+      from < clock + len && runs.push({ clock: from, len: clock + len - from })
+      return runs
+    })
+    kept.length && rangesOf(left).set(client, kept)
+  })
+  return left
+}
+
+export function below(set: DeleteSet, sv: Map<number, number>) {
+  const held = Y.createDeleteSet()
+  rangesOf(set).forEach((items, client) => {
+    const reach = sv.get(client) ?? 0
+    const kept = items.flatMap(({ clock, len }) => clock < reach ? [{ clock, len: Math.min(len, reach - clock) }] : [])
+    kept.length && rangesOf(held).set(client, kept)
+  })
+  return held
+}
+
+export const sizeOf = (set: DeleteSet) => [...rangesOf(set).values()].reduce((all, items) => items.reduce((sum, { len }) => sum + len, all), 0)
 
 export function insertsWithin(snapshot: Y.Snapshot, item: { insertions: DeleteSet }) {
   return [...rangesOf(item.insertions)].every(([client, items]) => items.every(({ clock, len }) => (snapshot.sv.get(client) ?? 0) >= clock + len))
