@@ -6,6 +6,13 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
+- Typing that Redis drops while it reconnects is no longer lost: every window rejoins with its words [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- After Redis restarts, a server that no longer holds a text stops acting for it at once [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- Unsaved words an op removed while a window was away are shown when it rejoins, even if a save arrived first [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- A refresh hint that finds the draft gone while the API can't be read no longer risks stopping the server [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- A window opening a text can type only once it holds the latest text of the server holding it, so nothing typed lands in a paragraph that was already removed [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- A Publish, Delete, Restore or Keep mine waits for erases still crossing between servers, not only typing [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- Someone whose access is taken away while a window of theirs is still coming into the text has nothing more saved from a window of theirs still closing [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A server that missed a draft being deleted outside no longer keeps trying to save into it: it goes on from the live version [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A draft deleted outside the editor, found when an op's first save or the read after an unsaved op reaches it, no longer closes every window as if the component itself were gone: the text goes on from the live version [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - Someone whose access is taken away, as they come back to the text or ask to edit it again, on any server, has nothing more saved from a window of theirs still closing: its unsaved typing is taken out, and a save of it already on its way keeps their words only if it stored them [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
