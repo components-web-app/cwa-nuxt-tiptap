@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
 import type { Holder } from '../saving/proxy'
-import type { OwnerTexts, SaveOutcome, TextRoom } from './core'
+import type { OwnerTexts, SaveInput, SaveOutcome, TextRoom } from './core'
 import { createClaims } from './claims'
 import { createPeople } from './people'
 import { createSaveQueue } from './save-queue'
@@ -81,5 +81,24 @@ describe('the save queue', () => {
     await new Promise(resolve => setTimeout(resolve, 0))
 
     expect([await out, during, askedDuring, asked]).toEqual(['saved', 'unsaved', ['a1'], ['a1', 'a2']])
+  })
+
+  test('a save of a state an op took, still waiting when that op ends, sends nothing while the next op holds saves, and the room is saved once that hold ends', async () => {
+    const first = Promise.withResolvers<SaveOutcome>()
+    const { queue, asked } = queueOver({ a1: first.promise })
+    const taken = { y: new Uint8Array(), snapshot: new Uint8Array(), html: '<p>taken</p>' } as SaveInput
+    queue.hold(true)
+    const own = queue.save(taken, { server: 'a', conn: 'a1' })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const late = queue.save(taken, { server: 'a', conn: 'a2' })
+    queue.hold(false)
+    queue.hold(true)
+    first.resolve('saved')
+    const during = await late
+    const askedDuring = [...asked]
+    queue.hold(false)
+    await new Promise(resolve => setTimeout(resolve, 0))
+
+    expect([await own, during, askedDuring, asked]).toEqual(['saved', 'unsaved', ['a1'], ['a1', 'a1']])
   })
 })
