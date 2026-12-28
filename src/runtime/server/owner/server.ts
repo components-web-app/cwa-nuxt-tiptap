@@ -1,4 +1,4 @@
-// One server of a site that co-edits: its relay for every text it holds connections to, its proxy for an owner's requests, and an owner for each text whose lease it holds.
+// One server of a site that co-edits: its relay for every text it holds connections to, whose writes it signs when the site has a key, its proxy for an owner's requests, and an owner for each text whose lease it holds.
 import type { KeyObject } from 'node:crypto'
 import { createProxy } from '../saving/proxy'
 import { createBus } from './bus'

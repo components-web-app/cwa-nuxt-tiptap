@@ -1,4 +1,4 @@
-// Makes, once per site, this server's relay and owners for that site's texts, the API fetch its requests go through, and the plain-request entry for an admin's actions, with the relay's windows being this Hocuspocus's sessions.
+// Makes, once per site, this server's relay and owners for that site's texts, the API fetch its requests go through, signed with the site's key when it has one, and the plain-request entry for an admin's actions, with the relay's windows being this Hocuspocus's sessions.
 import type { KeyObject } from 'node:crypto'
 import type { Hocuspocus } from '@hocuspocus/server'
 import type { $Fetch } from 'ofetch'
