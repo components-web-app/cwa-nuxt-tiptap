@@ -85,7 +85,7 @@ export function createLoneRedis(now = Date.now) {
   const subscriber: Subscriber = {
     subscribe: async (...named) => named.forEach(channel => channels.add(channel)),
     unsubscribe: async (...named) => named.forEach(channel => channels.delete(channel)),
-    on: (_event, handler) => handlers.add(handler),
+    on: (event: string, handler: Handler) => event === 'message' && handlers.add(handler),
   }
 
   return { redis, subscriber, size: () => keys.size }

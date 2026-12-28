@@ -1,5 +1,16 @@
 import { describe, expect, test } from 'vitest'
+import { decodeMessage } from '../../co-editing/protocol'
+import { createOwnerSite, LIVE, SITE } from '../../../../test/utils/owner-site'
+import type { OwnerSite } from '../../../../test/utils/owner-site'
 import { twoServers } from './two-servers'
+
+function spy(site: OwnerSite) {
+  const heard: { type: string, term: number }[] = []
+  const client = site.redis.client('test:spy')
+  client.on('message', (_channel, message) => heard.push(decodeMessage('op', message)!))
+  client.subscribe(`${SITE}:op:${LIVE}#html`)
+  return heard
+}
 
 describe('a text written by another server while this one has no Redis', () => {
   test('is reported once, naming the setting that links the servers', () => {
@@ -23,5 +34,80 @@ describe('a text written by another server while this one has no Redis', () => {
     twoServers({ lone: false, server: 'server-a', warn: message => logged.push(message) }).seen({ server: 'server-b' })
 
     expect(logged).toEqual([])
+  })
+})
+
+describe('a Redis gap', () => {
+  const wordsOf = (html: string | null | undefined) => (html ?? '').replace(/<[^>]+>/g, ' ').split(/\s+/).filter(Boolean).sort()
+  const ofServer = (server: string) => (name: string) => name === `${server}:subscriber` || name === `rooms:${server}`
+
+  test('typing that Redis drops while a server\'s subscriber reconnects is not lost: every window on it rejoins with its words', async () => {
+    const site = await createOwnerSite()
+    const bob = await site.open('a', 'bob')
+    const alice = await site.open('b', 'alice')
+    await site.advance(1000)
+    bob.type('one')
+    await site.advance(5000)
+
+    site.redis.disconnect(ofServer('b'))
+    alice.type('two')
+    bob.type('three')
+    await site.advance(1000)
+    site.redis.reconnect(ofServer('b'))
+    await site.settle()
+    const closed = [alice.closed, bob.closed]
+    alice.closed && alice.close()
+    const back = alice.closed ? await alice.reconnect() : alice
+    await site.advance(10_000)
+
+    expect([closed, ...[site.stored(), back.html(), bob.html()].map(wordsOf)]).toEqual([['redis', undefined], ...Array(3).fill(['Start', 'one', 'three', 'two'])])
+  })
+
+  test('a server a Redis restart cuts off ends every join on it, so none of its windows types on while another server takes the text over and runs an op without it', async () => {
+    const site = await createOwnerSite()
+    const bob = await site.open('a', 'bob')
+    await site.open('b', 'carol')
+    await site.advance(1000)
+    bob.type('mine')
+    const allOf = (server: string) => (name: string) => name.startsWith(`${server}:`) || name === `rooms:${server}`
+
+    site.api.live = { html: '<p>Start</p><p>outside</p>', version: site.api.live.version + 1 }
+    site.redis.disconnect(allOf('a'))
+    site.redis.restart()
+    await site.advance(20_000)
+
+    expect([site.owners(), site.stored(), bob.closed]).toEqual([['b'], '<p>Start</p><p>outside</p>', 'redis'])
+  })
+
+  test('an owner that hears a Redis restart checks its lease at once, standing down without saying it owns the text again when Redis no longer holds it', async () => {
+    const site = await createOwnerSite()
+    const heard = spy(site)
+    await site.open('a', 'bob')
+    await site.advance(1000)
+    const term = site.owner('a')!.term
+    heard.length = 0
+
+    site.redis.restart()
+    await site.advance(100)
+
+    expect([heard.some(message => message.type === 'owner' && message.term === term), site.owners().some(name => site.owner(name)!.term === term)]).toEqual([false, false])
+  })
+
+  test('an owner whose subscriber reconnects says it owns the text again for its term, so a hello Redis dropped meanwhile is asked again and answered', async () => {
+    const site = await createOwnerSite()
+    const heard = spy(site)
+    const bob = await site.open('a', 'bob')
+    await site.advance(1000)
+    const term = site.owner('a')!.term
+
+    site.redis.disconnect(ofServer('a'))
+    const carol = await site.open('b', 'carol')
+    carol.send({ type: 'hello' })
+    await site.advance(1000)
+    const unanswered = carol.inbox.filter(({ type }) => type === 'hello').length
+    site.redis.reconnect(ofServer('a'))
+    await site.settle()
+
+    expect([bob.closed, unanswered, carol.inbox.filter(({ type }) => type === 'hello').length, heard.filter(({ type }) => type === 'owner').map(message => message.term)]).toEqual(['redis', 0, 1, [term, term]])
   })
 })

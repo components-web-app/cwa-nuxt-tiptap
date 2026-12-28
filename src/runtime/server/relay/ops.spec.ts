@@ -81,6 +81,25 @@ describe('a relay\'s part in a lock', () => {
     expect([early, ack?.conns, ack && holdsAll(ack.sv, alice.doc), textIn(world.roomDoc())]).toEqual([0, [alice.id], true, 'late'])
   })
 
+  test('waits until its doc holds an erase a window\'s locked answer names, even when only the erase reaches it after the answer, and acks with its doc\'s snapshot', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    alice.type('kept gone')
+    await world.advance(0)
+    await lock(world)
+    alice.offline()
+    ;((alice.doc.getXmlFragment('default').get(0) as Y.XmlElement).get(0) as Y.XmlText).delete(4, 5)
+    alice.locked('op-1')
+    await world.advance(500)
+    const early = world.of('ack').length
+
+    alice.online()
+    await world.advance(0)
+
+    const [ack] = world.of('ack')
+    expect([early, ack?.conns, ack && Y.equalSnapshots(Y.decodeSnapshot(ack.seen), Y.snapshot(world.roomDoc())), textIn(world.roomDoc())]).toEqual([0, [alice.id], true, 'kept'])
+  })
+
   test('11: a window that does not answer the lock in 1.5 s is cut, its session closed, and the ack leaves it out', async () => {
     const world = await createRelayWorld()
     const alice = await world.open()

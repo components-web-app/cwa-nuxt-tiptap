@@ -1,8 +1,16 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { createRelayWorld, roomAt } from '../../../../test/utils/relay-world'
+import { createRelayWorld, roomAt, typeInto } from '../../../../test/utils/relay-world'
 
 const BASE = Y.encodeSnapshot(Y.emptySnapshot)
+const HOLDS = BASE
+
+function ownerRoomAhead(room: Y.Doc, change: (doc: Y.Doc) => void) {
+  const owner = new Y.Doc({ gc: false })
+  Y.applyUpdate(owner, Y.encodeStateAsUpdate(room))
+  change(owner)
+  return owner
+}
 
 describe('a window\'s hello', () => {
   test('is asked of the owner, naming the window, its server and its room', async () => {
@@ -33,7 +41,7 @@ describe('a window\'s hello', () => {
     await world.advance(0)
     const [ask] = world.of('ask')
 
-    await world.say({ type: 'hello', id: ask!.id, gen: 0, ops: 4, base: BASE, notice: 'Published by Ann' }, 7)
+    await world.say({ type: 'hello', id: ask!.id, gen: 0, ops: 4, base: BASE, holds: HOLDS, notice: 'Published by Ann' }, 7)
 
     expect([alice.told('hello'), bob.told('hello')]).toEqual([[{ type: 'hello', gen: 0, ops: 4, base: BASE, notice: 'Published by Ann' }], []])
   })
@@ -45,9 +53,9 @@ describe('a window\'s hello', () => {
     await world.advance(0)
     const [ask] = world.of('ask')
 
-    await world.say({ type: 'hello', id: 'b:elsewhere:1', gen: 0, ops: 1, base: BASE })
-    await world.say({ type: 'hello', id: ask!.id, gen: 0, ops: 1, base: BASE })
-    await world.say({ type: 'hello', id: ask!.id, gen: 0, ops: 1, base: BASE })
+    await world.say({ type: 'hello', id: 'b:elsewhere:1', gen: 0, ops: 1, base: BASE, holds: HOLDS })
+    await world.say({ type: 'hello', id: ask!.id, gen: 0, ops: 1, base: BASE, holds: HOLDS })
+    await world.say({ type: 'hello', id: ask!.id, gen: 0, ops: 1, base: BASE, holds: HOLDS })
 
     expect(alice.told('hello')).toHaveLength(1)
   })
@@ -61,7 +69,7 @@ describe('a window\'s hello', () => {
 
     await world.say({ type: 'owner', server: 'b' }, 2)
     const again = world.of('ask').map(({ id, conn, room, term }) => ({ id, conn, room, term }))
-    await world.say({ type: 'hello', id, gen: 0, ops: 1, base: BASE })
+    await world.say({ type: 'hello', id, gen: 0, ops: 1, base: BASE, holds: HOLDS })
     await world.say({ type: 'owner', server: 'c' }, 3)
 
     expect([again, world.of('ask').length, alice.told('hello')]).toEqual([[0, 2].map(term => ({ id, conn, room, term })), 2, [{ type: 'hello', gen: 0, ops: 1, base: BASE }]])
@@ -81,6 +89,75 @@ describe('a window\'s hello', () => {
     expect(world.of('ask')).toHaveLength(1)
   })
 
+  test('is told to its window only once the room on its server holds the owner\'s room, an erase the owner made included', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    alice.type('hello there')
+    await world.advance(0)
+    const owner = ownerRoomAhead(world.roomDoc(), doc => (((doc.getXmlFragment('default').get(0) as Y.XmlElement).get(0)) as Y.XmlText).delete(0, 6))
+    alice.send({ type: 'hello' })
+    await world.advance(0)
+    const [ask] = world.of('ask')
+
+    await world.say({ type: 'hello', id: ask!.id, gen: 0, ops: 1, base: BASE, holds: Y.encodeSnapshot(Y.snapshot(owner)) })
+    const before = alice.told('hello').length
+    Y.applyUpdate(world.roomDoc(), Y.encodeStateAsUpdate(owner))
+    await world.advance(0)
+
+    expect([before, alice.told('hello').length]).toEqual([0, 1])
+  })
+
+  test('is told only after the room\'s document has been flushed to the windows on it', async () => {
+    const told: number[] = []
+    const seen: { hellos?: () => number } = {}
+    const world = await createRelayWorld({ flush: async () => {
+      seen.hellos && told.push(seen.hellos())
+    } })
+    const alice = await world.open()
+    seen.hellos = () => alice.told('hello').length
+    alice.send({ type: 'hello' })
+    await world.advance(0)
+    const [ask] = world.of('ask')
+
+    await world.say({ type: 'hello', id: ask!.id, gen: 0, ops: 1, base: BASE, holds: HOLDS })
+
+    expect([told, alice.told('hello').length]).toEqual([[0], 1])
+  })
+
+  test('that the room doesn\'t hold yet is asked again of a new owner, and its answer takes the place of the one still waiting', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    alice.send({ type: 'hello' })
+    await world.advance(0)
+    const [ask] = world.of('ask')
+    const ahead = ownerRoomAhead(world.roomDoc(), doc => typeInto(doc, 'lost with the old owner'))
+
+    await world.say({ type: 'hello', id: ask!.id, gen: 0, ops: 1, base: BASE, holds: Y.encodeSnapshot(Y.snapshot(ahead)) })
+    await world.say({ type: 'owner', server: 'b' }, 2)
+    const asked = world.of('ask').map(({ id, term }) => ({ id, term }))
+    await world.say({ type: 'hello', id: ask!.id, gen: 0, ops: 2, base: BASE, holds: HOLDS }, 2)
+    Y.applyUpdate(world.roomDoc(), Y.encodeStateAsUpdate(ahead))
+    await world.advance(0)
+
+    expect([asked, alice.told('hello').map(({ ops }) => ops)]).toEqual([[{ id: ask!.id, term: 0 }, { id: ask!.id, term: 2 }], [2]])
+  })
+
+  test('still waiting for the room is dropped when the window\'s room moves to a new lineage', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    alice.send({ type: 'hello' })
+    await world.advance(0)
+    const [ask] = world.of('ask')
+    const ahead = ownerRoomAhead(world.roomDoc(), doc => typeInto(doc, 'on the old lineage'))
+
+    await world.say({ type: 'hello', id: ask!.id, gen: 0, ops: 1, base: BASE, holds: Y.encodeSnapshot(Y.snapshot(ahead)) })
+    await world.say({ type: 'lineage', room: roomAt(1), gen: 1 })
+    Y.applyUpdate(world.roomDoc(), Y.encodeStateAsUpdate(ahead))
+    await world.advance(0)
+
+    expect([alice.told('hello'), alice.closed]).toEqual([[], 'lineage'])
+  })
+
   test('37: an answer on another lineage tells the window the owner\'s gen and closes its session', async () => {
     const world = await createRelayWorld()
     const alice = await world.open()
@@ -88,7 +165,7 @@ describe('a window\'s hello', () => {
     await world.advance(0)
     const [ask] = world.of('ask')
 
-    await world.say({ type: 'hello', id: ask!.id, gen: 2, ops: 1, base: BASE })
+    await world.say({ type: 'hello', id: ask!.id, gen: 2, ops: 1, base: BASE, holds: HOLDS })
 
     expect([alice.told('lineage'), alice.told('hello'), alice.closed]).toEqual([[{ type: 'lineage', gen: 2 }], [], 'lineage'])
   })

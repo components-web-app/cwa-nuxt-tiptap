@@ -17,7 +17,7 @@ function asTheBrowser(window: Window) {
     if (message.type === 'lock') {
       copy = new Y.Doc({ gc: false })
       Y.applyUpdate(copy, Y.encodeStateAsUpdate(window.doc))
-      queueMicrotask(() => window.send({ type: 'locked', opId: message.opId, sv: Y.encodeStateVector(window.doc) }))
+      queueMicrotask(() => window.send({ type: 'locked', opId: message.opId, sv: Y.encodeStateVector(window.doc), seen: Y.encodeSnapshot(Y.snapshot(window.doc)) }))
     }
     if (message.type === 'unlock' && copy) {
       const unlock = message as Unlock

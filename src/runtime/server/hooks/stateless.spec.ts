@@ -81,7 +81,7 @@ describe('what a window sends while its join is checked', () => {
     flush('flush-1')
     refused.resolve(undefined)
     await settle()
-    send({ type: 'locked', opId: 'op-1', sv: new Uint8Array([1]) })
+    send({ type: 'locked', opId: 'op-1', sv: new Uint8Array([1]), seen: new Uint8Array([2]) })
     entered.resolve()
     await joined
     await settle()

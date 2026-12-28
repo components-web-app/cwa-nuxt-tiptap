@@ -97,7 +97,7 @@ export function openJoin(text: string, gen: number, baseURL: string, on: JoinHan
 
   function answerQuietly({ payload }: { payload: string }) {
     const message = decodeMessage('toWindow', payload)
-    message?.type === 'lock' && provider.sendStateless(encodeMessage('fromWindow', { type: 'locked', opId: message.opId, sv: Y.encodeStateVector(doc) }))
+    message?.type === 'lock' && provider.sendStateless(encodeMessage('fromWindow', { type: 'locked', opId: message.opId, sv: Y.encodeStateVector(doc), seen: Y.encodeSnapshot(Y.snapshot(doc)) }))
     message || on.payload(join, payload)
   }
 

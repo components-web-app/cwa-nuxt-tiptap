@@ -24,7 +24,7 @@ export function hearWindow({ conn, ops, hellos, tell, allowed, refresh }: {
 }, message: Messages['fromWindow']) {
   switch (message.type) {
     case 'locked':
-      return ops.locked(conn, message.opId, message.sv)
+      return ops.locked(conn, message.opId, message.seen)
     case 'hello':
       return hellos.ask(conn)
     case 'start': {

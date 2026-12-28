@@ -68,6 +68,17 @@ describe('the fake Redis: keys', () => {
     expect([await a.get('site:owner:t'), await a.incr('site:term:t')]).toEqual([null, 1])
   })
 
+  test('a restart drops every connection and gives it back, so every client hears ready', async () => {
+    const redis = createFakeRedis()
+    const heard: string[] = []
+    redis.client('a').on('ready', () => heard.push('a ready'))
+    redis.client('b').on('ready', () => heard.push('b ready'))
+
+    redis.restart()
+
+    expect(heard).toEqual(['a ready', 'b ready'])
+  })
+
   test('while Redis is down every command fails', async () => {
     const redis = createFakeRedis()
     redis.down = true
@@ -206,5 +217,40 @@ describe('the fake Redis: pub/sub', () => {
     redis.messages.release()
 
     expect(await settled().then(() => heard)).toEqual([])
+  })
+
+  test('a client that loses its connection misses what is sent meanwhile, its commands fail, and once back it hears ready and its channels again', async () => {
+    const redis = createFakeRedis()
+    const [a, b, c] = [redis.client('a'), redis.client('b'), redis.client('c')]
+    const heard: string[] = []
+    b.on('message', (_channel, message) => heard.push(`b ${message}`))
+    c.on('message', (_channel, message) => heard.push(`c ${message}`))
+    b.on('ready', () => heard.push('b ready'))
+    c.on('ready', () => heard.push('c ready'))
+    await b.subscribe('ch')
+    await c.subscribe('ch')
+    redis.messages.hold()
+    await a.publish('ch', 'in flight')
+
+    redis.disconnect(name => name === 'b')
+    const failed = await b.get('k').catch((error: Error) => error.message)
+    await a.publish('ch', 'missed')
+    redis.messages.release()
+    redis.reconnect(name => name === 'b')
+    await a.publish('ch', 'after')
+    await settled()
+
+    expect([failed, heard]).toEqual(['Connection is closed.', ['c in flight', 'c missed', 'b ready', 'b after', 'c after']])
+  })
+
+  test('PUBSUB NUMSUB counts the clients subscribed to a channel that are connected now', async () => {
+    const redis = createFakeRedis()
+    const [a, b, c] = [redis.client('a'), redis.client('b'), redis.client('c')]
+    await b.subscribe('ch')
+    await c.subscribe('ch')
+    const both = await a.pubsub('NUMSUB', 'ch')
+    redis.disconnect(name => name === 'c')
+
+    expect([both, await a.pubsub('NUMSUB', 'ch'), await a.pubsub('NUMSUB', 'other')]).toEqual([['ch', 2], ['ch', 1], ['other', 0]])
   })
 })

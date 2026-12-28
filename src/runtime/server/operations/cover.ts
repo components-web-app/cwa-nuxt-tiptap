@@ -1,19 +1,14 @@
-// Waits, for up to 2 s, until the owner's room holds every acked server's typing from before the lock, then cuts the windows of any server whose typing still hasn't arrived.
-import * as Y from 'yjs'
+// Waits, for up to 2 s, until the owner's room holds every acked server's typing and erasing from before the lock, then cuts the windows of any server whose changes still haven't arrived.
 import type { OwnerCore } from '../owner/core'
+import { holdsSnapshot } from '../relay/covers'
 import type { Run } from './pipeline'
 import { waitUntil } from './lock'
 
 export const COVER_MS = 2000
 
-function covers(doc: Y.Doc, sv: Map<number, number>) {
-  const held = Y.decodeStateVector(Y.encodeStateVector(doc))
-  return [...sv].every(([client, clock]) => (held.get(client) ?? 0) >= clock)
-}
-
 export async function cover(core: OwnerCore, run: Run) {
   const doc = core.room().doc
-  const missing = () => [...run.acks.values()].filter(ack => !covers(doc, ack.sv))
+  const missing = () => [...run.acks.values()].filter(ack => !ack.seen.every(seen => holdsSnapshot(doc, seen)))
   const poke = () => run.poke()
   doc.on('update', poke)
   try {
