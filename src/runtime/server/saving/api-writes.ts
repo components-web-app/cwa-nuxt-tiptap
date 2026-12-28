@@ -30,8 +30,8 @@ function landedIn(fresh: Fresh | undefined, { request, state }: WriteOf) {
   return !!fresh && !fresh.gone && fresh.row?.state === state && fresh.row.htmlHash === htmlHash && (forVersion === undefined || (fresh.row.forVersion === forVersion && fresh.version === forVersion))
 }
 
-function holdsOurs(fresh: Fresh, { request, state }: WriteOf) {
-  return !fresh.gone && fresh.row?.state === state && fresh.row.htmlHash === request.body?.htmlHash
+function holdsOurs(fresh: Fresh, { state }: WriteOf) {
+  return !fresh.gone && fresh.row?.state === state
 }
 
 export function createApiWrites({ acting, send, readers }: { acting: () => boolean, send: (request: OwnerRequest, holder: Holder) => Promise<Answer>, readers: () => Holder[] }) {
