@@ -106,16 +106,36 @@ describe('publish', () => {
     expect([world.writes[1]!.forVersion, world.writes[1]!.hash, wordsIn(world.writes[1]!.y)]).toEqual([4, texts.hash('<p>Live more</p>'), '<p>Live more</p>'])
   })
 
-  test('a failed publish of a live version that had no row writes it back holding the live version\'s own text, in the room\'s history (40)', async () => {
+  test('a failed publish puts the live version\'s row back exactly as it was, its state, hash and label', async () => {
+    const { world } = publishing()
+    const before: Row = { ...oldRow(Y.encodeStateAsUpdate(docOf(world.room.saved.y))), state: 'signed before', gen: 2, lineage: 'lineage-0', term: 0, server: 'b', ops: 3 }
+    world.api.set(LIVE, { draft: false, version: 4, html: '<p>Live</p>', row: before })
+    world.onGo = (opId, person) => world.done(opId, false, person)
+    world.start(publish())
+    await world.advance(2000)
+
+    expect(world.api.get(LIVE)!.row).toEqual({ ...before, version: 2 })
+  })
+
+  test('a failed publish of a live version with no row it can put back writes the live HTML as a lineage of its own, never under the room\'s', async () => {
     const { world } = publishing()
     world.onGo = (opId, person) => world.done(opId, false, person)
     world.start(publish())
     await world.advance(2000)
-    const back = docOf(world.writes[1]!.y)
-    const room = Y.decodeStateVector(Y.encodeStateVector(world.doc))
-    const held = Y.decodeStateVector(Y.encodeStateVector(back))
 
-    expect([texts.toHtml(back), world.writes[1]!.hash, [...room].every(([client, clock]) => (held.get(client) ?? 0) >= clock)]).toEqual(['<p>Live</p>', texts.hash('<p>Live</p>'), true])
+    expect([world.writes[1]!.y, world.writes[1]!.hash, world.writes[1]!.created, world.writes[1]!.gen, world.writes[1]!.lineage]).toEqual([texts.seed('<p>Live</p>'), texts.hash('<p>Live</p>'), false, 1, 'lineage-apart'])
+  })
+
+  test('a failed publish whose live version\'s row was written for an older version of the same HTML writes the live HTML as a lineage of its own, never that row relabelled for the live version', async () => {
+    const { world } = publishing()
+    const live = docOf(world.room.saved.y)
+    live.transact(() => texts.replace(live, '<p>Live</p>'))
+    world.api.set(LIVE, { draft: false, version: 4, html: '<p>Live</p>', row: oldRow(Y.encodeStateAsUpdate(live), 3) })
+    world.onGo = (opId, person) => world.done(opId, false, person)
+    world.start(publish())
+    await world.advance(2000)
+
+    expect([world.writes[1]!.y, world.writes[1]!.lineage]).toEqual([texts.seed('<p>Live</p>'), 'lineage-apart'])
   })
 
   test.each([['publish', publish()], ['delete draft', deleteDraft()]] as const)('a %s of a text that can\'t be published fails without a lock', async (_name, op) => {

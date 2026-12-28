@@ -72,11 +72,3 @@ export async function saveEdit(core: OwnerCore, edited: Edited, holder?: Holder,
 }
 
 export const targetOf = (core: OwnerCore, fresh: Extract<Fresh, { gone: false }>): Target => ({ iri: fresh.iri, draft: fresh.draft, publishable: core.room().target.publishable, version: fresh.version, html: fresh.html, row: fresh.row, unread: fresh.unread })
-
-export function rebuilt(core: OwnerCore, y: Uint8Array, html: Html) {
-  const doc = forkOf(y)
-  doc.transact(() => core.texts.toHtml(doc) === html || core.texts.replace(doc, html), core.origin)
-  const update = Y.encodeStateAsUpdate(doc)
-  doc.destroy()
-  return update
-}
