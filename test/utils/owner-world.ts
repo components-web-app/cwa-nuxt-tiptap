@@ -149,6 +149,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   let goneStored: string | null = null
   const histories = new Map<number, Y.Doc>()
   const pendingRows = new Set<string>()
+  const watchedRooms = new WeakSet<Y.Doc>()
 
   const trace = process.env.OWNER_WORLD_TRACE ? (line: string) => appendFileSync(process.env.OWNER_WORLD_TRACE!, `${line}\n`) : undefined
   const fail = (invariant: string, detail: string) => broken.push({ invariant, step, seed, detail })
@@ -866,10 +867,15 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   }
 
   function heldByRooms() {
-    for (const name of live()) {
+    for (const name of SERVERS) {
       for (const [room, doc] of site.server(name).rooms.docs) {
         const gen = parseRoom(room)?.gen
-        gen === undefined || Y.applyUpdate(historyOf(gen), Y.encodeStateAsUpdate(doc, Y.encodeStateVector(historyOf(gen))))
+        if (gen === undefined || watchedRooms.has(doc)) {
+          continue
+        }
+        watchedRooms.add(doc)
+        Y.applyUpdate(historyOf(gen), Y.encodeStateAsUpdate(doc))
+        doc.on('update', (update: Uint8Array) => Y.applyUpdate(historyOf(gen), update))
       }
     }
   }
