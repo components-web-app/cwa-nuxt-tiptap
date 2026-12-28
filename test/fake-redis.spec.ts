@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest'
+import { RAISE } from '../src/runtime/server/owner/term'
 import { createFakeRedis } from './utils/fake-redis'
 
 const COMPARE_AND_EXPIRE = `if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end`
@@ -113,6 +114,18 @@ describe('the fake Redis: the two lease scripts', () => {
     const a = createFakeRedis().client('a')
 
     expect(await a.eval(`return redis.call('flushall')`, 0).catch(() => 'refused')).toBe('refused')
+  })
+})
+
+describe('the fake Redis: the term raise', () => {
+  test('sets the term counter to the number given only when that is higher, and from nothing', async () => {
+    const a = createFakeRedis().client('a')
+    const fresh = await a.eval(RAISE, 1, 'site:term:t', 3)
+    const lower = await a.eval(RAISE, 1, 'site:term:t', 2)
+    const kept = await a.get('site:term:t')
+    const higher = await a.eval(RAISE, 1, 'site:term:t', 7)
+
+    expect([fresh, lower, kept, higher, await a.get('site:term:t'), await a.incr('site:term:t')]).toEqual(['OK', 0, '3', 'OK', '7', 8])
   })
 })
 

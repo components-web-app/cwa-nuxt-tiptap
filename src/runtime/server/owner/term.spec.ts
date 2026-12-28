@@ -127,6 +127,20 @@ describe('the term', () => {
     expect([idle, owning, lapsed, after, ran]).toEqual([undefined, 'done', undefined, undefined, ['owning']])
   })
 
+  test('an outranked term is over at once, raises the term counter to the term heard though never lowers it, and frees the lease', async () => {
+    const raised = termWorld()
+    await raised.term.take()
+    const stopping = raised.term.outranked(5)
+    const atOnce = [raised.term.state, raised.term.acting()]
+    await stopping
+    const higher = termWorld()
+    await higher.term.take()
+    await higher.other.set('site:term:text', '9')
+    await higher.term.outranked(5)
+
+    expect([atOnce, await raised.other.get(KEY), await raised.other.get('site:term:text'), await higher.other.get(KEY), await higher.other.get('site:term:text')]).toEqual([['over', false], null, '5', null, '9'])
+  })
+
   test('a stand-down is final', async () => {
     const stood = termWorld()
     await stood.term.take()

@@ -98,8 +98,13 @@ export function createOwner(deps: OwnerDeps) {
     return room ? reads.writeRow(target, { y, gen: room.gen, lineage: room.lineage, term: term.term, server, ops: counter.ops() }, texts.hash(html)) : Promise.resolve('refused')
   }
 
+  let lastUntil = -Infinity
   function sendOp(body: OpBody) {
     const message = { ...body, term: term.term } as Op
+    if (message.type === 'lock') {
+      message.until = Math.max(message.until, lastUntil + 1)
+      lastUntil = message.until
+    }
     term.act(() => {
       message.type === 'lock' && redis.set(names.lock, encodeMessage('op', message), 'PX', message.until - clock.now()).catch(() => null)
       message.type === 'unlock' && redis.set(names.lock, '', 'PX', 1).catch(() => null)
@@ -169,7 +174,7 @@ export function createOwner(deps: OwnerDeps) {
     log: (event, fields) => hooks.log?.(event, fields),
   }
   const pipeline = deps.pipeline(core)
-  const messages = createHeard({ now: clock.now, room: () => room, term: () => term.term, ops: counter.ops, origin, people, claims, pipeline, reads, changed: () => autosave.changed(), save: holder => save(undefined, holder), send: sendOp, standDown: () => standDown() })
+  const messages = createHeard({ now: clock.now, room: () => room, term: () => term.term, ops: counter.ops, origin, people, claims, pipeline, reads, changed: () => autosave.changed(), save: holder => save(undefined, holder), send: sendOp, outranked: heard => standDown(heard) })
 
   async function fence(iri: string, row: Row, gen?: number) {
     const fenced = await fenceRow({ iri, row, term: term.term, server, gen, blobs: textBlobs, write: write => writes.write(write, 'any'), readBack: () => reads.fresh(iri), reread: () => reads.rowOf(iri) })
@@ -255,12 +260,12 @@ export function createOwner(deps: OwnerDeps) {
     room = undefined
   }
 
-  function standDown() {
+  function standDown(outranked?: number) {
     if (term.state === 'over') {
       return
     }
-    term.standDown()
-    hooks.log?.('stand-down', { term: term.term, server })
+    outranked === undefined ? term.standDown() : term.outranked(outranked)
+    hooks.log?.('stand-down', { term: term.term, server, ...(outranked !== undefined && { outranked }) })
     unload('stood down')
     hooks.stoodDown?.()
   }
