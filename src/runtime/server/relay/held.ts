@@ -79,6 +79,7 @@ export async function holdText(text: Text, deps: HeldDeps) {
         held.highest = message.term
         deps.claims(conns)
         refusals.resend()
+        hellos.resend()
         ops.restart()
         break
       case 'saved':

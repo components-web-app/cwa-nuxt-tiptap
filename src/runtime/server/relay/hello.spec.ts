@@ -52,6 +52,21 @@ describe('a window\'s hello', () => {
     expect(alice.told('hello')).toHaveLength(1)
   })
 
+  test('a window\'s hello asked before any owner listened is asked again of the new owner, and once answered is never asked again', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    alice.send({ type: 'hello' })
+    await world.advance(0)
+    const [ask] = world.of('ask')
+
+    await world.say({ type: 'owner', server: 'b' }, 2)
+    const again = world.of('ask').map(({ id, conn, room, term }) => ({ id, conn, room, term }))
+    await world.say({ type: 'hello', id: ask!.id, gen: 0, ops: 1, base: BASE })
+    await world.say({ type: 'owner', server: 'c' }, 3)
+
+    expect([again, world.of('ask').length, alice.told('hello')]).toEqual([[ask, ask].map(({ id, conn, room }, at) => ({ id, conn, room, term: at ? 2 : 0 })), 2, [{ type: 'hello', gen: 0, ops: 1, base: BASE }]])
+  })
+
   test('37: an answer on another lineage tells the window the owner\'s gen and closes its session', async () => {
     const world = await createRelayWorld()
     const alice = await world.open()
