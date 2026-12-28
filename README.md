@@ -215,6 +215,7 @@ The text stays read-only in your window until you choose. Anyone who had nothing
 - If Redis or the server holding the text failed just before a Restore or a change from outside, someone whose words were already saved can be shown the conflict message though none of theirs was lost, and those words can appear twice. History keeps them.
 - If Redis restarts just before a Publish, Delete, Restore or change from outside, typing that hadn't yet reached the server holding the text can come back into the text after it, while its writer is also shown it in the conflict message. History keeps it.
 - If Redis restarts while a Publish, Delete, Restore or Keep mine is running, a change from outside made during it, such as the draft being deleted, can be undone by the unsaved words saved straight after. History keeps both.
+- A server holding the text that stalls for longer than a takeover (about 15 s) and then comes back can remove words typed meanwhile inside paragraphs it had removed, without a message.
 - **Keep mine** replaces what others typed since the change, and they are told who kept their version. History keeps both.
 - History records who saved each change. In co-edited text, a save can include other people's typing.
 - Closing the page, or moving away, before you answer **Keep mine** or **Use theirs** loses your unsaved words.

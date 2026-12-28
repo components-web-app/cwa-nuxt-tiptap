@@ -80,7 +80,7 @@ export function windowLock({ doc, ports, send, expired, uncovered, unlocked }: W
       ports.lockInput()
       current.value = { opId, copy: current.value?.copy ?? copyOf(doc) }
       unfinished = current.value.copy
-      send({ type: 'locked', opId, sv: Y.encodeStateVector(doc) })
+      send({ type: 'locked', opId, sv: Y.encodeStateVector(doc), seen: Y.encodeSnapshot(Y.snapshot(doc)) })
     },
     unlock(unlock: Unlock) {
       if (current.value?.opId !== unlock.opId) {

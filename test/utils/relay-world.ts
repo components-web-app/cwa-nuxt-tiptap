@@ -144,7 +144,7 @@ export async function createRelayWorld({ servers: names = ['a'], fetch = vi.fn<A
         type: words => typeInto(doc, words),
         offline: () => link.offline(),
         online: () => link.online(),
-        locked: opId => hosted.relay.heard(id, { type: 'locked', opId, sv: Y.encodeStateVector(doc) }),
+        locked: opId => hosted.relay.heard(id, { type: 'locked', opId, sv: Y.encodeStateVector(doc), seen: Y.encodeSnapshot(Y.snapshot(doc)) }),
         unlink: () => link.close(),
         close() {
           window.unlink()

@@ -46,8 +46,9 @@ export async function holdText(text: Text, deps: HeldDeps) {
   const send = (message: OpBody) => deps.publish(text, { ...message, term: held.highest } as Op)
 
   const lineage = createLineage({ newest: deps.newest, windows, end: deps.endLineage })
-  const ops = createRelayOps({ server: deps.server, clock: deps.clock, conns: of, docOf: room => deps.docOf?.(room) ?? windows().find(conn => conn.room === room)?.doc, send, tell: deps.tell, close: deps.close, flush: deps.flush, unlocked: deps.unlocked })
-  const hellos = createHellos({ server: deps.server, send, tell: deps.tell, conn: deps.conn, learn: gen => lineage.learn(gen), end: deps.endLineage })
+  const docOf = (room: string) => deps.docOf?.(room) ?? windows().find(conn => conn.room === room)?.doc
+  const ops = createRelayOps({ server: deps.server, clock: deps.clock, conns: of, docOf, send, tell: deps.tell, close: deps.close, flush: deps.flush, unlocked: deps.unlocked })
+  const hellos = createHellos({ server: deps.server, send, tell: deps.tell, conn: deps.conn, learn: gen => lineage.learn(gen), end: deps.endLineage, docOf, flush: deps.flush })
   const refusals = createRefusals(send)
   const presence = createPresence({
     server: deps.server,

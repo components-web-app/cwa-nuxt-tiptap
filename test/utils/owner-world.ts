@@ -55,6 +55,7 @@ interface Seen {
   held: string[]
   pending?: { window: Window, hello?: Hello, synced: boolean, deadline?: number, timedOut: boolean, changed: boolean, held: boolean }
   joining?: number
+  greeting?: { window: Window }
   conflict?: { words: string[], doc: Y.Doc }
   lockCopy?: Y.Doc
   keeping: Map<string, Keeping>
@@ -164,6 +165,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   const histories = new Map<number, Y.Doc>()
   const pendingRows = new Set<string>()
   const versionHashes = new Map<string, string>()
+  const greeted = new WeakSet<Window>()
   const watchedRooms = new WeakSet<Y.Doc>()
 
   const trace = process.env.OWNER_WORLD_TRACE ? (line: string) => appendFileSync(process.env.OWNER_WORLD_TRACE!, `${line}\n`) : undefined
@@ -302,15 +304,34 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     }
     one.built = { window, own: owns.get(window)! }
     one.lockCopy = undefined
+    if (greeted.has(window)) {
+      one.greeting = undefined
+      one.joining = undefined
+      return
+    }
+    one.greeting = { window }
+    one.inputLocked = true
+  }
+
+  function greet(one: Seen, window: Window) {
+    greeted.add(window)
+    if (one.greeting?.window !== window) {
+      return
+    }
+    one.greeting = undefined
     one.joining = undefined
+    one.lock?.window === window || release(one, true)
   }
 
   function release(one: Seen, replay: boolean) {
     if (!one.inputLocked) {
       return
     }
-    one.inputLocked = false
     one.lockedAt = undefined
+    if (one.greeting && replay) {
+      return
+    }
+    one.inputLocked = !!one.greeting
     const held = one.held.splice(0)
     replay ? held.forEach(word => typeInto(docOf(one)!, word)) : trace?.(`DROPPED ${one.label} ${held.join(',')}`)
   }
@@ -415,9 +436,11 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       case 'hello':
         if (one.pending?.window === window) {
           one.pending.hello = message
+          greeted.add(window)
           return decide(one)
         }
-        return ownerSaid(one, message)
+        ownerSaid(one, message)
+        return greet(one, window)
       case 'lineage':
         one.gen = Math.max(one.gen, message.gen)
         return
@@ -440,7 +463,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       return
     }
     one.lock = { opId, at: site.clock.now(), copy: lock?.window === window ? lock.copy : copyOf(window.doc), window }
-    queueMicrotask(() => window.closed || window.send({ type: 'locked', opId, sv: Y.encodeStateVector(window.doc) }))
+    queueMicrotask(() => window.closed || window.send({ type: 'locked', opId, sv: Y.encodeStateVector(window.doc), seen: Y.encodeSnapshot(Y.snapshot(window.doc)) }))
   }
 
   function unlocked(one: Seen, window: Window, unlock: Unlock) {
@@ -463,10 +486,10 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       return
     }
     one.base = unlock.base
-    one.inputLocked = false
+    one.inputLocked = !!one.greeting
     one.lockedAt = undefined
     const shown = afterOp({ copy, own: owns.get(window)!, changed: unlock.changed, sv: unlock.sv, edit: unlock.edit, base: unlock.base, takeOut: unlock.takeOut, ports: PORTS })
-    const held = one.held.splice(0)
+    const held = shown || !one.greeting ? one.held.splice(0) : []
     if (shown) {
       shownForNothing(one, copy, window, unlock)
       showConflict(one, copy, held)

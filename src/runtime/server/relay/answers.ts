@@ -1,7 +1,7 @@
-// One lock's answers on one relay: each window waited for until its doc covers the state vector it answered with, cut after 1.5 s without that, and the ack sent once, when none is left to wait for.
-import type * as Y from 'yjs'
+// One lock's answers on one relay: each window waited for until its doc holds the snapshot it answered with, deletes included, cut after 1.5 s without that, and the ack sent once, when none is left to wait for.
+import * as Y from 'yjs'
 import type { Clock } from '../owner/ports'
-import { whenCovered } from './covers'
+import { whenHolds } from './covers'
 
 export const ANSWER_MS = 1_500
 
@@ -40,13 +40,20 @@ export function createAnswers({ clock, cut, acked }: { clock: Clock, cut: (conn:
         settle()
       }) })
     },
-    locked(conn: string, sv: Uint8Array) {
+    locked(conn: string, seen: Uint8Array) {
       const wait = waiting.get(conn)
       if (!wait?.conn.doc) {
         return
       }
+      let snapshot: Y.Snapshot
+      try {
+        snapshot = Y.decodeSnapshot(seen)
+      }
+      catch {
+        return
+      }
       wait.covering()
-      wait.covering = whenCovered(wait.conn.doc, sv, () => {
+      wait.covering = whenHolds(wait.conn.doc, snapshot, () => {
         done(conn)
         answered.add(conn)
         settle()

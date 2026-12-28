@@ -346,7 +346,7 @@ describe('the site\'s Hocuspocus, on the owner, relay and pipeline', { timeout: 
     await world.synced(window)
     window.on('stateless', ({ payload }: { payload: string }) => {
       const message = JSON.parse(payload) as { type?: string, opId?: string }
-      message.type === 'lock' && window.sendStateless(encodeMessage('fromWindow', { type: 'locked', opId: message.opId!, sv: Y.encodeStateVector(window.document) }))
+      message.type === 'lock' && window.sendStateless(encodeMessage('fromWindow', { type: 'locked', opId: message.opId!, seen: Y.encodeSnapshot(Y.snapshot(window.document)), sv: Y.encodeStateVector(window.document) }))
     })
 
     window.sendStateless(encodeMessage('fromWindow', { type: 'start', opId: 'op-1', op: { kind: 'restore', iri: LIVE, targetIri: LIVE } }))
@@ -362,7 +362,7 @@ describe('the site\'s Hocuspocus, on the owner, relay and pipeline', { timeout: 
     const window = await typed(world)
     window.on('stateless', ({ payload }: { payload: string }) => {
       const message = JSON.parse(payload) as { type?: string, opId?: string }
-      message.type === 'lock' && window.sendStateless(encodeMessage('fromWindow', { type: 'locked', opId: message.opId!, sv: Y.encodeStateVector(window.document) }))
+      message.type === 'lock' && window.sendStateless(encodeMessage('fromWindow', { type: 'locked', opId: message.opId!, seen: Y.encodeSnapshot(Y.snapshot(window.document)), sv: Y.encodeStateVector(window.document) }))
     })
 
     const started = await world.collaboration.operate({ site: 'site.test', cookie: 'session=admin', iri: LIVE, field: 'html', closed: new Promise(() => {}), body: { type: 'start', opId: 'op-1', op: { kind: 'restore', iri: LIVE, targetIri: LIVE }, gen: 0 } })
@@ -771,7 +771,7 @@ describe('a window\'s update, on the site\'s Hocuspocus', { timeout: 20_000 }, (
     await world.synced(window)
     window.on('stateless', ({ payload }: { payload: string }) => {
       const message = JSON.parse(payload) as { type?: string, opId?: string }
-      message.type === 'lock' && window.sendStateless(encodeMessage('fromWindow', { type: 'locked', opId: message.opId!, sv: Y.encodeStateVector(window.document) }))
+      message.type === 'lock' && window.sendStateless(encodeMessage('fromWindow', { type: 'locked', opId: message.opId!, seen: Y.encodeSnapshot(Y.snapshot(window.document)), sv: Y.encodeStateVector(window.document) }))
     })
     const mine = copyAs(4_000_000_001, window.document)
     words(mine).insert(0, 'kept ')

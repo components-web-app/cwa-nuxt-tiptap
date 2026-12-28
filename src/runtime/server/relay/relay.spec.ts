@@ -430,7 +430,7 @@ describe('a window\'s starts and their access checks', () => {
     const { heard, hear } = hearing()
 
     hear({ type: 'start', opId: 'op-2', op: RESTORE })
-    hear({ type: 'locked', opId: 'op-1', sv: new Uint8Array() })
+    hear({ type: 'locked', opId: 'op-1', sv: new Uint8Array(), seen: new Uint8Array() })
 
     expect(heard).toEqual(['locked op-1'])
   })
@@ -444,7 +444,7 @@ describe('a join while the text is let go', () => {
     const held = world.relay().holders(world.text).map(({ conn }) => conn)
     window.send({ type: 'hello' })
     await world.advance(0)
-    await world.say({ type: 'hello', id: world.of('ask').at(-1)?.id ?? 'none', gen: 0, ops: 0, base: new Uint8Array([0, 0]) })
+    await world.say({ type: 'hello', id: world.of('ask').at(-1)?.id ?? 'none', gen: 0, ops: 0, base: new Uint8Array([0, 0]), holds: Y.encodeSnapshot(Y.emptySnapshot) })
     return { held, told: window.told('hello').length }
   }
 
