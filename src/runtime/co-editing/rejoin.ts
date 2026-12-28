@@ -1,4 +1,4 @@
-// Decides what a window does with its old doc once a fresh join has synced: build on the fresh doc, merge only its own changes into it, or show its words in the conflict message, judging a new gen only against the window's own last base.
+// Decides what a window does with its old doc once a fresh join has synced: build on the fresh doc, merge only its own changes into it, or show its words in the conflict message, judging a new gen only against the window's own last base, and counting own words the last unlock's take-out removed.
 import * as Y from 'yjs'
 import type { Hello, Rejoined, Seen } from './contracts'
 import { anyDeleted } from './delete-sets'
@@ -12,6 +12,7 @@ export interface RejoinInput {
   fresh: Y.Doc
   hello: Hello | undefined
   changed?: boolean
+  takeOut?: Uint8Array
   textOf: (doc: Y.Doc) => string
 }
 
@@ -27,9 +28,9 @@ function covers(fresh: Y.Doc, old: Y.Doc, own: OwnChanges) {
   return items && !anyDeleted(Y.snapshot(old).ds, id => !own.isOwnDelete(id) && !Y.isDeleted(freshDeletes, id))
 }
 
-export function rejoin({ old, own, seen, base, fresh, hello, changed = false, textOf }: RejoinInput): Rejoined {
+export function rejoin({ old, own, seen, base, fresh, hello, changed = false, takeOut, textOf }: RejoinInput): Rejoined {
   const lineageKept = !seen || !hello || seen.gen === hello.gen
-  if (!own.pastBase((lineageKept && hello?.base) || base || EMPTY, base ?? EMPTY, old)) {
+  if (!own.pastBase((lineageKept && hello?.base) || base || EMPTY, base ?? EMPTY, old, takeOut)) {
     return { kind: 'build' }
   }
   if (!changed && unchanged(seen, hello) && covers(fresh, old, own) && !own.removedIn(fresh, old)) {

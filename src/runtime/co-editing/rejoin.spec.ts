@@ -35,6 +35,18 @@ function decide(room: Peer, window: Peer, own: RejoinInput['own'], hello: Partia
 }
 
 describe('a window rejoining its text with a fresh doc', () => {
+  test('a window rejoining as an unlock with a take-out arrives shows its taken-out words, though the base it last heard holds them', () => {
+    const { room, window, own } = world()
+    window.set(D(P('alpha beta mine')))
+    sync(window, room)
+    let takenOut: Y.Snapshot['ds'] | undefined
+    room.doc.once('afterTransaction', (transaction: Y.Transaction) => takenOut = transaction.deleteSet)
+    room.set(D(P('alpha beta')), 'take-out')
+    const cut = saveOf(room.doc)
+
+    expect(decide(room, window, own, { base: cut }, { base: cut, changed: true, takeOut: Y.encodeSnapshot(Y.createSnapshot(takenOut!, new Map())) }).answer).toEqual({ kind: 'conflict', text: 'alpha beta mine' })
+  })
+
   test('a window with nothing of its own past the base builds on the fresh doc', () => {
     const { room, window, own } = world()
     window.set(D(P('alpha beta saved')))

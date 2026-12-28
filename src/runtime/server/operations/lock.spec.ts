@@ -245,6 +245,21 @@ describe('an outside op that takes nothing in', () => {
     expect([waiting, world.html(), kinds(world)]).toEqual([['<p>Start</p>', false], '<p>Theirs</p>', ['outside', 'outside']])
   })
 
+  test('a refusal heard while a server never answers goes before its next try, with saves held until the refusal ends', async () => {
+    const { world, pipeline } = ready({ servers: ['a', 'b'] })
+    world.peers.get('b')!.silent = true
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>Theirs</p>' })
+    pipeline.outside(theirs)
+    await world.advance(100)
+    world.peers.get('b')!.silent = false
+    pipeline.refuse('a1', [1], new Uint8Array(), new Uint8Array())
+    await world.advance(3400)
+    const refused = [kinds(world), world.holds.indexOf(false), world.holds.length - 1]
+    await world.advance(5000)
+
+    expect([refused, kinds(world), world.html()]).toEqual([[['outside', 'refuse'], refused[2], refused[2]], ['outside', 'refuse', 'outside'], '<p>Theirs</p>'])
+  })
+
   test('a server never answered, whose owner stands down meanwhile, is not tried again', async () => {
     const { world, pipeline } = ready({ servers: ['a', 'b'] })
     world.peers.get('b')!.silent = true

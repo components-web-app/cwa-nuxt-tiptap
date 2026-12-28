@@ -6,6 +6,8 @@ import type { Messages } from '../../src/runtime/co-editing/protocol'
 import { D, P, peer, saveOf } from './y-peers'
 import type { Peer } from './y-peers'
 
+const EMPTY_SNAPSHOT = Y.encodeSnapshot(Y.emptySnapshot)
+
 type Listener = (...args: any[]) => void
 type ToWindow = Messages['toWindow']
 type FromWindow = Messages['fromWindow']
@@ -311,9 +313,9 @@ export function createSessionServer() {
       state.ops++
       tell(name, { type: 'lock', opId, until: Date.now() + 5000 })
     },
-    unlock(name: string, { opId = 'op-1', saved, notice, changed = true }: { opId?: string, saved: Uint8Array, notice?: string, changed?: boolean }, only?: FakeProvider) {
+    unlock(name: string, { opId = 'op-1', saved, notice, changed = true, takeOut = EMPTY_SNAPSHOT }: { opId?: string, saved: Uint8Array, notice?: string, changed?: boolean, takeOut?: Uint8Array }, only?: FakeProvider) {
       const doc = room(name).owner.doc
-      tell(name, { type: 'unlock', opId, ops: state.ops, changed, sv: Y.encodeStateVector(doc), edit: Y.encodeStateAsUpdate(doc), base: saved, prior: saveOf(doc), ...(notice && { notice }) }, only)
+      tell(name, { type: 'unlock', opId, ops: state.ops, changed, sv: Y.encodeStateVector(doc), edit: Y.encodeStateAsUpdate(doc), base: saved, takeOut, prior: saveOf(doc), ...(notice && { notice }) }, only)
     },
     hold(session: FakeProvider) {
       held.set(session, [])

@@ -12,7 +12,7 @@ export interface Started {
   conn?: string
   person?: string
   outside?: Extract<Fresh, { gone: false }>
-  refused?: { conn: string, clientIds: number[], undo: Uint8Array }
+  refused?: { conn: string, clientIds: number[], undo: Uint8Array, seen: Uint8Array[] }
   tries?: number
 }
 

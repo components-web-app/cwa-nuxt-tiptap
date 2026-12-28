@@ -97,7 +97,7 @@ export function createHeard(deps: HeardDeps) {
         return
       case 'refused':
         closed(message.conn)
-        return room && message.room === room.name && pipeline.refuse(message.conn, message.clientIds, message.undo)
+        return room && message.room === room.name && pipeline.refuse(message.conn, message.clientIds, message.undo, message.seen)
       case 'refresh':
         return room && settledRead(deps.room, deps.reads.fresh).then(async (fresh) => {
           const now = deps.room()

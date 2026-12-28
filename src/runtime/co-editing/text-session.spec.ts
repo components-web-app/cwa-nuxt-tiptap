@@ -765,6 +765,41 @@ describe('a lock', () => {
     expect([first.ended, window.join() !== first, window.text(), window.session.locked.value, window.session.conflict.value]).toEqual([true, true, 'Restored', false, undefined])
   })
 
+  test('a window shows the conflict message at an unlock for its words a take-out removed, though the unlock\'s save holds them', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    server.lock(room())
+    await window.settle()
+    let takenOut: Y.Snapshot['ds'] | undefined
+    server.room(room()).owner.doc.once('afterTransaction', (transaction: Y.Transaction) => takenOut = transaction.deleteSet)
+    server.set(room(), 'Hello')
+    const cut = server.save(room())
+    server.unlock(room(), { saved: cut, takeOut: Y.encodeSnapshot(Y.createSnapshot(takenOut!, new Map())) })
+    await window.settle()
+
+    expect([window.text(), window.session.conflict.value?.text]).toEqual(['Hello', 'mine Hello'])
+  })
+
+  test('a window whose unlock\'s edit never arrived shows its taken-out words when it rejoins', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    server.lock(room())
+    await window.settle()
+    server.hold(window.provider())
+    let takenOut: Y.Snapshot['ds'] | undefined
+    server.room(room()).owner.doc.once('afterTransaction', (transaction: Y.Transaction) => takenOut = transaction.deleteSet)
+    server.set(room(), 'Hello')
+    const cut = server.save(room())
+    server.state.base = cut
+    server.tell(room(), { type: 'saved', base: cut })
+    server.unlock(room(), { saved: cut, takeOut: Y.encodeSnapshot(Y.createSnapshot(takenOut!, new Map())) })
+    await window.settle(COVER_MS + HELLO_MS)
+
+    expect([window.text(), window.session.conflict.value?.text]).toEqual(['Hello', 'mine Hello'])
+  })
+
   test('18: a lock that expires ends the join, and the window rejoins through the fence, with its held keys in the message', async () => {
     const window = await sessionWindow()
     const first = window.join()
@@ -945,7 +980,7 @@ describe('a lock', () => {
 
   test.each([
     ['a lock with no id', '{"type":"lock","until":5}'],
-    ['an unlock with a broken base', '{"type":"unlock","opId":"op-1","ops":3,"sv":"","edit":"","base":"%%","prior":""}'],
+    ['an unlock with a broken base', '{"type":"unlock","opId":"op-1","ops":3,"sv":"","edit":"","base":"%%","takeOut":"","prior":""}'],
     ['a lineage with a negative gen', '{"type":"lineage","gen":-1}'],
     ['a cut, which no window is sent', '{"type":"cut","opId":"op-1","conns":["c"]}'],
     ['no JSON at all', 'lock'],

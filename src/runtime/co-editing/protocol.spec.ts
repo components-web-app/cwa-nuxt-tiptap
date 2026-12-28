@@ -18,8 +18,8 @@ const samples: { [H in Hop]: Messages[H][] } = {
   ],
   toWindow: [
     { type: 'lock', opId: 'op-1', until: 1_800_000_000_000 },
-    { type: 'unlock', opId: 'op-1', ops: 3, changed: true, sv: bytes(4), edit: bytes(5, 6), base: bytes(0, 255), prior: bytes(7) },
-    { type: 'unlock', opId: 'op-1', ops: 4, changed: false, sv: bytes(4), edit: bytes(), base: bytes(1), prior: bytes(2), notice: 'Restored by Ann' },
+    { type: 'unlock', opId: 'op-1', ops: 3, changed: true, sv: bytes(4), edit: bytes(5, 6), base: bytes(0, 255), takeOut: bytes(8), prior: bytes(7) },
+    { type: 'unlock', opId: 'op-1', ops: 4, changed: false, sv: bytes(4), edit: bytes(), base: bytes(1), takeOut: bytes(8), prior: bytes(2), notice: 'Restored by Ann' },
     { type: 'hello', gen: 0, ops: 3, base: bytes(9) },
     { type: 'hello', gen: 1, ops: 5, base: bytes(9), notice: 'Published by Ann' },
     { type: 'lineage', gen: 2 },
@@ -36,13 +36,13 @@ const samples: { [H in Hop]: Messages[H][] } = {
     { type: 'ack', term: 7, opId: 'op-1', server: 'server-c', conns: [], sv: bytes() },
     { type: 'cut', term: 7, opId: 'op-1', conns: ['conn-2'] },
     { type: 'gone', term: 7 },
-    { type: 'unlock', term: 7, opId: 'op-1', room: ROOM, ops: 3, changed: false, sv: bytes(4), edit: bytes(5), base: bytes(6), prior: bytes(7) },
-    { type: 'unlock', term: 7, opId: 'op-1', room: ROOM, ops: 3, changed: true, sv: bytes(4), edit: bytes(5), base: bytes(6), prior: bytes(7), notice: 'Restored by Ann', actor: 'p-1' },
+    { type: 'unlock', term: 7, opId: 'op-1', room: ROOM, ops: 3, changed: false, sv: bytes(4), edit: bytes(5), base: bytes(6), takeOut: bytes(8), prior: bytes(7) },
+    { type: 'unlock', term: 7, opId: 'op-1', room: ROOM, ops: 3, changed: true, sv: bytes(4), edit: bytes(5), base: bytes(6), takeOut: bytes(8), prior: bytes(7), notice: 'Restored by Ann', actor: 'p-1' },
     { type: 'start', term: 7, server: 'server-b', conn: 'conn-1', person: 'p-1', opId: 'op-1', op: { kind: 'keep', room: ROOM, update: bytes(1), seen: bytes(2) } },
     { type: 'go', term: 7, opId: 'op-1' },
     { type: 'fail', term: 7, opId: 'op-1', reason: 'busy' },
     { type: 'done', term: 7, opId: 'op-1', ok: true, person: 'p-1' },
-    { type: 'refused', term: 7, conn: 'conn-1', room: ROOM, clientIds: [12, 3_000_000_000], undo: new Uint8Array([0, 0]) },
+    { type: 'refused', term: 7, conn: 'conn-1', room: ROOM, clientIds: [12, 3_000_000_000], undo: new Uint8Array([0, 0]), seen: new Uint8Array([1]) },
     { type: 'here', term: 7, server: 'server-b', conns: { 'conn-1': ROOM } },
     { type: 'left', term: 7, server: 'server-b', conn: 'conn-1', room: ROOM, update: bytes(3, 1) },
     { type: 'refresh', term: 7, iri: '/_api/component/html_contents/1' },
@@ -83,6 +83,13 @@ describe('the messages between window, relay and owner', () => {
     expect([back(every), back(long)]).toEqual([every, long])
   })
 
+  test('an unlock carries its take-out', () => {
+    const toWindow = { type: 'unlock', opId: 'o', ops: 1, changed: true, sv: bytes(1), edit: bytes(2), base: bytes(3), takeOut: bytes(4, 5), prior: bytes(6) } as const
+    const op = { ...toWindow, term: 1, room: ROOM }
+
+    expect([decodeMessage('toWindow', encodeMessage('toWindow', toWindow)), decodeMessage('op', encodeMessage('op', op))]).toEqual([toWindow, op])
+  })
+
   test('a field the message does not have is left out of what is decoded', () => {
     expect(decodeMessage('op', JSON.stringify({ type: 'go', term: 1, opId: 'o', cookie: 'secret' }))).toEqual({ type: 'go', term: 1, opId: 'o' })
   })
@@ -101,10 +108,10 @@ describe('the messages between window, relay and owner', () => {
     ['bytes that are not base64', 'op', { type: 'left', term: 1, server: 's', conn: 'c', room: ROOM, update: 'AQ*D' }],
     ['base64 of a wrong length', 'op', { type: 'left', term: 1, server: 's', conn: 'c', room: ROOM, update: 'AQI' }],
     ['a list of connections holding a number', 'op', { type: 'cut', term: 1, opId: 'o', conns: ['c', 2] }],
-    ['an unlock with no edit', 'op', { type: 'unlock', term: 1, opId: 'o', room: ROOM, ops: 1, changed: true, sv: 'AA==', base: 'AA==', prior: 'AA==' }],
-    ['an unlock whose op count is text', 'toWindow', { type: 'unlock', opId: 'o', ops: 'one', changed: true, sv: 'AA==', edit: 'AA==', base: 'AA==', prior: 'AA==' }],
-    ['an unlock that doesn\'t say whether its op changed the text', 'toWindow', { type: 'unlock', opId: 'o', ops: 1, sv: 'AA==', edit: 'AA==', base: 'AA==', prior: 'AA==' }],
-    ['an unlock whose change is text', 'op', { type: 'unlock', term: 1, opId: 'o', room: ROOM, ops: 1, changed: 'yes', sv: 'AA==', edit: 'AA==', base: 'AA==', prior: 'AA==' }],
+    ['an unlock with no edit', 'op', { type: 'unlock', term: 1, opId: 'o', room: ROOM, ops: 1, changed: true, sv: 'AA==', base: 'AA==', takeOut: 'AA==', prior: 'AA==' }],
+    ['an unlock whose op count is text', 'toWindow', { type: 'unlock', opId: 'o', ops: 'one', changed: true, sv: 'AA==', edit: 'AA==', base: 'AA==', takeOut: 'AA==', prior: 'AA==' }],
+    ['an unlock that doesn\'t say whether its op changed the text', 'toWindow', { type: 'unlock', opId: 'o', ops: 1, sv: 'AA==', edit: 'AA==', base: 'AA==', takeOut: 'AA==', prior: 'AA==' }],
+    ['an unlock whose change is text', 'op', { type: 'unlock', term: 1, opId: 'o', room: ROOM, ops: 1, changed: 'yes', sv: 'AA==', edit: 'AA==', base: 'AA==', takeOut: 'AA==', prior: 'AA==' }],
     ['a lock answered with no state vector', 'fromWindow', { type: 'locked', opId: 'o' }],
     ['an ack with no state vector', 'op', { type: 'ack', term: 1, opId: 'o', server: 's', conns: [] }],
     ['a hello with no base', 'toWindow', { type: 'hello', gen: 0, ops: 0 }],

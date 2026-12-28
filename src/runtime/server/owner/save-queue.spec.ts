@@ -14,21 +14,27 @@ function queueOver(answers: Record<string, SaveOutcome | Promise<SaveOutcome>>, 
   const people = createPeople({ server: 'a', clock, here: () => local.map(conn => ({ server: 'a', conn })) })
   const claims = createClaims({ server: 'a', clock, people })
   const asked: string[] = []
+  const sent: string[] = []
+  const stales: (() => boolean)[] = []
+  const counted = { ops: 0 }
   const queue = createSaveQueue({
     clock,
     people,
     claims,
-    saver: () => ({ save: async (_input, holder: Holder) => {
+    saver: () => ({ save: async (input, holder: Holder, options) => {
       asked.push(holder.conn)
+      stales.push(options?.stale ?? (() => false))
+      sent.push(input.html ?? '')
       return answers[holder.conn] ?? 'saved'
     } }),
     room: () => room,
+    ops: () => counted.ops,
     acting: () => true,
     dirty: () => true,
     texts: { toHtml: () => '<p>typed</p>' } as unknown as OwnerTexts,
     send: () => {},
   })
-  return { queue, claims, asked }
+  return { queue, claims, asked, sent, counted, stales }
 }
 
 describe('the save queue', () => {
@@ -81,5 +87,46 @@ describe('the save queue', () => {
     await new Promise(resolve => setTimeout(resolve, 0))
 
     expect([await out, during, askedDuring, asked]).toEqual(['saved', 'unsaved', ['a1'], ['a1', 'a2']])
+  })
+  test('a given state still waiting when a later op locks is never sent as it was, and the room is saved instead once that op lets saves go', async () => {
+    const first = Promise.withResolvers<SaveOutcome>()
+    const { queue, sent, counted } = queueOver({ a1: first.promise })
+    queue.save(undefined, { server: 'a', conn: 'a1' })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const given = queue.save({ y: new Uint8Array(), snapshot: new Uint8Array(), html: '<p>as it was</p>' }, { server: 'a', conn: 'a2' })
+    counted.ops++
+    queue.hold(true)
+    first.resolve('saved')
+    const during = await given
+    const sentDuring = [...sent]
+    queue.hold(false)
+    await new Promise(resolve => setTimeout(resolve, 0))
+
+    expect([during, sentDuring, sent]).toEqual(['unsaved', ['<p>typed</p>'], ['<p>typed</p>', '<p>typed</p>']])
+  })
+
+  test('a save built for one target that runs after an op retargeted the room writes nothing and is tried again later from the room', async () => {
+    const first = Promise.withResolvers<SaveOutcome>()
+    const { queue, sent, asked, counted } = queueOver({ a1: first.promise })
+    queue.save(undefined, { server: 'a', conn: 'a1' })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const given = queue.save({ y: new Uint8Array(), snapshot: new Uint8Array(), html: '<p>as it was</p>' }, { server: 'a', conn: 'a2' })
+    counted.ops++
+    first.resolve('saved')
+
+    expect([await given, sent, asked]).toEqual(['saved', ['<p>typed</p>', '<p>typed</p>'], ['a1', 'a2']])
+  })
+  test('a save already out when a later op locks is told it is stale, so it goes no further', async () => {
+    const first = Promise.withResolvers<SaveOutcome>()
+    const { queue, counted, stales } = queueOver({ a1: first.promise })
+    const out = queue.save(undefined, { server: 'a', conn: 'a1' })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const before = stales[0]!()
+    counted.ops++
+    const after = stales[0]!()
+    first.resolve('saved')
+    await out
+
+    expect([before, after]).toEqual([false, true])
   })
 })

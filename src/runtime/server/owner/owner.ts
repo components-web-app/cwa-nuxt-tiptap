@@ -154,7 +154,7 @@ export function createOwner(deps: OwnerDeps) {
     log: hooks.log,
   })
 
-  const saves = createSaveQueue({ clock, people, claims, saver: () => saver, room: () => room, acting, dirty, texts, send: sendOp, log: hooks.log })
+  const saves = createSaveQueue({ clock, people, claims, saver: () => saver, room: () => room, ops: counter.ops, acting, dirty, texts, send: sendOp, log: hooks.log })
   const save = saves.save
 
   const core: OwnerCore = {
