@@ -159,6 +159,8 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   let goneStored: string | null = null
   const unshown: { iri: string, words: string[], server: string, term: number }[] = []
   const discardBack = new Set<string>()
+  const gapCut = new Map<string, number>()
+  const gapBack = new Set<string>()
   const histories = new Map<number, Y.Doc>()
   const pendingRows = new Set<string>()
   const versionHashes = new Map<string, string>()
@@ -256,6 +258,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     trace?.(`CLOSED ${window.id} ${why}${window === one.window ? '' : ' old'}`)
     one.lock?.window === window && window === one.built?.window && (one.lockCopy = one.lock.copy)
     one.lock?.window === window && (one.lock = undefined)
+    why === 'redis' && wordsOf(htmlOf(window.doc)).filter(word => ownWord(one, word)).forEach(word => gapCut.set(word, site.clock.now()))
     window.close()
     if (window !== one.window || one.closed !== undefined || one.lost) {
       return
@@ -1018,7 +1021,11 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
         }
         watchedRooms.add(doc)
         Y.applyUpdate(historyOf(gen), Y.encodeStateAsUpdate(doc))
-        doc.on('update', (update: Uint8Array) => Y.applyUpdate(historyOf(gen), update))
+        doc.on('update', (update: Uint8Array, origin: unknown) => {
+          const source = (origin as { source?: string } | null)?.source
+          ;(source === 'redis' || (source === 'local' && !running.get(name)?.size)) && Y.decodeUpdate(update).structs.flatMap(struct => struct instanceof Y.Item && struct.content instanceof Y.ContentString ? struct.content.str.match(WORD) ?? [] : []).filter(word => unlockedAt > (gapCut.get(word) ?? Infinity)).forEach(word => gapBack.add(word))
+          Y.applyUpdate(historyOf(gen), update)
+        })
       }
     }
   }
@@ -1059,7 +1066,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   function checkWrites() {
     discardsShown()
     for (const html of ownerWrites.slice(checkedWrites)) {
-      const back = wordsOf(html).filter(word => removedByOp.has(word) && !discardBack.has(word))
+      const back = wordsOf(html).filter(word => removedByOp.has(word) && !discardBack.has(word) && !gapBack.has(word))
       back.length && fail('I7', `${back.join(', ')} came back after an op removed them: ${html}`)
     }
     checkedWrites = ownerWrites.length
@@ -1095,7 +1102,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     if (admins.every(({ finished }) => finished) && !open().some(one => one.keeping.size)) {
       for (const name of live().filter(at => site.owner(at)?.acting())) {
         const room = site.owner(name)!.room()
-        const back = wordsOf(htmlOf(room?.doc)).filter(word => deletedFromDraft.has(word) && removedByOp.has(word) && !discardBack.has(word))
+        const back = wordsOf(htmlOf(room?.doc)).filter(word => deletedFromDraft.has(word) && removedByOp.has(word) && !discardBack.has(word) && !gapBack.has(word))
         back.length && fail('I7', `${back.join(', ')} came back into ${name}'s room ${room!.name} after the draft holding them was deleted`)
       }
     }
