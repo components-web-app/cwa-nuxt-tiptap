@@ -183,6 +183,17 @@ describe('the action and the queue', () => {
     expect([world.html(), world.room.target.iri, world.of('lock').length]).toEqual(['<p>Start mine</p>', DRAFT, 0])
   })
 
+  test('an outside write of the live version naming a draft the room never heard was made reads the draft, and runs nothing when the room holds the draft\'s text', async () => {
+    const { world, pipeline } = ready()
+    world.peers.get('a')!.type('<p>Start mine</p>')
+    world.api.set(DRAFT, { draft: true, version: 1, html: '<p>Start mine</p>' })
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>Start theirs</p>', draftResource: DRAFT })
+    pipeline.outside({ ...outsideAt(2, '<p>Start theirs</p>'), item: { '@id': LIVE, 'draftResource': DRAFT } })
+    await world.advance(5000)
+
+    expect([world.html(), world.room.target.iri, world.of('lock').length]).toEqual(['<p>Start mine</p>', DRAFT, 0])
+  })
+
   test('an outside write of the live version, read after the draft went, takes in the live version\'s text, and not the draft\'s going', async () => {
     const { world, pipeline } = ready({ draft: DRAFT })
     world.api.delete(DRAFT)
