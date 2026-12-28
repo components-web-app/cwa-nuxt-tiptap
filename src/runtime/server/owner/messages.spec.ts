@@ -1,8 +1,9 @@
 import { describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import type { Fresh, Op, OpBody, Pipeline, TextRoom } from './core'
-import { createOwnerSite, LIVE, SITE } from '../../../../test/utils/owner-site'
+import { createOwnerSite, LIVE } from '../../../../test/utils/owner-site'
 import { createHeard } from './messages'
+import { namesOf } from './names'
 import { createPeople } from './people'
 
 const NAME = 'example.com/c/1#html@2'
@@ -38,12 +39,12 @@ describe('what a text\'s owner hears', () => {
   test('an owner hears what relays sent while it took the lease and loaded', async () => {
     const site = await createOwnerSite()
     const lease = site.redis.client('test:ghost')
-    await lease.set(`${SITE}:owner:${LIVE}#html`, 'ghost:1', 'PX', 60_000)
+    await lease.set(namesOf(site.text).lease, 'ghost:1', 'PX', 60_000)
     await site.open('a')
     const bob = await site.open('b')
     bob.type('Bye')
     await site.settle()
-    await lease.del(`${SITE}:owner:${LIVE}#html`)
+    await lease.del(namesOf(site.text).lease)
 
     site.server('a').owning.own(site.text)
     bob.close()
@@ -78,6 +79,17 @@ describe('what a text\'s owner hears', () => {
     expect([before, sent.map(message => message.type)]).toEqual([0, ['hello']])
   })
 
+  test('a server that doesn\'t get the lease stops listening to the relays', async () => {
+    const site = await createOwnerSite({ servers: ['a'] })
+    const probe = site.redis.client('test:probe')
+    await probe.set(namesOf(site.text).lease, 'ghost:1', 'PX', 60_000)
+
+    site.server('a').owning.own(site.text)
+    await site.advance(1000)
+
+    expect([site.owner('a'), await probe.publish(namesOf(site.text).op, 'x')]).toEqual([undefined, 0])
+  })
+
   test('what relays sent before the room loaded is handled once it has, in the order heard', () => {
     const { heard, sent, pipeline, people, load } = world({ loaded: false })
     people.here('b', { c1: NAME })
@@ -107,6 +119,23 @@ describe('what a text\'s owner hears', () => {
     await Promise.resolve()
 
     expect([before, room()!.doc.getText('t').toString(), saves, people.readers()]).toEqual([['Saved', []], 'Saved and more', ['c1 usable:true'], []])
+  })
+
+  test('a refresh still reading holds back nothing heard after it', () => {
+    const { heard, sent, deps } = world()
+    deps.reads.fresh.mockImplementationOnce(() => new Promise<Fresh>(() => {}))
+    heard.heard(op({ type: 'refresh', iri: '/c/1' }))
+    heard.heard(op({ type: 'ask', id: 'w1', server: 'b', conn: 'c1', room: NAME }))
+
+    expect(sent.map(message => message.type)).toEqual(['hello'])
+  })
+
+  test('an owner that has let its text go handles nothing it hears after', () => {
+    const { heard, pipeline } = world()
+    heard.close()
+    heard.heard(op({ type: 'start', opId: 'o', server: 'b', conn: 'c1', person: 'p1', op: { kind: 'publish', iri: '/c/1', targetIri: '/c/2' } }))
+
+    expect(pipeline.start.mock.calls).toEqual([])
   })
 
   test('a claim of typing in the current room is counted, and may start a save', () => {
