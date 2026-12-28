@@ -17,7 +17,7 @@ export const texts = createTexts([])
 type Op = Messages['op']
 type Sent<T extends OpBody['type']> = Extract<OpBody, { type: T }>
 export type Version = { draft: boolean, version: number, html: Html, row?: Row, draftResource?: string }
-export type Written = { iri: string, forVersion: number, y: Uint8Array, html: Html, hash: string, created: boolean }
+export type Written = { iri: string, forVersion: number, y: Uint8Array, html: Html, hash: string, created: boolean, gen: number, lineage: string, state: string }
 
 export interface Peer {
   server: string
@@ -176,13 +176,21 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
     request: async (build: OwnerRequest) => build.kind === 'history' && state.history !== undefined
       ? { status: 200, body: { entries: [{ user: { username: state.history } }] } }
       : { status: 403 },
-    writeRow: async (target, y, written) => {
-      writes.push({ iri: target.iri, forVersion: target.version, y, html: written, hash: texts.hash(written), created: !target.row })
-      const row: Row = { iri: `${target.iri}/row`, version: writes.length, forVersion: target.version, htmlHash: texts.hash(written), state: '', y, gen: 0, lineage: room.lineage, term: 1, server: 'a', ops: state.ops }
+    writeRow: async (target, y, written, { gen, lineage } = room) => {
+      writes.push({ iri: target.iri, forVersion: target.version, y, html: written, hash: texts.hash(written), created: !target.row, gen, lineage, state: '' })
+      const row: Row = { iri: `${target.iri}/row`, version: writes.length, forVersion: target.version, htmlHash: texts.hash(written), state: '', y, gen, lineage, term: 1, server: 'a', ops: state.ops }
       const known = api.get(target.iri)
       known && api.set(target.iri, { ...known, row })
       return row
     },
+    restoreRow: async (target, before) => {
+      writes.push({ iri: target.iri, forVersion: target.version, y: before.y, html: target.html, hash: before.htmlHash, created: !target.row, gen: before.gen, lineage: before.lineage, state: before.state })
+      const row: Row = { ...before, iri: `${target.iri}/row`, version: writes.length }
+      const known = api.get(target.iri)
+      known && api.set(target.iri, { ...known, row })
+      return row
+    },
+    apart: async () => ({ gen: room.gen + 1, lineage: 'lineage-apart' }),
     retarget: (target, saved?: Saved) => {
       retargets.push(target)
       room.target = target

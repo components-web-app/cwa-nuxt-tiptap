@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { createOwnerSite, LIVE, rowFor, SITE } from '../../../../test/utils/owner-site'
-import { answersLocks, heardOn } from '../../../../test/utils/owner-ops'
+import { answersLocks, heardOn, publish, runOp } from '../../../../test/utils/owner-ops'
 import { roomName } from '../../co-editing/room-name'
 import { COMPACT_BYTES } from './compaction'
 
@@ -87,5 +87,43 @@ describe('a text through its owner', () => {
     await site.advance(3000)
 
     expect([site.owners(), site.storedState()?.gen, bob.closed, site.stored()]).toEqual([['b'], 0, undefined, '<p>Start after</p>'])
+  })
+
+  async function drafted() {
+    const site = await createOwnerSite({ publishable: true })
+    const alice = answersLocks(await site.open('a', 'alice'))
+    await site.advance(1000)
+    alice.type('drafted')
+    await site.advance(3000)
+    return site
+  }
+
+  test('a failed publish puts the live version\'s row back byte for byte, signed as it was', async () => {
+    const site = await drafted()
+    const { state, htmlHash, forVersion } = site.api.stateOf(LIVE)!
+    await runOp(site, 'a', publish(), () => {}, { ok: false })
+
+    expect([site.api.draft?.html, site.api.stateOf(LIVE)]).toMatchObject(['<p>Start drafted</p>', { state, htmlHash, forVersion }])
+  })
+
+  test('a failed publish whose live version\'s row can\'t be put back writes the live HTML on a gen above the one Redis remembers, under a lineage of its own', async () => {
+    const site = await drafted()
+    site.api.live = { html: '<p>Live moved</p>', version: site.api.live.version + 1 }
+    await site.redis.client('test:gen').set(`${SITE}:gen:${LIVE}#html`, '3')
+    await runOp(site, 'a', publish(), () => {}, { ok: false })
+    const room = site.owner('a')!.room()!
+
+    expect([site.projected(), site.storedState()?.gen, site.storedState()?.lineage === room.lineage, room.gen]).toEqual(['<p>Live moved</p>', 4, false, 0])
+  })
+
+  test('a failed publish of a live version that had no row, once Redis has lost the gen it remembers, writes the live HTML on a gen above the room\'s', async () => {
+    const site = await createOwnerSite({ publishable: true, draft: { iri: DRAFT, html: '<p>Start drafted</p>', version: 1 } })
+    answersLocks(await site.open('a', 'alice'))
+    await site.advance(1000)
+    await site.redis.client('test:gen').del(`${SITE}:gen:${LIVE}#html`)
+    await runOp(site, 'a', publish(), () => {}, { ok: false })
+    const room = site.owner('a')!.room()!
+
+    expect([site.projected(), site.storedState()?.gen, site.storedState()?.lineage === room.lineage, room.gen]).toEqual(['<p>Start</p>', 1, false, 0])
   })
 })
