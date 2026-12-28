@@ -1,4 +1,4 @@
-// An in-memory Redis for the owner's lease, its term and its channels: keys with expiry on a fake clock and a scan of them by pattern, pub/sub with its subscribers counted, whose messages can be held, dropped or reordered, clients that lose their connection and get it back with their channels, the two lease scripts and the term raise.
+// An in-memory Redis for the owner's lease, its term and its channels: keys with expiry on a fake clock and a scan of them by pattern, pub/sub with its subscribers counted, whose messages can be held, dropped or reordered, clients that lose their connection and get it back with their channels, a restart that loses every key and connection, the two lease scripts and the term raise.
 import { matchOf } from '../../src/runtime/server/linking/lone-redis'
 import { RAISE } from '../../src/runtime/server/owner/term'
 
@@ -85,7 +85,9 @@ export function createFakeRedis() {
     },
     restart() {
       keys = new Map()
-      held.waiting = []
+      const open = (name: string) => clients.get(name)!.open
+      redis.disconnect(open)
+      redis.reconnect(open)
     },
     client(name: string) {
       const self = { channels: new Set<string>(), handlers: new Set<Handler>(), ready: new Set<() => void>(), open: true, connected: true }

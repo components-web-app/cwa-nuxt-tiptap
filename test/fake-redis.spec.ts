@@ -68,6 +68,17 @@ describe('the fake Redis: keys', () => {
     expect([await a.get('site:owner:t'), await a.incr('site:term:t')]).toEqual([null, 1])
   })
 
+  test('a restart drops every connection and gives it back, so every client hears ready', async () => {
+    const redis = createFakeRedis()
+    const heard: string[] = []
+    redis.client('a').on('ready', () => heard.push('a ready'))
+    redis.client('b').on('ready', () => heard.push('b ready'))
+
+    redis.restart()
+
+    expect(heard).toEqual(['a ready', 'b ready'])
+  })
+
   test('while Redis is down every command fails', async () => {
     const redis = createFakeRedis()
     redis.down = true

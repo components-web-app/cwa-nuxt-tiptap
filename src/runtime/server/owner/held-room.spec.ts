@@ -182,7 +182,7 @@ describe('an op\'s edit whose row write is refused or hangs, its owner standing 
     bob.type('more')
     await site.advance(5000)
 
-    expect([restored, site.owners(), site.stored(), alice.closed]).toEqual([RESTORED, ['a'], '<p>Start more</p>', 'expired'])
+    expect([restored, site.owners(), site.stored(), alice.closed]).toEqual([RESTORED, ['a'], '<p>Start more</p>', 'redis'])
   })
 })
 
