@@ -74,6 +74,20 @@ describe('the cut save', () => {
     expect([world.html(), world.room.target.version]).toEqual(['<p>Outside</p>', 2])
   })
 
+  test('a cut save meeting the draft deleted outside reads the live version, and the op goes on from it rather than ending the text as gone', async () => {
+    const { world } = ready({ draft: DRAFT })
+    world.peers.get('a')!.type('<p>Start unsaved</p>')
+    world.saving = async () => {
+      world.api.delete(DRAFT)
+      world.api.set(LIVE, { draft: false, version: 2, html: '<p>Live</p>' })
+      return 'outside'
+    }
+    world.start(restore())
+    await world.advance(2000)
+
+    expect([world.of('gone').length, world.room.target.iri, world.html()]).toEqual([0, LIVE, '<p>Live</p>'])
+  })
+
   test.each([['an outside', 'outside'], ['a refuse', 'refuse'], ['a gone', 'gone']] as const)('%s op saves nothing first', async (_name, kind) => {
     const { world, pipeline } = ready()
     world.peers.get('a')!.type('<p>Start word</p>')

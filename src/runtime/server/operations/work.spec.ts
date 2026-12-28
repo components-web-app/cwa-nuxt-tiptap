@@ -390,6 +390,22 @@ describe('the row an op writes (the row rule, L2)', () => {
     expect([refused, world.html(), world.room.target.version, unlocked()?.opId.split(' ')[0], unlocked()?.notice]).toEqual([['<p>Start</p>', 1, ['unsaved']], '<p>Earlier</p>', 2, 'outside', 'Changed outside the editor (by Ann)'])
   })
 
+  test('an op that ends unsaved after the draft it edits was deleted outside reads the live version again, and takes it in rather than ending the text as gone', async () => {
+    const { world } = ready({ draft: DRAFT })
+    const write = world.core.writeRow
+    let refusals = 1
+    world.core.writeRow = async (target, y, html) => refusals-- > 0 ? 'refused' : write(target, y, html)
+    world.onGo = (opId, person) => {
+      world.api.delete(DRAFT)
+      world.api.set(LIVE, { draft: false, version: 2, html: '<p>Live</p>' })
+      world.done(opId, true, person)
+    }
+    world.start(restore())
+    await world.advance(6000)
+
+    expect([world.of('gone').length, world.room.target.iri, world.html()]).toEqual([0, LIVE, '<p>Live</p>'])
+  })
+
   test('an op\'s edit whose save fails writes no row', async () => {
     const { world } = ready()
     const rows = watched(world)
