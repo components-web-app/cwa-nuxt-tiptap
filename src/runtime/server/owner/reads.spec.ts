@@ -101,7 +101,7 @@ describe('the owner\'s reads', () => {
     const made = await created.reads.writeRow({ iri: DRAFT, version: 1, row: undefined }, blob, 'hash')
     const refused = api(() => ({ status: 412, body: stored(6) }))
 
-    expect([created.sent[0]!.kind, created.sent[0]!.iri, made?.version, await refused.reads.writeRow({ iri: DRAFT, version: 1, row: { iri: ROW, version: 4 } }, blob, 'hash')]).toEqual(['createRow', DRAFT, 1, undefined])
+    expect([created.sent[0]!.kind, created.sent[0]!.iri, made?.version, await refused.reads.writeRow({ iri: DRAFT, version: 1, row: { iri: ROW, version: 4 } }, blob, 'hash')]).toEqual(['createRow', DRAFT, 1, 'refused'])
   })
 
   test('a row write whose answer never came is read back, and has landed when the row holds what was sent', async () => {
@@ -145,12 +145,18 @@ describe('the owner\'s reads', () => {
     })
     const other = api(request => request.kind === 'rows' ? { status: 200, body: { member: [stored(4)] } } : { status: 0 })
 
-    expect([(await reads.writeRow({ iri: DRAFT, version: 1, row: { iri: ROW, version: 4 } }, blob, 'hash'))?.version, await other.reads.writeRow({ iri: DRAFT, version: 1, row: { iri: ROW, version: 4 } }, blob, 'hash'), other.sent.filter(({ kind }) => kind === 'writeRow').length]).toEqual([5, undefined, 3])
+    expect([(await reads.writeRow({ iri: DRAFT, version: 1, row: { iri: ROW, version: 4 } }, blob, 'hash'))?.version, await other.reads.writeRow({ iri: DRAFT, version: 1, row: { iri: ROW, version: 4 } }, blob, 'hash'), other.sent.filter(({ kind }) => kind === 'writeRow').length]).toEqual([5, 'unknown', 3])
   })
 
   test('a new row whose answer never came is read back, but never created again', async () => {
     const { reads, sent } = api(request => request.kind === 'rows' ? { status: 200, body: { member: [] } } : { status: 0 })
 
-    expect([await reads.writeRow({ iri: DRAFT, version: 1, row: undefined }, blob, 'hash'), sent.map(({ kind }) => kind)]).toEqual([undefined, ['createRow', 'read', 'rows']])
+    expect([await reads.writeRow({ iri: DRAFT, version: 1, row: undefined }, blob, 'hash'), sent.map(({ kind }) => kind)]).toEqual(['unknown', ['createRow', 'read', 'rows']])
+  })
+
+  test('a row write refused with a 4xx, or that nobody could send, is refused, and one the API keeps failing on that its row doesn\'t hold is unknown', async () => {
+    const write = (status: number) => api(request => request.kind === 'writeRow' ? { status } : answers(request)).reads.writeRow({ iri: DRAFT, version: 1, row: { iri: ROW, version: 4 } }, blob, 'hash')
+
+    expect([await write(403), await write(422), await write(421), await write(503)]).toEqual(['refused', 'refused', 'refused', 'unknown'])
   })
 })

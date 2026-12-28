@@ -1,4 +1,4 @@
-// Reads and writes what the API stores for a text's owner: a component as published or as its draft, its state row or, when that can't be used, where it is, both together, the row written for a version through the API writes and read back with its version, the text a version leads to now, and a read of the room's target that no save or op moved on meanwhile.
+// Reads and writes what the API stores for a text's owner: a component as published or as its draft, its state row or, when that can't be used, where it is, both together, the row written for a version through the API writes, read back with its version, and refused only when the API stored nothing, the text a version leads to now, and a read of the room's target that no save or op moved on meanwhile.
 import type { Answer, OwnerRequest } from '../linking/relay-write'
 import type { ApiWrites, Written } from '../saving/api-writes'
 import type { StateBlob, TextBlobs } from '../text/state-blob'
@@ -63,7 +63,10 @@ export function createReads({ field, live, blobs, request, write }: { field: str
     fresh,
     sendRow,
     writtenRow,
-    writeRow: async (target: RowTarget, blob: StateBlob, htmlHash: string) => writtenRow(await sendRow(target, blob, htmlHash)),
+    async writeRow(target: RowTarget, blob: StateBlob, htmlHash: string): Promise<Row | 'refused' | 'unknown'> {
+      const written = await sendRow(target, blob, htmlHash)
+      return writtenRow(written) ?? (written.is === 'answered' || written.is === 'unsent' ? 'refused' : 'unknown')
+    },
   }
 }
 

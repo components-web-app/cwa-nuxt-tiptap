@@ -94,7 +94,8 @@ export function createOwner(deps: OwnerDeps) {
     if (!room) {
       return undefined
     }
-    const row = await reads.writeRow(target, { y, gen: room.gen, lineage: room.lineage, term, server, ops: counter.ops() }, texts.hash(html))
+    const written = await reads.writeRow(target, { y, gen: room.gen, lineage: room.lineage, term, server, ops: counter.ops() }, texts.hash(html))
+    const row = typeof written === 'string' ? undefined : written
     row && room.target.iri === target.iri && (room.target = { ...room.target, row })
     return row
   }
@@ -185,7 +186,7 @@ export function createOwner(deps: OwnerDeps) {
       seed: () => texts.seed(target.html),
       html: y => savedOf(y, texts).html,
       newLineage,
-      write: (y, gen, lineage) => reads.writeRow(target, { y, gen, lineage, term, server, ops: counter.ops() }, texts.hash(target.html)),
+      write: (y, gen, lineage) => reads.writeRow(target, { y, gen, lineage, term, server, ops: counter.ops() }, texts.hash(target.html)).then(row => typeof row === 'string' ? undefined : row),
       reread: () => reads.rowOf(target.iri),
     })
   }

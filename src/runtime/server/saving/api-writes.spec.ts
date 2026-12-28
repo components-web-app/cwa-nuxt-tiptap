@@ -81,6 +81,20 @@ describe('the API writes', () => {
     ]).toEqual([{ is: 'landed', body: { '@id': ROW } }, ['"4"', '"4"'], { is: 'unknown', fresh: before }, 1, 'unknown', 3])
   })
 
+  test('a row write the API failed on is read back and sent again over the same version, as one with no answer, but a content write it failed on is answered', async () => {
+    const again = world([status(503), status(200, { body: { '@id': ROW } })], [() => before])
+    const landed = world([status(500)], [() => fresh()])
+    const content = world([status(503)])
+
+    expect([
+      await again.writes.write(again.of(), 'any'),
+      again.sent.map(({ request }) => request.ifMatch),
+      await landed.writes.write(landed.of(), 'any'),
+      await content.writes.write(content.of({ request: { kind: 'write', iri: D, ifMatch: '"3"', background: true, body: { html: '<p>A</p>' } } }), NEAR),
+      content.readBacks(),
+    ]).toEqual([{ is: 'landed', body: { '@id': ROW } }, ['"4"', '"4"'], { is: 'landed', body: undefined, fresh: fresh() }, { is: 'answered', answer: { status: 503 } }, 0])
+  })
+
   test('a write sent again and refused because its first try landed is read back as landed, even through another holder', async () => {
     const late = world([status(0), status(412)], [() => before, () => fresh()])
     const theirs = fresh({ row: row({ version: 6, state: 'theirs' }) })
