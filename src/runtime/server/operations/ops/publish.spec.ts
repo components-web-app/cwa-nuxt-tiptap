@@ -34,6 +34,15 @@ describe('publish', () => {
     ])
   })
 
+  test.each(['refused', 'unknown'] as const)('whose live version\'s row write is %s never asks the module to publish, and leaves the room and its target as they were', async (written) => {
+    const { world, atGo } = publishing()
+    world.core.writeRow = async () => written
+    world.start(publish())
+    await world.advance(2000)
+
+    expect([atGo, world.of('go'), world.html(), world.room.target.iri, world.of('fail').length]).toEqual([[], [], '<p>Draft words</p>', DRAFT, 1])
+  })
+
   test('settles the target on the live version, and leaves the room as it was when the publish kept the HTML, with "Published by X"', async () => {
     const { world, unlocked } = publishing()
     const before = Y.encodeStateVector(world.doc)
@@ -53,7 +62,7 @@ describe('publish', () => {
 
   test('a crash between the publish and its row write leaves one copy of the text, through an outside op in the same room (39)', async () => {
     const { world } = publishing()
-    world.core.writeRow = (write => async (target, y, html) => target.version === 5 ? undefined : write(target, y, html))(world.core.writeRow)
+    world.core.writeRow = (write => async (target, y, html) => target.version === 5 ? 'refused' as const : write(target, y, html))(world.core.writeRow)
     world.start(publish())
     await world.advance(2000)
     const next = docOf(world.writes[0]!.y)

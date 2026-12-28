@@ -1,4 +1,4 @@
-// Runs a text's saves one at a time, each with only the cookie it was given: sends its write while the owner holds the text, follows the API's answer to its one next step, and puts what the API stored into the room, with the op's edit a save carries, in one change once it lands; a save carrying an edit is sent again when a re-read shows it never landed, and once given up on is never taken for the room's own.
+// Runs a text's saves one at a time, each with only the cookie it was given: sends its write while the owner holds the text, follows the API's answer to its one next step, and puts what the API stored into the room, with the op's edit a save carries, in one change once it lands; a save carrying an edit writes its HTML alone, then its row with the state it saved, and puts the edit in only once that row write wasn't refused, is sent again when a re-read shows it never landed, and once given up on is never taken for the room's own.
 import * as Y from 'yjs'
 import { StateTooLarge } from '../text/state-blob'
 import { readRow } from '../text/state-row'
@@ -50,7 +50,7 @@ export function createSaver(deps: SaverDeps): Saver {
     const item = (body ?? {}) as Record<string, any>
     const iri = typeof item['@id'] === 'string' ? item['@id'] : target.iri
     const version = Number(item._metadata?.version)
-    const row = target.row && target.iri === iri ? { ...deps.blobs.decode(write.state, write.htmlHash)!, iri: target.row.iri, version: target.row.version + 1, forVersion: version, htmlHash: write.htmlHash, state: write.state } : 'read'
+    const row = target.row && target.iri === iri ? write.input.edit ? target.row : { ...deps.blobs.decode(write.state, write.htmlHash)!, iri: target.row.iri, version: target.row.version + 1, forVersion: version, htmlHash: write.htmlHash, state: write.state } : 'read'
     return { iri, draft: iri !== published, version, html: (field in item ? item[field] : write.input.html) ?? null, row }
   }
 
@@ -62,10 +62,24 @@ export function createSaver(deps: SaverDeps): Saver {
     uncleaned = undefined
     const clean = write.request.kind === 'write' && at.html !== write.input.html ? cleaned(Y.mergeUpdates([deps.room().saved.y, write.input.y]), at.html, deps.texts) : undefined
     const into = [write.input.edit, clean?.update].filter((update): update is Uint8Array => !!update)
+    const next: Target = { iri: at.iri, draft: at.draft, publishable: target.publishable, version: at.version, html: at.html, row }
+    if (write.input.edit) {
+      saved = clean ? { y: clean.y, snapshot: clean.snapshot, html: at.html } : saved
+      const written = await deps.writeRow(next, saved.y, at.html)
+      if (written === 'refused') {
+        return 'unsaved'
+      }
+      if (!deps.acting()) {
+        return 'stopped'
+      }
+      row = written === 'unknown' ? row : written
+    }
     into.length && deps.acting() && Y.applyUpdate(deps.room().doc, Y.mergeUpdates(into), deps.origin)
     if (clean) {
       cleanedLogged || deps.log?.('cleaned', { name: deps.room().name })
       cleanedLogged = true
+    }
+    if (clean && !write.input.edit) {
       const rewrite = row && await sendWrite(deps, { kind: 'writeRow', iri: at.iri, row: row.iri, ifMatch: `"${row.version}"`, background, body: { state: deps.blobs.encode({ ...blob(), y: clean.y }, deps.texts.hash(at.html)), htmlHash: deps.texts.hash(at.html) } }, holder)
       const rewritten = rewrite && ok(rewrite.status) ? readRow(rewrite.body, deps.blobs) : undefined
       if (rewritten) {
@@ -77,7 +91,7 @@ export function createSaver(deps: SaverDeps): Saver {
         saved = { ...saved, y: Y.mergeUpdates([write.input.y, clean.update]) }
       }
     }
-    deps.retarget({ iri: at.iri, draft: at.draft, publishable: target.publishable, version: at.version, html: at.html, row }, saved)
+    deps.retarget({ ...next, row }, saved)
     invalidReported = false
     deps.reportSaved(item)
     return 'saved'
@@ -146,7 +160,7 @@ export function createSaver(deps: SaverDeps): Saver {
         return later(read.failed, holder, alone)
       }
       const room = deps.room()
-      const judged = judge(read.kind, read.fresh, { target: room.target, savedHtml: room.saved.html, lineage: room.lineage, term: deps.term(), hash: deps.texts.hash, sent: state => sent.get(state), uncleaned })
+      const judged = judge(read.kind, read.fresh, { target: room.target, savedHtml: room.saved.html, lineage: room.lineage, term: deps.term(), hash: deps.texts.hash, sent: state => sent.get(state), uncleaned, ...(input.edit && { alone: { html: input.html, state: write.state } }) })
       switch (judged.is) {
         case 'gone':
           alone || deps.gone()

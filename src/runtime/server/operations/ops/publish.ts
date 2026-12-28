@@ -20,7 +20,7 @@ export function publishOp(): OpDescription {
       }
       const target = { ...targetOf(core, fresh), draft: false }
       const written = await core.writeRow(target, core.room().saved.y, cut.stored)
-      if (!written) {
+      if (typeof written === 'string') {
         throw new Error('unwritten')
       }
       live = { target, written, before: fresh.row }

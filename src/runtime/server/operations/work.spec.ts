@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
 import { ReadFailed } from '../owner/reads'
-import { createOpsWorld, deleteDraft, DRAFT, LIVE, publish, restore } from '../../../../test/utils/ops-core'
+import { createOpsWorld, deleteDraft, docOf, DRAFT, htmlOf, LIVE, publish, restore, ROOM, texts } from '../../../../test/utils/ops-core'
+import type { OpsWorld } from '../../../../test/utils/ops-core'
 import { createPipeline } from './pipeline'
 import { ready } from '../../../../test/utils/ops-run'
 
@@ -237,5 +238,102 @@ describe('the action and the queue', () => {
     await world.advance(2000)
 
     expect(world.of('lock').map(({ opId }) => opId.split(' ')[0])).toEqual(['op-1', 'gone'])
+  })
+})
+
+describe('the row an op writes (the row rule, L2)', () => {
+  function keeping(world: OpsWorld, html: string) {
+    const mine = docOf(world.room.saved.y)
+    mine.transact(() => texts.replace(mine, html))
+    world.start({ kind: 'keep', room: ROOM, update: Y.encodeStateAsUpdate(mine), seen: Y.encodeSnapshot(Y.snapshot(world.doc)) }, { server: 'a', conn: 'a1' })
+  }
+
+  function restoring(world: OpsWorld) {
+    world.onGo = (opId, person) => {
+      world.api.set(LIVE, { ...world.api.get(LIVE)!, version: 2, html: '<p>Earlier</p>' })
+      world.done(opId, true, person)
+    }
+    world.start(restore())
+  }
+
+  function watched(world: OpsWorld) {
+    const rows: { forVersion: number, html: string | null, inRoom: boolean, unlocks: number }[] = []
+    const write = world.core.writeRow
+    world.core.writeRow = async (target, y, html) => {
+      rows.push({ forVersion: target.version, html: htmlOf(docOf(y)), inRoom: Y.snapshotContainsUpdate(Y.snapshot(world.doc), y), unlocks: world.of('unlock').length })
+      return write(target, y, html)
+    }
+    return rows
+  }
+
+  const ops = [
+    ['restore', restoring, '<p>Earlier</p>', 2],
+    ['publish', (world: OpsWorld) => {
+      world.onGo = (opId, person) => {
+        world.api.set(LIVE, { draft: false, version: 2, html: '<p>Published</p>' })
+        world.api.delete(DRAFT)
+        world.done(opId, true, person)
+      }
+      world.start(publish())
+    }, '<p>Published</p>', 2],
+    ['delete', (world: OpsWorld) => {
+      world.onGo = (opId, person) => {
+        world.api.delete(DRAFT)
+        world.done(opId, true, person)
+      }
+      world.start(deleteDraft())
+    }, '<p>Live</p>', 1],
+  ] as const
+
+  test.each(ops)('a %s whose HTML the API already stores writes the op\'s state as the row for the version stored before its edit goes into the room, and before the unlock', async (kind, run, html, version) => {
+    const { world, unlocked } = ready(kind === 'restore' ? {} : { draft: DRAFT, html: '<p>Draft</p>' })
+    kind === 'restore' || world.api.set(LIVE, { draft: false, version: 1, html: '<p>Live</p>', draftResource: DRAFT })
+    const rows = watched(world)
+    run(world)
+    await world.advance(2000)
+
+    expect([world.html(), rows.at(-1), world.room.target.row?.forVersion, unlocked()?.edit.length ? 'edit' : 'none']).toEqual([html, { forVersion: version, html, inRoom: false, unlocks: 0 }, version, 'edit'])
+  })
+
+  test('an outside write writes the op\'s state as the row for the version stored before its edit goes into the room', async () => {
+    const { world, pipeline } = ready()
+    const rows = watched(world)
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>Theirs</p>' })
+    pipeline.outside(outsideAt(2, '<p>Theirs</p>'))
+    await world.advance(2000)
+
+    expect([world.html(), rows]).toEqual(['<p>Theirs</p>', [{ forVersion: 2, html: '<p>Theirs</p>', inRoom: false, unlocks: 0 }]])
+  })
+
+  test('an op\'s edit whose row write\'s outcome is unknown still goes into the room and is unlocked with its notice, the row left behind for the next save', async () => {
+    const { world, unlocked } = ready()
+    world.core.writeRow = async () => 'unknown'
+    restoring(world)
+    await world.advance(2000)
+
+    expect([world.html(), world.room.target.version, world.room.target.row, world.room.saved.html, unlocked()?.notice, world.of('fail')]).toEqual(['<p>Earlier</p>', 2, undefined, '<p>Earlier</p>', 'Restored by Ann', []])
+  })
+
+  test('an op\'s edit whose row write is refused never goes into the room: the op ends unsaved, and the text read again brings the stored HTML in by an outside op', async () => {
+    const { world, unlocked } = ready()
+    const write = world.core.writeRow
+    let refusals = 1
+    world.core.writeRow = async (target, y, html) => refusals-- > 0 ? 'refused' : write(target, y, html)
+    restoring(world)
+    await world.advance(1000)
+    const refused = [world.html(), world.room.target.version, world.logs.filter(({ event }) => event === 'abort').map(({ fields }) => fields?.reason)]
+    await world.advance(5000)
+
+    expect([refused, world.html(), world.room.target.version, unlocked()?.opId.split(' ')[0], unlocked()?.notice]).toEqual([['<p>Start</p>', 1, ['unsaved']], '<p>Earlier</p>', 2, 'outside', 'Changed outside the editor (by Ann)'])
+  })
+
+  test('an op\'s edit whose save fails writes no row', async () => {
+    const { world } = ready()
+    const rows = watched(world)
+    world.saving = async input => input.html === world.room.saved.html ? 'nothing' : 'failed'
+    keeping(world, '<p>Mine</p>')
+    await world.advance(2000)
+
+    expect([world.html(), rows]).toEqual(['<p>Start</p>', []])
   })
 })

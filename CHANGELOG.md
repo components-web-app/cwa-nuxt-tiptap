@@ -6,6 +6,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
+- A Publish, Restore or Keep mine whose saved state failed to write is never saved over a later change [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - Two servers opening a text for the first time at once no longer leave its owner standing down when the first save of its state landed but its answer was lost [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - Words you haven't saved yet are never shown to someone else who signed in on the same browser in another tab [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A save another server makes for you is never started after the server that asked stopped waiting, so it can't land unseen [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)

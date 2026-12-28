@@ -68,6 +68,18 @@ describe('what a re-read decides', () => {
     expect(judge('draftGone', live, context)).toEqual({ is: 'adopt', target: { iri: P, draft: false, publishable: true, version: 4, html: '<p>A</p>', row: row({ forVersion: 1, htmlHash: '#old' }) } })
   })
 
+  test.each([['lost', fresh({ version: 4, html: '<p>B</p>' })], ['conflict', fresh({ version: 4, html: '<p>B</p>' })], ['lost', fresh({ iri: `${P}-draft-2`, version: 1, html: '<p>B</p>', row: undefined })]] as const)('after a %s, a write of the HTML alone is our own landing once a version moved on holds its HTML, its row as it was', (kind, read) => {
+    expect(judge(kind, read, { ...context, alone: { html: '<p>B</p>', state: 'mine' } })).toEqual({ is: 'ours', state: 'mine' })
+  })
+
+  test('a write of the HTML alone, read at the version it was sent to, never landed', () => {
+    expect(judge('lost', fresh({ html: '<p>A</p>' }), { ...context, alone: { html: '<p>B</p>', state: 'mine' } })).toEqual({ is: 'notLanded' })
+  })
+
+  test('a write of the HTML alone, with a version moved on to other HTML, is a write from outside', () => {
+    expect(judge('conflict', fresh({ version: 4, html: '<p>C</p>' }), { ...context, alone: { html: '<p>B</p>', state: 'mine' } }).is).toBe('outside')
+  })
+
   test('after the draft went, a live version of other HTML is a write from outside', () => {
     expect(judge('draftGone', fresh({ iri: P, draft: false, version: 4, html: '<p>B</p>' }), context).is).toBe('outside')
   })

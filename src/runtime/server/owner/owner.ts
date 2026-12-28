@@ -11,7 +11,7 @@ import type { Row } from '../text/state-row'
 import { createAutosave } from './autosave'
 import { compactOnLoad, markForCompaction } from './compaction'
 import type { Bus } from './bus'
-import type { Fresh, Html, Op, OpBody, OwnerCore, OwnerTexts, Pipeline, Saved, Saver, SaverDeps, Target, TextRoom } from './core'
+import type { Fresh, Html, Op, OpBody, OwnerCore, OwnerTexts, Pipeline, Saved, Saver, SaverDeps, Target, TextRoom, Written } from './core'
 import { fenceRow } from './fence'
 import { createNobodyHere } from './nobody-here'
 import { createHeard } from './messages'
@@ -88,14 +88,8 @@ export function createOwner(deps: OwnerDeps) {
     }
   }
 
-  async function writeRow(target: Target, y: Uint8Array, html: Html): Promise<Row | undefined> {
-    if (!room) {
-      return undefined
-    }
-    const written = await reads.writeRow(target, { y, gen: room.gen, lineage: room.lineage, term: term.term, server, ops: counter.ops() }, texts.hash(html))
-    const row = typeof written === 'string' ? undefined : written
-    row && room.target.iri === target.iri && (room.target = { ...room.target, row })
-    return row
+  function writeRow(target: Target, y: Uint8Array, html: Html): Promise<Written> {
+    return room ? reads.writeRow(target, { y, gen: room.gen, lineage: room.lineage, term: term.term, server, ops: counter.ops() }, texts.hash(html)) : Promise.resolve('refused')
   }
 
   function sendOp(body: OpBody) {
@@ -120,6 +114,7 @@ export function createOwner(deps: OwnerDeps) {
     acting,
     request: (build, _iri, holder) => requests.as(build, holder),
     fresh: (iri, holder) => (people.answering(holder) ? readsAs(holder) : reads).fresh(iri),
+    writeRow,
     retarget,
     outside: fresh => pipeline.outside(fresh),
     gone: () => pipeline.gone(),

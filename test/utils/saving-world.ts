@@ -1,4 +1,4 @@
-// A text's saver on the fake API through the real relay writes: a room on the text, the owner's side of the saver's deps recorded as calls, and faults a test puts on the API's answers.
+// A text's saver on the fake API through the real relay writes and the owner's row writes: a room on the text, the owner's side of the saver's deps recorded as calls, and faults a test puts on the API's answers.
 import * as Y from 'yjs'
 import { createTexts } from '../../src/runtime/server/text/text'
 import { blobs, encodeBlob } from './signed-blobs'
@@ -10,6 +10,8 @@ import type { ApiRequest, ApiResponse } from '../../src/runtime/server/owner/por
 import type { Fresh, Html, SaveInput, SaveOptions, Saved, SaverDeps, Target, TextRoom } from '../../src/runtime/server/owner/core'
 import type { Holder } from '../../src/runtime/server/saving/proxy'
 import { createSaver } from '../../src/runtime/server/saving/saver'
+import { createApiWrites } from '../../src/runtime/server/saving/api-writes'
+import { createReads } from '../../src/runtime/server/owner/reads'
 import { createFakeCwaApi } from './fake-cwa-api'
 import type { FakeApiOptions } from './fake-cwa-api'
 import { deferred } from './deferred'
@@ -163,6 +165,10 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
     logs: [] as { event: string, fields: Record<string, unknown> }[],
   }
 
+  const readers = () => [...connections.values()].filter(({ open }) => open).map(({ id }): Holder => ({ server: 'a', conn: id }))
+  const writes = createApiWrites({ acting: () => world.acting, send: (build, holder) => request(build, build.iri, holder), readers })
+  const reads = createReads({ field: FIELD, live: P, blobs, request: (build, iri) => request(build, iri, readers()[0]!), write: writes.write })
+
   const origin = { source: 'server' }
   const deps: SaverDeps = {
     text: room.text,
@@ -176,6 +182,7 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
     acting: () => world.acting,
     request,
     fresh,
+    writeRow: (target, y, html) => reads.writeRow(target, { y, gen: room.gen, lineage: room.lineage, term: world.term, server: 'a', ops: 0 }, texts.hash(html)),
     retarget: (target, saved) => {
       heard.retargets.push({ target, saved })
       room.target = target
