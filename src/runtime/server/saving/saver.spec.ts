@@ -328,6 +328,39 @@ describe('each answer of the API leads to its one next step (final.md §4)', () 
     expect([given, await world.save(), world.heard.outside.length, world.writes().length, world.room.target.iri, world.room.saved.html, world.api.draft?.html]).toEqual(['failed', 'saved', 0, 3, D, '<p>Start more typed</p>', '<p>Start more typed</p>'])
   })
 
+  test('the room\'s own write that lands after its answer was lost is still its saved past', async () => {
+    const world = await createSavingWorld()
+    world.fault(isWrite, 'lands-lost')
+    world.fault(call => call.method === 'GET', 503)
+    world.write('<p>Start more</p>')
+    const given = await world.save()
+    world.write('<p>Start more typed</p>')
+
+    expect([given, await world.save(), world.heard.outside.length, world.room.target.iri, world.room.saved.html, world.api.draft?.html]).toEqual(['failed', 'saved', 0, D, '<p>Start more typed</p>', '<p>Start more typed</p>'])
+  })
+
+  test('an older owner\'s write landing after a handoff is the new owner\'s saved past', async () => {
+    const world = await createSavingWorld()
+    world.fault(isWrite, 'lost')
+    world.write('<p>Start more</p>')
+    const given = await world.save()
+    const late = world.writes()[0]!
+    world.world.term += 1
+    world.fake.handle(late.cookie, late.path, { method: 'PATCH', headers: { 'if-match': late.ifMatch! }, body: late.body })
+    world.write('<p>Start more typed</p>')
+
+    expect([given, await world.save(), world.heard.outside.length, world.room.saved.html, decodeBlob(world.rowOf(D)!.state, world.rowOf(D)!.htmlHash)!.term]).toEqual(['failed', 'saved', 0, '<p>Start more typed</p>', world.world.term])
+  })
+
+  test('a 412 whose re-read shows the live row from before a discarded draft is an outside op, and the draft\'s words are never written back', async () => {
+    const world = await drafted()
+    world.api.discard()
+    world.fault(isWrite, 412)
+    world.write('<p>Start more again</p>')
+
+    expect([await world.save(), world.heard.outside.map(({ iri, html }) => [iri, html]), world.api.draft, world.writes().length]).toEqual(['outside', [[P, '<p>Start</p>']], undefined, 1])
+  })
+
   test('a row that holds a write given up on but not all of which the room holds is a change from outside', async () => {
     const world = await createSavingWorld()
     const elsewhere = docOfY(Y.encodeStateAsUpdate(world.doc))

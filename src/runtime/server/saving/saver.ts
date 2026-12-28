@@ -180,7 +180,7 @@ export function createSaver(deps: SaverDeps): Saver {
         case 'outside': {
           const past = pastOfRoom(judged.fresh, room, deps.texts.hash)
           if (past) {
-            deps.retarget(past.target, past.saved)
+            past.moved && deps.retarget(past.target, past.saved)
             break
           }
           alone || deps.outside(judged.fresh)

@@ -204,6 +204,39 @@ describe('a read of the room\'s own save whose answer hasn\'t come back', () => 
     expect([world.of('lock').length, world.html()]).toEqual([1, '<p>Start elsewhere</p>'])
   })
 
+  test('a draft discarded from outside becomes an outside op with its notice, never a moved target', async () => {
+    const { world, pipeline, unlocked } = ready()
+    const before = ownRow(world, world.room.saved.y, '<p>Start</p>', 1)
+    world.api.set(LIVE, { ...world.api.get(LIVE)!, row: before })
+    world.peers.get('a')!.type('<p>Start drafted</p>')
+    world.room.target = { iri: DRAFT, draft: true, publishable: true, version: 1, html: '<p>Start drafted</p>', row: undefined }
+    world.room.saved = { y: Y.encodeStateAsUpdate(world.doc), snapshot: Y.snapshot(world.doc), html: '<p>Start drafted</p>' }
+    pipeline.outside({ ...theirs(false, 1, '<p>Start</p>'), row: before })
+    await world.advance(2000)
+
+    expect([world.of('lock').length, world.html(), unlocked()?.notice, world.room.target.iri]).toEqual([1, '<p>Start</p>', 'Changed outside the editor (by Ann)', LIVE])
+  })
+
+  test('a write given up as unknown that lands after an outside read moved only the target is still the room\'s past', async () => {
+    const { world, pipeline } = ready()
+    const rowWrites: number[] = []
+    world.core.writeRow = async (target) => {
+      rowWrites.push(target.version)
+      return 'unknown' as const
+    }
+    const initial = world.room.saved
+    world.peers.get('a')!.type('<p>Start more</p>')
+    const given = Y.encodeStateAsUpdate(world.doc)
+    pipeline.outside(theirs(false, 2, '<p>Start more</p>'))
+    await world.advance(2000)
+    const afterMove = world.room.saved
+    world.peers.get('a')!.type('<p>Start more typed</p>')
+    pipeline.outside({ ...theirs(false, 3, '<p>Start more</p>'), row: ownRow(world, given, '<p>Start more</p>', 3) })
+    await world.advance(2000)
+
+    expect([afterMove === initial, world.of('lock').length, world.html(), world.room.target.version, world.room.saved.y === given, rowWrites]).toEqual([true, 0, '<p>Start more typed</p>', 3, true, [2]])
+  })
+
   test('written for an earlier version than the one read is left to the rules for a change from outside', async () => {
     const { world, pipeline } = ready()
     const a = world.peers.get('a')!
