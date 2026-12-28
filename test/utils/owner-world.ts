@@ -870,7 +870,11 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     for (const name of SERVERS) {
       for (const [room, doc] of site.server(name).rooms.docs) {
         const gen = parseRoom(room)?.gen
-        if (gen === undefined || watchedRooms.has(doc)) {
+        if (gen === undefined) {
+          continue
+        }
+        doc.store.pendingDs && Y.applyUpdateV2(historyOf(gen), doc.store.pendingDs)
+        if (watchedRooms.has(doc)) {
           continue
         }
         watchedRooms.add(doc)
@@ -880,11 +884,18 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     }
   }
 
+  function heldIn(gen: number) {
+    const history = historyOf(gen)
+    const at = Y.snapshot(history)
+    const pending = history.store.pendingDs
+    return pending ? Y.createSnapshot(Y.mergeDeleteSets([at.ds, Y.decodeUpdateV2(pending).ds]), at.sv) : at
+  }
+
   function rowsHeld(strict: boolean) {
     heldByRooms()
     for (const [iri, version, state] of goneAt === undefined ? [[LIVE, site.api.live, site.api.state], [site.api.draft?.iri, site.api.draft, site.api.draftState]] as const : []) {
       const blob = state && decodeBlob(state.state, state.htmlHash)
-      if (!version || !blob || Y.snapshotContainsUpdate(Y.snapshot(historyOf(blob.gen)), blob.y)) {
+      if (!version || !blob || Y.snapshotContainsUpdate(heldIn(blob.gen), blob.y)) {
         continue
       }
       const stored = pendingRows.has(state.state) || (state.forVersion === version.version && state.htmlHash === site.texts.hash(version.html))

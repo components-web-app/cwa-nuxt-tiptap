@@ -18,6 +18,40 @@ function madeElsewhere(world: OpsWorld, html: string) {
 const theirs = (draft: boolean, version: number, html: string) => ({ gone: false as const, iri: draft ? DRAFT : LIVE, draft, version, html, row: undefined, item: {} })
 
 describe('delete draft', () => {
+  function deleting() {
+    const made = onDraft()
+    const atGo: number[] = []
+    made.world.onGo = (opId, person) => {
+      atGo.push(made.world.writes.length)
+      made.world.api.delete(DRAFT)
+      made.world.done(opId, true, person)
+    }
+    return { ...made, atGo }
+  }
+
+  test('writes the live version\'s row from the room before it asks for the delete', async () => {
+    const { world, atGo } = deleting()
+    world.peers.get('a')!.type('<p>Draft words typed</p>')
+    world.saving = async () => 'nothing'
+    world.start(deleteDraft())
+    await world.advance(2000)
+
+    expect([atGo, world.writes.map(({ iri, forVersion, html }) => [iri, forVersion, html]), texts.toHtml(docOf(world.writes[0]!.y))]).toEqual([
+      [1],
+      [[LIVE, 4, '<p>Draft words typed</p>'], [LIVE, 4, '<p>Live</p>']],
+      '<p>Draft words typed</p>',
+    ])
+  })
+
+  test.each(['refused', 'unknown'] as const)('whose live row write is %s never asks for the delete, and leaves the room and its target as they were', async (written) => {
+    const { world, atGo } = deleting()
+    world.core.writeRow = async () => written
+    world.start(deleteDraft())
+    await world.advance(2000)
+
+    expect([atGo, world.of('go'), world.html(), world.room.target.iri, world.of('fail').length]).toEqual([[], [], '<p>Draft words</p>', DRAFT, 1])
+  })
+
   test('puts the live version\'s text into the room as an edit, for everyone, with its notice (4)', async () => {
     const { world, unlocked } = onDraft()
     world.onGo = (opId, person) => {
@@ -32,7 +66,7 @@ describe('delete draft', () => {
       '<p>Live</p>',
       { iri: LIVE, draft: false, version: 4 },
       'Deleted by Ann',
-      [[LIVE, 4, texts.hash('<p>Live</p>')]],
+      [[LIVE, 4, texts.hash('<p>Draft words</p>')], [LIVE, 4, texts.hash('<p>Live</p>')]],
     ])
   })
 
@@ -48,7 +82,7 @@ describe('delete draft', () => {
     applyUnlock(b.doc, unlocked()!)
     b.type('<p>Live again</p>')
 
-    expect([world.html(), texts.toHtml(docOf(world.writes[0]!.y)), world.room.target.iri]).toEqual(['<p>Live again</p>', '<p>Live</p>', LIVE])
+    expect([world.html(), texts.toHtml(docOf(world.writes.at(-1)!.y)), world.room.target.iri]).toEqual(['<p>Live again</p>', '<p>Live</p>', LIVE])
   })
 })
 

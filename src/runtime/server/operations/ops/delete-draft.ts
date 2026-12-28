@@ -1,6 +1,6 @@
-// Delete draft: once the module deletes the draft, settles the target on the live version and puts the live version's text into the room.
+// Delete draft: writes the live version's row from the room before the module deletes the draft, then settles the target on the live version and puts the live version's text into the room.
 import type { OpDescription } from '../op'
-import { targetOf } from '../edit'
+import { stateOf, targetOf } from '../edit'
 import { nameFor, noticeOf } from '../notice'
 
 export function deleteDraftOp(): OpDescription {
@@ -10,6 +10,17 @@ export function deleteDraftOp(): OpDescription {
     kind: 'delete',
     saveFirst: true,
     action: 'go',
+    async before({ core }) {
+      const live = await core.fresh(core.text.iri)
+      if (live.gone) {
+        throw new Error('gone')
+      }
+      const state = stateOf(core)
+      const written = await core.writeRow({ ...targetOf(core, live), draft: false }, state.y, state.html)
+      if (typeof written === 'string') {
+        throw new Error('unwritten')
+      }
+    },
     async edit({ core }) {
       const fresh = await core.fresh(core.text.iri)
       if (fresh.gone) {
