@@ -1,4 +1,4 @@
-// The fence a session rejoins through: the join its editor was last built on, or the record of unsaved words an earlier session of its person on its text left in the tab, its person being the one the server last said the cookie names, every record of anyone else dropped, whose own changes each next join takes on, even one built without deciding, what the window last saw of the owner and its last save, an unlock's save taken as that only once the window checked its words against the op's edit, the lock-time copy of a join that ended locked, which a rejoin decides on, a rejoin's wait for the owner's hello before it builds, merges only its own words, or shows them in the conflict message, and then settles any Keep mine still pending against the fresh doc, and the record it leaves in the tab when it ends with words unsaved.
+// The fence a session rejoins through: the join its editor was last built on, or the record of unsaved words an earlier session of its person on its text left in the tab, its person being the one the server last said the cookie names, every record of anyone else dropped, whose own changes each next join takes on, even one built without deciding, what the window last saw of the owner and its last save, an unlock's save taken as that only once the window checked its words against the op's edit, the lock-time copy of a join that ended locked, which a rejoin decides on, a rejoin's wait for the owner's hello before it builds, taking no save heard meanwhile as its last, merges only its own words, or shows them in the conflict message, and then settles any Keep mine still pending against the fresh doc, and the record it leaves in the tab when it ends with words unsaved.
 import * as Y from 'yjs'
 import type { Conflict, Hello, Seen, TextSessionDeps } from './contracts'
 import { copyOf } from './copy'
@@ -125,7 +125,7 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps }: Fence
       lockedOn(join) || release(true)
     },
     saved(next: Uint8Array) {
-      base = next
+      waiting || (base = next)
     },
     saw(unlock: { ops: number }) {
       seen &&= { ...seen, ops: unlock.ops }

@@ -312,6 +312,26 @@ describe('a dropped socket', () => {
     expect([waiting, window.builds.length, window.session.conflict.value?.text]).toEqual([[1, undefined], 2, 'mine Hello'])
   })
 
+  test('a save heard while a rejoin waits for the owner is no base for its words: unsaved words an op removed while the window was away still show', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    server.socket().drop()
+    server.state.ops++
+    server.set(room(), 'Hello')
+    const saved = server.save(room())
+    server.answer.hello = () => undefined
+    server.socket().back()
+    await window.settle()
+
+    server.tell(room(), { type: 'saved', base: saved })
+    await window.settle()
+    server.tell(room(), { type: 'hello', gen: server.state.gen, ops: server.state.ops, base: saved })
+    await window.settle()
+
+    expect([window.text(), window.session.conflict.value?.text]).toEqual(['Hello', 'mine Hello'])
+  })
+
   test('a rejoin with nothing of its own builds at once, without waiting for the owner', async () => {
     const window = await sessionWindow()
     server.socket().drop()
