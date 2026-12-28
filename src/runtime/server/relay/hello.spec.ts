@@ -57,14 +57,14 @@ describe('a window\'s hello', () => {
     const alice = await world.open()
     alice.send({ type: 'hello' })
     await world.advance(0)
-    const [ask] = world.of('ask')
+    const { id, conn, room } = world.of('ask')[0]!
 
     await world.say({ type: 'owner', server: 'b' }, 2)
     const again = world.of('ask').map(({ id, conn, room, term }) => ({ id, conn, room, term }))
-    await world.say({ type: 'hello', id: ask!.id, gen: 0, ops: 1, base: BASE })
+    await world.say({ type: 'hello', id, gen: 0, ops: 1, base: BASE })
     await world.say({ type: 'owner', server: 'c' }, 3)
 
-    expect([again, world.of('ask').length, alice.told('hello')]).toEqual([[ask, ask].map(({ id, conn, room }, at) => ({ id, conn, room, term: at ? 2 : 0 })), 2, [{ type: 'hello', gen: 0, ops: 1, base: BASE }]])
+    expect([again, world.of('ask').length, alice.told('hello')]).toEqual([[0, 2].map(term => ({ id, conn, room, term })), 2, [{ type: 'hello', gen: 0, ops: 1, base: BASE }]])
   })
 
   test('a window that left before its hello was answered is never asked for again', async () => {
