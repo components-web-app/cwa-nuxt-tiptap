@@ -1,4 +1,4 @@
-// Turns what an answer means into the one step a save takes next, and decides what a re-read of the text shows: gone, another owner's, our own write landing, known by its row or, for a write of the HTML alone, by a version moved on to that HTML, a write that never landed, a version to adopt, or a write from outside.
+// Turns what an answer means into the one step a save takes next, and decides what a re-read of the text shows: gone, another owner's, the save's own write landing, known by its row or, for a write of the HTML alone, by a version moved on to that HTML, a write that never landed, a version to adopt, or a write from outside.
 import type { Row } from '../text/state-row'
 import type { Fresh, Html, Target } from '../owner/core'
 import type { Meaning } from './answer'
