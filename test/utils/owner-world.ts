@@ -57,6 +57,7 @@ interface Seen {
   lockCopy?: Y.Doc
   keeping: Map<string, Keeping>
   again: Shown[]
+  splitWhileRejoining?: Map<string, Set<string> | undefined>
 }
 
 interface Shown { words: string[], doc: Y.Doc }
@@ -358,6 +359,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     const decided = rejoin({ old, own, seen: one.owner, base: one.base, fresh: window.doc, hello, changed: pending.changed, textOf: doc => site.texts.toHtml(doc) ?? '' })
     decided.kind === 'merge' && Y.applyUpdate(window.doc, decided.update, MERGED)
     lastAct += ` DECIDED ${one.label} ${decided.kind}`
+    decided.kind === 'conflict' || (one.splitWhileRejoining = undefined)
     build(one, window)
     decided.kind === 'conflict' ? showConflict(one, old, held ? one.held.splice(0) : []) : lostSilently(one, old, window.doc, `rejoined by ${decided.kind}`)
     ;[...one.keeping].forEach(([opId, keeping]) => htmlOf(window.doc) === htmlOf(keeping.doc) ? one.keeping.delete(opId) : keepFailed(one, opId))
@@ -524,6 +526,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       return
     }
     const word = wordsOf(html.slice(at))[0]!
+    one.pending && !one.splitWhileRejoining?.has(word) && (one.splitWhileRejoining ??= new Map()).set(word, moved.get(word) && new Set(moved.get(word)))
     movedBy(word, one)
     lastAct += ` SPLIT ${word}@${one.label}`
     site.texts.replace(window.doc, `${html.slice(0, at)}</p><p>${html.slice(at + 1)}`)
@@ -861,12 +864,15 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       one.conflict = one.again.shift()
       wordsOf(storedHtml()).forEach(word => shown.words.includes(word) || keepable.add(word))
       removed.forEach(word => (removedByOp.delete(word), undecided.delete(word)))
+      one.splitWhileRejoining = undefined
       one.window.send({ type: 'start', opId, op: { kind: 'keep', room: one.window.room, update: Y.encodeStateAsUpdate(shown.doc), seen: Y.encodeSnapshot(Y.snapshot(one.window.doc)) } })
       lastAct += ` KEEP ${one.label} ${opId} ${htmlOf(shown.doc)}`
       return
     }
     one.conflict = one.again.shift()
     const still = new Set(wordsOf(htmlOf(docOf(one))))
+    one.splitWhileRejoining?.forEach((before, word) => still.has(word) && (before ? moved.set(word, before) : moved.delete(word)))
+    one.splitWhileRejoining = undefined
     shown.words.forEach(word => everStored.has(word) || still.has(word) || discarded.add(word))
     lastAct += ` THEIRS ${one.label}`
   }
