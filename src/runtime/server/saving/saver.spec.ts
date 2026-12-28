@@ -245,10 +245,23 @@ describe('each answer of the API leads to its one next step (final.md §4)', () 
     await new Promise(resolve => setTimeout(resolve, 20))
     world.api.discard()
     const live = world.rowOf(P)!
-    world.deps.retarget(world.targetOf(P), { y: live.y, snapshot: Y.snapshot(docOfY(live.y)), html: '<p>Start</p>' })
+    world.moveTarget(world.targetOf(P), { y: live.y, snapshot: Y.snapshot(docOfY(live.y)), html: '<p>Start</p>' })
     release()
 
     expect([await saving, world.writes().map(({ path, status }) => [path, status]), world.heard.later, world.heard.outside.length, world.heard.reports.filter(([kind]) => kind === 'failed'), world.api.draft, world.api.live.html]).toEqual(['failed', [[D, 404]], [world.alice], 0, [], undefined, '<p>Start</p>'])
+  })
+
+  test('a save built for one target that runs after an op retargeted the room writes nothing and is tried again later from the room', async () => {
+    const world = await drafted()
+    world.write('<p>Start more again</p>')
+    const built = world.input()
+    const asked = world.deps.moved()
+    const reported = world.heard.reports.length
+    world.api.discard()
+    const live = world.rowOf(P)!
+    world.moveTarget(world.targetOf(P), { y: live.y, snapshot: Y.snapshot(docOfY(live.y)), html: '<p>Start</p>' })
+
+    expect([await world.saveInput(built, world.alice, { asked }), world.writes().length, world.heard.later, world.heard.reports.slice(reported), world.api.live.html]).toEqual(['failed', 0, [world.alice], [], '<p>Start</p>'])
   })
 
   test('404 from the published IRI: the component is gone', async () => {

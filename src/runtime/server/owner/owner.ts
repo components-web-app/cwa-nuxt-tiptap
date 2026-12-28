@@ -88,6 +88,7 @@ export function createOwner(deps: OwnerDeps) {
   const reads = createReads({ field: text.field, live: text.iri, blobs: textBlobs, request: requests.any, write: writes.write })
   const readsAs = (holder: Holder) => createReads({ field: text.field, live: text.iri, blobs: textBlobs, request: build => requests.as(build, holder), write: writes.write })
 
+  let moves = 0
   function retarget(target: Target, saved?: Saved) {
     if (room) {
       room.target = target
@@ -135,6 +136,7 @@ export function createOwner(deps: OwnerDeps) {
     room: () => room!,
     term: () => term.term,
     ops: counter.ops,
+    moved: () => moves,
     acting,
     request: (build, _iri, holder) => requests.as(build, holder),
     fresh: (iri, holder) => (people.answering(holder) ? readsAs(holder) : reads).fresh(iri),
@@ -154,7 +156,7 @@ export function createOwner(deps: OwnerDeps) {
     log: hooks.log,
   })
 
-  const saves = createSaveQueue({ clock, people, claims, saver: () => saver, room: () => room, acting, dirty, texts, send: sendOp, log: hooks.log })
+  const saves = createSaveQueue({ clock, people, claims, saver: () => saver, room: () => room, moved: () => moves, acting, dirty, texts, send: sendOp, log: hooks.log })
   const save = saves.save
 
   const core: OwnerCore = {
@@ -183,7 +185,10 @@ export function createOwner(deps: OwnerDeps) {
     writeRow,
     restoreRow,
     apart,
-    retarget,
+    retarget(target, saved) {
+      moves++
+      retarget(target, saved)
+    },
     reportSaved: item => reportSaved(windows(), item),
     standDown: () => standDown(),
     log: (event, fields) => hooks.log?.(event, fields),

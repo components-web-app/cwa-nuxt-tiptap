@@ -73,6 +73,7 @@ export interface SaverDeps {
   room: () => TextRoom
   term: () => number
   ops: () => number
+  moved: () => number
   acting: () => boolean
   request: (build: OwnerRequest, iri: string, holder: Holder) => Promise<Answer>
   fresh: (iri: string, holder: Holder) => Promise<Fresh>
@@ -92,6 +93,7 @@ export interface SaverDeps {
 export interface SaveOptions {
   alone?: boolean
   background?: boolean
+  asked?: number
 }
 
 export interface Saver {

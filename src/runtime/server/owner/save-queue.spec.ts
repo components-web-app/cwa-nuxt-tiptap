@@ -23,6 +23,7 @@ function queueOver(answers: Record<string, SaveOutcome | Promise<SaveOutcome>>, 
       return answers[holder.conn] ?? 'saved'
     } }),
     room: () => room,
+    moved: () => 0,
     acting: () => true,
     dirty: () => true,
     texts: { toHtml: () => '<p>typed</p>' } as unknown as OwnerTexts,
