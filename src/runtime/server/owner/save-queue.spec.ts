@@ -6,7 +6,7 @@ import { createClaims } from './claims'
 import { createPeople } from './people'
 import { createSaveQueue } from './save-queue'
 
-function queueOver(answers: Record<string, SaveOutcome>, local = ['a1', 'a2', 'a3']) {
+function queueOver(answers: Record<string, SaveOutcome | Promise<SaveOutcome>>, local = ['a1', 'a2', 'a3']) {
   const doc = new Y.Doc()
   doc.getText('t').insert(0, 'typed')
   const room = { name: 'room', doc, target: { version: 1 }, saved: { snapshot: Y.emptySnapshot } } as unknown as TextRoom
@@ -65,5 +65,21 @@ describe('the save queue', () => {
     queue.hold(false)
 
     expect([held, await queue.save(undefined), asked]).toEqual(['unsaved', 'saved', ['a3']])
+  })
+
+  test('a save asked before an op holds saves that would start while it holds them sends nothing then, and is saved as the same person once the hold ends', async () => {
+    const first = Promise.withResolvers<SaveOutcome>()
+    const { queue, asked } = queueOver({ a1: first.promise })
+    const out = queue.save(undefined, { server: 'a', conn: 'a1' })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const waiting = queue.save(undefined, { server: 'a', conn: 'a2' })
+    queue.hold(true)
+    first.resolve('saved')
+    const during = await waiting
+    const askedDuring = [...asked]
+    queue.hold(false)
+    await new Promise(resolve => setTimeout(resolve, 0))
+
+    expect([await out, during, askedDuring, asked]).toEqual(['saved', 'unsaved', ['a1'], ['a1', 'a2']])
   })
 })
