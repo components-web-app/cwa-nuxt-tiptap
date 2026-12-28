@@ -2,7 +2,7 @@ import { describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { encodeMessage } from '../../co-editing/protocol'
 import type { Fresh, Op, OpBody, Pipeline, TextRoom } from './core'
-import { createOwnerSite, LIVE } from '../../../../test/utils/owner-site'
+import { createOwnerSite, LIVE, rowFor } from '../../../../test/utils/owner-site'
 import { createClaims } from './claims'
 import { createHeard } from './messages'
 import { namesOf } from './names'
@@ -41,7 +41,7 @@ const op = (message: Record<string, unknown>) => ({ term: 5, ...message }) as Op
 
 describe('what a text\'s owner hears', () => {
   test('an owner hears what relays sent while it took the lease and loaded', async () => {
-    const site = await createOwnerSite()
+    const site = await createOwnerSite({ state: rowFor(['Start']) })
     const lease = site.redis.client('test:ghost')
     await lease.set(namesOf(site.text).lease, 'ghost:1', 'PX', 60_000)
     await site.open('a')
@@ -54,7 +54,7 @@ describe('what a text\'s owner hears', () => {
     bob.close()
     await site.advance(1000)
 
-    expect([site.stored(), site.writes().filter(({ url }) => url.endsWith(LIVE)).map(({ request }) => request.headers.cookie)]).toEqual(['<p>Start</p><p>Bye</p>', [bob.cookie]])
+    expect([site.stored(), site.writes().filter(({ url }) => url.endsWith(LIVE)).map(({ request }) => request.headers.cookie)]).toEqual(['<p>Start Bye</p>', [bob.cookie]])
   })
 
   test('an ask for the current room is answered with its generation, count of operations, last saved snapshot and the last op\'s notice', () => {
