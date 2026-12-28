@@ -6,6 +6,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
+- Someone whose words a Publish, Restore or other change didn't touch is no longer asked to keep them [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A server left holding a text after Redis restarted stops as soon as it hears a newer one, and the next server to take the text is listened to by every server, so typing there is saved [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A late, out-of-date lock no longer ends a Publish, Restore or Keep mine's lock early, so nobody's typing is lost mid-change [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A save still waiting on the API when a change from outside or another op moves the text on is never sent again over that change; the typing is saved again from the text as it now is [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
