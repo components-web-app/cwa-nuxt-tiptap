@@ -121,6 +121,18 @@ describe('restore', () => {
     expect([world.html(), world.room.target]).toMatchObject(['<p>Earlier</p>', { iri: DRAFT, version: 2 }])
   })
 
+  test('a restore whose draft is deleted outside the editor before its edit puts the live text into the room, with the notice of a change from outside', async () => {
+    const { world, unlocked } = onDraft()
+    world.onGo = (opId, person) => {
+      world.api.delete(DRAFT)
+      world.done(opId, true, person)
+    }
+    world.start(restore(LIVE))
+    await world.advance(2000)
+
+    expect([world.html(), world.room.target, unlocked()?.notice]).toMatchObject(['<p>Live</p>', { iri: LIVE, draft: false, version: 4 }, 'Changed outside the editor (by Ann)'])
+  })
+
   test('a restore of the version that isn\'t being edited changes nothing in the room (6)', async () => {
     const { world, unlocked } = onDraft()
     restoring(world, LIVE)
