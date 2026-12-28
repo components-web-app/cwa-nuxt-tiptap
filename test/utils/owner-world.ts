@@ -899,11 +899,19 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     return pending ? Y.createSnapshot(Y.mergeDeleteSets([at.ds, Y.decodeUpdateV2(pending).ds]), at.sv) : at
   }
 
+  function seedOfUnopened({ gen, y }: { gen: number, y: Uint8Array }, htmlHash: string) {
+    const doc = new Y.Doc()
+    Y.applyUpdate(doc, y)
+    const html = site.texts.toHtml(doc)
+    const seed = site.texts.seed(html)
+    return historyOf(gen).store.clients.size === 0 && site.texts.hash(html) === htmlHash && seed.length === y.length && seed.every((byte, at) => byte === y[at])
+  }
+
   function rowsHeld(strict: boolean) {
     heldByRooms()
     for (const [iri, version, state] of goneAt === undefined ? [[LIVE, site.api.live, site.api.state], [site.api.draft?.iri, site.api.draft, site.api.draftState]] as const : []) {
       const blob = state && decodeBlob(state.state, state.htmlHash)
-      if (!version || !blob || Y.snapshotContainsUpdate(heldIn(blob.gen), blob.y)) {
+      if (!version || !blob || Y.snapshotContainsUpdate(heldIn(blob.gen), blob.y) || seedOfUnopened(blob, state.htmlHash)) {
         continue
       }
       const stored = pendingRows.has(state.state) || (state.forVersion === version.version && state.htmlHash === site.texts.hash(version.html))
