@@ -311,7 +311,8 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     one.base = hello.base
   }
 
-  const unsavedMine = (one: Seen, word: string) => (moved.has(word) ? [...moved.get(word)!].at(-1) === one.label : typed.get(word) === one.cookie) && !everStored.has(word)
+  const ownWord = (one: Seen, word: string) => moved.has(word) ? [...moved.get(word)!].at(-1) === one.label : typed.get(word) === one.cookie
+  const unsavedMine = (one: Seen, word: string) => ownWord(one, word) && !everStored.has(word)
 
   function lostSilently(one: Seen, before: Y.Doc, after: Y.Doc, at: string) {
     const kept = new Set([...wordsOf(htmlOf(after)), ...one.conflict?.words ?? [], ...keptOf(one)])
@@ -319,19 +320,21 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     lost.length && fail('conflict', `${one.label} ${at} without the conflict message, losing ${lost.join(', ')} never saved: ${htmlOf(before)} became ${htmlOf(after)}`)
   }
 
-  function roomAt(window: Window, unlock: Unlock) {
+  function htmlAt(window: Window, snapshot: Y.Snapshot) {
     const whole = new Y.Doc({ gc: false })
     Y.applyUpdate(whole, Y.encodeStateAsUpdate(window.doc))
-    const room = Y.createDocFromSnapshot(whole, Y.createSnapshot(Y.decodeUpdate(unlock.edit).ds, Y.decodeStateVector(unlock.sv)))
+    const at = Y.createDocFromSnapshot(whole, snapshot)
+    const html = htmlOf(at)
     whole.destroy()
-    return room
+    at.destroy()
+    return html
   }
 
   function shownForNothing(one: Seen, copy: Y.Doc, window: Window, unlock: Unlock) {
-    const room = roomAt(window, unlock)
-    const held = new Set(wordsOf(htmlOf(room)))
-    wordsOf(htmlOf(copy)).some(word => unsavedMine(one, word) && !held.has(word)) || fail('popover', `${one.label} was shown the conflict message at ${unlock.opId} with no unsaved word of its own gone: ${htmlOf(copy)} became ${htmlOf(room)}`)
-    room.destroy()
+    const saved = new Set(wordsOf(htmlAt(window, Y.decodeSnapshot(unlock.base))))
+    const room = htmlAt(window, Y.createSnapshot(Y.decodeUpdate(unlock.edit).ds, Y.decodeStateVector(unlock.sv)))
+    const held = new Set(wordsOf(room))
+    wordsOf(htmlOf(copy)).some(word => ownWord(one, word) && !saved.has(word) && !held.has(word)) || fail('popover', `${one.label} was shown the conflict message at ${unlock.opId} with no word of its own its last save lacks gone: ${htmlOf(copy)} became ${room}`)
   }
 
   function showConflict(one: Seen, doc: Y.Doc, held: string[]) {
