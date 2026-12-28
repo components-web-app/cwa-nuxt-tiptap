@@ -63,6 +63,22 @@ describe('a Redis gap', () => {
     expect([closed, ...[site.stored(), back.html(), bob.html()].map(wordsOf)]).toEqual([['redis', undefined], ...Array(3).fill(['Start', 'one', 'three', 'two'])])
   })
 
+  test('a server a Redis restart cuts off ends every join on it, so none of its windows types on while another server takes the text over and runs an op without it', async () => {
+    const site = await createOwnerSite()
+    const bob = await site.open('a', 'bob')
+    await site.open('b', 'carol')
+    await site.advance(1000)
+    bob.type('mine')
+    const allOf = (server: string) => (name: string) => name.startsWith(`${server}:`) || name === `rooms:${server}`
+
+    site.api.live = { html: '<p>Start</p><p>outside</p>', version: site.api.live.version + 1 }
+    site.redis.disconnect(allOf('a'))
+    site.redis.restart()
+    await site.advance(20_000)
+
+    expect([site.owners(), site.stored(), bob.closed]).toEqual([['b'], '<p>Start</p><p>outside</p>', 'redis'])
+  })
+
   test('an owner whose subscriber reconnects says it owns the text again for its term, so a hello Redis dropped meanwhile is asked again and answered', async () => {
     const site = await createOwnerSite()
     const heard = spy(site)

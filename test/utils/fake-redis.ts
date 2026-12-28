@@ -85,9 +85,9 @@ export function createFakeRedis() {
     },
     restart() {
       keys = new Map()
-      const open = (name: string) => clients.get(name)!.open
-      redis.disconnect(open)
-      redis.reconnect(open)
+      const up = new Set([...clients].filter(([, client]) => client.open && client.connected).map(([name]) => name))
+      redis.disconnect(name => up.has(name))
+      redis.reconnect(name => up.has(name))
     },
     client(name: string) {
       const self = { channels: new Set<string>(), handlers: new Set<Handler>(), ready: new Set<() => void>(), open: true, connected: true }
