@@ -6,6 +6,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
+- Someone whose access is taken away, as they come back to the text or ask to edit it again, on any server, has nothing more saved from a window of theirs still closing: its unsaved typing is taken out, and a save of it already on its way keeps their words only if it stored them [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - Someone whose access is taken away while a Publish, Delete, Restore or Keep mine is starting has their unsaved typing taken out before it saves, so it never saves or publishes their words [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - Taking a refused person's typing back out after another change no longer brings back words that change removed [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A refused person's Keep mine no longer puts their words back [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
