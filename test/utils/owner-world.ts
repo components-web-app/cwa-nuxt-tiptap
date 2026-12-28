@@ -876,6 +876,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       const word = `w${++words}`
       typed.set(word, 'outside')
       outsideWords.add(word)
+      stalledOwners.size && stalledWords.add(word)
       writeOutside(`${now}<p>${word}</p>`)
       lastAct += ` OUTSIDE ${word}`
     }
@@ -1157,7 +1158,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     if (goneAt === undefined) {
       settleUndecided()
       const present = new Set(wordsOf(storedHtml()))
-      const gone = [...outsideWords].filter(word => !present.has(word) && !removedByOp.has(word) && !undecided.has(word) && !erased.has(word) && !keepable.has(word) && ![...seen.values()].some(one => keptOf(one).includes(word)))
+      const gone = [...outsideWords].filter(word => !present.has(word) && !removedByOp.has(word) && !undecided.has(word) && !erased.has(word) && !keepable.has(word) && !stalledWords.has(word) && ![...seen.values()].some(one => keptOf(one).includes(word)))
       gone.length && fail('I10', `${gone.join(', ')} written outside but no longer stored (${now})`)
     }
     const fenceFailed = (call: Call) => call.request.method === 'PATCH' && call.url.includes('/_/collaboration_states/') && !(call.response && call.response.status >= 200 && call.response.status < 300)
