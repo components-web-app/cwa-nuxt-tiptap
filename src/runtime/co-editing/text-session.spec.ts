@@ -829,6 +829,21 @@ describe('a lock', () => {
     expect([window.session.conflict.value, window.calls.filter(([call]) => call === 'conflict'), window.text(), window.session.notice.value]).toEqual([{ text: 'held mine Hello', notice: 'Changed outside the editor' }, [['conflict', 'held mine Hello']], 'Outside', undefined])
   })
 
+  test('an op that changed nothing shows no message, though someone else erased the window\'s unsaved words while it held the lock, and the held keys replay', async () => {
+    const window = await sessionWindow()
+    const prior = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    server.lock(room())
+    await window.settle()
+    window.type('held ')
+    server.set(room(), 'Hello')
+    server.unlock(room(), { saved: prior, changed: false })
+    await window.settle()
+
+    expect([window.session.conflict.value, window.text(), window.session.locked.value]).toEqual([undefined, 'held Hello', false])
+  })
+
   test('21: unsaved words a restore removed show the message', async () => {
     const window = await sessionWindow()
     const prior = server.save(room())
