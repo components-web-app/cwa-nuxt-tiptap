@@ -1,18 +1,19 @@
-// Runs one API request for a text's owner with the cookie of a connection this server holds, only for that connection's own text and the draft and rows the API names for it read with that cookie, building the URL from the site's own config, and answers with only the status, ETag and body.
+// Runs one API request for a text's owner with the cookie of a connection this server holds, only for that connection's own text and the draft and rows the API names for it read with that cookie, building the URL from the site's own config, giving each call only the time the owner left it and making none too late, and answers with only the status, ETag and body.
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
 import type { Messages, RequestKind } from '../../co-editing/protocol'
-import { SERVER_CLIENT_ID } from '../saving/api'
+import { REQUEST_MS, SERVER_CLIENT_ID } from '../saving/api'
 import type { ApiFetch, ApiRequest } from '../owner/ports'
 import type { Bus } from '../owner/bus'
 import { relayChannel } from '../owner/names'
 import { STATES, stateOf } from '../saving/states'
 
 export const MISDIRECTED = 421
+const MIN_CALL_MS = 500
 const HISTORY = '/_/change_history_entries'
 const WRITES: RequestKind[] = ['write', 'writeRow', 'createRow']
 
-export interface OwnerRequest { kind: RequestKind, iri: string, row?: string, published?: boolean, ifMatch?: string, background: boolean, body?: Record<string, unknown> }
+export interface OwnerRequest { kind: RequestKind, iri: string, row?: string, published?: boolean, ifMatch?: string, background: boolean, body?: Record<string, unknown>, within?: number }
 
 export interface Answer { status: number, etag?: string, body?: unknown }
 
@@ -32,6 +33,7 @@ type Write = Extract<Messages['relay'], { type: 'write' }>
 
 const misdirected: Answer = { status: MISDIRECTED, body: { reason: 'refused' } }
 const closed: Answer = { status: MISDIRECTED, body: { reason: 'closed' } }
+const late: Answer = { status: MISDIRECTED, body: { reason: 'late' } }
 const isPath = (path: string) => path.startsWith('/') && !path.startsWith('//') && !path.includes('\\')
 
 export function compressRelay(message: Messages['relay']) {
@@ -47,7 +49,7 @@ export function decompressRelay(text: string) {
   }
 }
 
-export function createRelayWrites({ apiUrl, fetch, connection, highestTerm }: { apiUrl: string, fetch: ApiFetch, connection: (id: string) => HeldConnection | undefined, highestTerm: (text: string, term: number) => boolean }) {
+export function createRelayWrites({ apiUrl, fetch, connection, highestTerm, now = Date.now }: { apiUrl: string, fetch: ApiFetch, connection: (id: string) => HeldConnection | undefined, highestTerm: (text: string, term: number) => boolean, now?: () => number }) {
   const api = new URL(apiUrl)
   const learned = new Map<string, Set<string>>()
 
@@ -71,14 +73,18 @@ export function createRelayWrites({ apiUrl, fetch, connection, highestTerm }: { 
 
   const rowKnown = (held: HeldConnection, request: OwnerRequest) => request.kind !== 'writeRow' || (!!request.row && named(held.text).has(request.row))
 
-  async function call(held: HeldConnection, request: OwnerRequest): Promise<Answer> {
+  async function call(held: HeldConnection, request: OwnerRequest, left: () => number): Promise<Answer> {
     const built = toApi(held, request)
     const url = built && new URL(built[0], api)
     if (!built || url!.origin !== api.origin) {
       return misdirected
     }
+    const time = left()
+    if (time < MIN_CALL_MS) {
+      return late
+    }
     try {
-      const { status, headers, body } = await fetch(url!.href, built[1])
+      const { status, headers, body } = await fetch(url!.href, { ...built[1], timeout: Math.min(REQUEST_MS, time) })
       status < 300 && learn(held, request.kind, body)
       return { status, ...(headers.etag && { etag: headers.etag }), ...(body !== undefined && { body }) }
     }
@@ -87,9 +93,9 @@ export function createRelayWrites({ apiUrl, fetch, connection, highestTerm }: { 
     }
   }
 
-  async function vouched(held: HeldConnection, request: OwnerRequest, usable: () => boolean) {
-    allowed(held, request.iri) || await call(held, { kind: 'read', iri: held.published, background: true })
-    usable() && allowed(held, request.iri) && !rowKnown(held, request) && await call(held, { kind: 'rows', iri: request.iri, background: true })
+  async function vouched(held: HeldConnection, request: OwnerRequest, usable: () => boolean, left: () => number) {
+    allowed(held, request.iri) || await call(held, { kind: 'read', iri: held.published, background: true }, left)
+    usable() && allowed(held, request.iri) && !rowKnown(held, request) && await call(held, { kind: 'rows', iri: request.iri, background: true }, left)
     return allowed(held, request.iri) && rowKnown(held, request)
   }
 
@@ -114,7 +120,9 @@ export function createRelayWrites({ apiUrl, fetch, connection, highestTerm }: { 
 
   return {
     async run(id: string, request: OwnerRequest, term: number): Promise<Answer> {
-      const usable = (now = connection(id)) => !!now && (now.open || (now.leaving && WRITES.includes(request.kind)))
+      const usable = (conn = connection(id)) => !!conn && (conn.open || (conn.leaving && WRITES.includes(request.kind)))
+      const until = request.within === undefined ? Infinity : now() + request.within
+      const left = () => until - now()
       const held = connection(id)
       if (!held || !usable(held)) {
         return closed
@@ -122,9 +130,12 @@ export function createRelayWrites({ apiUrl, fetch, connection, highestTerm }: { 
       if (!held.canWrite || !highestTerm(held.text, term) || !isPath(request.iri)) {
         return misdirected
       }
-      const vouchedFor = await vouched(held, request, usable)
+      const vouchedFor = await vouched(held, request, usable, left)
       if (!usable()) {
         return closed
+      }
+      if (left() < MIN_CALL_MS) {
+        return late
       }
       if (!vouchedFor) {
         return misdirected
@@ -132,7 +143,7 @@ export function createRelayWrites({ apiUrl, fetch, connection, highestTerm }: { 
       if (!held.open) {
         held.leaving = false
       }
-      return call(held, request)
+      return call(held, request, left)
     },
   }
 }

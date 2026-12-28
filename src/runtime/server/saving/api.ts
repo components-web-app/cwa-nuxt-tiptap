@@ -1,4 +1,4 @@
-// Sends the owner's and the relays' API requests as the person whose cookie each carries, through the module's server fetch with the site's own headers, and gives a request up as lost after 10 s.
+// Sends the owner's and the relays' API requests as the person whose cookie each carries, through the module's server fetch with the site's own headers, and gives a request up as lost after the time it is given, or 10 s.
 import type { $Fetch } from 'ofetch'
 import type { ApiFetch, ApiResponse } from '../owner/ports'
 
@@ -9,9 +9,9 @@ export const API_ORIGIN = 'https://cwa-api.invalid'
 export const REQUEST_MS = 10_000
 
 export function createApiFetch(fetchFor: (cookie: string) => $Fetch, siteHeaders: () => Promise<Record<string, string>> = async () => ({})): ApiFetch {
-  return async (url, { method, headers: { cookie = '', ...headers }, query, body }): Promise<ApiResponse> => {
+  return async (url, { method, headers: { cookie = '', ...headers }, query, body, timeout }): Promise<ApiResponse> => {
     try {
-      const response = await fetchFor(cookie).raw(new URL(url).pathname, { method, headers: { ...await siteHeaders(), ...headers }, query, body: body as never, retry: 0, timeout: REQUEST_MS, ignoreResponseError: true })
+      const response = await fetchFor(cookie).raw(new URL(url).pathname, { method, headers: { ...await siteHeaders(), ...headers }, query, body: body as never, retry: 0, timeout: timeout ?? REQUEST_MS, ignoreResponseError: true })
       const etag = response.headers.get('etag')
       return { status: response.status, headers: etag ? { etag } : {}, body: response._data }
     }

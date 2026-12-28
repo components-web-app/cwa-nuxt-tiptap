@@ -1,13 +1,21 @@
 import { gunzipSync } from 'node:zlib'
+import type { $Fetch } from 'ofetch'
 import { describe, expect, test, vi } from 'vitest'
-import { compressRelay, createRelayWrites, MISDIRECTED } from './relay-write'
+import { compressRelay, createRelayWrites, MISDIRECTED, serveRelayWrites } from './relay-write'
 import type { HeldConnection, OwnerRequest } from './relay-write'
+import { createBus } from '../owner/bus'
 import { relayChannel } from '../owner/names'
-import type { ApiFetch } from '../owner/ports'
+import type { ApiFetch, ApiRequest, ApiResponse } from '../owner/ports'
+import { API_ORIGIN, createApiFetch, REQUEST_MS } from '../saving/api'
+import { STATES } from '../saving/states'
+import { ANSWER_MS, createProxy, LOST } from '../saving/proxy'
+import { createFakeClock } from '../../../../test/utils/fake-clock'
+import { createFakeRedis } from '../../../../test/utils/fake-redis'
 import { createRelayWorld, LIVE, SITE } from '../../../../test/utils/relay-world'
 
 const API_URL = 'https://api.example.com'
 const DRAFT = `${LIVE}-draft-1`
+const STATE_ROW = '/_/collaboration_states/7'
 
 function held(more: Partial<HeldConnection> = {}): HeldConnection {
   return { id: 'conn-1', text: `${SITE}:${LIVE}#html`, published: LIVE, iri: LIVE, field: 'html', cookie: 'session=bob', canWrite: true, open: true, leaving: false, ...more }
@@ -139,5 +147,56 @@ describe('writes through another server', () => {
     const ours = await run(ROW)
 
     expect([other.status, ours.status, fetch.mock.calls.filter(([, request]) => request.method !== 'GET').map(([url]) => url.slice(API_URL.length))]).toEqual([MISDIRECTED, 200, [ROW]])
+  })
+
+  test('a relay never starts a request past the deadline its owner gave, and answers that it sent nothing', async () => {
+    let now = 0
+    const leaving = held({ open: false, leaving: true })
+    const fetch = vi.fn(async (_url: string, _request: { method: string }) => {
+      now += 7_600
+      return { status: 200, headers: {}, body: { '@id': LIVE, 'draftResource': DRAFT } }
+    })
+    const writes = createRelayWrites({ apiUrl: API_URL, fetch, now: () => now, connection: () => leaving, highestTerm: () => true })
+    const run = () => writes.run('conn-1', { kind: 'write', iri: DRAFT, background: false, body: { html: '<p>A</p>' }, within: 8_000 }, 1)
+
+    const late = await run()
+    const again = await run()
+
+    expect([late, again.status, fetch.mock.calls.map(([url, { method }]) => [method, url.slice(API_URL.length)])]).toEqual([{ status: MISDIRECTED, body: { reason: 'late' } }, 200, [['GET', LIVE], ['PATCH', DRAFT]]])
+  })
+
+  test('each call on the relay is given only the time left, and with too little left, none is made', async () => {
+    let now = 0
+    const timeouts: number[] = []
+    const fetchFor = () => ({ raw: async (path: string, options: { timeout: number }) => {
+      timeouts.push(options.timeout)
+      now += 3_000
+      return { status: 200, headers: new Headers(), _data: path === LIVE ? { '@id': LIVE, 'draftResource': DRAFT } : path === STATES ? { member: [{ '@id': STATE_ROW }] } : { '@id': path } }
+    } }) as unknown as $Fetch
+    const run = (within?: number, request: Partial<OwnerRequest> = {}) => createRelayWrites({ apiUrl: API_ORIGIN, fetch: createApiFetch(fetchFor), now: () => now, connection: () => held(), highestTerm: () => true })
+      .run('conn-1', { kind: 'write', iri: DRAFT, background: false, body: { html: '<p>A</p>' }, ...(within !== undefined && { within }), ...request }, 1)
+
+    const answers = [await run(8_000), await run(8_000, { kind: 'writeRow', iri: LIVE, row: STATE_ROW }), await run(30_000), await run(), await run(400)]
+
+    expect([answers.map(({ status }) => status), answers[4], timeouts]).toEqual([[200, 200, 200, 200, MISDIRECTED], { status: MISDIRECTED, body: { reason: 'late' } }, [8_000, 5_000, 8_000, 5_000, REQUEST_MS, REQUEST_MS, REQUEST_MS, REQUEST_MS]])
+  })
+
+  test('the owner hears a remote write\'s answer before it stops waiting', async () => {
+    const redis = createFakeRedis()
+    const clock = createFakeClock(redis)
+    const bus = (name: string) => createBus(redis.client(`${name}:commands`), redis.client(`${name}:subscriber`), clock)
+    const fetch = vi.fn((_url: string, request: ApiRequest) => new Promise<ApiResponse>(resolve => request.method === 'GET'
+      ? clock.after(3_000, () => resolve({ status: 200, headers: {}, body: { '@id': LIVE, 'draftResource': DRAFT } }))
+      : clock.after(request.timeout ?? REQUEST_MS, () => resolve({ status: 0, headers: {} }))))
+    const writes = createRelayWrites({ apiUrl: API_URL, fetch, now: clock.now, connection: () => held(), highestTerm: () => true })
+    await serveRelayWrites({ bus: bus('b'), site: SITE, server: 'b', run: writes.run })
+    const proxy = await createProxy({ bus: bus('a'), clock, site: SITE, server: 'a', local: async () => LOST })
+    const start = clock.now()
+    let heard: [unknown, number] | undefined
+
+    proxy.send({ server: 'b', conn: 'conn-1' }, { kind: 'write', iri: DRAFT, background: false, body: { html: '<p>A</p>' } }, 1).then(answer => heard = [answer, clock.now() - start])
+    await clock.advance(ANSWER_MS)
+
+    expect([heard, fetch.mock.calls.map(([, { method }]) => method)]).toEqual([[{ status: 0 }, 8_000], ['GET', 'PATCH']])
   })
 })
