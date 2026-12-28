@@ -2,6 +2,7 @@
 import * as Y from 'yjs'
 import type { Fresh, OwnerCore } from '../../owner/core'
 import { lastSaved } from '../../saving/adopt'
+import { holdsAll } from '../../text/holds'
 import type { OpDescription } from '../op'
 import { targetOf } from '../edit'
 import { nameFor, noticeOf } from '../notice'
@@ -24,7 +25,7 @@ export async function movedOnly(core: OwnerCore, fresh: Extract<Fresh, { gone: f
 export function pastOfRoom(core: OwnerCore, fresh: Extract<Fresh, { gone: false }>) {
   const { row, iri, version, html } = fresh
   const { doc, target } = core.room()
-  if (!row || row.forVersion !== version || row.htmlHash !== core.texts.hash(html) || !Y.snapshotContainsUpdate(Y.snapshot(doc), row.y)) {
+  if (!row || row.forVersion !== version || row.htmlHash !== core.texts.hash(html) || !holdsAll(doc, row.y)) {
     return false
   }
   if (iri !== target.iri || version > target.version) {
