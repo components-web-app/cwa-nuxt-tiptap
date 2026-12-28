@@ -147,6 +147,8 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   let checkedCalls = 0
   let checkedWrites = 0
   let restarted = -Infinity
+  let gapAt = -Infinity
+  const takenOutHow = new Map<string, { at: number, apart: boolean }>()
   let lastAct = ''
   let heldSince: number | undefined
   let goneAt: number | undefined
@@ -516,11 +518,13 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       return
     }
     lastAct += ` ERASE${last}@${one.label}`
+    const apart = !connected(one)
     window.erase(last.length)
     const after = new Set(wordsOf(window.html()))
     ;[...before].filter(word => !after.has(word)).forEach((word) => {
       erased.add(word)
       erasedBy.set(word, new Set([...erasedBy.get(word) ?? [], one.label]))
+      takenOutHow.set(`${word} ${one.label}`, { at: site.clock.now(), apart })
     })
   }
 
@@ -529,8 +533,13 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   }
 
   function refusedMoves(one: Seen) {
-    const others = (labels?: Set<string>) => [...labels ?? []].some(label => label !== one.label)
-    erasedBy.forEach((by, word) => by.has(one.label) && (others(moved.get(word)) || others(by)) && movedBy(word, one))
+    const unheard = (word: string, label: string) => {
+      const other = [...seen.values()].find(each => each.label === label)
+      const how = takenOutHow.get(`${word} ${label}`)
+      return !other || !how || other.refused || other.lost || how.apart || gapAt >= how.at || crashed.size > 0
+    }
+    const others = (word: string, labels?: Set<string>) => [...labels ?? []].some(label => label !== one.label && unheard(word, label))
+    erasedBy.forEach((by, word) => by.has(one.label) && (others(word, moved.get(word)) || others(word, by)) && movedBy(word, one))
   }
 
   function split(one: Seen) {
@@ -544,6 +553,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       return
     }
     const word = wordsOf(html.slice(at))[0]!
+    takenOutHow.set(`${word} ${one.label}`, { at: site.clock.now(), apart: !connected(one) })
     movedBy(word, one)
     lastAct += ` SPLIT ${word}@${one.label}`
     site.texts.replace(window.doc, `${html.slice(0, at)}</p><p>${html.slice(at + 1)}`)
@@ -572,6 +582,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     }
     const one = choose.pick(waiting)
     lastAct += ` DROP ${one.channel}->${one.to}`
+    gapAt = site.clock.now()
     site.redis.messages.drop(message => message === one)
   }
 
@@ -953,6 +964,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     else if (roll < 78 && choose.chance(0.3)) {
       lastAct += ' RESTART'
       restarted = site.clock.now()
+      gapAt = restarted
       ;[...seen.values()].filter(({ closed }) => closed !== undefined).forEach(wordsNotShownSavedGoWhenTheyLeave)
       site.redis.restart()
     }

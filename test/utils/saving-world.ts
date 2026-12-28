@@ -1,4 +1,5 @@
 // A text's saver on the fake API through the real relay writes and the owner's row writes: a room on the text, the owner's side of the saver's deps recorded as calls, and faults a test puts on the API's answers.
+import { createPrivateKey } from 'node:crypto'
 import * as Y from 'yjs'
 import { createTexts } from '../../src/runtime/server/text/text'
 import { blobs, encodeBlob } from './signed-blobs'
@@ -14,6 +15,7 @@ import { createSaver } from '../../src/runtime/server/saving/saver'
 import { createApiWrites } from '../../src/runtime/server/saving/api-writes'
 import { createReads } from '../../src/runtime/server/owner/reads'
 import { bodyOf, createFakeCwaApi, userOf } from './fake-cwa-api'
+import { BUNDLE_PRIVATE_KEY, readSigned } from './contributors-keys'
 import type { FakeApiOptions } from './fake-cwa-api'
 import { deferred } from './deferred'
 
@@ -26,7 +28,7 @@ const FIELD = 'html'
 
 export const texts = createTexts([])
 
-export interface Call { method: string, path: string, ifMatch?: string, cookie: string, background: boolean, body?: Record<string, any>, status?: number, answer?: Record<string, any> }
+export interface Call { method: string, path: string, ifMatch?: string, cookie: string, background: boolean, body?: Record<string, any>, signed?: Record<string, any>, status?: number, answer?: Record<string, any> }
 
 type Then = 'lost' | 'lands-lost' | number | { wait: Promise<void> }
 
@@ -66,7 +68,7 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
     const path = new URL(url).pathname
     const query = request.query ?? {}
     const search = new URLSearchParams(query).toString()
-    const call: Call = { method: request.method, path: search ? `${path}?${search}` : path, ifMatch: request.headers['if-match'], cookie: request.headers.cookie ?? '', background: request.headers['x-cwa-background'] === '1', body: structuredClone(bodyOf(request.body)) as Record<string, any> | undefined }
+    const call: Call = { method: request.method, path: search ? `${path}?${search}` : path, ifMatch: request.headers['if-match'], cookie: request.headers.cookie ?? '', background: request.headers['x-cwa-background'] === '1', body: structuredClone(bodyOf(request.body)) as Record<string, any> | undefined, ...(request.headers['x-cwa-contributors'] && { signed: readSigned(request.headers['x-cwa-contributors']).claims }) }
     calls.push(call)
     const at = faults.findIndex(({ when }) => when(call))
     const then = at >= 0 ? faults[at]!.then : undefined
@@ -96,7 +98,7 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
 
   function answer(call: Call, path: string, request: ApiRequest, query: Record<string, string>): ApiResponse {
     try {
-      const body = fake.handle(call.cookie, path, { method: request.method, headers: request.headers, body: structuredClone(bodyOf(request.body)), query })
+      const body = fake.handle(call.cookie, path, { method: request.method, headers: request.headers, body: structuredClone(request.body), query })
       const item = body as { '@id'?: string, '_metadata'?: { version?: number } } | undefined
       const version = item?._metadata?.version
       item?.['@id'] && version !== undefined && (seen.get(item['@id']) ?? seen.set(item['@id'], new Set()).get(item['@id'])!).add(`"${version}"`)
@@ -123,8 +125,9 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
     term: 1,
     ops: 0,
     contributors: [] as string[],
+    naming: Promise.resolve() as Promise<unknown>,
   }
-  const relay = createRelayWrites({ apiUrl: API_URL, fetch, connection: id => connections.get(id), highestTerm: () => true })
+  const relay = createRelayWrites({ apiUrl: API_URL, fetch, contributorsKey: createPrivateKey(BUNDLE_PRIVATE_KEY), connection: id => connections.get(id), highestTerm: () => true })
   const request = (build: Parameters<SaverDeps['request']>[0], _iri: string, holder: Holder): Promise<Answer> => relay.run(holder.conn, build, world.term)
 
   async function fresh(iri: string, holder: Holder): Promise<Fresh> {
@@ -201,6 +204,7 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
     credit: change => heard.credits.push(change),
     contributors: async (base, now, wait) => {
       heard.named.push({ base, now, wait })
+      await world.naming
       return world.contributors
     },
     reportSaving: () => heard.reports.push(['saving']),

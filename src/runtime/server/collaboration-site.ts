@@ -1,4 +1,5 @@
 // Makes, once per site, this server's relay and owners for that site's texts, the API fetch its requests go through, and the plain-request entry for an admin's actions, with the relay's windows being this Hocuspocus's sessions.
+import type { KeyObject } from 'node:crypto'
 import type { Hocuspocus } from '@hocuspocus/server'
 import type { $Fetch } from 'ofetch'
 import { useNitroApp } from '#imports'
@@ -28,7 +29,7 @@ async function siteHeaders(host: string) {
   return request.headers
 }
 
-export function createSites({ server, redis, subscriber, lone, clock, texts, blobs, log, sessions, allowed, hocuspocus }: {
+export function createSites({ server, redis, subscriber, lone, clock, texts, blobs, log, sessions, contributorsKey, allowed, hocuspocus }: {
   server: string
   redis: Redis
   subscriber: Subscriber
@@ -38,6 +39,7 @@ export function createSites({ server, redis, subscriber, lone, clock, texts, blo
   blobs: StateBlobs
   log: CollaborationLog
   sessions: Sessions
+  contributorsKey?: KeyObject
   allowed: (conn: string) => Promise<boolean>
   hocuspocus: () => Hocuspocus
 }) {
@@ -56,6 +58,7 @@ export function createSites({ server, redis, subscriber, lone, clock, texts, blo
       clock,
       apiUrl: API_ORIGIN,
       fetch,
+      contributorsKey,
       async openRoom(name) {
         const direct = await hocuspocus().openDirectConnection(name, OWNER)
         return { document: direct.document, transact: change => direct.transact(change), disconnect: () => direct.disconnect() }

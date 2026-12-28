@@ -12,6 +12,8 @@ import { ANSWER_MS, createProxy, LOST } from '../saving/proxy'
 import { createFakeClock } from '../../../../test/utils/fake-clock'
 import { createFakeRedis } from '../../../../test/utils/fake-redis'
 import { createRelayWorld, LIVE, SITE } from '../../../../test/utils/relay-world'
+import { BUNDLE_PRIVATE_KEY, readSigned } from '../../../../test/utils/contributors-keys'
+import { createHash, createPrivateKey } from 'node:crypto'
 
 const API_URL = 'https://api.example.com'
 const DRAFT = `${LIVE}-draft-1`
@@ -207,5 +209,80 @@ describe('writes through another server', () => {
     await clock.advance(ANSWER_MS)
 
     expect([heard, fetch.mock.calls.map(([, { method }]) => method)]).toEqual([[{ status: 0 }, 8_000], ['GET', 'PATCH']])
+  })
+})
+
+describe('a write naming who changed the text', () => {
+  const key = createPrivateKey(BUNDLE_PRIVATE_KEY)
+  const PEOPLE = ['/_api/users/ann', '/_api/users/bob']
+  const BODY = { html: '<p>Ann and Bob</p>', collaborationStates: { html: { state: 'AQID', htmlHash: 'h', version: 2 } } }
+
+  function signing({ withKey = true, now = 1_798_761_600_500 } = {}) {
+    const fetch = vi.fn(async (url: string, _request: ApiRequest) => ({ status: 200, headers: { etag: '"4"' }, body: url.includes(STATES) ? { member: [{ '@id': STATE_ROW }] } : { '@id': DRAFT, '_metadata': { version: 4 } } }))
+    const writes = createRelayWrites({ apiUrl: API_URL, fetch, ...(withKey && { contributorsKey: key }), now: () => now, connection: () => held({ iri: DRAFT }), highestTerm: () => true })
+    const run = (request: Partial<OwnerRequest> = {}) => writes.run('conn-1', { kind: 'write', iri: DRAFT, published: true, ifMatch: '"3"', background: true, body: BODY, contributors: PEOPLE, ...request }, 1)
+    const sent = () => fetch.mock.calls.filter(([, request]) => request.method !== 'GET').map(([url, request]) => ({ url, request }))
+    return { run, sent }
+  }
+
+  test('carries X-CWA-Contributors, signed as the connection\'s user over the method, the path it is sent to, the exact body bytes and If-Match, verifying with the public key', async () => {
+    const { run, sent } = signing()
+    await run()
+    const [{ url, request }] = sent() as [{ url: string, request: ApiRequest }]
+    const read = readSigned(request.headers['x-cwa-contributors']!)
+
+    expect([read.verifies, read.claims]).toEqual([true, {
+      htm: 'PATCH',
+      htu: new URL(url).pathname,
+      body_sha256: createHash('sha256').update(request.body as string, 'utf8').digest('hex'),
+      if_match: request.headers['if-match'],
+      sub: '/_api/users/bob',
+      contributors: PEOPLE,
+      iat: 1_798_761_600,
+      exp: 1_798_761_720,
+    }])
+    expect([new URL(url).pathname, request.headers['if-match']]).toEqual([DRAFT, '"3"'])
+  })
+
+  test('signs the path as it is sent, percent-encoded', async () => {
+    const iri = '/_api/component/html_contents/café 1'
+    const fetch = vi.fn(async (_url: string, _request: ApiRequest) => ({ status: 200, headers: {}, body: { '@id': iri } }))
+    const writes = createRelayWrites({ apiUrl: API_URL, fetch, contributorsKey: key, connection: () => held({ iri, published: iri }), highestTerm: () => true })
+    await writes.run('conn-1', { kind: 'write', iri, ifMatch: '"3"', background: true, body: BODY, contributors: PEOPLE }, 1)
+    const [[url, request]] = fetch.mock.calls as [[string, ApiRequest]]
+
+    expect([readSigned(request.headers['x-cwa-contributors']!).claims.htu, new URL(url).pathname]).toEqual(['/_api/component/html_contents/caf%C3%A9%201', '/_api/component/html_contents/caf%C3%A9%201'])
+  })
+
+  test('sends every write\'s body as the JSON text that is hashed, signed or not', async () => {
+    const withKey = signing()
+    const without = signing({ withKey: false })
+    await withKey.run()
+    await without.run()
+
+    expect([withKey.sent()[0]!.request.body, without.sent()[0]!.request.body]).toEqual([JSON.stringify(BODY), JSON.stringify(BODY)])
+  })
+
+  test.each([
+    ['a write naming nobody', { contributors: [] }, true],
+    ['a write with no list', { contributors: undefined }, true],
+    ['a row write', { kind: 'writeRow' as const, row: STATE_ROW }, true],
+    ['a write from a server with no key', {}, false],
+  ])('%s carries no header', async (_name, request, withKey) => {
+    const { run, sent } = signing({ withKey })
+    await run({ iri: LIVE, ...request })
+
+    expect(sent().map(({ request }) => 'x-cwa-contributors' in request.headers)).toEqual([false])
+  })
+
+  test.each([
+    ['more than 50 people', Array.from({ length: 51 }, (_, at) => `/_api/users/${at}`)],
+    ['someone twice', ['/_api/users/ann', '/_api/users/ann']],
+    ['a name that is no text', ['/_api/users/ann', 7]],
+    ['an empty name', ['']],
+  ])('a list naming %s is refused, unsent', async (_name, contributors) => {
+    const { run, sent } = signing()
+
+    expect([(await run({ contributors: contributors as string[] })).status, sent().length]).toEqual([MISDIRECTED, 0])
   })
 })

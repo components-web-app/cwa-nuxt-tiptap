@@ -1,4 +1,5 @@
 // Sets up the site's own Hocuspocus for co-editing: linked to the other servers through Redis, an editor ID and its grant issued to whoever the API names as a user, answered with that user, or, refused by the API, told to its site's relay, each window's session let in once by the join guard and by its cookie with the IDs its grants name and the fresh one claimed, or, refused by the API, told to its site's relay, each update taken only if it applies whole under those IDs and its awareness only for them, named as its user, loaded, joined, heard and let go by the hooks, its access checked again while it stays, and an admin's plain request to start or finish an action, as the user the API names them.
+import type { KeyObject } from 'node:crypto'
 import { randomUUID } from 'node:crypto'
 import { hostname } from 'node:os'
 import { Hocuspocus } from '@hocuspocus/server'
@@ -45,7 +46,7 @@ export const clock: Clock = {
 
 export type Collaboration = Awaited<ReturnType<typeof createCollaboration>>
 
-export async function createCollaboration(secret: string) {
+export async function createCollaboration(secret: string, contributorsKey?: KeyObject) {
   const texts = createTexts(configs)
   const blobs = createStateBlobs(secret)
   const grants = createGrants(secret)
@@ -67,7 +68,7 @@ export async function createCollaboration(secret: string) {
   })
   const { redis, subscriber, extension }: Awaited<ReturnType<typeof linkServers>> = linked ?? createLoneRedis()
 
-  const sites = createSites({ server, redis, subscriber, lone: !extension, clock, texts, blobs, log, sessions, allowed: async (conn) => {
+  const sites = createSites({ server, redis, subscriber, lone: !extension, clock, texts, blobs, log, sessions, contributorsKey, allowed: async (conn) => {
     const who = sessions.person(conn)
     return who ? access.confirm(who, true) : true
   }, hocuspocus: () => hocuspocus })

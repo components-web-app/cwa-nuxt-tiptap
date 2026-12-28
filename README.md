@@ -180,7 +180,7 @@ A component not added yet, and the live version shown beside a draft (*Edit live
 
 **When it saves.** Only the server saves a shared text, and only when someone connected typed in it since the last save. It saves about half a second after typing stops, and at least every 2 seconds while someone keeps typing. Someone who leaves with typing the server already holds but hasn't saved yet is saved at once; keys still on their way when the page closes can be lost. The field shows saving, saved or failed, like any other field; a save still saving after 15 seconds shows as failed. **Publish** waits for the text to save, for up to 10 seconds, and so does signing out.
 
-Each save goes to the API as one admin: one who typed since the save before. So History names that admin for everything saved then, including what others typed in the same couple of seconds.
+Each save goes to the API as one admin: one who typed since the save before. With `NUXT_CWA_CONTRIBUTORS_KEY` set (see [Hosting](#hosting)), each save also tells the API, signed, everyone whose typing or erasing it holds, so History names each of them. Without it, History names only the admin who saved, for everything saved then, including what others typed in the same couple of seconds.
 
 **Publish, Delete and Restore.** While one runs, the text is read-only in every window for a moment and says why, such as *Publishing…*. Each window's latest typing is saved first, so History has everyone's work, and what you type meanwhile goes in once it is done. Deleting a draft takes every window to the live version's text. Deleting the component leaves every window on it read-only, with the notice. Moving a component to Trash closes its editor, which saves at once; restoring it from Trash and Add don't lock the text.
 
@@ -214,7 +214,14 @@ The text stays read-only in your window until you choose. Anyone who had nothing
 - A draft deleted outside the editor while the server holding the text is down, before that server has shown the delete, or in the seconds after a save made it before the server heard that save's answer, can leave its words to be saved again by the next server; History keeps them.
 - If Redis or the server holding the text failed just before a Restore or a change from outside, someone whose words were already saved can be shown the conflict message though none of theirs was lost, and those words can appear twice. History keeps them.
 - **Keep mine** replaces what others typed since the change, and they are told who kept their version. History keeps both.
-- History records who saved each change. In co-edited text, a save can include other people's typing.
+- Without `NUXT_CWA_CONTRIBUTORS_KEY`, History records only who saved each change. In co-edited text, a save can include other people's typing.
+- With it, a save names at most 50 people; anyone past the first 50 in order isn't named in that save.
+- Typing whose server crashes, or loses Redis, before the server holding the text hears whose it is, is saved naming nobody for it.
+- **Keep mine** names whoever chose it for all the text they kept.
+- Turning a paragraph into a heading, or another change that TipTap makes by writing the paragraph again, names whoever made it for all the paragraph's words.
+- Erasing words and typing the same ones again names you, though the text reads as it did.
+- When two people erase the same words at once and the one whose erase took them out is then refused, the other isn't named for it.
+- During a rolling deploy that adds `NUXT_CWA_CONTRIBUTORS_KEY`, saves sent through a server that doesn't have it yet name only who saved.
 - Closing the page, or moving away, before you answer **Keep mine** or **Use theirs** loses your unsaved words.
 - Typing pauses while a Publish, Delete, Restore or Keep mine runs: about 2 seconds, and longer on a slow API. Keys you press meanwhile are kept and go in once it is done.
 - Keys pressed while a Publish or Restore is starting go in at the nearest place in the new text, which can be inside a word.
@@ -223,7 +230,7 @@ The text stays read-only in your window until you choose. Anyone who had nothing
 - A server that stops while the API is down can't save what was typed since the last save. It warns, naming each text; on a site run on several servers, another server where someone is still editing saves it.
 - A save that fails while nobody is left editing, as while the API is down, is kept by the server for 10 minutes, so it saves when someone comes back to the text or uses the field's Retry; after that the typing is lost, and the server warns, naming the text.
 - Someone signed out or refused has what they typed since the last save taken back out, so a word typed in the second before signing out can go. Anyone whose unsaved words that removes is shown them and can keep them. Words someone else typed inside the text taken out go with it; History keeps them.
-- Taking a refused person's typing back out puts back what they erased, even where someone else had erased or moved the same words in the same seconds before a save, so those words can appear twice. History keeps both.
+- Taking a refused person's typing back out puts back what they erased, even where someone else erased or moved the same words in the same seconds before a save, when that other person was refused too or their erase reached the server only as their window reconnected; those words can then come back, or appear twice. History keeps both.
 - Someone refused whose copy of the text hadn't yet caught up with the last Publish, Delete, Restore, Keep mine or change from outside, or with a new server taking the text, has their typing taken out but nothing they erased since the last save put back; History keeps it.
 - Someone whose access is taken away while a save of their words is still on its way to the API, when that save gets a server error, no answer or another failure, has those words taken out of the text; if the save had in fact stored them, History keeps them.
 - Someone refused just as a Publish, Delete, Restore or Keep mine sends its save has their unsaved typing taken out straight after it, so that save, a published one included, can still hold it. History keeps it.
@@ -243,6 +250,7 @@ The Nuxt server holds each shared text and each admin's WebSocket, so co-editing
 | Environment variable | What it does |
 |---|---|
 | `NUXT_CWA_COLLABORATION_SECRET` | Required for co-editing: at least 32 characters, for example the output of `openssl rand -base64 48`. The server signs the records it keeps for each shared text, and the editor IDs it gives each window, with it, so every server of one site needs the same value. Without it, or with a shorter one, co-editing doesn't start: the server logs an error naming this setting, and editors see *The server for this text can't be reached.* Changing it starts each shared text again from its saved HTML the next time it is opened |
+| `NUXT_CWA_CONTRIBUTORS_KEY` | Optional: an ECDSA P-256 private key in PEM, made with `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out contributors.pem`. With it, each save tells the API, signed, everyone whose changes it holds, so History names each of them. Give the API the matching public key, from `openssl pkey -in contributors.pem -pubout`, in its `change_history.contributors` settings; this needs the API bundle's `dev` at c68750b or later, or its beta.4. Use the same key on every server of a site. A value on one line can write its newlines as `\n`. A value that isn't a P-256 private key keeps co-editing from starting: the server logs an error naming this setting, and editors see *The server for this text can't be reached.* |
 | `NUXT_CWA_REDIS_URL` | Needed for a site run on several Nuxt servers (the template's scaled mode): links them through Redis, so typing crosses between them at once. Use `rediss://` for TLS. The database is the path, such as `redis://redis:6379/1`. Run it with `maxmemory-policy noeviction`, so it never drops the keys the servers keep there. Leave it unset for one server |
 | `NUXT_CWA_REDIS_PASSWORD` | The Redis password, when it isn't in the URL |
 | `NUXT_CWA_COLLABORATION_LOG` | `true` or `1` logs one line per connection, save and Redis change on each server, with no cookies or text |

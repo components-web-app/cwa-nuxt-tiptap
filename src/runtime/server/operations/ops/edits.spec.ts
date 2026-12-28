@@ -112,6 +112,15 @@ describe('restore', () => {
     expect([world.html(), applyUnlock(world.peers.get('b')!.doc, unlocked()!), world.room.target.version, unlocked()?.notice]).toEqual(['<p>Earlier</p>', '<p>Earlier</p>', 2, 'Restored by Ann'])
   })
 
+  test('its edit is credited to nobody, though an admin started it', async () => {
+    const { world } = ready({ servers: ['a', 'b'] })
+    restoring(world, LIVE)
+    world.start(restore(), { user: '/_api/users/ann' })
+    await world.advance(2000)
+
+    expect([world.credits.length > 0, world.credits.map(({ user }) => user)]).toEqual([true, world.credits.map(() => undefined)])
+  })
+
   test('a restore naming the published IRI restores the draft that is being edited', async () => {
     const { world } = onDraft()
     restoring(world, DRAFT)

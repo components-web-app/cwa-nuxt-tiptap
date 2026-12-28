@@ -1,4 +1,5 @@
 // One server's side of every shared text it holds windows on: each window's session and its messages, those sent while it is still joining heard once it is in, each text kept held while a join to it is in progress, each change a window makes sent to the owner as its credit, heard at once by an owner on this server, the cookies and users kept for the owner's writes, a refused typist's undo, and that of its person's connections still leaving the text on every server, or of someone the API refused as they came back, and of their window whose save was out once its answer shows anything but stored, sent to each new owner until an op after it unlocks, each window's closing told to whoever joined it, the end of a leaving grace taken as no answer to a save as it that is still out, each window's flush answered once a save holds its typing, and every session closed when Redis is lost.
+import type { KeyObject } from 'node:crypto'
 import type * as Y from 'yjs'
 import { encodeMessage } from '../../co-editing/protocol'
 import type { Messages } from '../../co-editing/protocol'
@@ -42,7 +43,7 @@ export interface WindowPorts {
 const LOCAL: Op['type'][] = ['ack', 'start', 'done', 'refresh', 'ask', 'typed']
 const NO_WINDOWS: WindowPorts = { tell: () => {}, close: () => {}, flush: async () => {}, allowed: async () => true }
 
-export async function createRelay({ site, server, bus, redis, clock, apiUrl, fetch, connectionOf, own, toOwner = () => {}, windows = NO_WINDOWS, hooks = {} }: { site: string, server: string, bus: Bus, redis: Redis, clock: Clock, apiUrl: string, fetch: ApiFetch, connectionOf: ConnectionOf, own: (text: Text) => void, toOwner?: (text: Text, message: Op) => void, windows?: WindowPorts, hooks?: RelayHooks }) {
+export async function createRelay({ site, server, bus, redis, clock, apiUrl, fetch, contributorsKey, connectionOf, own, toOwner = () => {}, windows = NO_WINDOWS, hooks = {} }: { site: string, server: string, bus: Bus, redis: Redis, clock: Clock, apiUrl: string, fetch: ApiFetch, contributorsKey?: KeyObject, connectionOf: ConnectionOf, own: (text: Text) => void, toOwner?: (text: Text, message: Op) => void, windows?: WindowPorts, hooks?: RelayHooks }) {
   const texts = new Map<string, Held>()
   const entering = new Map<string, Promise<Held>>()
   const conns = new Map<string, Connection>()
@@ -85,6 +86,8 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
   const writes = createRelayWrites({
     apiUrl,
     fetch,
+    contributorsKey,
+    now: clock.now,
     connection: id => conns.get(id),
     highestTerm(key, term) {
       const held = texts.get(key)

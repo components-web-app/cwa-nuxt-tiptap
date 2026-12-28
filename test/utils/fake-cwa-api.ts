@@ -1,6 +1,7 @@
 // One fake of the CWA API, with the real one's rules for versions, drafts and collaboration states, held to them by test/contract/cwa-api.contract.ts.
 import { httpError } from './http-error'
 import { forVersionViolations, stateViolations } from './collaboration-state'
+import { checkContributors } from './contributors-keys'
 
 export const API = '/_api'
 export const UNIQUE_ENTITY = '23bd9dbf-6b9b-41cd-a99e-4844bcf3077f'
@@ -98,6 +99,7 @@ export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1
     gone: new Set<string>(),
     history: {} as Record<string, { user: { username: string | null } | null, agent: { name: string | null } | null }[]>,
     requests: [] as Request[],
+    signed: [] as { iri: string, version: number, sub: string, contributors: string[] }[],
     roles: {} as Record<string, Role>,
     users: {} as Record<string, string | null>,
     refuse: {} as Record<string, { writes?: number, all?: number }>,
@@ -374,7 +376,14 @@ export function createFakeCwaApi({ iri: main = `${API}/component/html_contents/1
     if (method === 'POST' && collections.has(iri)) {
       return createResource(role, iri, body, request)
     }
-    return resourceRequest(role, iri, method, ifMatch, asked, body, request)
+    const header = Object.entries(headers).find(([name]) => name.toLowerCase() === 'x-cwa-contributors')?.[1]
+    const signed = header === undefined ? undefined : checkContributors(header, { method, path: path!, body: sent, ifMatch, user: api.users[cookie] === undefined ? userOf(cookie) : api.users[cookie] })
+    if (header !== undefined && !signed) {
+      throw refusedAs(400, request, method, { 'title': 'An error occurred', 'detail': 'The contributors claim was refused.', 'reason': 'contributors_claim_refused', '@type': 'hydra:Error' })
+    }
+    const answered = resourceRequest(role, iri, method, ifMatch, asked, body, request)
+    signed && api.signed.push({ iri, version: (answered as { _metadata?: { version?: number } })._metadata?.version ?? 0, ...signed })
+    return answered
   }
 
   const fetchFor = (cookie: string) => async (request: string, options?: FetchOptions) => structuredClone(handle(cookie, request, options))

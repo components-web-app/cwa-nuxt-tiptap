@@ -1,4 +1,5 @@
-// Runs one API request for a text's owner with the cookie of a connection this server holds, only for that connection's own text and the draft and rows the API names for it read with that cookie, answering gone when that read finds the text gone, building the URL from the site's own config, giving each call only the time the owner left it and making none too late, and answers with only the status, ETag and body.
+// Runs one API request for a text's owner with the cookie of a connection this server holds, a write's body sent as the exact JSON it signs, with the people it names signed as that connection's user when this server has the key, only for that connection's own text and the draft and rows the API names for it read with that cookie, answering gone when that read finds the text gone, building the URL from the site's own config, giving each call only the time the owner left it and making none too late, and answers with only the status, ETag and body.
+import type { KeyObject } from 'node:crypto'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
 import type { Messages, RequestKind } from '../../co-editing/protocol'
@@ -7,6 +8,7 @@ import type { ApiFetch, ApiRequest } from '../owner/ports'
 import type { Bus } from '../owner/bus'
 import { relayChannel } from '../owner/names'
 import { STATES, stateOf } from '../saving/states'
+import { CONTRIBUTORS_HEADER, MOST_CONTRIBUTORS, signContributors } from '../saving/contributors-header'
 
 export const MISDIRECTED = 421
 const MIN_CALL_MS = 500
@@ -36,6 +38,7 @@ const misdirected: Answer = { status: MISDIRECTED, body: { reason: 'refused' } }
 const closed: Answer = { status: MISDIRECTED, body: { reason: 'closed' } }
 const late: Answer = { status: MISDIRECTED, body: { reason: 'late' } }
 const isPath = (path: string) => path.startsWith('/') && !path.startsWith('//') && !path.includes('\\')
+const listed = (contributors: unknown) => contributors === undefined || (Array.isArray(contributors) && contributors.length <= MOST_CONTRIBUTORS && contributors.every(user => typeof user === 'string' && user) && new Set(contributors).size === contributors.length)
 
 export function compressRelay(message: Messages['relay']) {
   return gzipSync(encodeMessage('relay', message)).toString('base64')
@@ -50,7 +53,7 @@ export function decompressRelay(text: string) {
   }
 }
 
-export function createRelayWrites({ apiUrl, fetch, connection, highestTerm, now = Date.now }: { apiUrl: string, fetch: ApiFetch, connection: (id: string) => HeldConnection | undefined, highestTerm: (text: string, term: number) => boolean, now?: () => number }) {
+export function createRelayWrites({ apiUrl, fetch, contributorsKey, connection, highestTerm, now = Date.now }: { apiUrl: string, fetch: ApiFetch, contributorsKey?: KeyObject, connection: (id: string) => HeldConnection | undefined, highestTerm: (text: string, term: number) => boolean, now?: () => number }) {
   const api = new URL(apiUrl)
   const learned = new Map<string, Set<string>>()
 
@@ -76,8 +79,7 @@ export function createRelayWrites({ apiUrl, fetch, connection, highestTerm, now 
 
   async function call(held: HeldConnection, request: OwnerRequest, left: () => number): Promise<Answer> {
     const built = toApi(held, request)
-    const url = built && new URL(built[0], api)
-    if (!built || url!.origin !== api.origin) {
+    if (!built || built[0].origin !== api.origin) {
       return misdirected
     }
     const time = left()
@@ -85,7 +87,7 @@ export function createRelayWrites({ apiUrl, fetch, connection, highestTerm, now 
       return late
     }
     try {
-      const { status, headers, body } = await fetch(url!.href, { ...built[1], timeout: Math.min(REQUEST_MS, time) })
+      const { status, headers, body } = await fetch(built[0].href, { ...built[1], timeout: Math.min(REQUEST_MS, time) })
       status < 300 && learn(held, request.kind, body)
       return { status, ...(headers.etag && { etag: headers.etag }), ...(body !== undefined && { body }) }
     }
@@ -103,22 +105,32 @@ export function createRelayWrites({ apiUrl, fetch, connection, highestTerm, now 
     return allowed(held, request.iri) && rowKnown(held, request)
   }
 
-  function toApi(held: HeldConnection, request: OwnerRequest): [string, ApiRequest] | undefined {
+  function signed(held: HeldConnection, request: OwnerRequest, url: URL, body: string): Record<string, string> {
+    return contributorsKey && request.contributors?.length && request.ifMatch
+      ? { [CONTRIBUTORS_HEADER]: signContributors(contributorsKey, { htu: url.pathname, body, ifMatch: request.ifMatch, sub: held.user, contributors: request.contributors }, now()) }
+      : {}
+  }
+
+  function toApi(held: HeldConnection, request: OwnerRequest): [URL, ApiRequest] | undefined {
+    const at = (path: string) => new URL(path, api)
     const headers: Record<string, string> = { 'cookie': held.cookie, 'x-cwa-client-id': SERVER_CLIENT_ID, ...(request.background && { 'x-cwa-background': '1' }), ...(request.ifMatch && { 'if-match': request.ifMatch }) }
     const query: Record<string, string> = request.published ? { published: 'true' } : {}
     switch (request.kind) {
       case 'read':
-        return [request.iri, { method: 'GET', headers, query }]
-      case 'write':
-        return [request.iri, { method: 'PATCH', headers: { ...headers, 'content-type': 'application/merge-patch+json' }, query, body: request.body }]
+        return [at(request.iri), { method: 'GET', headers, query }]
+      case 'write': {
+        const url = at(request.iri)
+        const body = JSON.stringify(request.body)
+        return [url, { method: 'PATCH', headers: { ...headers, 'content-type': 'application/merge-patch+json', ...signed(held, request, url, body) }, query, body }]
+      }
       case 'history':
-        return [HISTORY, { method: 'GET', headers, query: { resource: request.iri, values: 'false' } }]
+        return [at(HISTORY), { method: 'GET', headers, query: { resource: request.iri, values: 'false' } }]
       case 'rows':
-        return [STATES, { method: 'GET', headers, query: stateOf(request.iri, held.field) }]
+        return [at(STATES), { method: 'GET', headers, query: stateOf(request.iri, held.field) }]
       case 'createRow':
-        return [STATES, { method: 'POST', headers: { ...headers, 'content-type': 'application/ld+json' }, body: { ...request.body, ...stateOf(request.iri, held.field) } }]
+        return [at(STATES), { method: 'POST', headers: { ...headers, 'content-type': 'application/ld+json' }, body: { ...request.body, ...stateOf(request.iri, held.field) } }]
       case 'writeRow':
-        return request.row && named(held.text).has(request.row) ? [request.row, { method: 'PATCH', headers: { ...headers, 'content-type': 'application/merge-patch+json' }, body: request.body }] : undefined
+        return request.row && named(held.text).has(request.row) ? [at(request.row), { method: 'PATCH', headers: { ...headers, 'content-type': 'application/merge-patch+json' }, body: request.body }] : undefined
     }
   }
 
@@ -131,7 +143,7 @@ export function createRelayWrites({ apiUrl, fetch, connection, highestTerm, now 
       if (!held || !usable(held)) {
         return closed
       }
-      if (!held.canWrite || !highestTerm(held.text, term) || !isPath(request.iri)) {
+      if (!held.canWrite || !highestTerm(held.text, term) || !isPath(request.iri) || !listed(request.contributors)) {
         return misdirected
       }
       const vouchedFor = await vouched(held, request, usable, left)

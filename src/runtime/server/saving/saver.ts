@@ -131,6 +131,10 @@ export function createSaver(deps: SaverDeps): Saver {
         if (!deps.acting()) {
           return 'stopped'
         }
+        if (stale() || deps.room().target !== target) {
+          alone || deps.later(holder)
+          return 'failed'
+        }
         write = listed.length ? { ...write, request: { ...write.request, contributors: listed } } : write
       }
       sent.set(write.state, write)

@@ -4,13 +4,13 @@ import type { Messages } from '../../co-editing/protocol'
 import { covers, rangesOf } from '../../co-editing/delete-sets'
 import type { DeleteSet } from '../../co-editing/delete-sets'
 import { contributorsOf } from '../saving/contributors'
+import { MOST_CONTRIBUTORS } from '../saving/contributors-header'
 import type { Change } from '../saving/contributors'
 import type { Holder } from '../saving/proxy'
 import type { People } from './people'
 import type { Clock } from './ports'
 
 export const CREDIT_WAIT_MS = 500
-export const MOST_CONTRIBUTORS = 50
 
 type Typed = Extract<Messages['op'], { type: 'typed' }>
 

@@ -18,6 +18,7 @@ declare module '@cwa/nuxt' {
     redisPassword: string
     collaborationLog: boolean | number | string
     collaborationSecret: string
+    contributorsKey: string
   }
 }
 
@@ -46,7 +47,7 @@ export default defineNuxtModule({
     addServerPlugin(resolve('./runtime/server/shutdown'))
     addTypeTemplate({ filename: 'types/cwa-tiptap-server-hooks.d.ts', getContents: () => serverHooksTypes(resolve('./runtime/server/access/site-host')) }, { nitro: true, nuxt: true })
     addServerImports([{ name: 'defineCwaTipTapConfig', from: resolve('./runtime/tiptap/config') }])
-    nuxt.options.runtimeConfig.cwa = Object.assign({ redisUrl: '', redisPassword: '', collaborationLog: false, collaborationSecret: '' }, nuxt.options.runtimeConfig.cwa)
+    nuxt.options.runtimeConfig.cwa = Object.assign({ redisUrl: '', redisPassword: '', collaborationLog: false, collaborationSecret: '', contributorsKey: '' }, nuxt.options.runtimeConfig.cwa)
     nuxt.options.nitro.experimental = { ...nuxt.options.nitro.experimental, websocket: true }
     addServerTemplate({ filename: SERVER_CONFIG, getContents: () => siteConfigModule(nuxt) })
     nuxt.hook('nitro:config', (config) => {
