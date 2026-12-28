@@ -6,6 +6,9 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
+- A save still waiting on the API when a change from outside or another op moves the text on is never sent again over that change; the typing is saved again from the text as it now is [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- A save asked just before a Publish, Restore or change from outside starts waits until it ends, so it never writes the text as it was over the change [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- A Restore whose draft is deleted outside the editor meanwhile shows everyone the text as it now is, with *Changed outside the editor* [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A save whose first try lands late is never shown as saved for words typed after it; those words are saved over it [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A draft discarded outside the editor is shown to everyone editing it as a change from outside, never quietly written back [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - Deleting a draft while its server stops can no longer bring the draft's words back as typing [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
