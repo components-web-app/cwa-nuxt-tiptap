@@ -234,7 +234,22 @@ describe('a read of the room\'s own save whose answer hasn\'t come back', () => 
     pipeline.outside({ ...theirs(false, 3, '<p>Start more</p>'), row: ownRow(world, given, '<p>Start more</p>', 3) })
     await world.advance(2000)
 
-    expect([afterMove === initial, world.of('lock').length, world.html(), world.room.target.version, world.room.saved.y === given, rowWrites]).toEqual([true, 0, '<p>Start more typed</p>', 3, true, [2]])
+    expect([afterMove === initial, world.of('lock').length, world.html(), world.room.target.version, world.room.saved.y === given, Y.equalSnapshots(world.room.saved.snapshot, Y.snapshot(docOf(given))), rowWrites]).toEqual([true, 0, '<p>Start more typed</p>', 3, true, true, [2]])
+  })
+
+  test.each([
+    ['on another lineage', { lineage: 'lineage-2' }],
+    ['with the hash of other HTML', { htmlHash: texts.hash('<p>Start other</p>') }],
+  ])('%s, even one the room holds all of, is a change from outside', async (_, other) => {
+    const { world, pipeline } = ready()
+    const a = world.peers.get('a')!
+    a.type('<p>Start saved</p>')
+    const saved = { ...ownRow(world, Y.encodeStateAsUpdate(world.doc), '<p>Start saved</p>', 2), ...other }
+    a.type('<p>Start saved since</p>')
+    pipeline.outside({ ...theirs(false, 2, '<p>Start saved</p>'), row: saved })
+    await world.advance(2000)
+
+    expect([world.of('lock').length, world.html(), world.room.saved.y === saved.y]).toEqual([1, '<p>Start saved</p>', false])
   })
 
   test('written for an earlier version than the one read is left to the rules for a change from outside', async () => {
