@@ -109,7 +109,7 @@ describe('the edit and the unlock', () => {
     await world.advance(1000)
     const unchanged = unlocked()!.changed
     restoredTo(world, '<p>Earlier</p>')
-    world.start(restore())
+    world.start(restore(), { opId: 'op-2' })
     await world.advance(1000)
 
     expect([unchanged, unlocked()!.changed]).toEqual([false, true])
