@@ -1,4 +1,4 @@
-// Keep mine: puts the text a window held at the lock back into the room as an edit for everyone, saved as that person, with "X kept their version", unless the window decided it before the last op's edit reached it.
+// Keep mine: puts the text a window held at the lock back into the room as an edit for everyone, saved as that person, with "X kept their version", unless the window decided it before the last op's edit reached it, or before a change from outside its first save met.
 import * as Y from 'yjs'
 import { anyDeleted } from '../../../co-editing/delete-sets'
 import { forkOf } from '../../text/fork'
@@ -30,8 +30,8 @@ export function keepOp(): OpDescription {
     kind: 'keep',
     saveFirst: true,
     action: 'none',
-    async edit({ core, started }) {
-      if (started.op?.kind !== 'keep') {
+    async edit({ core, started, cut }) {
+      if (started.op?.kind !== 'keep' || !cut.landed) {
         return undefined
       }
       const copy = forkOf(started.op.update)
