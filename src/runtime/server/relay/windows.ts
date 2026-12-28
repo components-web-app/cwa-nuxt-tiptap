@@ -1,10 +1,18 @@
-// Hears one window's message on its relay: its lock answer, its hello, an action it starts, if it may, or finishes, and its hint that the page's stored text changed.
+// Hears one window's message on its relay: its lock answer at once, its hello, an action it starts, if it may, each after its connection's previous start's access check, or finishes, after that action's own check, and its hint that the page's stored text changed.
 import type { Messages } from '../../co-editing/protocol'
 import { parseRoom } from '../../co-editing/room-name'
 import type { OpConnection, RelayOps } from './ops'
 import type { createHellos } from './hello'
 
 export interface Window extends OpConnection { iri: string, canWrite: boolean }
+
+const checks = new WeakMap<Window, { last: Promise<void>, of: Map<string, Promise<void>> }>()
+
+function checksOf(conn: Window) {
+  const known = checks.get(conn) ?? { last: Promise.resolve(), of: new Map<string, Promise<void>>() }
+  checks.set(conn, known)
+  return known
+}
 
 export function hearWindow({ conn, ops, hellos, tell, allowed, refresh }: {
   conn: Window
@@ -19,19 +27,30 @@ export function hearWindow({ conn, ops, hellos, tell, allowed, refresh }: {
       return ops.locked(conn, message.opId, message.sv)
     case 'hello':
       return hellos.ask(conn)
-    case 'start':
+    case 'start': {
       if (!conn.canWrite || ('room' in message.op && parseRoom(message.op.room)?.iri !== conn.iri)) {
         tell(conn.id, { type: 'fail', opId: message.opId, reason: 'refused' })
         return
       }
-      allowed(conn.id).then((yes) => {
+      const turn = checksOf(conn)
+      turn.last = turn.last.then(() => allowed(conn.id)).then((yes) => {
         if (conn.open) {
           yes ? ops.start(conn, message.opId, message.op) : tell(conn.id, { type: 'fail', opId: message.opId, reason: 'refused' })
         }
-      }, () => {})
+      }).catch(() => {})
+      turn.of.set(message.opId, turn.last)
       return
-    case 'done':
-      return ops.done(conn, message.opId, message.ok)
+    }
+    case 'done': {
+      const turn = checksOf(conn)
+      const checked = turn.of.get(message.opId)
+      turn.of.delete(message.opId)
+      if (!checked) {
+        return ops.done(conn, message.opId, message.ok)
+      }
+      checked.then(() => ops.done(conn, message.opId, message.ok))
+      return
+    }
     case 'refresh':
       refresh()
   }

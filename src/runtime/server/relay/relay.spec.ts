@@ -1,10 +1,16 @@
 import { describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
+import { deferred } from '../../../../test/utils/deferred'
 import { createRelayWorld, LIVE, roomAt, SITE } from '../../../../test/utils/relay-world'
+import type { Messages } from '../../co-editing/protocol'
 import { personKey } from '../access/access'
 import { RENEW_MS } from '../owner/lease'
 import type { ApiFetch } from '../owner/ports'
+import type { createHellos } from './hello'
+import type { RelayOps } from './ops'
 import { PRESENCE_MS } from './presence'
+import { hearWindow } from './windows'
+import type { Window } from './windows'
 
 const HERE = (server: string) => `${SITE}:here:${LIVE}#html:${server}`
 
@@ -225,6 +231,91 @@ describe('a window\'s other messages', () => {
     await world.advance(0)
 
     expect([world.of('start').length, world.of('done').map(({ opId, ok }) => [opId, ok])]).toEqual([2, [['op-1', false]]])
+  })
+})
+
+describe('a window\'s starts and their access checks', () => {
+  const RESTORE = { kind: 'restore' as const, iri: LIVE, targetIri: LIVE }
+  const settle = () => new Promise(resolve => setTimeout(resolve, 0))
+
+  function hearing({ throwing = '' } = {}) {
+    const checks: ReturnType<typeof deferred<boolean>>[] = []
+    const heard: string[] = []
+    const conn: Window = { id: 'conn-1', room: roomAt(), open: true, person: 'alice', iri: LIVE, canWrite: true }
+    const ops = {
+      start: (_conn: Window, opId: string) => {
+        if (opId === throwing) {
+          throw new Error('start failed')
+        }
+        heard.push(`start ${opId}`)
+      },
+      done: (_conn: Window, opId: string) => heard.push(`done ${opId}`),
+      locked: (_conn: Window, opId: string) => heard.push(`locked ${opId}`),
+    } as unknown as RelayOps
+    const hear = (message: Messages['fromWindow']) => hearWindow({
+      conn,
+      ops,
+      hellos: {} as ReturnType<typeof createHellos>,
+      tell: (_conn, message) => heard.push(`${message.type} ${'opId' in message ? message.opId : ''}`),
+      allowed: () => {
+        const check = deferred<boolean>()
+        checks.push(check)
+        return check.promise
+      },
+      refresh: () => {},
+    }, message)
+    return { checks, heard, hear }
+  }
+
+  test('a done heard before its start\'s access check ends goes after the start', async () => {
+    const { checks, heard, hear } = hearing()
+
+    hear({ type: 'start', opId: 'op-1', op: RESTORE })
+    hear({ type: 'done', opId: 'op-1', ok: false })
+    await settle()
+    const before = [...heard]
+    checks[0]!.resolve(true)
+    await settle()
+
+    expect([before, heard]).toEqual([[], ['start op-1', 'done op-1']])
+  })
+
+  test('a second start from one connection waits for the first one\'s access check', async () => {
+    const { checks, heard, hear } = hearing()
+
+    hear({ type: 'start', opId: 'op-1', op: RESTORE })
+    hear({ type: 'start', opId: 'op-2', op: RESTORE })
+    await settle()
+    const asked = checks.length
+    checks[0]!.resolve(false)
+    await settle()
+    checks[1]!.resolve(true)
+    await settle()
+
+    expect([asked, heard]).toEqual([1, ['fail op-1', 'start op-2']])
+  })
+
+  test('a start whose handling throws holds back none of its connection\'s later starts', async () => {
+    const { checks, heard, hear } = hearing({ throwing: 'op-1' })
+
+    hear({ type: 'start', opId: 'op-1', op: RESTORE })
+    hear({ type: 'start', opId: 'op-2', op: RESTORE })
+    await settle()
+    checks[0]!.resolve(true)
+    await settle()
+    checks[1]!.resolve(true)
+    await settle()
+
+    expect(heard).toEqual(['start op-2'])
+  })
+
+  test('a lock answer is never held behind a start\'s access check', () => {
+    const { heard, hear } = hearing()
+
+    hear({ type: 'start', opId: 'op-2', op: RESTORE })
+    hear({ type: 'locked', opId: 'op-1', sv: new Uint8Array() })
+
+    expect(heard).toEqual(['locked op-1'])
   })
 })
 
