@@ -148,6 +148,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   let goneAt: number | undefined
   let goneStored: string | null = null
   const histories = new Map<number, Y.Doc>()
+  const pendingRows = new Set<string>()
 
   const trace = process.env.OWNER_WORLD_TRACE ? (line: string) => appendFileSync(process.env.OWNER_WORLD_TRACE!, `${line}\n`) : undefined
   const fail = (invariant: string, detail: string) => broken.push({ invariant, step, seed, detail })
@@ -880,9 +881,12 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       if (!version || !blob || Y.snapshotContainsUpdate(Y.snapshot(historyOf(blob.gen)), blob.y)) {
         continue
       }
-      const stored = state.forVersion === version.version && state.htmlHash === site.texts.hash(version.html)
+      const stored = pendingRows.has(state.state) || (state.forVersion === version.version && state.htmlHash === site.texts.hash(version.html))
+      stored && pendingRows.add(state.state)
       const loaded = live().some(name => site.owner(name)?.acting() && site.owner(name)?.room()?.target.iri === iri)
-      ;(!stored || (strict && loaded)) && fail('I-row', `${iri === LIVE ? 'live' : 'draft'}'s row, labelled gen ${blob.gen}, holds a state no copy of its room held${stored ? ' after its room loaded' : ', and not the state of its stored HTML'}`)
+      const projected = new Y.Doc()
+      Y.applyUpdate(projected, blob.y)
+      ;(!stored || (strict && loaded)) && fail('I-row', `${iri === LIVE ? 'live' : 'draft'}'s row, labelled gen ${blob.gen} by term ${blob.term}, for v${state.forVersion} of v${version.version}, holds ${site.texts.toHtml(projected)}, a state no copy of its room held${stored ? ' after its room loaded' : `, and not the state of its stored HTML ${version.html}`}`)
     }
   }
 

@@ -65,14 +65,14 @@ export function createSaver(deps: SaverDeps): Saver {
     const next: Target = { iri: at.iri, draft: at.draft, publishable: target.publishable, version: at.version, html: at.html, row }
     if (write.input.edit) {
       saved = clean ? { y: clean.y, snapshot: clean.snapshot, html: at.html } : saved
-      const written = row && await deps.writeRow(next, saved.y, at.html)
+      const written = await deps.writeRow(next, saved.y, at.html)
       if (written === 'refused') {
         return 'unsaved'
       }
       if (!deps.acting()) {
         return 'stopped'
       }
-      row = written && written !== 'unknown' ? written : row
+      row = written === 'unknown' ? row : written
     }
     into.length && deps.acting() && Y.applyUpdate(deps.room().doc, Y.mergeUpdates(into), deps.origin)
     if (clean) {

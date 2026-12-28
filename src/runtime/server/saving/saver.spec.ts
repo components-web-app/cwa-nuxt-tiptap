@@ -629,12 +629,19 @@ describe('a save carrying an op\'s edit the room doesn\'t hold yet', () => {
     expect([outcome, rows, Y.equalSnapshots(Y.snapshot(docOfY(after.y)), Y.snapshot(docOfY(given.y))), staleRow(after, world.api.draft!, texts.hash), world.room.target.row?.version, world.room.saved.y === given.y, texts.toHtml(world.doc)]).toEqual(['saved', [{ forVersion: world.api.draft!.version, inRoom: false }], true, false, after.version, true, '<p>Start more edit</p>'])
   })
 
-  test('making the draft, writes no row for it', async () => {
+  test('making the draft, creates the draft\'s row with the state it sent, for the version it made, before the edit goes into the room', async () => {
     const world = await createSavingWorld()
+    const rows: boolean[] = []
+    world.fault((call) => {
+      isRowWrite(call) && rows.push(texts.toHtml(world.doc) === '<p>Start edit</p>')
+      return false
+    }, 0)
+    const given = edited(world, '<p>Start edit</p>')
 
-    const outcome = await world.saveInput(edited(world, '<p>Start edit</p>'))
+    const outcome = await world.saveInput(given)
+    const row = world.rowOf(D)
 
-    expect([outcome, world.api.draft?.html, world.rowOf(D), world.calls.filter(isRowWrite).length, world.room.target.iri, world.room.target.row]).toEqual(['saved', '<p>Start edit</p>', undefined, 0, D, undefined])
+    expect([outcome, world.api.draft?.html, rows, row && Y.equalSnapshots(Y.snapshot(docOfY(row.y)), Y.snapshot(docOfY(given.y))), row?.forVersion, row?.htmlHash, world.room.target.iri, world.room.target.row?.version === row?.version, texts.toHtml(world.doc)]).toEqual(['saved', '<p>Start edit</p>', [false], true, world.api.draft!.version, texts.hash('<p>Start edit</p>'), D, true, '<p>Start edit</p>'])
   })
 
   test('cleaned by the API, writes the cleaned state as the row, and takes the cleaning from the state it sent', async () => {
