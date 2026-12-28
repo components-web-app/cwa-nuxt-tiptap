@@ -45,11 +45,8 @@ export function createLoad({ server, clock, blobs, remembered, siteOf }: { serve
     let ended: SessionClose | undefined
     let wake = () => {}
     const pause = () => new Promise<void>((resolve) => {
-      const waited = clock.after(LOAD_RETRY_MS, resolve)
-      wake = () => {
-        waited()
-        resolve()
-      }
+      clock.after(LOAD_RETRY_MS, resolve)
+      wake = resolve
     })
     await relay.join({ id: context.loader, text: context.text, iri: context.iri, room: documentName, cookie: context.cookie, canWrite: true, ended: (why) => {
       ended = why === 'refused' ? SESSION_CLOSES.closed : SESSION_CLOSES[why]
