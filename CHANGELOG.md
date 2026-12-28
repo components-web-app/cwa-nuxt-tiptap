@@ -6,6 +6,12 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
+- Someone whose access is taken away while a Publish, Delete, Restore or Keep mine is starting has their unsaved typing taken out before it saves, so it never saves or publishes their words [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- Taking a refused person's typing back out after another change no longer brings back words that change removed [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- A refused person's Keep mine no longer puts their words back [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- Only the people whose unsaved words a refusal during a Publish, Restore or Keep mine took out are shown the conflict message [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- A save that a Publish, Restore or other change gave up waiting for never writes later over a change made after it [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- A save never writes over a change from outside that arrived while it was being sent [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - Someone whose words a Publish, Restore or other change didn't touch is no longer asked to keep them [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A server left holding a text after Redis restarted stops as soon as it hears a newer one, and the next server to take the text is listened to by every server, so typing there is saved [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A late, out-of-date lock no longer ends a Publish, Restore or Keep mine's lock early, so nobody's typing is lost mid-change [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
