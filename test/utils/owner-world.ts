@@ -336,28 +336,40 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     return html
   }
 
-  function savedAfterRestart(one: Seen, copy: Y.Doc, window: Window, unlock: Unlock) {
-    const { clients } = owns.get(window)!
-    const room = Y.decodeStateVector(unlock.sv)
-    const saved = Y.decodeSnapshot(unlock.base).sv
+  function ownItems(window: Window, copy: Y.Doc) {
+    return [...owns.get(window)!.clients].flatMap(client => (copy.store.clients.get(client) ?? []).filter((struct): struct is Y.Item => struct instanceof Y.Item && !struct.deleted))
+  }
+
+  function removedBy(copy: Y.Doc, unlock: Unlock) {
     const after = copyOf(copy)
     Y.applyUpdate(after, unlock.edit)
     const removed = Y.snapshot(after).ds
     after.destroy()
-    const ahead = (item: Y.Item, sv: Map<number, number>) => item.id.clock + item.length > (sv.get(item.id.client) ?? 0)
-    const items = [...clients].flatMap(client => (copy.store.clients.get(client) ?? []).filter((struct): struct is Y.Item => struct instanceof Y.Item && !struct.deleted))
+    return removed
+  }
+
+  const wordsIn = (item: Y.Item) => item.content instanceof Y.ContentString ? item.content.str.match(WORD) ?? [] : []
+  const ahead = (item: Y.Item, sv: Map<number, number>) => item.id.clock + item.length > (sv.get(item.id.client) ?? 0)
+
+  function savedAfterRestart(one: Seen, copy: Y.Doc, window: Window, unlock: Unlock) {
+    const { clients } = owns.get(window)!
+    const room = Y.decodeStateVector(unlock.sv)
+    const saved = Y.decodeSnapshot(unlock.base).sv
+    const removed = removedBy(copy, unlock)
+    const items = ownItems(window, copy)
     const unsent = items.filter(item => ahead(item, room))
     const gone = items.filter(item => ahead(item, saved) && deletedIn(item, removed))
-    const words = [...unsent, ...gone].flatMap(item => item.content instanceof Y.ContentString ? item.content.str.match(WORD) ?? [] : [])
+    const words = [...unsent, ...gone].flatMap(wordsIn)
     const above = [...clients].some(client => Y.getState(copy.store, client) > (room.get(client) ?? 0))
     return (above || gone.length > 0) && words.filter(word => ownWord(one, word)).every(word => everStored.has(word)) && (crashed.size > 0 || restarted > -Infinity)
   }
 
   function shownForNothing(one: Seen, copy: Y.Doc, window: Window, unlock: Unlock) {
-    const saved = new Set(wordsOf(htmlAt(window, Y.decodeSnapshot(unlock.base))))
-    const room = htmlAt(window, Y.createSnapshot(Y.decodeUpdate(unlock.edit).ds, Y.decodeStateVector(unlock.sv)))
-    const held = new Set(wordsOf(room))
-    wordsOf(htmlOf(copy)).some(word => ownWord(one, word) && !saved.has(word) && !held.has(word)) || savedAfterRestart(one, copy, window, unlock) || fail('popover', `${one.label} was shown the conflict message at ${unlock.opId} with no word of its own its last save lacks gone: ${htmlOf(copy)} became ${room}`)
+    const saved = Y.decodeSnapshot(unlock.base).sv
+    const room = Y.decodeStateVector(unlock.sv)
+    const removed = removedBy(copy, unlock)
+    const unsaved = (item: Y.Item) => ahead(item, saved) && !wordsIn(item).every(word => everStored.has(word))
+    ownItems(window, copy).some(item => unsaved(item) && (ahead(item, room) || deletedIn(item, removed))) || savedAfterRestart(one, copy, window, unlock) || fail('popover', `${one.label} was shown the conflict message at ${unlock.opId} with nothing it typed and its last save lacks gone: ${htmlOf(copy)} became ${htmlAt(window, Y.createSnapshot(Y.decodeUpdate(unlock.edit).ds, room))}`)
   }
 
   function showConflict(one: Seen, doc: Y.Doc, held: string[]) {
