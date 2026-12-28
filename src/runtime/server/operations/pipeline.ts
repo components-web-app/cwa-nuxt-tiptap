@@ -156,6 +156,9 @@ export function createPipeline(core: OwnerCore): Pipeline {
       const ok = desc.action === 'go' ? await ctx.go() : true
       acting()
       ok || await desc.failed?.(ctx)
+      if (!ok && current.done === undefined) {
+        throw new Aborted('undone')
+      }
       const untouched = core.room().target
       const own: Change = ok ? await desc.edit(ctx) : undefined
       const moved = core.room().target

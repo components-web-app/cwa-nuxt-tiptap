@@ -21,6 +21,15 @@ describe('the action and the queue', () => {
     expect([go, waiting, world.of('unlock').length]).toEqual([[{ type: 'go', opId: 'op-1' }], 0, 1])
   })
 
+  test('a restore whose `done` never comes is aborted, unlocked with nothing changed and no notice, and its starter failed', async () => {
+    const { world, unlocked } = ready()
+    world.onGo = () => world.api.set(LIVE, { draft: false, version: 2, html: '<p>Restored</p>' })
+    world.start(restore())
+    await world.advance(31_000)
+
+    expect([world.html(), unlocked()?.notice, world.of('fail'), world.logs.filter(({ event }) => event === 'abort').map(({ fields }) => fields?.reason)]).toEqual(['<p>Start</p>', undefined, [{ type: 'fail', opId: 'op-1', reason: 'undone' }], ['undone']])
+  })
+
   test('`done` is taken only from the person who started the op', async () => {
     const { world } = ready()
     world.onGo = (opId) => {
