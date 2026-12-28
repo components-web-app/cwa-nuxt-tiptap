@@ -5,6 +5,8 @@ import type { StateBlob } from '../text/state-blob'
 import { readRow } from '../text/state-row'
 import type { Row } from '../text/state-row'
 import type { Answer, OwnerRequest } from '../linking/relay-write'
+import { createApiWrites } from '../saving/api-writes'
+import type { Fresh } from './core'
 import { fenceRow } from './fence'
 
 const ROW = '/_/collaboration_states/1'
@@ -30,7 +32,11 @@ function api(answers: ((request: OwnerRequest) => Answer)[], rereads: unknown[] 
 
 const written = (request: OwnerRequest, version = 4) => ({ status: 200, body: { ...stored(), state: request.body!.state, _metadata: { version } } })
 const blobOf = (request: OwnerRequest) => blobs.decode(request.body!.state as string, 'h')
-const fence = (row: Row, world: ReturnType<typeof api>, gen?: number) => fenceRow({ iri: '/c/1', row, term: 5, server: 'new', gen, blobs, send: world.send, reread: world.reread })
+function fence(row: Row, world: ReturnType<typeof api>, gen?: number) {
+  const writes = createApiWrites({ acting: () => true, send: world.send, readers: () => [{ server: 'new', conn: 'c' }] })
+  const readBack = async (): Promise<Fresh> => ({ gone: false, iri: '/c/1', draft: true, version: 2, html: null, row: await world.reread(), item: {} })
+  return fenceRow({ iri: '/c/1', row, term: 5, server: 'new', gen, blobs, write: write => writes.write(write, 'any'), readBack, reread: () => world.reread() })
+}
 
 describe('the fence', () => {
   test('writes the term and this server into the row with If-Match on its version and no forVersion, keeping its history, lineage and count of operations', async () => {
@@ -76,6 +82,13 @@ describe('the fence', () => {
     const fenced = await fence(row, world)
 
     expect(['row' in fenced && fenced.row.version, world.sent.length]).toEqual([4, 1])
+  })
+
+  test('a lost answer whose re-read doesn\'t hold the state it sent fails the fence, never sending it again', async () => {
+    const world = api([() => ({ status: 0 })], [stored()])
+    const fenced = await fence(readRow(stored(), blobs)!, world)
+
+    expect([fenced, world.sent.length]).toEqual([{ failed: 0 }, 1])
   })
 
   test('any other refusal fails the fence with its status', async () => {

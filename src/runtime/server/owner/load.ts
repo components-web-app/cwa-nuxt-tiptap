@@ -1,6 +1,7 @@
 // Loads a text for a new term: reads what the API stores, with a row on a gen below the one Redis remembers read as unusable, takes a term above every row's, fences each row, seeds a row when none can be used or loads the row another created first, compacts a history over 1 MB, remembers its gen in Redis, and opens the text's one room with it.
 import * as Y from 'yjs'
 import { roomName } from '../../co-editing/room-name'
+import type { Written } from '../saving/api-writes'
 import type { Row, Unread } from '../text/state-row'
 import type { Fresh, OwnerTexts, Saved, Target, TextRoom } from './core'
 import type { Fenced } from './fence'
@@ -39,6 +40,13 @@ export function savedOf(y: Uint8Array, texts: OwnerTexts): Saved {
   return saved
 }
 
+async function winnerOf(reads: Reads, iri: string, written: Written) {
+  if (written.is === 'answered') {
+    return reads.rowOf(iri)
+  }
+  return written.is === 'unknown' && written.fresh && !written.fresh.gone ? written.fresh.row : undefined
+}
+
 export async function loadText(deps: LoadDeps, counted: number): Promise<Loaded | NotLoaded> {
   const { text, server, texts, reads } = deps
   const live = await reads.fresh(text.iri)
@@ -71,8 +79,9 @@ export async function loadText(deps: LoadDeps, counted: number): Promise<Loaded 
   let { gen, lineage } = 'seed' in plan.history ? plan.history.seed : { gen: plan.history.gen, lineage: plan.history.load.lineage }
   let y = loading?.y ?? texts.seed(plan.target.html)
   if ('seed' in plan.history) {
-    const made = await reads.writeRow(plan.target, { y, gen, lineage, term, server, ops: deps.ops.ops() }, texts.hash(plan.target.html))
-    const winner = made ? undefined : await reads.rowOf(plan.target.iri)
+    const written = await reads.sendRow(plan.target, { y, gen, lineage, term, server, ops: deps.ops.ops() }, texts.hash(plan.target.html))
+    const made = reads.writtenRow(written)
+    const winner = made ? undefined : await winnerOf(reads, plan.target.iri, written)
     const fenced = winner && await deps.fence(plan.target.iri, winner)
     if (!made && !(fenced && 'row' in fenced)) {
       return fenced && 'higher' in fenced ? 'higher' : 'failed'

@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import * as Y from 'yjs'
 import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
+import { createApiWrites } from '../saving/api-writes'
 import type { Holder, Proxy } from '../saving/proxy'
 import { reportFailed, reportSaved, reportSaving } from '../saving/reported-save'
 import { createStopping } from '../saving/stopping'
@@ -78,8 +79,9 @@ export function createOwner(deps: OwnerDeps) {
   const windows = (conn?: string) => ({ all: (message: string) => room && hooks.report?.(room.name, message), own: (message: string) => room && hooks.report?.(room.name, message, conn) })
 
   const requests = createRequests({ server, proxy, people, term: () => term, acting })
-  const reads = createReads({ field: text.field, live: text.iri, blobs: textBlobs, request: requests.any })
-  const readsAs = (holder: Holder) => createReads({ field: text.field, live: text.iri, blobs: textBlobs, request: build => requests.as(build, holder) })
+  const writes = createApiWrites({ acting, send: requests.as, readers: () => people.readers() })
+  const reads = createReads({ field: text.field, live: text.iri, blobs: textBlobs, request: requests.any, write: writes.write })
+  const readsAs = (holder: Holder) => createReads({ field: text.field, live: text.iri, blobs: textBlobs, request: build => requests.as(build, holder), write: writes.write })
 
   function retarget(target: Target, saved?: Saved) {
     if (room) {
@@ -89,10 +91,11 @@ export function createOwner(deps: OwnerDeps) {
   }
 
   async function writeRow(target: Target, y: Uint8Array, html: Html): Promise<Row | undefined> {
-    if (!room || !acting()) {
+    if (!room) {
       return undefined
     }
-    const row = await reads.writeRow(target, { y, gen: room.gen, lineage: room.lineage, term, server, ops: counter.ops() }, texts.hash(html))
+    const written = await reads.writeRow(target, { y, gen: room.gen, lineage: room.lineage, term, server, ops: counter.ops() }, texts.hash(html))
+    const row = typeof written === 'string' ? undefined : written
     row && room.target.iri === target.iri && (room.target = { ...room.target, row })
     return row
   }
@@ -169,7 +172,7 @@ export function createOwner(deps: OwnerDeps) {
   const messages = createHeard({ now: clock.now, room: () => room, term: () => term, ops: counter.ops, origin, people, pipeline, reads, changed: () => autosave.changed(), save: holder => save(undefined, holder), send: sendOp, standDown: () => standDown() })
 
   async function fence(iri: string, row: Row, gen?: number) {
-    const fenced = await fenceRow({ iri, row, term, server, gen, blobs: textBlobs, send: build => requests.any(build), reread: () => reads.rowOf(iri) })
+    const fenced = await fenceRow({ iri, row, term, server, gen, blobs: textBlobs, write: write => writes.write(write, 'any'), readBack: () => reads.fresh(iri), reread: () => reads.rowOf(iri) })
     'higher' in fenced && others.seen(fenced.higher)
     return fenced
   }
@@ -183,7 +186,7 @@ export function createOwner(deps: OwnerDeps) {
       seed: () => texts.seed(target.html),
       html: y => savedOf(y, texts).html,
       newLineage,
-      write: (y, gen, lineage) => reads.writeRow(target, { y, gen, lineage, term, server, ops: counter.ops() }, texts.hash(target.html)),
+      write: (y, gen, lineage) => reads.writeRow(target, { y, gen, lineage, term, server, ops: counter.ops() }, texts.hash(target.html)).then(row => typeof row === 'string' ? undefined : row),
       reread: () => reads.rowOf(target.iri),
     })
   }
