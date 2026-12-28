@@ -11,6 +11,7 @@ import type { Row } from '../text/state-row'
 import { createAutosave } from './autosave'
 import { compactOnLoad, markForCompaction } from './compaction'
 import type { Bus } from './bus'
+import { createClaims } from './claims'
 import type { Fresh, Html, Op, OpBody, OwnerCore, OwnerTexts, Pipeline, Saved, Saver, SaverDeps, Target, TextRoom, Written } from './core'
 import { fenceRow } from './fence'
 import { createNobodyHere } from './nobody-here'
@@ -67,6 +68,11 @@ export function createOwner(deps: OwnerDeps) {
 
   const term = createTerm({ redis, clock, names, server, lost: () => standDown() })
   const people = createPeople({ server, clock, here })
+  const claims = createClaims({ server, clock, people })
+  const closed = (conn: string) => {
+    people.closed(conn)
+    claims.closed(conn)
+  }
   const counter = createOpsCounter({ redis, key: names.ops })
   const others = twoServers({ lone, server, warn: message => hooks.warn?.(message) })
   const acting = term.acting
@@ -76,7 +82,7 @@ export function createOwner(deps: OwnerDeps) {
   } })
   const windows = (conn?: string) => ({ all: (message: string) => room && hooks.report?.(room.name, message), own: (message: string) => room && hooks.report?.(room.name, message, conn) })
 
-  const requests = createRequests({ server, proxy, people, term: () => term.term, acting })
+  const requests = createRequests({ server, proxy, people: { ...people, closed }, term: () => term.term, acting })
   const writes = createApiWrites({ acting, send: requests.as, readers: () => people.readers() })
   const reads = createReads({ field: text.field, live: text.iri, blobs: textBlobs, request: requests.any, write: writes.write })
   const readsAs = (holder: Holder) => createReads({ field: text.field, live: text.iri, blobs: textBlobs, request: build => requests.as(build, holder), write: writes.write })
@@ -118,7 +124,7 @@ export function createOwner(deps: OwnerDeps) {
     retarget,
     outside: fresh => pipeline.outside(fresh),
     gone: () => pipeline.gone(),
-    refuse: holder => people.closed(holder.conn),
+    refuse: holder => closed(holder.conn),
     higher(row) {
       others.seen(row)
       standDown()
@@ -130,7 +136,7 @@ export function createOwner(deps: OwnerDeps) {
     log: hooks.log,
   })
 
-  const saves = createSaveQueue({ clock, people, saver: () => saver, room: () => room, acting, dirty, texts, send: sendOp, log: hooks.log })
+  const saves = createSaveQueue({ clock, people, claims, saver: () => saver, room: () => room, acting, dirty, texts, send: sendOp, log: hooks.log })
   const save = saves.save
 
   const core: OwnerCore = {
@@ -153,7 +159,7 @@ export function createOwner(deps: OwnerDeps) {
       on || autosave.changed()
     },
     save,
-    typist: () => people.typist(),
+    typist: () => claims.typist(),
     fresh: iri => reads.fresh(iri),
     request: build => requests.any(build),
     writeRow,
@@ -163,7 +169,7 @@ export function createOwner(deps: OwnerDeps) {
     log: (event, fields) => hooks.log?.(event, fields),
   }
   const pipeline = deps.pipeline(core)
-  const messages = createHeard({ now: clock.now, room: () => room, term: () => term.term, ops: counter.ops, origin, people, pipeline, reads, changed: () => autosave.changed(), save: holder => save(undefined, holder), send: sendOp, standDown: () => standDown() })
+  const messages = createHeard({ now: clock.now, room: () => room, term: () => term.term, ops: counter.ops, origin, people, claims, pipeline, reads, changed: () => autosave.changed(), save: holder => save(undefined, holder), send: sendOp, standDown: () => standDown() })
 
   async function fence(iri: string, row: Row, gen?: number) {
     const fenced = await fenceRow({ iri, row, term: term.term, server, gen, blobs: textBlobs, write: write => writes.write(write, 'any'), readBack: () => reads.fresh(iri), reread: () => reads.rowOf(iri) })

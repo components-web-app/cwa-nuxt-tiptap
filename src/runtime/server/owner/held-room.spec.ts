@@ -3,7 +3,7 @@ import * as Y from 'yjs'
 import { roomName } from '../../co-editing/room-name'
 import { createOwnerSite, LIVE, SITE } from '../../../../test/utils/owner-site'
 import type { Call, OwnerSite, Window } from '../../../../test/utils/owner-site'
-import { answersLocks, heardOn, passing, restore, startOp, untilGo } from '../../../../test/utils/owner-ops'
+import { answersLocks, deleteDraft, heardOn, passing, restore, startOp, untilGo } from '../../../../test/utils/owner-ops'
 import type { HeldMessage } from '../../../../test/utils/fake-redis'
 import type { Operation } from '../../co-editing/protocol'
 
@@ -217,5 +217,58 @@ describe('an owner paused after its op\'s edit reached its room, that edit held 
     await site.advance(10_000)
 
     expect([owners, before, textOf(site, site.server('b').rooms.doc(ROOM)), bob.closed, site.stored()]).toEqual([['b'], RESTORED, RESTORED, 'expired', RESTORED])
+  })
+})
+
+describe('an owner that stood down after a Delete draft\'s go, with its edit\'s row write unanswered', () => {
+  const isLiveEditRow = (site: OwnerSite) => (call: Call) => isEditRow(call) && (call.request.body as { htmlHash: string }).htmlHash === site.texts.hash('<p>Start</p>')
+  const contentWrites = (site: OwnerSite, from: number) => site.writes().slice(from).filter(call => !isState(call)).map(({ request }) => request.body)
+
+  async function deletedThenStoodDown() {
+    const site = await createOwnerSite({ publishable: true })
+    const heard = heardOn(site)
+    const alice = await site.open('a', 'alice', { prepare: answersLocks })
+    await site.advance(1000)
+    alice.type('drafted')
+    await site.advance(3000)
+    const drafted = site.api.draft?.html
+    const request = await startOp(site, 'a', deleteDraft())
+    await untilGo(site, request)
+    site.api.discard()
+    site.fault(isLiveEditRow(site), 'hang')
+    const from = site.writes().length
+    request.send({ type: 'done', opId: request.opId, ok: true })
+    await site.advance(2000)
+    return { site, heard, alice, drafted, from }
+  }
+
+  test('takes the text again and puts the live text in by an outside op, never saving the deleted draft\'s words', async () => {
+    const { site, heard, alice, drafted, from } = await deletedThenStoodDown()
+    site.redis.restart()
+    await site.advance(30_000)
+    const again = await site.open('a', 'alice', { doc: alice.doc, prepare: answersLocks })
+    await site.advance(10_000)
+
+    expect([drafted, site.owners(), outsideOps(heard), contentWrites(site, from), site.api.draft, converged(site, ['a'], [again])]).toEqual(['<p>Start drafted</p>', ['a'], ['Changed outside the editor'], [], undefined, Array.from({ length: 4 }, () => '<p>Start</p>')])
+  })
+
+  test.each([['before', 'first'], ['after', 'last']] as const)('on another server, with the peers\' state arriving %s the outside read, takes the text and puts the live text in by an outside op, never saving the deleted draft\'s words', async (_when, peers) => {
+    const { site, heard, drafted, from } = await deletedThenStoodDown()
+    site.clock.pause('a')
+    site.redis.client('test:lease').del(LEASE)
+    peers === 'first' && site.fault(call => call.server === 'b' && call.request.method === 'GET' && call.url.endsWith(LIVE), { delay: 1000 })
+    peers === 'last' && site.redis.messages.hold()
+    const bob = await site.open('b', 'bob', { prepare: answersLocks })
+    for (let waited = 0; waited < 40_000 && !outsideOps(heard).length; waited += 100) {
+      site.redis.messages.deliver(message => !toRoomOn('b')(message))
+      await site.advance(100)
+    }
+    site.redis.messages.release()
+    await site.clock.resume('a')
+    await site.advance(30_000)
+    const again = await site.open('b', 'bob', { doc: bob.doc, prepare: answersLocks })
+    await site.advance(10_000)
+
+    expect([drafted, bob.closed, site.owners(), outsideOps(heard), contentWrites(site, from), site.api.draft, converged(site, ['b'], [again])]).toEqual(['<p>Start drafted</p>', 'expired', ['b'], ['Changed outside the editor'], [], undefined, Array.from({ length: 4 }, () => '<p>Start</p>')])
   })
 })

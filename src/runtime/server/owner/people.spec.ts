@@ -9,44 +9,6 @@ function peopleOn(local: string[] = []) {
 }
 
 describe('the people an owner saves as', () => {
-  test('the typist is the latest to claim typing, on this server before another', () => {
-    const { people, later } = peopleOn(['a1', 'a2'])
-    people.here('b', { b1: 'room' })
-    people.typed({ server: 'a', conn: 'a1' })
-    later(10)
-    people.typed({ server: 'a', conn: 'a2' })
-    later(10)
-    people.typed({ server: 'b', conn: 'b1' })
-    const local = people.typist()
-    people.left('a1')
-    people.left('a2')
-
-    expect([local, people.typist()]).toEqual([{ server: 'a', conn: 'a2' }, { server: 'b', conn: 'b1' }])
-  })
-
-  test('a claim from a connection no longer here is never saved as', () => {
-    const { people, here } = peopleOn(['a1'])
-    people.here('b', { b1: 'room' })
-    people.typed({ server: 'a', conn: 'a1' })
-    people.typed({ server: 'b', conn: 'b1' })
-    here.splice(0)
-    people.here('b', {})
-
-    expect(people.typist()).toBeUndefined()
-  })
-
-  test('a save clears only the claims made before its state was taken', () => {
-    const { people, later } = peopleOn(['a1', 'a2'])
-    people.typed({ server: 'a', conn: 'a1' })
-    later(10)
-    const takenAt = 10
-    later(5)
-    people.typed({ server: 'a', conn: 'a2' })
-    people.saved(takenAt)
-
-    expect([people.claimed('a1'), people.claimed('a2'), people.typist()]).toEqual([false, true, { server: 'a', conn: 'a2' }])
-  })
-
   test('a holder that twice gives no answer is passed over for 30 s, then tried again', () => {
     const { people, later } = peopleOn()
     people.here('b', { b1: 'room', b2: 'room' })

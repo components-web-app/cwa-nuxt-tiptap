@@ -2,13 +2,15 @@
 import * as Y from 'yjs'
 import type { Holder } from '../saving/proxy'
 import type { OpBody, OwnerTexts, SaveInput, SaveOutcome, Saver, TextRoom } from './core'
-import type { createPeople } from './people'
+import type { Claims } from './claims'
+import type { People } from './people'
 
 const SAVE_TRIES = 2
 
-export function createSaveQueue({ clock, people, saver, room, acting, dirty, texts, send, log }: {
+export function createSaveQueue({ clock, people, claims, saver, room, acting, dirty, texts, send, log }: {
   clock: { now: () => number }
-  people: ReturnType<typeof createPeople>
+  people: Pick<People, 'readers'>
+  claims: Pick<Claims, 'typist' | 'saved' | 'left'>
   saver: () => Saver
   room: () => TextRoom | undefined
   acting: () => boolean
@@ -40,7 +42,7 @@ export function createSaveQueue({ clock, people, saver, room, acting, dirty, tex
       const takenAt = clock.now()
       const passed = new Set<string>()
       for (let tries = 0; tries < SAVE_TRIES; tries++) {
-        const chosen = given ?? people.typist()
+        const chosen = given ?? claims.typist()
         const by = chosen ?? people.readers().find(({ conn }) => !passed.has(conn))
         if (!by) {
           return 'unsaved'
@@ -48,7 +50,7 @@ export function createSaveQueue({ clock, people, saver, room, acting, dirty, tex
         const outcome = await saver().save(taken, by, { alone, background: !chosen })
         const after = room()
         if (outcome === 'saved' && after) {
-          people.saved(takenAt)
+          claims.saved(takenAt)
           send({ type: 'saved', room: after.name, version: after.target.row?.version ?? 0, snapshot: taken.snapshot })
           log?.('saved', { room: after.name, version: after.target.version })
         }
@@ -56,7 +58,7 @@ export function createSaveQueue({ clock, people, saver, room, acting, dirty, tex
           return outcome
         }
         passed.add(by.conn)
-        chosen && people.left(by.conn)
+        chosen && claims.left(by.conn)
       }
       return 'unsaved'
     })
