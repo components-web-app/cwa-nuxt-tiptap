@@ -18,7 +18,7 @@ function editOf(doc: Y.Doc, words: string) {
   return { sv: Y.encodeStateVector(owner), edit: Y.encodeStateAsUpdate(owner, before) }
 }
 
-const unlockOf = (opId: string, { sv, edit }: { sv: Uint8Array, edit: Uint8Array }, more: { notice?: string, actor?: string, changed?: boolean } = {}) => ({ type: 'unlock' as const, opId, room: ROOM, ops: 1, changed: true, sv, edit, base: Y.encodeSnapshot(Y.emptySnapshot), takeOut: Y.encodeSnapshot(Y.emptySnapshot), prior: Y.encodeSnapshot(Y.emptySnapshot), ...more })
+const unlockOf = (opId: string, { sv, edit }: { sv: Uint8Array, edit: Uint8Array }, more: { notice?: string, actor?: string, changed?: boolean, takeOut?: Uint8Array } = {}) => ({ type: 'unlock' as const, opId, room: ROOM, ops: 1, changed: true, sv, edit, base: Y.encodeSnapshot(Y.emptySnapshot), takeOut: Y.encodeSnapshot(Y.emptySnapshot), prior: Y.encodeSnapshot(Y.emptySnapshot), ...more })
 
 const covers = (doc: Y.Doc, sv: Uint8Array) => [...Y.decodeStateVector(sv)].every(([client, clock]) => (Y.decodeStateVector(Y.encodeStateVector(doc)).get(client) ?? 0) >= clock)
 const holdsAll = (sv: Uint8Array, doc: Y.Doc) => [...Y.decodeStateVector(Y.encodeStateVector(doc))].every(([client, clock]) => (Y.decodeStateVector(sv).get(client) ?? 0) >= clock)
@@ -216,6 +216,16 @@ describe('a relay\'s part in an unlock', () => {
     const [mine] = actor.told('unlock')
     const [theirs] = other.told('unlock')
     expect([mine?.notice, theirs?.notice, theirs?.ops, theirs && [...theirs.edit], theirs && [...theirs.sv], mine?.changed, theirs?.changed]).toEqual([undefined, 'Restored by Ann', 1, [...op.edit], [...op.sv], false, false])
+  })
+
+  test('passes the unlock\'s take-out on to every window', async () => {
+    const world = await createRelayWorld()
+    const window = await world.open({ cookie: 'session=other' })
+    const takeOut = Y.encodeSnapshot(Y.createSnapshot(Y.createDeleteSet(), new Map([[7, 3]])))
+
+    await world.say(unlockOf('op-1', editOf(world.roomDoc(), 'Restored'), { takeOut }))
+
+    expect([...window.told('unlock')[0]!.takeOut]).toEqual([...takeOut])
   })
 
   test('tells its windows an unlock and the next op\'s lock in the order it heard them, while the unlock still waits for its flush', async () => {

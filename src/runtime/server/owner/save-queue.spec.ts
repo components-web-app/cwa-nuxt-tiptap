@@ -15,13 +15,15 @@ function queueOver(answers: Record<string, SaveOutcome | Promise<SaveOutcome>>, 
   const claims = createClaims({ server: 'a', clock, people })
   const asked: string[] = []
   const sent: string[] = []
+  const stales: (() => boolean)[] = []
   const counted = { ops: 0 }
   const queue = createSaveQueue({
     clock,
     people,
     claims,
-    saver: () => ({ save: async (input, holder: Holder) => {
+    saver: () => ({ save: async (input, holder: Holder, options) => {
       asked.push(holder.conn)
+      stales.push(options?.stale ?? (() => false))
       sent.push(input.html ?? '')
       return answers[holder.conn] ?? 'saved'
     } }),
@@ -32,7 +34,7 @@ function queueOver(answers: Record<string, SaveOutcome | Promise<SaveOutcome>>, 
     texts: { toHtml: () => '<p>typed</p>' } as unknown as OwnerTexts,
     send: () => {},
   })
-  return { queue, claims, asked, sent, counted }
+  return { queue, claims, asked, sent, counted, stales }
 }
 
 describe('the save queue', () => {
@@ -113,5 +115,18 @@ describe('the save queue', () => {
     first.resolve('saved')
 
     expect([await given, sent, asked]).toEqual(['saved', ['<p>typed</p>', '<p>typed</p>'], ['a1', 'a2']])
+  })
+  test('a save already out when a later op locks is told it is stale, so it goes no further', async () => {
+    const first = Promise.withResolvers<SaveOutcome>()
+    const { queue, counted, stales } = queueOver({ a1: first.promise })
+    const out = queue.save(undefined, { server: 'a', conn: 'a1' })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const before = stales[0]!()
+    counted.ops++
+    const after = stales[0]!()
+    first.resolve('saved')
+    await out
+
+    expect([before, after]).toEqual([false, true])
   })
 })
