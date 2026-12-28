@@ -1,0 +1,80 @@
+// Holds a window's typing from the moment a join is built until the owner's hello for the join it is built on comes, through every lock and unlock meanwhile, dropping only the keys an unlock gives up and putting the rest in then, or, for a join built after its hello, at the session's next release, and says the server can't be reached after 20 s without it.
+import type { LockPorts } from './contracts'
+
+export function awaitHello({ ports, ms, unreachable }: { ports: LockPorts, ms: number, unreachable: (on: boolean) => void }) {
+  let waitingOn: object | undefined
+  let held = false
+  let opHeld = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let late = false
+  const greeted = new WeakSet<object>()
+
+  function lock() {
+    held = true
+    ports.lockInput()
+  }
+
+  function unlock(keys: boolean) {
+    held = false
+    ports.unlockInput(keys)
+  }
+
+  function stopWaiting() {
+    clearTimeout(timer)
+    timer = undefined
+    waitingOn = undefined
+    late && unreachable(false)
+    late = false
+  }
+
+  const gated: LockPorts = {
+    ...ports,
+    lockInput() {
+      opHeld = true
+      if (!waitingOn || !held) {
+        lock()
+      }
+    },
+    unlockInput(keys) {
+      opHeld = false
+      if (!waitingOn) {
+        return unlock(keys)
+      }
+      if (!keys) {
+        unlock(false)
+        lock()
+      }
+    },
+  }
+
+  return {
+    ports: gated,
+    built(join: object) {
+      if (greeted.has(join)) {
+        stopWaiting()
+        return
+      }
+      waitingOn = join
+      held || lock()
+      timer ??= setTimeout(() => {
+        late = true
+        unreachable(true)
+      }, ms)
+    },
+    hello(join: object) {
+      greeted.add(join)
+      if (waitingOn === join) {
+        stopWaiting()
+        opHeld || unlock(true)
+      }
+    },
+    settle(keys: boolean) {
+      !waitingOn && held && !opHeld && unlock(keys)
+    },
+    drop() {
+      const wasWaiting = !!waitingOn
+      stopWaiting()
+      wasWaiting && held && !opHeld && unlock(false)
+    },
+  }
+}

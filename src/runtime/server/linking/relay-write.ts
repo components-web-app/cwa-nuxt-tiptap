@@ -1,4 +1,4 @@
-// Runs one API request for a text's owner with the cookie of a connection this server holds, only for that connection's own text and the draft and rows the API names for it read with that cookie, answering not found when that read finds the text gone or names no such draft, building the URL from the site's own config, giving each call only the time the owner left it and making none too late, and answers with only the status, ETag and body.
+// Runs one API request for a text's owner with the cookie of a connection this server holds, only for that connection's own text and the draft and rows the API names for it read with that cookie, answering gone when that read finds the text gone or no longer names the address asked for, building the URL from the site's own config, giving each call only the time the owner left it and making none too late, and answers with only the status, ETag and body.
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
 import type { Messages, RequestKind } from '../../co-editing/protocol'
@@ -95,7 +95,7 @@ export function createRelayWrites({ apiUrl, fetch, connection, highestTerm, now 
 
   async function vouched(held: HeldConnection, request: OwnerRequest, usable: () => boolean, left: () => number): Promise<boolean | Answer> {
     const published = allowed(held, request.iri) ? undefined : await call(held, { kind: 'read', iri: held.published, background: true }, left)
-    if (published?.status === 404 || (published && published.status < 300 && !allowed(held, request.iri))) {
+    if (published?.status === 404 || (published && published.status >= 200 && published.status < 300 && !allowed(held, request.iri))) {
       return { status: 404 }
     }
     usable() && allowed(held, request.iri) && !rowKnown(held, request) && await call(held, { kind: 'rows', iri: request.iri, background: true }, left)

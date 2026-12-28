@@ -7,7 +7,7 @@ const ROOM = 'example.com/_api/component/html_contents/1#html@0'
 
 const samples: { [H in Hop]: Messages[H][] } = {
   fromWindow: [
-    { type: 'locked', opId: 'op-1', sv: bytes(1, 2) },
+    { type: 'locked', opId: 'op-1', sv: bytes(1, 2), seen: bytes(4) },
     { type: 'start', opId: 'op-1', op: { kind: 'publish', iri: '/_api/component/html_contents/1', targetIri: '/_api/component/html_contents/1-draft', at: '2026-12-25T00:00:00Z' } },
     { type: 'start', opId: 'op-2', op: { kind: 'delete', iri: '/_api/component/html_contents/1-draft', targetIri: '/_api/component/html_contents/1-draft' } },
     { type: 'start', opId: 'op-3', op: { kind: 'restore', iri: '/_api/component/html_contents/1', targetIri: '/_api/component/html_contents/1' } },
@@ -32,8 +32,8 @@ const samples: { [H in Hop]: Messages[H][] } = {
     { type: 'typed', term: 7, server: 'server-b', conn: 'conn-1', room: ROOM },
     { type: 'saved', term: 7, room: ROOM, version: 12, snapshot: bytes(9, 8, 7) },
     { type: 'lock', term: 7, opId: 'op-1', room: ROOM, until: 1_800_000_000_000 },
-    { type: 'ack', term: 7, opId: 'op-1', server: 'server-b', conns: ['conn-1', 'conn-2'], sv: bytes(3) },
-    { type: 'ack', term: 7, opId: 'op-1', server: 'server-c', conns: [], sv: bytes() },
+    { type: 'ack', term: 7, opId: 'op-1', server: 'server-b', conns: ['conn-1', 'conn-2'], sv: bytes(3), seen: bytes(5) },
+    { type: 'ack', term: 7, opId: 'op-1', server: 'server-c', conns: [], sv: bytes(), seen: bytes() },
     { type: 'cut', term: 7, opId: 'op-1', conns: ['conn-2'] },
     { type: 'gone', term: 7 },
     { type: 'unlock', term: 7, opId: 'op-1', room: ROOM, ops: 3, changed: false, sv: bytes(4), edit: bytes(5), base: bytes(6), takeOut: bytes(8), prior: bytes(7) },
@@ -47,8 +47,8 @@ const samples: { [H in Hop]: Messages[H][] } = {
     { type: 'left', term: 7, server: 'server-b', conn: 'conn-1', room: ROOM, update: bytes(3, 1) },
     { type: 'refresh', term: 7, iri: '/_api/component/html_contents/1' },
     { type: 'ask', term: 7, id: 'a-1', server: 'server-b', conn: 'conn-1', room: ROOM },
-    { type: 'hello', term: 7, id: 'a-1', gen: 0, ops: 3, base: bytes(9) },
-    { type: 'hello', term: 7, id: 'a-1', gen: 0, ops: 3, base: bytes(9), notice: 'Published by Ann' },
+    { type: 'hello', term: 7, id: 'a-1', gen: 0, ops: 3, base: bytes(9), holds: bytes(8) },
+    { type: 'hello', term: 7, id: 'a-1', gen: 0, ops: 3, base: bytes(9), holds: bytes(8), notice: 'Published by Ann' },
     { type: 'lineage', term: 7, room: ROOM, gen: 1 },
   ],
   relay: [
@@ -113,6 +113,9 @@ describe('the messages between window, relay and owner', () => {
     ['an unlock that doesn\'t say whether its op changed the text', 'toWindow', { type: 'unlock', opId: 'o', ops: 1, sv: 'AA==', edit: 'AA==', base: 'AA==', takeOut: 'AA==', prior: 'AA==' }],
     ['an unlock whose change is text', 'op', { type: 'unlock', term: 1, opId: 'o', room: ROOM, ops: 1, changed: 'yes', sv: 'AA==', edit: 'AA==', base: 'AA==', takeOut: 'AA==', prior: 'AA==' }],
     ['a lock answered with no state vector', 'fromWindow', { type: 'locked', opId: 'o' }],
+    ['a lock answered with no snapshot', 'fromWindow', { type: 'locked', opId: 'o', sv: 'AA==' }],
+    ['an ack with no snapshot', 'op', { type: 'ack', term: 1, opId: 'o', server: 's', conns: [], sv: 'AA==' }],
+    ['an owner\'s hello with no snapshot of its room', 'op', { type: 'hello', term: 1, id: 'a-1', gen: 0, ops: 0, base: 'AA==' }],
     ['an ack with no state vector', 'op', { type: 'ack', term: 1, opId: 'o', server: 's', conns: [] }],
     ['a hello with no base', 'toWindow', { type: 'hello', gen: 0, ops: 0 }],
     ['a lineage that is negative', 'toWindow', { type: 'lineage', gen: -1 }],

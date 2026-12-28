@@ -363,6 +363,26 @@ describe('a row that can\'t be used, met while saving', () => {
   })
 })
 
+describe('a draft deleted outside that this server missed', () => {
+  test('is not tried again and again through a server that never saw it: the owner reads the live version and its next save makes a new draft', async () => {
+    const { site, alice, bob } = await ready({ publishable: true, live: { html: '<p>Start</p>', version: 1 }, state: { ...rowFor(['Start']), forVersion: 1 } })
+    answersLocks(bob)
+    alice.type('first')
+    await site.advance(5000)
+    const made = site.api.draft?.iri
+    alice.close()
+    await site.advance(15_000)
+    site.api.discard()
+
+    bob.type('after')
+    await site.advance(20_000)
+    bob.type('later')
+    await site.advance(10_000)
+
+    expect([made, site.api.draft?.iri !== made, site.api.draft?.html.includes('later'), site.api.draft?.html.includes('first')]).toEqual([`${LIVE}-draft-1`, true, true, false])
+  })
+})
+
 describe('a draft deleted outside the editor', () => {
   test('is found gone by a save as someone on a server that never wrote to it, so their typing meets the change from outside instead of never saving', async () => {
     const site = await createOwnerSite({ publishable: true })

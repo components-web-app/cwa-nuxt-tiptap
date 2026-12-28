@@ -172,6 +172,22 @@ describe('typing and leaving', () => {
     expect(room.getXmlFragment('default').toString()).toMatch(/bob.*carol|carol.*bob/)
   })
 
+  test('a person refused while a window of theirs is still coming in has their window still leaving the text let go, so nothing more is saved as them', async () => {
+    const fetch = vi.fn<ApiFetch>(async () => ({ status: 200, headers: {}, body: {} }))
+    const world = await createRelayWorld({ fetch })
+    const earlier = await world.open({ cookie: 'session=alice' })
+    earlier.type('before ')
+    await world.advance(0)
+    earlier.close()
+    await world.advance(0)
+    await world.open({ cookie: 'session=alice', joining: window => world.relay().refuse(window.id, { text: world.text, person: personKey(SITE, 'session=alice') }) })
+    world.relay().refuse('not-in-yet', { text: world.text, person: personKey(SITE, 'session=alice') })
+    await world.advance(0)
+    const answer = await world.relay().run(earlier.id, { kind: 'write', iri: LIVE, background: false, body: {} }, 1)
+
+    expect([answer.status, fetch.mock.calls.length, world.of('refused').map(({ conn }) => conn)]).toEqual([MISDIRECTED, 0, [earlier.id]])
+  })
+
   test('a person refused on one server has their window still leaving the text on another let go, so nothing more is saved as them', async () => {
     const fetch = vi.fn<ApiFetch>(async () => ({ status: 200, headers: {}, body: {} }))
     const world = await createRelayWorld({ servers: ['a', 'b'], fetch })
@@ -430,7 +446,7 @@ describe('a window\'s starts and their access checks', () => {
     const { heard, hear } = hearing()
 
     hear({ type: 'start', opId: 'op-2', op: RESTORE })
-    hear({ type: 'locked', opId: 'op-1', sv: new Uint8Array() })
+    hear({ type: 'locked', opId: 'op-1', sv: new Uint8Array(), seen: new Uint8Array() })
 
     expect(heard).toEqual(['locked op-1'])
   })
@@ -444,7 +460,7 @@ describe('a join while the text is let go', () => {
     const held = world.relay().holders(world.text).map(({ conn }) => conn)
     window.send({ type: 'hello' })
     await world.advance(0)
-    await world.say({ type: 'hello', id: world.of('ask').at(-1)?.id ?? 'none', gen: 0, ops: 0, base: new Uint8Array([0, 0]) })
+    await world.say({ type: 'hello', id: world.of('ask').at(-1)?.id ?? 'none', gen: 0, ops: 0, base: new Uint8Array([0, 0]), holds: Y.encodeSnapshot(Y.emptySnapshot) })
     return { held, told: window.told('hello').length }
   }
 

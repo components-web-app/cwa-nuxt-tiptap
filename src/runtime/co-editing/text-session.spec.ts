@@ -358,6 +358,89 @@ describe('a dropped socket', () => {
   })
 })
 
+describe('the owner\'s hello', () => {
+  test('a join with nothing unsaved builds at once but holds typing, past 2 s, until the owner\'s hello comes', async () => {
+    server.answer.hello = () => undefined
+    const window = await sessionWindow()
+    window.type('early ')
+    await window.settle(HELLO_MS + 1)
+    const waiting = [window.builds.length, window.input.locked, window.text()]
+
+    server.tell(room(), { type: 'hello', gen: server.state.gen, ops: server.state.ops, base: server.save(room()) })
+    await window.settle()
+
+    expect([waiting, window.input.locked, window.text()]).toEqual([[1, true, 'Hello'], false, 'early Hello'])
+  })
+
+  test('a rejoin with nothing of its own holds typing until the owner\'s hello for the new join', async () => {
+    const window = await sessionWindow()
+    server.socket().drop()
+    server.answer.hello = () => undefined
+    server.socket().back()
+    await window.settle(HELLO_MS)
+    window.type('early ')
+    const waiting = [window.builds.length, window.input.locked]
+
+    server.tell(room(), { type: 'hello', gen: server.state.gen, ops: server.state.ops, base: server.save(room()) })
+    await window.settle()
+
+    expect([waiting, window.input.locked, window.text()]).toEqual([[2, true], false, 'early Hello'])
+  })
+
+  test('an op that locks and unlocks while the hello is awaited leaves typing held until the hello', async () => {
+    server.answer.hello = () => undefined
+    const window = await sessionWindow()
+    window.type('early ')
+    const prior = await savedAndLocked(window)
+    server.unlock(room(), { saved: prior })
+    await window.settle()
+    const unlocked = [window.input.locked, window.text()]
+
+    server.tell(room(), { type: 'hello', gen: server.state.gen, ops: server.state.ops, base: server.save(room()) })
+    await window.settle()
+
+    expect([unlocked, window.input.locked, window.text()]).toEqual([[true, 'Hello'], false, 'early Hello'])
+  })
+
+  test('an op that locks while the hello is awaited doesn\'t lock the editor again, so the keys held since the join stay held', async () => {
+    server.answer.hello = () => undefined
+    const window = await sessionWindow()
+    window.type('early ')
+    await savedAndLocked(window)
+
+    expect(window.ports.lockInput).toHaveBeenCalledTimes(1)
+  })
+
+  test('a hello that comes while an op holds the text leaves typing held until the op unlocks', async () => {
+    server.answer.hello = () => undefined
+    const window = await sessionWindow()
+    window.type('early ')
+    const prior = await savedAndLocked(window)
+    server.tell(room(), { type: 'hello', gen: server.state.gen, ops: server.state.ops, base: server.save(room()) })
+    await window.settle()
+    const greeted = [window.input.locked, window.text()]
+
+    server.unlock(room(), { saved: prior })
+    await window.settle()
+
+    expect([greeted, window.input.locked, window.text()]).toEqual([[true, 'Hello'], false, 'early Hello'])
+  })
+
+  test('a join whose hello doesn\'t come for 20 s says the server can\'t be reached and keeps typing held, until it comes', async () => {
+    server.answer.hello = () => undefined
+    const window = await sessionWindow()
+    await window.settle(2 * JOIN_MS - 1)
+    const before = window.session.unreachable.value
+    await window.settle(1)
+    const after = [window.session.unreachable.value, window.input.locked, window.calls.at(-1)]
+
+    server.tell(room(), { type: 'hello', gen: server.state.gen, ops: server.state.ops, base: server.save(room()) })
+    await window.settle()
+
+    expect([before, after, window.session.unreachable.value, window.input.locked, window.calls.at(-1)]).toEqual([false, [true, true, ['failed', UNREACHABLE_MESSAGE]], false, false, ['resolved']])
+  })
+})
+
 describe('a server closing one session', () => {
   test('36: ends that window\'s join, and it rejoins fresh on the same socket', async () => {
     const window = await sessionWindow()
@@ -718,6 +801,19 @@ describe('a lock', () => {
     expect([synchronous, locked.length, Y.decodeStateVector((locked[0] as { sv: Uint8Array }).sv), server.text(room())]).toEqual([['lockInput 0', true], 1, Y.decodeStateVector(Y.encodeStateVector(window.doc())), 'typed Hello'])
   })
 
+  test('answers `locked` with a snapshot of its doc too, so an erase it made before the lock is waited for', async () => {
+    const window = await sessionWindow()
+    window.type('typed ')
+    await window.settle()
+    ;((window.doc().getXmlFragment('default').get(0) as Y.XmlElement).get(0) as Y.XmlText).delete(0, 6)
+
+    server.lock(room())
+    await window.settle()
+    const [locked] = sent(window, 'locked') as { seen: Uint8Array }[]
+
+    expect(Y.equalSnapshots(Y.decodeSnapshot(locked!.seen), Y.snapshot(window.doc()))).toBe(true)
+  })
+
   test('a renewal of the same lock answers once', async () => {
     const window = await sessionWindow()
 
@@ -730,17 +826,18 @@ describe('a lock', () => {
 
   test('16: a window turns editable only once it holds the op\'s edit', async () => {
     const window = await sessionWindow()
+    const greeted = window.ports.unlockInput.mock.calls.length
     const prior = await savedAndLocked(window)
     server.hold(window.provider())
     server.set(room(), 'Restored')
     server.unlock(room(), { saved: prior })
     await window.settle()
-    const waiting = [window.session.locked.value, window.ports.unlockInput.mock.calls.length]
+    const waiting = [window.session.locked.value, window.ports.unlockInput.mock.calls.length - greeted]
 
     server.release(window.provider())
     await window.settle()
 
-    expect([waiting, window.session.locked.value, window.text(), window.ports.unlockInput.mock.calls]).toEqual([[true, 0], false, 'Restored', [[true]]])
+    expect([waiting, window.session.locked.value, window.text(), window.ports.unlockInput.mock.calls.slice(greeted)]).toEqual([[true, 0], false, 'Restored', [[true]]])
   })
 
   test('16: an edit that only adds is waited for too', async () => {

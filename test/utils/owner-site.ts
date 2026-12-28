@@ -1,4 +1,5 @@
 // A site of servers that co-edit one text through its owner: the fake Redis on a fake clock, the fake API, each server's rooms, relay and owner, and windows that type into the text's one room.
+import { personKey } from '../../src/runtime/server/access/access'
 import * as Y from 'yjs'
 import { roomName, parseRoom } from '../../src/runtime/co-editing/room-name'
 import type { TextBlobs } from '../../src/runtime/server/text/state-blob'
@@ -249,7 +250,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
         },
         refuse() {
           window.unlink()
-          hosted.owning.relay.refuse(id)
+          hosted.owning.relay.refuse(id, { text, person: personKey(SITE, cookie) })
         },
         reconnect: (to = at) => site.open(to, cookie, { iri, canWrite, doc }),
       }

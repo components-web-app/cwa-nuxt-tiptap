@@ -126,7 +126,7 @@ describe('writes through another server', () => {
     expect([(await relay(held({ canWrite: false })).run({})).status, (await relay(undefined).run({})).status, (await relay(held()).run({})).status]).toEqual([MISDIRECTED, MISDIRECTED, 200])
   })
 
-  test('a relay writes to an address it has not seen only once the API, read with that connection\'s cookie, names it as the text\'s draft, and answers any other as not found, so a draft deleted elsewhere reads as gone', async () => {
+  test('a relay writes to an address it has not seen only once the API, read with that connection\'s cookie, names it as the text\'s draft, and answers any other as gone, writing nothing to it', async () => {
     const fetch = vi.fn(async (url: string, _request: { method: string, headers: Record<string, string> }) => ({ status: 200, headers: {}, body: url.endsWith(LIVE) ? { '@id': LIVE, 'draftResource': DRAFT } : { '@id': DRAFT } }))
     const writes = createRelayWrites({ apiUrl: API_URL, fetch, connection: () => held(), highestTerm: () => true })
     const run = (iri: string) => writes.run('conn-1', { kind: 'write', iri, background: false, body: { html: '<p>A</p>' } }, 1)
@@ -139,15 +139,6 @@ describe('writes through another server', () => {
 
   test('a relay asked to write to an address it has not seen, when the text\'s published version reads as gone, answers that it is gone and writes nothing', async () => {
     const fetch = vi.fn(async (_url: string, _request: { method: string }) => ({ status: 404, headers: {}, body: {} }))
-    const writes = createRelayWrites({ apiUrl: API_URL, fetch, connection: () => held(), highestTerm: () => true })
-
-    const answer = await writes.run('conn-1', { kind: 'write', iri: DRAFT, background: false, body: { html: '<p>A</p>' } }, 1)
-
-    expect([answer.status, fetch.mock.calls.map(([, request]) => request.method)]).toEqual([404, ['GET']])
-  })
-
-  test('a relay asked to write to a draft the API, read with that connection\'s cookie, no longer names for the text answers that it is not found and writes nothing', async () => {
-    const fetch = vi.fn(async (_url: string, _request: { method: string }) => ({ status: 200, headers: {}, body: { '@id': LIVE, '_metadata': { version: 2 } } }))
     const writes = createRelayWrites({ apiUrl: API_URL, fetch, connection: () => held(), highestTerm: () => true })
 
     const answer = await writes.run('conn-1', { kind: 'write', iri: DRAFT, background: false, body: { html: '<p>A</p>' } }, 1)

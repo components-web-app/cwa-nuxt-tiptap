@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { restore, wordsIn } from '../../../../test/utils/ops-core'
+import { DRAFT, publish, restore, wordsIn } from '../../../../test/utils/ops-core'
 import { ready } from '../../../../test/utils/ops-run'
 
 const words = (html: string | null | undefined) => html?.match(/\w+/g)?.filter(word => word !== 'p').sort()
@@ -27,6 +27,18 @@ describe('the cover', () => {
     const waited = await untilGo(world)
 
     expect([waited, words(world.saves[0]?.html), words(wordsIn(world.saves[0]!.input.y))]).toEqual([900, ['Start', 'one', 'two'], ['Start', 'one', 'two']])
+  })
+
+  test('an erase sent before the lock is out of a Publish\'s cut save, even when only the erase reaches the owner after the lock', async () => {
+    const { world } = ready({ html: '<p>Start gone</p>', draft: DRAFT })
+    const a = world.peers.get('a')!
+    a.hold = true
+    a.type('<p>Start</p>')
+    world.start(publish())
+    world.clock.after(600, () => a.deliver())
+    const waited = await untilGo(world)
+
+    expect([waited, words(world.saves[0]?.html)]).toEqual([600, ['Start']])
   })
 
   test('an op waits until the owner holds every server\'s typing from before the lock, and goes at once when it does (10)', async () => {
@@ -60,7 +72,7 @@ describe('the cover', () => {
     world.start(restore())
     await world.advance(100)
     late.type('<p>Start joined</p>')
-    pipeline.heard({ type: 'ack', term: 1, opId: 'op-1', server: 'a', conns: ['a2'], sv: Y.encodeStateVector(late.doc) })
+    pipeline.heard({ type: 'ack', term: 1, opId: 'op-1', server: 'a', conns: ['a2'], sv: Y.encodeStateVector(late.doc), seen: Y.encodeSnapshot(Y.snapshot(late.doc)) })
     world.clock.after(100, () => a.deliver())
     world.clock.after(400, () => late.deliver())
     const waited = await untilGo(world)

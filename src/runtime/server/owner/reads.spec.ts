@@ -71,7 +71,7 @@ describe('the owner\'s reads', () => {
     expect(await reads.fresh(DRAFT)).toEqual({ gone: true })
   })
 
-  test('a component the API no longer has is gone even when its rows can\'t be read, as through a server that never saw that draft', async () => {
+  test('a component the API no longer has is gone, even when its rows can\'t be read', async () => {
     const { reads } = api(() => ({ status: 404 }))
 
     expect(await reads.fresh(DRAFT)).toEqual({ gone: true })

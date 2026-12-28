@@ -1,4 +1,4 @@
-// Reads and writes what the API stores for a text's owner: a component as published or as its draft, its state row or, when that can't be used, where it is, both together, a version not found being gone whether or not its row could be read, the row written for a version through the API writes, read back with its version, and refused only when the API stored nothing, the text a version leads to now, and a read of the room's target that no save or op moved on meanwhile.
+// Reads and writes what the API stores for a text's owner: a component as published or as its draft, its state row or, when that can't be used, where it is, both together, the row written for a version through the API writes, read back with its version, and refused only when the API stored nothing, the text a version leads to now, and a read of the room's target that no save or op moved on meanwhile.
 import type { Answer, OwnerRequest } from '../linking/relay-write'
 import type { ApiWrites, Written } from '../saving/api-writes'
 import type { StateBlob, TextBlobs } from '../text/state-blob'
@@ -30,17 +30,17 @@ export function createReads({ field, live, blobs, request, write }: { field: str
   }
 
   async function fresh(iri: string): Promise<Fresh> {
-    const [answer, stored] = await Promise.all([request({ kind: 'read', iri, ...(iri === live && { published: true }), background: true }, iri), storedRow(iri).catch((error: unknown) => error)])
+    const [answer, stored] = await Promise.all([request({ kind: 'read', iri, ...(iri === live && { published: true }), background: true }, iri), storedRow(iri).catch((error: unknown) => ({ failed: error }))])
     if (answer.status === 404) {
       return { gone: true }
     }
+    if (stored && typeof stored === 'object' && 'failed' in stored) {
+      throw stored.failed
+    }
+    const row = readRow(stored, blobs)
     if (!ok(answer)) {
       throw new ReadFailed(iri, answer.status)
     }
-    if (stored instanceof Error) {
-      throw stored
-    }
-    const row = readRow(stored, blobs)
     const item = (answer.body ?? {}) as Record<string, any>
     return { gone: false, iri, draft: iri !== live, version: Number(item._metadata?.version), html: (item[field] ?? null) as Html, row, unread: row ? undefined : readUnread(stored), item }
   }
