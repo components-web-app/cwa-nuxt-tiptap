@@ -813,7 +813,13 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     const current = site.api.draft
     if (current && choose.chance(0.25)) {
       checkWrites()
+      const before = new Set(removedByOp)
       removes(current.html, now)
+      for (const one of seen.values()) {
+        for (const keeping of one.keeping.values()) {
+          keeping.words.filter(word => ownWord(one, word) && removedByOp.has(word) && !before.has(word)).forEach(word => (keeping.removed.push(word), removedByOp.delete(word)))
+        }
+      }
       discardedOutside(current, now)
       site.api.discard()
       note(now)
