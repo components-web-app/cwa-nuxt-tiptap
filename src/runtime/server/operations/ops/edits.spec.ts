@@ -121,6 +121,56 @@ describe('restore', () => {
     expect([world.html(), world.room.target]).toMatchObject(['<p>Earlier</p>', { iri: DRAFT, version: 2 }])
   })
 
+  test('a restore whose draft is deleted outside the editor before its edit puts the live text into the room, with the notice of a change from outside', async () => {
+    const { world, unlocked } = onDraft()
+    world.onGo = (opId, person) => {
+      world.api.delete(DRAFT)
+      world.done(opId, true, person)
+    }
+    world.start(restore(LIVE))
+    await world.advance(2000)
+
+    expect([world.html(), world.room.target, unlocked()?.notice]).toMatchObject(['<p>Live</p>', { iri: LIVE, draft: false, version: 4 }, 'Changed outside the editor (by Ann)'])
+  })
+
+  test('a restore of the published version being edited restores it even when a draft of it was made elsewhere meanwhile', async () => {
+    const { world, unlocked } = ready({ servers: ['a', 'b'] })
+    madeElsewhere(world, '<p>Theirs</p>')
+    restoring(world, LIVE)
+    world.start(restore())
+    await world.advance(2000)
+
+    expect([world.html(), world.room.target, unlocked()?.notice]).toMatchObject(['<p>Earlier</p>', { iri: LIVE, version: 2 }, 'Restored by Ann'])
+  })
+
+  test('a restore whose draft is deleted outside the editor and made again elsewhere before its edit puts the new draft into the room', async () => {
+    const { world } = onDraft()
+    world.onGo = (opId, person) => {
+      world.api.delete(DRAFT)
+      world.api.set(LIVE, { ...world.api.get(LIVE)!, draftResource: `${DRAFT}-again` })
+      world.api.set(`${DRAFT}-again`, { draft: true, version: 1, html: '<p>Again</p>' })
+      world.done(opId, true, person)
+    }
+    world.start(restore(LIVE))
+    await world.advance(2000)
+
+    expect([world.html(), world.room.target]).toMatchObject(['<p>Again</p>', { iri: `${DRAFT}-again`, draft: true, version: 1 }])
+  })
+
+  test('a restore whose draft and component are both deleted outside the editor before its edit changes nothing in the room', async () => {
+    const { world, unlocked } = onDraft()
+    const before = Y.encodeStateVector(world.doc)
+    world.onGo = (opId, person) => {
+      world.api.delete(DRAFT)
+      world.api.delete(LIVE)
+      world.done(opId, true, person)
+    }
+    world.start(restore(LIVE))
+    await world.advance(2000)
+
+    expect([Y.encodeStateVector(world.doc), world.retargets, unlocked()?.notice]).toEqual([before, [], undefined])
+  })
+
   test('a restore of the version that isn\'t being edited changes nothing in the room (6)', async () => {
     const { world, unlocked } = onDraft()
     restoring(world, LIVE)

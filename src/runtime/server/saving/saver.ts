@@ -1,4 +1,4 @@
-// Runs a text's saves one at a time, each with only the cookie it was given: sends its write while the owner holds the text, follows the API's answer to its one next step, and puts what the API stored into the room, with the op's edit a save carries, in one change once it lands; a save carrying an edit writes its HTML alone, then its row with the state it saved, and puts the edit in only once that row write wasn't refused, and is sent again when a re-read shows it never landed; a write found landed late that isn't the save's own is taken as the room's saved past only when the room holds all of it, and the save's words are then written over it.
+// Runs a text's saves one at a time, each with only the cookie it was given: sends its write while the owner holds the text, follows the API's answer to its one next step, and puts what the API stored into the room, with the op's edit a save carries, in one change once it lands; a save carrying an edit writes its HTML alone, then its row with the state it saved, and puts the edit in only once that row write wasn't refused, and is sent again when a re-read shows it never landed; a write found landed late that isn't the save's own is taken as the room's saved past only when the room holds all of it, and the save's words are then written over it; a save whose target an op moved while it was out goes no further, and is tried again later from the room.
 import * as Y from 'yjs'
 import { StateTooLarge } from '../text/state-blob'
 import { readRow } from '../text/state-row'
@@ -160,6 +160,10 @@ export function createSaver(deps: SaverDeps): Saver {
         return later(read.failed, holder, alone)
       }
       const room = deps.room()
+      if (room.target !== target) {
+        alone || deps.later(holder)
+        return 'failed'
+      }
       const judged = judge(read.kind, read.fresh, { target: room.target, savedHtml: room.saved.html, lineage: room.lineage, term: deps.term(), hash: deps.texts.hash, sent: state => sent.get(state), uncleaned, ...(input.edit && { alone: { html: input.html, state: write.state } }) })
       switch (judged.is) {
         case 'gone':
