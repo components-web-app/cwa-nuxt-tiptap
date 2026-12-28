@@ -1,4 +1,4 @@
-// One server's side of every shared text it holds windows on: each window's session and its messages, those sent while it is still joining heard once it is in, the typing claims and cookies kept for the owner's writes, a refused typist's undo sent to each new owner until an op after it unlocks, each window's flush answered once a save holds its typing, and every session closed when Redis is lost.
+// One server's side of every shared text it holds windows on: each window's session and its messages, those sent while it is still joining heard once it is in, the typing claims and cookies kept for the owner's writes, a refused typist's undo sent to each new owner until an op after it unlocks, each window's closing told to whoever joined it, each window's flush answered once a save holds its typing, and every session closed when Redis is lost.
 import type * as Y from 'yjs'
 import { encodeMessage } from '../../co-editing/protocol'
 import type { Messages } from '../../co-editing/protocol'
@@ -21,9 +21,9 @@ export const LEAVING_MS = 10_000
 const FLUSH_WAIT_MS = 8_000
 const FLUSH_POLL_MS = 100
 
-export interface Joining { id: string, text: Text, iri: string, room: string, doc?: Y.Doc, cookie: string, canWrite: boolean }
+export interface Joining { id: string, text: Text, iri: string, room: string, doc?: Y.Doc, cookie: string, canWrite: boolean, ended?: (why: CloseWhy) => void }
 
-interface Connection extends HeldConnection { room: string, key: string, person: string, doc?: Y.Doc }
+interface Connection extends HeldConnection { room: string, key: string, person: string, doc?: Y.Doc, ended?: (why: CloseWhy) => void }
 
 type Op = Messages['op']
 
@@ -62,6 +62,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
     if (!closing.has(id)) {
       closing.add(id)
       windows.close(id, why)
+      conns.get(id)?.ended?.(why)
     }
   }
 
@@ -168,7 +169,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
 
   const relay = {
     run,
-    async join({ id, text, iri, room, doc, cookie, canWrite }: Joining): Promise<{ lineage?: number }> {
+    async join({ id, text, iri, room, doc, cookie, canWrite, ended }: Joining): Promise<{ lineage?: number }> {
       const key = namesOf(text).id
       joining.add(id)
       const entered = await hold(text)
@@ -184,7 +185,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
         endLineage(id, newer)
         return { lineage: newer }
       }
-      const conn: Connection = { id, text: key, published: text.iri, iri, field: text.field, cookie, canWrite, open: true, leaving: false, room, key, person: personKey(site, cookie), doc }
+      const conn: Connection = { id, text: key, published: text.iri, iri, field: text.field, cookie, canWrite, open: true, leaving: false, room, key, person: personKey(site, cookie), doc, ended }
       conns.set(id, conn)
       held.conns.add(id)
       doc && typists.watch(id, room, doc)
