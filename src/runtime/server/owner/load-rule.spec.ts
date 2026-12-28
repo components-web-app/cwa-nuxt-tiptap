@@ -92,6 +92,13 @@ describe('the load rule', () => {
     ])
   })
 
+  test('a load that can\'t open its row\'s own room opens one above every gen Redis remembers and every usable row names', () => {
+    const found = { live: { iri: LIVE, item: item('<p>Live</p>', 4) }, draft: { iri: DRAFT, item: item('<p>Draft</p>', 1) }, liveRow: rowOf({ gen: 2 }), draftRow: rowOf({ gen: 1, lineage: 'l-2' }) }
+    const loaded = (remembered: number) => planLoad({ found, field: 'html', hash, newLineage: () => 'l-new', remembered }).history
+
+    expect([loaded(5), loaded(1)]).toEqual([{ load: found.draftRow, gen: 6 }, { load: found.draftRow, gen: 3 }])
+  })
+
   test('a field with no HTML is stored as none', () => {
     expect(plan({ live: { iri: LIVE, item: { _metadata: { version: 1 } } } }).target.html).toBeNull()
   })
