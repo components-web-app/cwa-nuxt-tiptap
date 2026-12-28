@@ -965,6 +965,116 @@ describe('a lock', () => {
     expect([first.ended, window.join() !== first, window.session.conflict.value?.text]).toEqual([true, true, 'mine Hello'])
   })
 
+  test('a lock that expires after its op\'s edit arrived without its unlock shows the words that edit removed', async () => {
+    const window = await sessionWindow()
+    const first = window.join()
+    window.type('mine ')
+    await window.settle()
+    server.lock(room(), 'op-1')
+    await window.settle()
+    server.set(room(), 'Restored')
+    await window.settle(LOCK_EXPIRES_MS)
+    await window.settle(HELLO_MS)
+
+    expect([first.ended, window.join() !== first, window.session.conflict.value?.text]).toEqual([true, true, 'mine Hello'])
+  })
+
+  test('a lock for another op after an op\'s edit arrived without its unlock keeps the first lock\'s copy, so the words that edit removed are shown', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    server.lock(room(), 'op-1')
+    await window.settle()
+    server.set(room(), 'Restored')
+    await window.settle()
+    server.lock(room(), 'op-2')
+    await window.settle(LOCK_EXPIRES_MS)
+    await window.settle(HELLO_MS)
+
+    expect(window.session.conflict.value?.text).toBe('mine Hello')
+  })
+
+  test('a rejoin locked by the next op, whose unlock\'s save already holds the removal, still shows the words a missed op removed', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    server.lock(room(), 'op-1')
+    await window.settle()
+    server.set(room(), 'Restored')
+    await window.settle()
+    server.answer.holdJoins = true
+    await window.settle(LOCK_EXPIRES_MS)
+    server.tell(room(), { type: 'lock', opId: 'op-2', until: Date.now() + 5000 })
+    server.answer.holdJoins = false
+    server.releaseJoins()
+    await window.settle()
+    server.unlock(room(), { opId: 'op-2', saved: server.save(room()) })
+    await window.settle(HELLO_MS)
+
+    expect(window.session.conflict.value?.text).toBe('mine Hello')
+  })
+
+  test('a rejoin whose fresh join ends while locked still decides on the window\'s own words, never that fresh join\'s copy', async () => {
+    const window = await sessionWindow()
+    server.socket().drop()
+    window.type('mine ')
+    server.answer.holdJoins = true
+    server.socket().back()
+    await window.settle()
+    server.tell(room(), { type: 'lock', opId: 'op-9', until: Date.now() + 5000 })
+    server.answer.holdJoins = false
+    server.releaseJoins()
+    await window.settle()
+    await window.settle(LOCK_EXPIRES_MS)
+    await window.settle(HELLO_MS)
+
+    expect(window.session.conflict.value?.text ?? window.text()).toContain('mine')
+  })
+
+  test('a window whose words an op\'s save holds, and a later op removed while it was away, rejoins with no message', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    server.lock(room(), 'op-1')
+    await window.settle()
+    server.unlock(room(), { saved: server.save(room()) })
+    await window.settle()
+    server.socket().drop()
+    server.state.ops++
+    server.set(room(), 'Restored')
+    server.state.base = server.save(room())
+    server.socket().back()
+    await window.settle(HELLO_MS)
+
+    expect([window.session.conflict.value, window.text()]).toEqual([undefined, 'Restored'])
+  })
+
+  test('a window that drops after an op it was unlocked from, and whose rejoin an op locks, decides on its words since, never the copy from the first op\'s lock', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    const prior = await savedAndLocked(window)
+    server.set(room(), 'Restored')
+    server.unlock(room(), { saved: prior })
+    await window.settle()
+    window.session.conflict.value = undefined
+    window.type('more ')
+    await window.settle()
+    server.socket().drop()
+    server.answer.holdJoins = true
+    server.socket().back()
+    await window.settle()
+    server.tell(room(), { type: 'lock', opId: 'op-9', until: Date.now() + 5000 })
+    server.answer.holdJoins = false
+    server.releaseJoins()
+    await window.settle()
+    server.set(room(), 'Again')
+    server.unlock(room(), { opId: 'op-9', saved: prior })
+    await window.settle(HELLO_MS)
+
+    expect(window.session.conflict.value?.text).toBe('more Restored')
+  })
+
   test('a lock for the next op once a waited-for edit has arrived locks the same join', async () => {
     const window = await sessionWindow()
     const first = window.join()

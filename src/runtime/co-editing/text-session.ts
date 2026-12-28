@@ -102,6 +102,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
       fromRoom ? join.synced && join === fence.built() && !locked.value && saves.typedElsewhere() : saves.typed()
     },
     ended(join, reason, isGone) {
+      fence.ended(join, locks.get(join)?.unfinished())
       locks.get(join)?.end()
       if (join !== joined.value) {
         return
@@ -215,6 +216,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     if (fence.unlocked(join, unlock)) {
       return
     }
+    fence.saved(unlock.base)
     locked.value = false
     ladder.end('locked')
     const shown = afterOp({ copy, own: join.own, sv: unlock.sv, edit: unlock.edit, base: unlock.base, ports, ...(unlock.notice && { notice: unlock.notice }) })
