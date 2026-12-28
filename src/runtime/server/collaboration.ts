@@ -1,4 +1,4 @@
-// Sets up the site's own Hocuspocus for co-editing: linked to the other servers through Redis, an editor ID and its grant issued to whoever the API names as a user, answered with that user, each window's session let in once by the join guard and by its cookie with the IDs its grants name and the fresh one claimed, or, refused by the API, told to its site's relay, each update taken only if it applies whole under those IDs and its awareness only for them, named as its user, loaded, joined, heard and let go by the hooks, its access checked again while it stays, and an admin's plain request to start or finish an action.
+// Sets up the site's own Hocuspocus for co-editing: linked to the other servers through Redis, an editor ID and its grant issued to whoever the API names as a user, answered with that user, or, refused by the API, told to its site's relay, each window's session let in once by the join guard and by its cookie with the IDs its grants name and the fresh one claimed, or, refused by the API, told to its site's relay, each update taken only if it applies whole under those IDs and its awareness only for them, named as its user, loaded, joined, heard and let go by the hooks, its access checked again while it stays, and an admin's plain request to start or finish an action.
 import { randomUUID } from 'node:crypto'
 import { hostname } from 'node:os'
 import { Hocuspocus } from '@hocuspocus/server'
@@ -12,10 +12,11 @@ import { limitMessages } from './text/message-limit'
 import { guardUpdates } from './text/update-guard'
 import { storeNothing } from './owner/hocuspocus'
 import type { Clock } from './owner/ports'
+import type { Text } from './owner/names'
 import type { EntryAnswer, OpRequest } from './operations/entry'
 import { createAccess, RECHECK_MS, personKey } from './access/access'
 import { createJoinThrottle } from './access/join-throttle'
-import { createTextAccess, isRefusal } from './access/text-of'
+import { createTextAccess, isRefusal, refusedByApi } from './access/text-of'
 import { guardAwareness } from './access/awareness-guard'
 import { createGrants, newClientId } from './access/grants'
 import { rememberedGen } from './owner/present'
@@ -75,6 +76,7 @@ export async function createCollaboration(secret: string) {
     return { relay: site.owning.relay, fetch: site.fetch }
   }
   const textAccess = createTextAccess(async site => (await sites.of(site)).fetch)
+  const turnAway = (text: Text, person: string) => sites.of(text.site).then(({ owning }) => owning.relay.barred(text, person), () => {})
 
   function sendAway(key: string) {
     sessions.people().filter(person => person.key === key).forEach(async (person) => {
@@ -105,7 +107,7 @@ export async function createCollaboration(secret: string) {
     yDocOptions: { gc: false, gcFilter: () => true },
     extensions: [guard.extension, limitMessages(), access.extension, guardUpdates(), guardAwareness(), ...(extension ? [extension] : []), ...(import.meta.dev ? [new Logger() as Extension] : [])],
     ...storeNothing,
-    onAuthenticate: createAuth({ textAccess, joins, letIn: person => access.letIn(person), known, log, grants, claim: id => sessions.claim(id), refused: (text, person) => sites.of(text.site).then(({ owning }) => owning.relay.barred(text, person), () => {}) }),
+    onAuthenticate: createAuth({ textAccess, joins, letIn: person => access.letIn(person), known, log, grants, claim: id => sessions.claim(id), refused: turnAway }),
     onLoadDocument: createLoad({ server, clock, blobs, remembered: text => rememberedGen(redis, text), siteOf: relayOf }),
     connected: createJoin({ refusal: guard.refusal, sessions, siteOf: relayOf, log }),
     onDisconnect: createLeave({ sessions, siteOf: relayOf, forget: key => access.forget(key), log }),
@@ -128,6 +130,7 @@ export async function createCollaboration(secret: string) {
         return { ...grants.issue({ site, iri, field, gen, user }, clock.now(), newClientId()), user }
       }
       catch (error) {
+        refusedByApi(error) && turnAway({ site, iri, field }, personKey(site, cookie))
         return isRefusal(error) ? 'refused' : 'unreachable'
       }
     },

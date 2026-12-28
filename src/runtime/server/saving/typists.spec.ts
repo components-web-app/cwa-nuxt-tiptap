@@ -3,7 +3,7 @@ import * as Y from 'yjs'
 import { decodeMessage } from '../../co-editing/protocol'
 import { createOwnerSite, LIVE, SITE } from '../../../../test/utils/owner-site'
 import { answersLocks } from '../../../../test/utils/owner-ops'
-import type { OwnerSite } from '../../../../test/utils/owner-site'
+import type { Call, OwnerSite } from '../../../../test/utils/owner-site'
 import { connectionOf, connectionOrigin, REDIS } from '../../../../test/utils/fake-rooms'
 import { acceptedIfWhole } from '../text/update-guard'
 import { personKey } from '../access/access'
@@ -118,6 +118,61 @@ describe('a refused typist', () => {
     await site.advance(10_000)
 
     expect([site.stored(), site.projected(), site.writes().filter(({ request }) => request.headers.cookie === 'bob').length]).toEqual(['<p>alpha beta gamma slow later</p>', '<p>alpha beta gamma slow later</p>', 0])
+  })
+
+  const savedAs = (cookie: string) => ({ url, request }: Call) => !url.includes('/_/collaboration_states') && request.method === 'PATCH' && request.headers.cookie === cookie
+  const outAs = (site: OwnerSite, cookie: string) => site.calls.some(call => savedAs(cookie)(call) && !call.response)
+
+  async function refusedWhileSaving(answer: { delay: number, status?: number }) {
+    const { site, alice, bob } = await ready()
+    site.fault(savedAs('bob'), answer)
+    bob.type('bad')
+    await site.advance(100)
+    bob.close()
+    await site.advance(500)
+    const out = outAs(site, 'bob')
+
+    site.server('a').owning.relay.barred(site.text, personKey(SITE, 'bob'))
+    await site.advance(10_000)
+    alice.type('later')
+    await site.advance(10_000)
+    return { site, out }
+  }
+
+  test.each([
+    ['a server error', 503],
+    ['no answer', 0],
+    ['a newer version', 412],
+  ])('someone refused while the save as a window they closed is still out, when that save meets %s, has their words taken out, never saved under someone else\'s cookie', async (_, status) => {
+    const { site, out } = await refusedWhileSaving({ delay: 3000, status })
+
+    expect([out, site.stored(), site.projected()]).toEqual([true, '<p>alpha beta gamma later</p>', '<p>alpha beta gamma later</p>'])
+  })
+
+  test('someone refused while the save as a window they closed is still out keeps the words that save stored', async () => {
+    const { site, out } = await refusedWhileSaving({ delay: 3000 })
+
+    expect([out, site.stored(), site.projected()]).toEqual([true, '<p>alpha beta gamma bad later</p>', '<p>alpha beta gamma bad later</p>'])
+  })
+
+  test('someone refused while the save as a window they closed is still out after the window\'s leaving grace has their words taken out when that save fails', async () => {
+    const { site, alice, bob } = await ready()
+    site.fault(savedAs('alice'), { delay: 6000 })
+    site.fault(savedAs('bob'), { delay: 6000, status: 503 })
+    alice.type('slow')
+    await site.advance(1000)
+    bob.type('bad')
+    await site.advance(100)
+    bob.close()
+    await site.advance(6000)
+    const out = outAs(site, 'bob')
+
+    site.server('a').owning.relay.barred(site.text, personKey(SITE, 'bob'))
+    await site.advance(10_000)
+    alice.type('later')
+    await site.advance(10_000)
+
+    expect([out, site.stored(), site.projected()]).toEqual([true, '<p>alpha beta gamma slow later</p>', '<p>alpha beta gamma slow later</p>'])
   })
 
   test('a refused typist\'s typing never comes back after a crash', async () => {
