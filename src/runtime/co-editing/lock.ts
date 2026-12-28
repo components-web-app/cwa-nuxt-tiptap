@@ -1,4 +1,4 @@
-// A join's part in an operation: at `lock` it locks input at once, keeps a lock-time copy and answers `locked` with its state vector after its typing; at `unlock` it waits until its doc holds the edit, for up to 2 s; a lock 20 s without a renewal expires; a lock for another op while an unlock waits for its edit ends the join, as that edit never arriving would.
+// A join's part in an operation: at `lock` it locks input at once, keeps a lock-time copy, the first lock's while a lock for another op follows one whose unlock never came, and that copy past the lock's end until an unlock is applied, and answers `locked` with its state vector after its typing; at `unlock` it waits until its doc holds the edit, for up to 2 s; a lock 20 s without a renewal expires; a lock for another op while an unlock waits for its edit ends the join, as that edit never arriving would.
 import { shallowRef } from 'vue'
 import * as Y from 'yjs'
 import type { LockPorts } from './contracts'
@@ -41,6 +41,7 @@ export function windowLock({ doc, ports, send, expired, uncovered, unlocked }: W
   let expiry: ReturnType<typeof setTimeout> | undefined
   let waiting: Unlock | undefined
   let stopWaiting = () => {}
+  let unfinished: Y.Doc | undefined
 
   function renew() {
     clearTimeout(expiry)
@@ -58,6 +59,7 @@ export function windowLock({ doc, ports, send, expired, uncovered, unlocked }: W
 
   function finish(unlock: Unlock) {
     const copy = current.value!.copy
+    unfinished = undefined
     end()
     unlocked(unlock, copy)
   }
@@ -76,7 +78,8 @@ export function windowLock({ doc, ports, send, expired, uncovered, unlocked }: W
       }
       stopWaiting()
       ports.lockInput()
-      current.value = { opId, copy: copyOf(doc) }
+      current.value = { opId, copy: current.value?.copy ?? copyOf(doc) }
+      unfinished = current.value.copy
       send({ type: 'locked', opId, sv: Y.encodeStateVector(doc) })
     },
     unlock(unlock: Unlock) {
@@ -103,5 +106,6 @@ export function windowLock({ doc, ports, send, expired, uncovered, unlocked }: W
       }
     },
     end,
+    unfinished: () => unfinished,
   }
 }

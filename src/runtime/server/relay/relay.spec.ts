@@ -5,6 +5,7 @@ import { createRelayWorld, LIVE, roomAt, SITE } from '../../../../test/utils/rel
 import type { RelayWindow, RelayWorld } from '../../../../test/utils/relay-world'
 import type { Messages } from '../../co-editing/protocol'
 import { personKey } from '../access/access'
+import { MISDIRECTED } from '../linking/relay-write'
 import { RENEW_MS } from '../owner/lease'
 import { namesOf } from '../owner/names'
 import type { ApiFetch } from '../owner/ports'
@@ -123,6 +124,52 @@ describe('typing and leaving', () => {
     await world.say({ type: 'saved', room: roomAt(1), version: 3, snapshot: Y.encodeSnapshot(Y.emptySnapshot) })
 
     expect([alice.told('saved'), bob.told('saved')]).toEqual([[{ type: 'saved', base: snapshot }], [{ type: 'saved', base: snapshot }]])
+  })
+
+  test('a refused person\'s earlier connection, still in its leaving grace, never saves with their cookie, and its unsaved typing is taken out too', async () => {
+    const fetch = vi.fn<ApiFetch>(async () => ({ status: 200, headers: {}, body: {} }))
+    const world = await createRelayWorld({ fetch })
+    const earlier = await world.open({ cookie: 'session=alice' })
+    const other = await world.open({ cookie: 'session=bob' })
+    const otherLeaving = await world.open({ cookie: 'session=bob' })
+    const tab = await world.open({ cookie: 'session=alice' })
+    other.type('bob ')
+    otherLeaving.type('carol ')
+    earlier.type('before ')
+    await world.advance(0)
+    earlier.close()
+    otherLeaving.close()
+    await world.advance(0)
+    const later = await world.open({ cookie: 'session=alice' })
+    later.type('after ')
+    await world.advance(0)
+
+    world.relay().refuse(later.id)
+    world.relay().refuse(later.id)
+    await world.advance(0)
+    const answer = await world.relay().run(earlier.id, { kind: 'write', iri: LIVE, background: false, body: {} }, 1)
+    const still = await world.relay().run(otherLeaving.id, { kind: 'write', iri: LIVE, background: false, body: {} }, 1)
+    const open = await world.relay().run(tab.id, { kind: 'write', iri: LIVE, background: false, body: {} }, 1)
+    const room = new Y.Doc()
+    Y.applyUpdate(room, Y.encodeStateAsUpdate(world.roomDoc()))
+    world.of('refused').forEach(({ undo }) => undo.length && Y.applyUpdate(room, undo))
+
+    expect([answer.status, still.status, open.status, fetch.mock.calls.length, world.of('refused').map(({ conn }) => conn).sort(), room.getXmlFragment('default').toString()]).toEqual([MISDIRECTED, 200, 200, 2, [earlier.id, later.id].sort(), expect.not.stringMatching(/before|after/)])
+    expect(room.getXmlFragment('default').toString()).toMatch(/bob.*carol|carol.*bob/)
+  })
+
+  test('a connection refused in its leaving grace is refused once', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    alice.type('leaving')
+    await world.advance(0)
+    alice.close()
+    await world.advance(0)
+
+    world.relay().refuse(alice.id)
+    await world.advance(0)
+
+    expect(world.of('refused').map(({ conn }) => conn)).toEqual([alice.id])
   })
 
   test('a window leaving with typing unsaved hands it to the owner to save as them', async () => {
