@@ -7,6 +7,7 @@ import { createAnswers } from './answers'
 export { ANSWER_MS } from './answers'
 export const RELAY_LOCK_MS = 20_000
 const UNLOCK_ORIGIN = { source: 'unlock' }
+const EMPTY_SV = Y.encodeStateVector(new Map())
 
 type Op = Messages['op']
 type OpOf<T extends Op['type']> = Extract<Op, { type: T }>
@@ -72,7 +73,10 @@ export function createRelayOps({ server, clock, conns, docOf, send, tell, close,
       answers: createAnswers({
         clock,
         cut: conn => close(conn, 'cut'),
-        acked: answered => send({ type: 'ack', opId: message.opId, server, conns: answered, sv: Y.encodeStateVector(docOf(message.room) ?? new Y.Doc()) }),
+        acked: (answered) => {
+          const doc = docOf(message.room)
+          send({ type: 'ack', opId: message.opId, server, conns: answered, sv: doc ? Y.encodeStateVector(doc) : EMPTY_SV })
+        },
       }),
     }
     held.until = message.until

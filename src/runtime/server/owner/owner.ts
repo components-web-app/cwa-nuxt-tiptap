@@ -1,4 +1,4 @@
-// Owns one shared text for this server while it holds the lease: loads its one room, saves as someone who typed, runs its operations with each one's lock kept in Redis until it unlocks, answers windows' hellos, and stands down at once when it can no longer be sure it owns the text.
+// Owns one shared text for this server while it holds the lease, hearing the relays from before it takes it: loads its one room, saves as someone who typed, runs its operations with each one's lock kept in Redis until it unlocks, answers windows' hellos, and stands down at once when it can no longer be sure it owns the text.
 import { randomUUID } from 'node:crypto'
 import * as Y from 'yjs'
 import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
@@ -185,16 +185,18 @@ export function createOwner(deps: OwnerDeps) {
   }
 
   async function take() {
+    stopListening = await bus.listen(names.op, (raw) => {
+      const message = decodeMessage('op', raw)
+      message && messages.heard(message)
+    })
     const counted = await term.take()
     if (counted === undefined) {
+      stopListening()
+      messages.close()
       return false
     }
     hooks.log?.('lease', { term: counted, server })
     await counter.counted()
-    stopListening = await bus.listen(names.op, (raw) => {
-      const message = decodeMessage('op', raw)
-      message && term.state === 'owning' && messages.heard(message)
-    })
     const loaded = await loadText({ text, server, texts, origin, reads, openRoom, newLineage, ops: counter, gens: { remembered: () => rememberedGen(redis, text), present: () => presentGens(redis, names.present), remember: gen => redis.set(names.gen, String(gen)) }, fence, compact: compactLoaded, raise: term.raise, still: () => term.state === 'owning' }).catch((error: unknown) => {
       hooks.log?.('load failed', { room: names.id, error: error instanceof Error ? error.message : String(error) })
       return 'failed' as const
@@ -216,7 +218,7 @@ export function createOwner(deps: OwnerDeps) {
     loaded.compactedFrom && sendOp({ type: 'lineage', room: loaded.compactedFrom, gen: room.gen })
     nobodyHere.start()
     pipeline.open(loaded.outside)
-    messages.loaded(room)
+    messages.loaded()
     return true
   }
 
@@ -240,6 +242,7 @@ export function createOwner(deps: OwnerDeps) {
     pipeline.stop(reason)
     autosave.stop()
     stopListening()
+    messages.close()
     unwatch()
     direct?.disconnect().catch(() => {})
     room = undefined
@@ -271,7 +274,7 @@ export function createOwner(deps: OwnerDeps) {
 
   return {
     take,
-    heardLocal: (message: Op) => term.state === 'owning' && messages.heard(message),
+    heardLocal: (message: Op) => messages.heard(message),
     flush,
     release,
     standDown,

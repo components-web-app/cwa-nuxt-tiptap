@@ -53,6 +53,17 @@ describe('a relay\'s part in a lock', () => {
     expect([alice.told('lock').length, bob.told('lock').length, early, ack?.conns.sort(), ack && Y.decodeStateVector(ack.sv)]).toEqual([1, 1, 0, [alice.id, bob.id].sort(), Y.decodeStateVector(Y.encodeStateVector(world.roomDoc()))])
   })
 
+  test('with no doc for the lock\'s room, acks it at once, for no windows, with an empty state vector', async () => {
+    const world = await createRelayWorld()
+    await world.open({ gen: 1 })
+
+    await lock(world)
+    await world.advance(0)
+
+    const [ack] = world.of('ack')
+    expect([world.of('ack').length, ack?.conns, ack && Y.decodeStateVector(ack.sv)]).toEqual([1, [], new Map()])
+  })
+
   test('waits until its doc holds the typing a window\'s locked answer covers, even when that typing reaches it after the answer', async () => {
     const world = await createRelayWorld()
     const alice = await world.open()

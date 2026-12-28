@@ -2,7 +2,7 @@
 import * as Y from 'yjs'
 import type { Fresh, Html, OwnerCore, SaveInput, SaveOutcome, Saved, Target } from '../owner/core'
 import type { Holder } from '../saving/proxy'
-import { newClientId } from '../access/grants'
+import { forkOf } from '../text/fork'
 
 export type Change = { html: Html } | { update: Uint8Array } | undefined
 
@@ -47,9 +47,7 @@ function editIn(core: OwnerCore, doc: Y.Doc, change: Change, from: Uint8Array): 
 export const applyEdit = (core: OwnerCore, change: Change, from: Uint8Array) => editIn(core, core.room().doc, change, from)
 
 export function forkEdit(core: OwnerCore, change: Change, from: Uint8Array) {
-  const fork = new Y.Doc({ gc: false })
-  fork.clientID = newClientId()
-  Y.applyUpdate(fork, Y.encodeStateAsUpdate(core.room().doc))
+  const fork = forkOf(core.room().doc)
   const edited = editIn(core, fork, change, from)
   fork.destroy()
   return edited
@@ -76,8 +74,7 @@ export async function saveEdit(core: OwnerCore, edited: Edited, holder?: Holder,
 export const targetOf = (core: OwnerCore, fresh: Extract<Fresh, { gone: false }>): Target => ({ iri: fresh.iri, draft: fresh.draft, publishable: core.room().target.publishable, version: fresh.version, html: fresh.html, row: fresh.row, unread: fresh.unread })
 
 export function rebuilt(core: OwnerCore, y: Uint8Array, html: Html) {
-  const doc = new Y.Doc({ gc: false })
-  Y.applyUpdate(doc, y)
+  const doc = forkOf(y)
   doc.transact(() => core.texts.toHtml(doc) === html || core.texts.replace(doc, html), core.origin)
   const update = Y.encodeStateAsUpdate(doc)
   doc.destroy()
