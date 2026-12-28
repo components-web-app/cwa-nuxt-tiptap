@@ -7,6 +7,11 @@ import type { SavingWorld } from '../../../../test/utils/saving-world'
 
 const D2 = `${P}-draft-2`
 const stateOf = (call: { body?: Record<string, any> }) => call.body?.collaborationStates?.html
+const docOfY = (y: Uint8Array) => {
+  const doc = new Y.Doc({ gc: false })
+  Y.applyUpdate(doc, y)
+  return doc
+}
 
 async function drafted(options: Parameters<typeof createSavingWorld>[0] = {}) {
   const world = await createSavingWorld(options)
@@ -602,6 +607,86 @@ describe('a save carrying an op\'s edit the room doesn\'t hold yet', () => {
     const outcome = await world.saveInput(given)
 
     expect([outcome, changes, world.room.saved.html]).toEqual(['saved', ['<p>Start edit</p>'], '<p>Start edit</p>'])
+  })
+
+  function watchedRow(world: SavingWorld) {
+    const rows: { forVersion?: number, inRoom: boolean }[] = []
+    world.fault((call) => {
+      isRowWrite(call) && rows.push({ forVersion: call.body?.forVersion, inRoom: texts.toHtml(world.doc) !== '<p>Start more</p>' })
+      return false
+    }, 0)
+    return rows
+  }
+
+  test('landing on the draft, writes the draft\'s row with the state it sent, for the version it made, before the edit goes into the room', async () => {
+    const world = await drafted()
+    const rows = watchedRow(world)
+    const given = edited(world, '<p>Start more edit</p>')
+
+    const outcome = await world.saveInput(given)
+    const after = world.rowOf(D)!
+
+    expect([outcome, rows, Y.equalSnapshots(Y.snapshot(docOfY(after.y)), Y.snapshot(docOfY(given.y))), staleRow(after, world.api.draft!, texts.hash), world.room.target.row?.version, world.room.saved.y === given.y, texts.toHtml(world.doc)]).toEqual(['saved', [{ forVersion: world.api.draft!.version, inRoom: false }], true, false, after.version, true, '<p>Start more edit</p>'])
+  })
+
+  test('making the draft, writes no row for it', async () => {
+    const world = await createSavingWorld()
+
+    const outcome = await world.saveInput(edited(world, '<p>Start edit</p>'))
+
+    expect([outcome, world.api.draft?.html, world.rowOf(D), world.calls.filter(isRowWrite).length, world.room.target.iri, world.room.target.row]).toEqual(['saved', '<p>Start edit</p>', undefined, 0, D, undefined])
+  })
+
+  test('cleaned by the API, writes the cleaned state as the row, and takes the cleaning from the state it sent', async () => {
+    const world = await drafted({ stores: html => html.replace(' evil', '') })
+    const given = edited(world, '<p>Start evil edit</p>')
+
+    const outcome = await world.saveInput(given)
+    const saved = docOfY(world.room.saved.y)
+    const row = world.rowOf(D)!
+
+    expect([outcome, world.calls.filter(isRowWrite).length, texts.toHtml(docOfY(row.y)), row.htmlHash, row.forVersion, Y.equalSnapshots(Y.snapshot(docOfY(row.y)), Y.snapshot(saved)), texts.toHtml(world.doc), texts.toHtml(saved), Y.snapshotContainsUpdate(Y.snapshot(saved), given.y), Y.snapshotContainsUpdate(Y.snapshot(world.doc), world.room.saved.y)]).toEqual(['saved', 1, '<p>Start edit</p>', texts.hash('<p>Start edit</p>'), world.api.draft!.version, true, '<p>Start edit</p>', '<p>Start edit</p>', true, true])
+  })
+
+  test('whose row write is refused, never puts the edit into the room, leaves its target and saved state as they were, and ends unsaved', async () => {
+    const world = await drafted()
+    const before = { target: world.room.target, saved: world.room.saved }
+    world.fault(isRowWrite, 409)
+
+    const outcome = await world.saveInput(edited(world, '<p>Start more edit</p>'))
+
+    expect([outcome, texts.toHtml(world.doc), world.room.target === before.target, world.room.saved === before.saved, world.api.draft?.html]).toEqual(['unsaved', '<p>Start more</p>', true, true, '<p>Start more edit</p>'])
+  })
+
+  test('whose row write\'s outcome stays unknown, puts the edit into the room with the row behind, for the next save to catch up', async () => {
+    const world = await drafted()
+    const before = world.rowOf(D)!
+    world.fault(isRowWrite, 'lost', 3)
+
+    const outcome = await world.saveInput(edited(world, '<p>Start more edit</p>'))
+
+    expect([outcome, texts.toHtml(world.doc), world.room.target.version, world.room.target.row?.version === before.version, world.rowOf(D)!.state === before.state]).toEqual(['saved', '<p>Start more edit</p>', world.api.draft!.version, true, true])
+  })
+
+  test('whose row write the API fails on every try, as unknown as one with no answer, puts the edit into the room with the row behind', async () => {
+    const world = await drafted()
+    const before = world.rowOf(D)!
+    world.fault(isRowWrite, 503, 3)
+
+    const outcome = await world.saveInput(edited(world, '<p>Start more edit</p>'))
+
+    expect([outcome, texts.toHtml(world.doc), world.room.target.row?.version === before.version]).toEqual(['saved', '<p>Start more edit</p>', true])
+  })
+
+  test('leaves the room as it was when the owner stands down while its row is written', async () => {
+    const world = await drafted()
+    const release = world.hold(isRowWrite)
+    const saving = world.saveInput(edited(world, '<p>Start more edit</p>'))
+    await new Promise(resolve => setTimeout(resolve, 20))
+    world.world.acting = false
+    release()
+
+    expect([await saving, texts.toHtml(world.doc)]).toEqual(['stopped', '<p>Start more</p>'])
   })
 
   test('leaves the room as it was when it fails', async () => {

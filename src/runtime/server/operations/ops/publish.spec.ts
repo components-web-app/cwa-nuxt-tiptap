@@ -53,7 +53,7 @@ describe('publish', () => {
 
   test('a crash between the publish and its row write leaves one copy of the text, through an outside op in the same room (39)', async () => {
     const { world } = publishing()
-    world.core.writeRow = (write => async (target, y, html) => target.version === 5 ? undefined : write(target, y, html))(world.core.writeRow)
+    world.core.writeRow = (write => async (target, y, html) => target.version === 5 ? 'refused' as const : write(target, y, html))(world.core.writeRow)
     world.start(publish())
     await world.advance(2000)
     const next = docOf(world.writes[0]!.y)

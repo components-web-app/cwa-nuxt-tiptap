@@ -63,3 +63,20 @@ describe('the one write a save sends', () => {
     expect(blobs.decode(state, '#<p>B</p>')).toEqual({ y: given.y, ...blob })
   })
 })
+
+describe('the write of a save carrying an op\'s edit the room doesn\'t hold yet (the row rule, L2)', () => {
+  test.each([
+    ['a published version', target({})],
+    ['a draft', target({ iri: D, draft: true, version: 2, row: row(D, 3) })],
+  ])('to %s, carries the edited HTML alone, If-Match on its version, leaving its row as it was', (_, to) => {
+    const { request } = buildWrite({ input: { ...input('<p>B</p>'), edit: new Uint8Array([1]) }, target: to, field: 'html', blob, blobs, hash, background: false })
+
+    expect(request).toEqual({ kind: 'write', iri: to.iri, ifMatch: `"${to.version}"`, background: false, body: { html: '<p>B</p>' } })
+  })
+
+  test('with its HTML already stored, still writes the HTML alone, never its state as the row', () => {
+    const { request } = buildWrite({ input: { ...input('<p>A</p>'), edit: new Uint8Array([1]) }, target: target({}), field: 'html', blob, blobs, hash, background: false })
+
+    expect(request).toEqual({ kind: 'write', iri: P, ifMatch: '"5"', background: false, body: { html: '<p>A</p>' } })
+  })
+})

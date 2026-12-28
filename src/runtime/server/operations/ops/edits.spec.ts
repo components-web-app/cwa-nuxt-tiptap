@@ -217,10 +217,10 @@ describe('a read of the room\'s own save whose answer hasn\'t come back', () => 
   })
 })
 
-describe('an outside write back to the room\'s last save, after an op whose row write failed', () => {
+describe('an outside write back to the room\'s last save, after an op whose row write was refused', () => {
   test('only moves the target: that op never put its text into the room, and nothing saves it', async () => {
     const { world, pipeline } = ready()
-    world.core.writeRow = (write => async (target, y, html) => target.version === 2 ? undefined : write(target, y, html))(world.core.writeRow)
+    world.core.writeRow = (write => async (target, y, html) => target.version === 2 ? 'refused' as const : write(target, y, html))(world.core.writeRow)
     pipeline.outside(theirs(false, 2, '<p>Start added</p>'))
     await world.advance(2000)
     pipeline.outside(theirs(false, 3, '<p>Start</p>'))
@@ -230,24 +230,37 @@ describe('an outside write back to the room\'s last save, after an op whose row 
   })
 })
 
+describe('an outside write of the text an op put in, after that op\'s row write\'s outcome was unknown', () => {
+  test('only moves the target and writes the row it left behind for the new version: one lock, and nothing saves it', async () => {
+    const { world, pipeline } = ready()
+    world.core.writeRow = (write => async (target, y, html) => target.version === 2 ? 'unknown' as const : write(target, y, html))(world.core.writeRow)
+    pipeline.outside(theirs(false, 2, '<p>Start added</p>'))
+    await world.advance(2000)
+    pipeline.outside(theirs(false, 3, '<p>Start added</p>'))
+    await world.advance(2000)
+
+    expect([world.of('lock').length, world.html(), world.room.target.version, world.room.target.row?.forVersion, world.saves.map(({ html }) => html)]).toEqual([1, '<p>Start added</p>', 3, 3, []])
+  })
+})
+
 describe('an op\'s edit goes into the room only once it is saved', () => {
   test('an owner standing down while the edit\'s row is written leaves the room without it', async () => {
     const { world, pipeline } = ready()
-    let land: (row: undefined) => void = () => {}
+    let land: (row: 'unknown') => void = () => {}
     world.core.writeRow = () => new Promise(resolve => land = resolve)
     pipeline.outside(theirs(false, 2, '<p>Start added</p>'))
     await world.advance(2000)
     world.state.acting = false
-    land(undefined)
+    land('unknown')
     await world.advance(1000)
 
     expect([world.html(), world.of('unlock')]).toEqual(['<p>Start</p>', []])
   })
 
-  test('an edit whose save fails leaves the room and its target as they were, and the text is read again so the change still comes in', async () => {
+  test('an edit whose row write is refused leaves the room and its target as they were, and the text is read again so the change still comes in', async () => {
     const { world, pipeline, unlocked } = ready()
     const write = world.core.writeRow
-    world.core.writeRow = async () => undefined
+    world.core.writeRow = async () => 'refused'
     world.api.set(LIVE, { draft: false, version: 2, html: '<p>Start added</p>' })
     pipeline.outside(theirs(false, 2, '<p>Start added</p>'))
     await world.advance(1000)

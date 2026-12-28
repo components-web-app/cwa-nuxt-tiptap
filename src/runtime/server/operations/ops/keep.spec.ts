@@ -167,7 +167,7 @@ describe('refuse', () => {
 
   test('takes them out even when that can\'t be saved, so no later save puts them back', async () => {
     const { world, pipeline, refused, undo } = refusing()
-    world.core.writeRow = async () => undefined
+    world.core.writeRow = async () => 'refused'
     pipeline.refuse('a1', [refused.doc.clientID], undo)
     await world.advance(2000)
 

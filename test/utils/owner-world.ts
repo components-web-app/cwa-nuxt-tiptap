@@ -147,6 +147,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   let heldSince: number | undefined
   let goneAt: number | undefined
   let goneStored: string | null = null
+  const histories = new Map<number, Y.Doc>()
 
   const trace = process.env.OWNER_WORLD_TRACE ? (line: string) => appendFileSync(process.env.OWNER_WORLD_TRACE!, `${line}\n`) : undefined
   const fail = (invariant: string, detail: string) => broken.push({ invariant, step, seed, detail })
@@ -859,6 +860,32 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     windowsTick()
   }
 
+  function historyOf(gen: number) {
+    return histories.get(gen) ?? histories.set(gen, new Y.Doc({ gc: false })).get(gen)!
+  }
+
+  function heldByRooms() {
+    for (const name of live()) {
+      for (const [room, doc] of site.server(name).rooms.docs) {
+        const gen = parseRoom(room)?.gen
+        gen === undefined || Y.applyUpdate(historyOf(gen), Y.encodeStateAsUpdate(doc, Y.encodeStateVector(historyOf(gen))))
+      }
+    }
+  }
+
+  function rowsHeld(strict: boolean) {
+    heldByRooms()
+    for (const [iri, version, state] of goneAt === undefined ? [[LIVE, site.api.live, site.api.state], [site.api.draft?.iri, site.api.draft, site.api.draftState]] as const : []) {
+      const blob = state && decodeBlob(state.state, state.htmlHash)
+      if (!version || !blob || Y.snapshotContainsUpdate(Y.snapshot(historyOf(blob.gen)), blob.y)) {
+        continue
+      }
+      const stored = state.forVersion === version.version && state.htmlHash === site.texts.hash(version.html)
+      const loaded = live().some(name => site.owner(name)?.acting() && site.owner(name)?.room()?.target.iri === iri)
+      ;(!stored || (strict && loaded)) && fail('I-row', `${iri === LIVE ? 'live' : 'draft'}'s row, labelled gen ${blob.gen}, holds a state no copy of its room held${stored ? ' after its room loaded' : ', and not the state of its stored HTML'}`)
+    }
+  }
+
   function checkWrites() {
     for (const html of ownerWrites.slice(checkedWrites)) {
       const back = wordsOf(html).filter(word => removedByOp.has(word))
@@ -893,6 +920,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       lastTerm = Math.max(lastTerm, blob.term)
     }
     checkWrites()
+    rowsHeld(false)
     if (admins.every(({ finished }) => finished) && !open().some(one => one.keeping.size)) {
       for (const name of live().filter(at => site.owner(at)?.acting())) {
         const room = site.owner(name)!.room()
@@ -958,6 +986,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       lastAct = ''
       check()
     }
+    rowsHeld(true)
     const missing = [...typed.keys()].filter(word => typed.get(word) !== 'outside' && !everStored.has(word) && !erased.has(word) && !excused.has(word) && !discarded.has(word) && !open().some(one => one.conflict?.words.includes(word)))
     missing.length && trace?.(`END ${open().map(one => `${one.label} held=${one.held.join(',')} c=${one.conflict?.words.join(',') ?? '-'} k=${keptOf(one).join(',') || '-'} L=${one.inputLocked} P=${!!one.pending} html=${htmlOf(docOf(one))}`).join(' | ')}`)
     missing.length && fail('I1', `${missing.join(', ')} typed but never stored (${stored()})`)
