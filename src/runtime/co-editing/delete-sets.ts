@@ -16,13 +16,13 @@ export function covers(snapshot: Y.Snapshot, set: DeleteSet) {
   return [...rangesOf(set)].every(([client, items]) => items.every(item => holds(snapshot.ds, client, item)))
 }
 
-export function ofClients(set: DeleteSet, clients: readonly number[]) {
+export function ofClients(set: DeleteSet, clients: readonly number[]): DeleteSet {
   const kept = Y.createDeleteSet()
   clients.forEach(client => rangesOf(set).has(client) && rangesOf(kept).set(client, rangesOf(set).get(client)!))
   return kept
 }
 
-export function overlap(set: DeleteSet, other: DeleteSet) {
+export function overlap(set: DeleteSet, other: DeleteSet): DeleteSet {
   const both = Y.createDeleteSet()
   rangesOf(set).forEach((items, client) => {
     const shared = items.flatMap(({ clock, len }) => (rangesOf(other).get(client) ?? []).flatMap((item) => {
@@ -37,7 +37,7 @@ export function overlap(set: DeleteSet, other: DeleteSet) {
 
 const inOrder = (items: DeleteItem[]) => [...items].sort((one, other) => one.clock - other.clock)
 
-export function below(set: DeleteSet, sv: ReadonlyMap<number, number>) {
+export function below(set: DeleteSet, sv: ReadonlyMap<number, number>): DeleteSet {
   const held = Y.createDeleteSet()
   rangesOf(set).forEach((items, client) => {
     const reach = sv.get(client) ?? 0
@@ -47,7 +47,7 @@ export function below(set: DeleteSet, sv: ReadonlyMap<number, number>) {
   return held
 }
 
-export function copiesOf(copies: readonly number[], set: DeleteSet) {
+export function copiesOf(copies: readonly number[], set: DeleteSet): DeleteSet {
   const made = new Map<number, DeleteItem[]>()
   for (let at = 0; at + 4 < copies.length; at += 5) {
     const [client, clock, len, copyClient, copyClock] = copies.slice(at, at + 5) as [number, number, number, number, number]
@@ -90,13 +90,13 @@ function normal(set: DeleteSet) {
   return sorted
 }
 
-export function union(sets: readonly DeleteSet[]) {
+export function union(sets: readonly DeleteSet[]): DeleteSet {
   const all = Y.createDeleteSet()
   sets.forEach(set => rangesOf(set).forEach((items, client) => rangesOf(all).set(client, [...rangesOf(all).get(client) ?? [], ...items])))
   return normal(all)
 }
 
-export function minus(set: DeleteSet, other: DeleteSet) {
+export function minus(set: DeleteSet, other: DeleteSet): DeleteSet {
   const left = Y.createDeleteSet()
   const cuts = normal(other)
   rangesOf(normal(set)).forEach((items, client) => {
@@ -129,7 +129,7 @@ function under(item: Y.Item, ds: DeleteSet) {
   return false
 }
 
-export function deletedUnder(doc: Y.Doc, ds: DeleteSet) {
+export function deletedUnder(doc: Y.Doc, ds: DeleteSet): DeleteSet {
   const found = Y.createDeleteSet()
   rangesOf(ds).size && doc.store.clients.forEach((structs, client) => {
     const runs = structs.filter((struct): struct is Y.Item => struct instanceof Y.Item && struct.deleted && under(struct, ds)).map(item => ({ clock: item.id.clock, len: item.length }))
@@ -138,7 +138,7 @@ export function deletedUnder(doc: Y.Doc, ds: DeleteSet) {
   return normal(found)
 }
 
-export const heldIn = (set: DeleteSet, ds: DeleteSet) => overlap(normal(set), normal(ds))
+export const heldIn = (set: DeleteSet, ds: DeleteSet): DeleteSet => overlap(normal(set), normal(ds))
 
 export const lackedBy = minus
 

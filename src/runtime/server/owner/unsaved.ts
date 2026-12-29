@@ -100,7 +100,7 @@ export function createClaims({ server, clock, people, log = () => {} }: { server
       const latest = typed.sort((one, other) => Number(other.server === server) - Number(one.server === server) || other.at - one.at)[0]
       return latest && { server: latest.server, conn: latest.conn }
     },
-    erasedBesides(conn: string) {
+    erasedBesides(conn: string): DeleteSet {
       return Y.mergeDeleteSets([...credits].filter(([other]) => other !== conn && !refused.has(other)).flatMap(([, { ds, erased }]) => [ds, erased]))
     },
     async contributors(base: Y.Snapshot, now: Y.Snapshot, wait: boolean) {
