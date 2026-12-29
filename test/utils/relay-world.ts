@@ -1,9 +1,10 @@
-// Relays on their own for their specs: the fake Redis on a fake clock, an owner that only hears and speaks on the text's op channel, and windows that sync with their server's room doc, each closed session left as Hocuspocus would.
+// Relays on their own for their specs: the fake Redis on a fake clock, an owner that only hears and speaks on the text's op channel, and windows that sync with their server's room doc, whose messages wait until their join is in as a session's inbox holds them, each closed session left as Hocuspocus would.
 import * as Y from 'yjs'
 import { vi } from 'vitest'
 import { decodeMessage, encodeMessage } from '../../src/runtime/co-editing/protocol'
 import type { Messages } from '../../src/runtime/co-editing/protocol'
 import { roomName } from '../../src/runtime/co-editing/room-name'
+import { createInbox } from '../../src/runtime/server/linking/inbox'
 import { createBus } from '../../src/runtime/server/owner/bus'
 import { namesOf } from '../../src/runtime/server/owner/names'
 import type { Text } from '../../src/runtime/server/owner/names'
@@ -134,6 +135,7 @@ export async function createRelayWorld({ servers: names = ['a'], fetch = vi.fn<A
       const id = `${server}:socket-${++made}:${room}:session-${made}`
       const serverDoc = hosted.rooms.doc(room)
       const link = connectWindow(doc, serverDoc, id)
+      const sent = createInbox<Messages['fromWindow']>()
       const window: RelayWindow & { unlink: () => void } = {
         id,
         server,
@@ -141,11 +143,11 @@ export async function createRelayWorld({ servers: names = ['a'], fetch = vi.fn<A
         doc,
         inbox: [],
         told: type => window.inbox.filter((message): message is any => message.type === type),
-        send: message => hosted.relay.heard(id, message),
+        send: message => sent.put(message),
         type: words => typeInto(doc, words),
         offline: () => link.offline(),
         online: () => link.online(),
-        locked: opId => hosted.relay.heard(id, { type: 'locked', opId, sv: Y.encodeStateVector(doc), seen: Y.encodeSnapshot(Y.snapshot(doc)) }),
+        locked: opId => sent.put({ type: 'locked', opId, sv: Y.encodeStateVector(doc), seen: Y.encodeSnapshot(Y.snapshot(doc)) }),
         unlink: () => link.close(),
         close() {
           window.unlink()
@@ -153,9 +155,10 @@ export async function createRelayWorld({ servers: names = ['a'], fetch = vi.fn<A
         },
       }
       windows.set(id, window)
-      const joined = hosted.relay.join({ id, text, iri: LIVE, room, doc: serverDoc, cookie, user, canWrite })
+      const joined = hosted.relay.join({ id, text, iri: LIVE, room, doc: serverDoc, ids: new Set([doc.clientID]), cookie, user, canWrite })
       joining(window)
       await joined
+      sent.open(message => hosted.relay.heard(id, message))
       await settled()
       return window as RelayWindow
     },

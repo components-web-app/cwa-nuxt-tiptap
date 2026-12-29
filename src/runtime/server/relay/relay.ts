@@ -1,4 +1,4 @@
-// One server's side of every shared text it holds windows on: each window's session and its messages, those sent while it is still joining heard once it is in, each text kept held while a join to it is in progress, each change a window makes sent to the owner as its credit, heard at once by an owner on this server, the cookies and users kept for the owner's writes, a refused typist's undo, and that of its person's connections still leaving the text on every server, or of someone the API refused as they came back, and of their window whose save was out once its answer shows anything but stored, sent to each new owner until an op after it unlocks, each window's closing told to whoever joined it, the end of a leaving grace taken as no answer to a save as it that is still out, each window's flush answered once a save holds its typing, and every session closed when Redis is lost or may have dropped what was sent to this server.
+// One server's side of every shared text it holds windows on: each window's session and its messages, heard once its join is in, each text kept held while a join to it is in progress, each change a window makes sent to the owner as its credit, and a window that came back credited with its words already in the room past the last save heard of that room, every message for the owner handed straight to an owner on this server as well as sent through Redis, in the order sent, the cookies and users kept for the owner's writes, a refused typist's undo, and that of its person's connections still leaving the text on every server, or of someone the API refused as they came back, and of their window whose save was out once its answer shows anything but stored, sent to each new owner until an op after it unlocks, each window's closing told to whoever joined it, the end of a leaving grace taken as no answer to a save as it that is still out, each window's flush answered once a save holds its typing, and every session closed, and every lock checked against Redis, when Redis is lost or may have dropped what was sent to this server.
 import type { KeyObject } from 'node:crypto'
 import type * as Y from 'yjs'
 import { encodeMessage } from '../../co-editing/protocol'
@@ -22,7 +22,7 @@ export const LEAVING_MS = 10_000
 const FLUSH_WAIT_MS = 8_000
 const FLUSH_POLL_MS = 100
 
-export interface Joining { id: string, text: Text, iri: string, room: string, doc?: Y.Doc, cookie: string, user: string, canWrite: boolean, ended?: (why: CloseWhy) => void }
+export type Joining = { id: string, text: Text, iri: string, room: string, cookie: string, user: string, canWrite: boolean, ended?: (why: CloseWhy) => void } & ({ doc: Y.Doc, ids: ReadonlySet<number> } | { doc?: undefined, ids?: undefined })
 
 interface Connection extends HeldConnection { room: string, key: string, person: string, doc?: Y.Doc, ended?: (why: CloseWhy) => void }
 
@@ -40,7 +40,6 @@ export interface WindowPorts {
   doc?: (room: string) => Y.Doc | undefined
 }
 
-const LOCAL: Op['type'][] = ['ack', 'start', 'done', 'refresh', 'ask', 'typed']
 const NO_WINDOWS: WindowPorts = { tell: () => {}, close: () => {}, flush: async () => {}, allowed: async () => true }
 
 export async function createRelay({ site, server, bus, redis, clock, apiUrl, fetch, contributorsKey, connectionOf, own, toOwner = () => {}, windows = NO_WINDOWS, hooks = {} }: { site: string, server: string, bus: Bus, redis: Redis, clock: Clock, apiUrl: string, fetch: ApiFetch, contributorsKey?: KeyObject, connectionOf: ConnectionOf, own: (text: Text) => void, toOwner?: (text: Text, message: Op) => void, windows?: WindowPorts, hooks?: RelayHooks }) {
@@ -49,13 +48,12 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
   const conns = new Map<string, Connection>()
   const joining = new Set<string>()
   const joins = new Map<string, number>()
-  const early = new Map<string, Messages['fromWindow'][]>()
   const closing = new Set<string>()
   const learned = new Map<string, number>()
 
   const heldOf = (conn: string) => texts.get(conns.get(conn)?.key ?? '')
   const publish = (text: Text, message: Op) => {
-    LOCAL.includes(message.type) && toOwner(text, message)
+    toOwner(text, message)
     return bus.publish(namesOf(text).op, encodeMessage('op', message))
   }
   const send = (held: Held, message: Op) => publish(held.text, message)
@@ -135,6 +133,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
       endLineage,
       claims: held => typists.claims().filter(({ conn }) => held.has(conn)).forEach(({ conn, room }) => claim(conn, room)),
       saved: (held, room, snapshot) => typists.saved(room, snapshot).filter(conn => held.has(conn)).forEach(conn => claim(conn, room)),
+      based: (room, base) => typists.based(room, base),
       own: () => texts.get(id) === held && own(text),
       lost: () => relay.lost(),
       unlocked: () => held.conns.size || leaveText(held),
@@ -182,7 +181,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
       const { clientIds, undo, seen, change, copies } = typists.refuse(one.id)
       held.ops.leaving(one)
       one.open = false
-      held.refusals.add({ type: 'refused', conn: one.id, room: one.room, clientIds, undo, seen, change, copies }, held.ops.lockIds())
+      held.refusals.add({ type: 'refused', server, conn: one.id, room: one.room, clientIds, undo, seen, change, copies }, held.ops.lockIds())
     }
     refused.length && held.presence.renew()
     refused.forEach(one => drop(one.id))
@@ -202,15 +201,13 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
 
   const relay = {
     run,
-    async join({ id, text, iri, room, doc, cookie, user, canWrite, ended }: Joining): Promise<{ lineage?: number }> {
+    async join({ id, text, iri, room, doc, ids, cookie, user, canWrite, ended }: Joining): Promise<{ lineage?: number }> {
       const key = namesOf(text).id
       joining.add(id)
       joins.set(key, (joins.get(key) ?? 0) + 1)
       try {
         const held = await hold(text)
         doc && await held.recheckLock()
-        const sent = early.get(id) ?? []
-        early.delete(id)
         if (!joining.delete(id)) {
           return {}
         }
@@ -222,9 +219,8 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
         const conn: Connection = { id, text: key, published: text.iri, iri, field: text.field, cookie, user, canWrite, open: true, leaving: false, room, key, person: personKey(site, cookie), doc, ended }
         conns.set(id, conn)
         held.conns.add(id)
-        doc && typists.watch(id, room, doc)
+        doc && typists.watch(id, { room, doc, ids: ids! }, held.bases.get(room))
         held.ops.joined(conn)
-        sent.forEach(message => relay.heard(id, message))
         await held.presence.renew()
         return {}
       }
@@ -236,14 +232,10 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
       }
     },
     heard(id: string, message: Messages['fromWindow']) {
-      if (joining.has(id)) {
-        early.set(id, [...early.get(id) ?? [], message])
-        return
-      }
       const conn = conns.get(id)
       const held = heldOf(id)
       if (conn?.open && held && !closing.has(id)) {
-        hearWindow({ conn, ops: held.ops, hellos: held.hellos, tell: windows.tell, allowed: windows.allowed, refresh: () => send(held, { type: 'refresh', term: held.highest, iri: conn.iri }) }, message)
+        hearWindow({ conn, ops: held.ops, hellos: held.hellos, tell: windows.tell, allowed: windows.allowed, refresh: () => send(held, { type: 'refresh', term: held.highest, server, iri: conn.iri }) }, message)
       }
     },
     async flush(id: string) {
@@ -313,7 +305,10 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
     claimed: (id: string) => typists.claimed(id),
     holds: (id: string) => conns.has(id),
   }
-  bus.onGap(() => relay.lost())
+  bus.onGap(() => {
+    relay.lost()
+    texts.forEach(held => held.recheckLock(true))
+  })
   return relay
 }
 

@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest'
 import { decodeMessage } from '../../co-editing/protocol'
 import { createOwnerSite, LIVE, SITE } from '../../../../test/utils/owner-site'
 import type { OwnerSite } from '../../../../test/utils/owner-site'
+import { answersLocks, restore, untilGo } from '../../../../test/utils/owner-ops'
 import { twoServers } from './two-servers'
 
 function spy(site: OwnerSite) {
@@ -109,5 +110,51 @@ describe('a Redis gap', () => {
     await site.settle()
 
     expect([bob.closed, unanswered, carol.inbox.filter(({ type }) => type === 'hello').length, heard.filter(({ type }) => type === 'owner').map(message => message.term)]).toEqual(['redis', 0, 1, [term, term]])
+  })
+})
+
+describe('a relay\'s messages to the owner', () => {
+  const locks = (logged: string[]) => (server: string) => ({ log: (event: string, fields?: Record<string, unknown>) => event === 'lock' && logged.push(`${server} ${String(fields?.kind)}`) })
+
+  test('a relay\'s messages to the owner on its own server are heard once, in the order sent', async () => {
+    const logged: string[] = []
+    const site = await createOwnerSite({ hooks: locks(logged) })
+    const alice = answersLocks(await site.open('a', 'alice'))
+    const admin = await site.request('a')
+    await site.advance(1000)
+    alice.type('mine')
+    await site.advance(100)
+
+    site.redis.messages.hold()
+    alice.refuse()
+    admin.send({ type: 'start', opId: 'op-1', op: restore() })
+    await untilGo(site, admin)
+    admin.send({ type: 'done', opId: 'op-1', ok: true })
+    await site.advance(5000)
+    site.redis.messages.release()
+    await site.advance(10_000)
+
+    expect(logged).toEqual(['a refuse', 'a restore'])
+  })
+
+  test('a new owner on the relay\'s own server hears its resent refusal before the starts it resends with it', async () => {
+    const logged: string[] = []
+    const site = await createOwnerSite({ hooks: locks(logged) })
+    await site.open('b', 'bob')
+    await site.advance(1000)
+    const alice = answersLocks(await site.open('a', 'alice'))
+    const admin = await site.request('a')
+    await site.advance(1000)
+    alice.type('mine')
+    await site.advance(100)
+
+    await site.crash('b')
+    alice.refuse()
+    admin.send({ type: 'start', opId: 'op-1', op: restore() })
+    await site.advance(1000)
+    site.redis.messages.hold()
+    const go = await untilGo(site, admin, 30_000)
+
+    expect([go, logged]).toEqual(['go', ['a refuse', 'a restore']])
   })
 })

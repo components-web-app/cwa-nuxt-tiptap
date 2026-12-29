@@ -45,7 +45,7 @@ function typist() {
   const doc = new Y.Doc()
   const claims: string[] = []
   const typists = createTypists({ connectionOf, claim: conn => claims.push(conn) })
-  typists.watch('c', 'room', doc)
+  typists.watch('c', { room: 'room', doc, ids: new Set() })
   const type = (word: string, clientID = doc.clientID) => {
     const window = new Y.Doc()
     window.clientID = clientID

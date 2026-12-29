@@ -6,6 +6,7 @@ import type { RelayWindow, RelayWorld } from '../../../../test/utils/relay-world
 import { afterUnheld } from '../../co-editing/after-op'
 import { windowLock } from '../../co-editing/lock'
 import { ownChanges } from '../../co-editing/own-changes'
+import { encodeMessage } from '../../co-editing/protocol'
 import type { Messages } from '../../co-editing/protocol'
 import { personKey } from '../access/access'
 import { MISDIRECTED } from '../linking/relay-write'
@@ -94,6 +95,51 @@ describe('presence', () => {
     await world.advance(0)
 
     expect([away, alice.closed, bob.closed]).toEqual([[undefined, undefined], 'redis', 'redis'])
+  })
+
+  async function lockedThenGap(world: RelayWorld, room: string, kept: boolean, unread = false) {
+    const lock = { type: 'lock' as const, opId: 'op-1', room, until: 60_000, term: 1 }
+    await world.redis.client('owner:lock').set(namesOf(world.text).lock, encodeMessage('op', lock), 'PX', 60_000)
+    await world.say(lock)
+    world.redis.disconnect(name => name === 'a:subscriber')
+    kept || await world.redis.client('owner:lock').set(namesOf(world.text).lock, '', 'PX', 1)
+    await world.say({ type: 'unlock', opId: 'op-1', room, ops: 1, changed: false, sv: Y.encodeStateVector(world.roomDoc()), edit: new Uint8Array([0, 0]), base: Y.encodeSnapshot(Y.emptySnapshot), takeOut: Y.encodeSnapshot(Y.emptySnapshot), prior: Y.encodeSnapshot(Y.emptySnapshot) })
+    unread && world.redis.disconnect(name => name === 'a:redis')
+    world.redis.reconnect(name => name === 'a:subscriber')
+    await world.advance(10)
+    world.redis.reconnect(name => name === 'a:redis')
+  }
+
+  test('a relay whose subscriber reconnects after Redis dropped an unlock ends that lock at once, so no window rejoining is locked by it', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    await lockedThenGap(world, alice.room, false)
+
+    const back = await world.open()
+
+    expect([alice.closed, back.told('lock')]).toEqual(['redis', []])
+  })
+
+  test('a relay whose subscriber reconnects keeps a lock Redis still holds, and locks a window rejoining with it', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    await world.relay().join({ id: 'a:admin', text: world.text, iri: LIVE, room: alice.room, cookie: 'admin', user: '/_api/users/admin', canWrite: true })
+    await lockedThenGap(world, alice.room, true)
+
+    const back = await world.open()
+
+    expect([alice.closed, back.told('lock').map(({ opId }) => opId)]).toEqual(['redis', ['op-1']])
+  })
+
+  test('a relay whose subscriber reconnects but cannot read the lock from Redis keeps the locks it holds', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    await world.relay().join({ id: 'a:admin', text: world.text, iri: LIVE, room: alice.room, cookie: 'admin', user: '/_api/users/admin', canWrite: true })
+    await lockedThenGap(world, alice.room, false, true)
+
+    const back = await world.open()
+
+    expect(back.told('lock').map(({ opId }) => opId)).toEqual(['op-1'])
   })
 
   test('13: losing Redis as the linking notices it closes every session at once', async () => {

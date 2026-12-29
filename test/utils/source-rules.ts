@@ -1,4 +1,4 @@
-// Reads a source file's named imports, the names of what it calls and what it assigns to with TypeScript's parser, for the guards on who may import, call or set what.
+// Reads a source file's named imports, the names of what it calls and with what, and what it assigns to with TypeScript's parser, for the guards on who may import, call or set what.
 import { readFileSync } from 'node:fs'
 import ts from 'typescript'
 
@@ -37,6 +37,17 @@ export function callsOf(file: string) {
     else if (ts.isNewExpression(node)) {
       calls.push(`new ${nameOf(node.expression, source)}`)
     }
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  return calls
+}
+
+export function callArgumentsOf(file: string) {
+  const source = parse(file)
+  const calls: { callee: string, args: string[] }[] = []
+  const visit = (node: ts.Node) => {
+    ts.isCallExpression(node) && calls.push({ callee: nameOf(node.expression, source), args: node.arguments.map(argument => nameOf(argument, source)) })
     ts.forEachChild(node, visit)
   }
   visit(source)

@@ -167,7 +167,7 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
       sweep.at = sweep.steps + at
     },
     stoodDown: (): { after: string[], room: boolean, target: boolean, saved: boolean } | undefined => sweep.stood && { after: sweep.after, room: Y.equalSnapshots(Y.decodeSnapshot(sweep.stood.room), Y.snapshot(doc)), target: room.target === sweep.stood.target, saved: room.saved === sweep.stood.saved },
-    done: (opId: string, ok: boolean, person = 'admin') => deliver({ type: 'done', term: 1, opId, ok, person }),
+    done: (opId: string, ok: boolean, person = 'admin') => deliver({ type: 'done', term: 1, server: 'a', opId, ok, person }),
     start(op: Operation, { opId = 'op-1', person = 'admin', server = 'a', conn = 'a-admin', user }: { opId?: string, person?: string, server?: string, conn?: string, user?: string } = {}) {
       persons.set(opId, person)
       pipeline!.start({ type: 'start', term: 1, server, conn, person, user: user ?? `/_api/_/users/${person}`, opId, op })

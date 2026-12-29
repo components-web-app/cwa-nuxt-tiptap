@@ -1,6 +1,7 @@
-// Records what a window's own transactions did to a text's document, every clientID it typed under and every delete it made, takes on another join's as its own, keeping only the deletes its document holds, and tells which of those IDs hold words a save lacks, whether a save's snapshot lacks any of it, deletes words it had not saved before the op, holds words an op's take-out removed, or holds words that ops removed, by their own deletes or inside what those deleted, that the window hadn't erased itself and that each op's save lacked or its take-out removed, in that document or a copy of it, and gives that document as it was before those ops.
+// Records what a window's own transactions did to a text's document, every clientID it typed under and every delete it made, takes on another join's as its own, keeping only the deletes its document holds, and tells which of those IDs hold words a save lacks, the newest that one join may name beside its fresh one, whether a save's snapshot lacks any of it, deletes words it had not saved before the op, holds words an op's take-out removed, or holds words that ops removed, by their own deletes or inside what those deleted, that the window hadn't erased itself, no check had judged already, and that each op's save lacked or its take-out removed, in that document or a copy of it, and gives that document as it was before those ops, keeping what each check judged, a rejoin's message judging every word of it a fresh join had deleted.
 import * as Y from 'yjs'
 import { copyOf } from './copy'
+import { MAX_EDITOR_IDS } from './shared-text'
 import { anyDeleted, deletedIn, deletedUnder, heldIn, minus, overlap, rangesOf, stateBefore, union } from './delete-sets'
 import type { DeleteSet, OpChange } from './delete-sets'
 
@@ -24,7 +25,10 @@ export interface OwnChanges {
   beforeOp: (ops: readonly OpChange[], on: Y.Doc) => Y.Doc
   isOwnDelete: (id: Y.ID) => boolean
   removedIn: (fresh: Y.Doc, on?: Y.Doc) => boolean
+  judged: (ops: readonly OpChange[], on: Y.Doc) => void
+  shownIn: (fresh: Y.Doc, on: Y.Doc) => void
   adopt: (from: OwnChanges) => void
+  judgedSet: () => DeleteSet
   stop: () => void
 }
 
@@ -58,7 +62,8 @@ export function ownChanges(doc: Y.Doc, fromRoom: (origin: unknown) => boolean): 
     return erasedSet
   }
   const isOwnDelete = (id: Y.ID) => Y.isDeleted(erased(), id)
-  const removedOn = (op: OpChange, on: Y.Doc) => minus(union([op.ds, minus(deletedUnder(on, op.ds), op.before)]), erased())
+  let judgedSet = Y.createDeleteSet()
+  const removedOn = (op: OpChange, on: Y.Doc) => minus(union([op.ds, minus(deletedUnder(on, op.ds), op.before)]), union([erased(), judgedSet]))
 
   function removedBy(ops: readonly OpChange[], on = doc) {
     return ops.some((op) => {
@@ -77,7 +82,7 @@ export function ownChanges(doc: Y.Doc, fromRoom: (origin: unknown) => boolean): 
     any: () => clients.size > 0 || deletes.length > 0,
     unsaved(base) {
       const saved = base && readSnapshot(base).sv
-      return [...clients].filter(client => !saved || Y.getState(doc.store, client) > (saved.get(client) ?? 0))
+      return [...clients].filter(client => !saved || Y.getState(doc.store, client) > (saved.get(client) ?? 0)).slice(1 - MAX_EDITOR_IDS)
     },
     pastBase(base, prior, on = doc, takeOut) {
       const snapshot = readSnapshot(base)
@@ -94,7 +99,7 @@ export function ownChanges(doc: Y.Doc, fromRoom: (origin: unknown) => boolean): 
       const saved = readSnapshot(base).sv
       const after = copyOf(on)
       Y.applyUpdate(after, edit)
-      const removed = Y.snapshot(after).ds
+      const removed = minus(Y.snapshot(after).ds, judgedSet)
       after.destroy()
       const removedByTakeOut = takeOutRemoves(takeOut)
       return ownItems(on).some(item => deletedIn(item, removed) && (item.id.clock + item.length > (saved.get(item.id.client) ?? 0) || removedByTakeOut(item)))
@@ -110,12 +115,22 @@ export function ownChanges(doc: Y.Doc, fromRoom: (origin: unknown) => boolean): 
       return upTo.size || rangesOf(overlap(undone, Y.snapshot(on).ds)).size ? stateBefore(on, undone, upTo) : on
     },
     isOwnDelete,
+    judgedSet: () => judgedSet,
     removedIn(fresh, on = doc) {
       const ds = Y.snapshot(fresh).ds
       return ownItems(on).some(item => deletedIn(item, ds))
     },
+    judged(ops, on) {
+      judgedSet = union([judgedSet, ...ops.map(op => removedOn(op, on))])
+    },
+    shownIn(fresh, on) {
+      const mine = Y.createDeleteSet()
+      ownItems(on).forEach(item => rangesOf(mine).set(item.id.client, [...rangesOf(mine).get(item.id.client) ?? [], { clock: item.id.clock, len: item.length }]))
+      judgedSet = union([judgedSet, overlap(union([mine]), Y.snapshot(fresh).ds)])
+    },
     adopt(from) {
       from.clients.forEach(client => clients.add(client))
+      judgedSet = union([judgedSet, from.judgedSet()])
       const ds = Y.snapshot(doc).ds
       deletes.push(...from.deletes.map(set => heldIn(set, ds)).filter(set => set.clients.size))
     },
