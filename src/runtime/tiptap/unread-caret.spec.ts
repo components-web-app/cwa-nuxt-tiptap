@@ -57,6 +57,19 @@ test('a caret the browser moved but has not reported yet is read before a messag
   expect([before, editor.state.selection.head]).toEqual([3, 19])
 })
 
+test('a selection the browser extended from the caret but has not reported yet is read before a message from the room is applied', () => {
+  const editor = focused()
+  const messages = room()
+  readCaretBeforeMessages(messages, editor)
+  unreported = true
+  const words = editor.view.dom.querySelectorAll('p')[0]!.firstChild!
+  document.getSelection()!.setBaseAndExtent(words, 2, words, 5)
+
+  messageArrives(messages)
+
+  expect([editor.state.selection.anchor, editor.state.selection.head]).toEqual([3, 6])
+})
+
 test('a message changes nothing when ProseMirror already holds the browser\'s caret', () => {
   const editor = focused()
   const messages = room()
