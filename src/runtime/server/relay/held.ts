@@ -1,4 +1,4 @@
-// One text as one relay holds it: its windows, the highest owner term it has heard, below which it takes only unlocks, passed to its windows though it no longer holds their lock, as the end of a lock it still holds only, and, whatever its term, a person turned away, its op channel heard one message at a time in the order it came, so no message passes an unlock still flushing, and the lock of an operation already running, read when it began to listen, again as each window joins and again after Redis may have dropped messages, when every lock it holds that Redis no longer does ends as expired, and its part in the text's locks, hellos, saves, lineage, presence and refusals.
+// One text as one relay holds it: its windows, the highest owner term it has heard, below which it takes only unlocks, passed to its windows though it no longer holds their lock, as the end of a lock it still holds only, and, whatever its term, a person turned away, its op channel heard one message at a time in the order it came, so no message passes an unlock still flushing, and the lock of an operation already running, read when it began to listen, again as each window joins and again after Redis may have dropped messages, when every lock it holds that Redis no longer does ends as expired, the newest save it heard of each room, from a save or a hello, and its part in the text's locks, hellos, saves, lineage, presence and refusals.
 import type * as Y from 'yjs'
 import { decodeMessage } from '../../co-editing/protocol'
 import type { Messages } from '../../co-editing/protocol'
@@ -32,6 +32,7 @@ export interface HeldDeps {
   endLineage: (conn: string, gen: number) => void
   claims: (conns: Set<string>) => void
   saved: (conns: Set<string>, room: string, snapshot: Uint8Array) => void
+  based: (room: string, base: Uint8Array) => void
   own: () => void
   lost: () => void
   unlocked: () => void
@@ -41,6 +42,11 @@ export interface HeldDeps {
 export async function holdText(text: Text, deps: HeldDeps) {
   const names = namesOf(text)
   const conns = new Set<string>()
+  const bases = new Map<string, Uint8Array>()
+  const based = (room: string, base: Uint8Array) => {
+    bases.set(room, base)
+    deps.based(room, base)
+  }
   const of = () => [...conns].flatMap(id => deps.conn(id) ? [deps.conn(id)!] : [])
   const windows = () => of().filter(conn => conn.open && conn.doc)
   const send = (message: OpBody) => deps.publish(text, { ...message, term: held.highest } as Op)
@@ -48,7 +54,7 @@ export async function holdText(text: Text, deps: HeldDeps) {
   const lineage = createLineage({ newest: deps.newest, windows, end: deps.endLineage })
   const docOf = (room: string) => deps.docOf?.(room) ?? windows().find(conn => conn.room === room)?.doc
   const ops = createRelayOps({ server: deps.server, clock: deps.clock, conns: of, docOf, send, tell: deps.tell, close: deps.close, flush: deps.flush, unlocked: deps.unlocked })
-  const hellos = createHellos({ server: deps.server, send, tell: deps.tell, conn: deps.conn, learn: gen => lineage.learn(gen), end: deps.endLineage, docOf, flush: deps.flush })
+  const hellos = createHellos({ server: deps.server, send, tell: deps.tell, conn: deps.conn, learn: gen => lineage.learn(gen), end: deps.endLineage, docOf, flush: deps.flush, based })
   const refusals = createRefusals(send)
   const presence = createPresence({
     server: deps.server,
@@ -87,6 +93,7 @@ export async function holdText(text: Text, deps: HeldDeps) {
         held.highest = message.term
         windows().filter(conn => conn.room === message.room).forEach(conn => deps.tell(conn.id, { type: 'saved', base: message.snapshot }))
         deps.saved(conns, message.room, message.snapshot)
+        based(message.room, message.snapshot)
         break
       case 'unlock':
         counts && refusals.unlocked(message.opId)
@@ -114,6 +121,7 @@ export async function holdText(text: Text, deps: HeldDeps) {
     text,
     names,
     conns,
+    bases,
     highest: 0,
     ops,
     hellos,

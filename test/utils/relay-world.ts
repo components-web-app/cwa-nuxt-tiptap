@@ -155,7 +155,7 @@ export async function createRelayWorld({ servers: names = ['a'], fetch = vi.fn<A
         },
       }
       windows.set(id, window)
-      const joined = hosted.relay.join({ id, text, iri: LIVE, room, doc: serverDoc, cookie, user, canWrite })
+      const joined = hosted.relay.join({ id, text, iri: LIVE, room, doc: serverDoc, ids: new Set([doc.clientID]), cookie, user, canWrite })
       joining(window)
       await joined
       sent.open(message => hosted.relay.heard(id, message))

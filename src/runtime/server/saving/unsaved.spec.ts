@@ -26,6 +26,8 @@ async function ready(servers = ['a', 'b']) {
   return { site, alice, bob, heard: heardOn(site) }
 }
 
+const savedAs = (cookie: string) => ({ url, request }: Call) => !url.includes('/_/collaboration_states') && request.method === 'PATCH' && request.headers.cookie === cookie
+
 describe('a refused typist', () => {
   test('a refused typist\'s relay tells the owner `refused(conn, clientIds, undo, seen)`', async () => {
     const { site, bob, heard } = await ready()
@@ -120,7 +122,6 @@ describe('a refused typist', () => {
     expect([site.stored(), site.projected(), site.writes().filter(({ request }) => request.headers.cookie === 'bob').length]).toEqual(['<p>alpha beta gamma slow later</p>', '<p>alpha beta gamma slow later</p>', 0])
   })
 
-  const savedAs = (cookie: string) => ({ url, request }: Call) => !url.includes('/_/collaboration_states') && request.method === 'PATCH' && request.headers.cookie === cookie
   const outAs = (site: OwnerSite, cookie: string) => site.calls.some(call => savedAs(cookie)(call) && !call.response)
 
   async function refusedWhileSaving(answer: { delay: number, status?: number }) {
@@ -198,7 +199,7 @@ function lagging() {
   const room = new Y.Doc({ gc: false })
   const claims: string[] = []
   const typists = createTypists({ connectionOf, claim: conn => claims.push(conn) })
-  typists.watch('bob', 'room', room)
+  typists.watch('bob', { room: 'room', doc: room, ids: new Set() })
   const person = (client: number, from?: Y.Doc) => {
     const doc = new Y.Doc({ gc: false })
     doc.clientID = client
@@ -420,5 +421,72 @@ describe('a typist\'s credit', () => {
     const taken = Y.decodeSnapshot(change)
 
     expect([copy.getText('t').toString(), [client, clock, len], Y.getItem(copy.store, Y.createID(copyClient!, copyClock!)).content.getContent(), [...taken.sv.keys()], Y.isDeleted(taken.ds, Y.createID(21, 0))]).toEqual(['carol', [31, 1, 2], ['a', 'r'], [copyClient], true])
+  })
+})
+
+describe('a connection that dropped and came back', () => {
+  async function droppedUnsaved({ based = true, keptBy = true } = {}) {
+    const { site, alice, bob } = await ready()
+    keptBy && await site.open('b', 'carol')
+    if (based) {
+      alice.type('first')
+      await site.advance(5000)
+    }
+    const failing = { on: true }
+    site.fault(call => failing.on && savedAs('bob')(call), 503, 100)
+    bob.type('mine')
+    await site.advance(100)
+    bob.close()
+    await site.advance(500)
+    failing.on = false
+    const heard = heardOn(site)
+    const back = await bob.reconnect()
+    await site.advance(0)
+    const credited = () => heard.filter(({ type, conn }) => type === 'typed' && conn === back.id).map(({ credit }) => [...Y.decodeSnapshot(credit).sv.keys()])
+    return { site, bob, back, credited }
+  }
+
+  test('a rejoined connection is claimed at once for its words in the room under its verified unsaved IDs, past the room\'s last base', async () => {
+    const { bob, credited } = await droppedUnsaved()
+
+    expect(credited()[0]).toEqual([bob.doc.clientID])
+  })
+
+  test('a rejoined connection on a server that knows no save of its room yet is claimed at its hello', async () => {
+    const { site, bob, back, credited } = await droppedUnsaved({ based: false, keptBy: false })
+    const before = credited()
+
+    back.send({ type: 'hello' })
+    await site.advance(100)
+
+    expect([before, credited()[0]]).toEqual([[], [bob.doc.clientID]])
+  })
+
+  test('a rejoined connection\'s words a save already covered are never claimed as unsaved', async () => {
+    const { site, alice, bob } = await ready()
+    await site.open('b', 'carol')
+    bob.type('mine')
+    await site.advance(5000)
+    bob.close()
+    await site.advance(100)
+    const heard = heardOn(site)
+
+    const back = await bob.reconnect()
+    back.send({ type: 'hello' })
+    await site.advance(100)
+    alice.type('later')
+    await site.advance(5000)
+
+    expect([heard.filter(({ type, conn }) => type === 'typed' && conn === back.id), site.stored()]).toEqual([[], '<p>alpha beta gamma mine later</p>'])
+  })
+
+  test('a rejoined connection leaving saves its words from before the rejoin as them', async () => {
+    const { site, back } = await droppedUnsaved()
+
+    back.close()
+    await site.advance(5000)
+    const failed = site.writes().findIndex(({ response }) => response?.status === 503)
+
+    expect([site.stored(), site.writes().slice(failed + 1).filter(({ url }) => !url.includes('/_/collaboration_states')).map(({ request }) => request.headers.cookie)]).toEqual(['<p>alpha beta gamma first mine</p>', ['bob']])
   })
 })

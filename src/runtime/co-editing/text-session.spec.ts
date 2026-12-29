@@ -1760,6 +1760,18 @@ describe('a window\'s unsaved words across its sessions in one tab', () => {
     expect([next.text(), server.text(room()), next.session.conflict.value]).toEqual(['Hello', 'Hello', undefined])
   })
 
+  test('a window whose cookie becomes another person\'s between joins never puts the first person\'s unsaved words into the room, and shows them no message', async () => {
+    const window = await sessionWindow()
+    server.socket().drop()
+    window.type('offline ')
+    server.issuing.user = BOB
+
+    server.socket().back()
+    await window.settle()
+
+    expect([window.text(), server.text(room()), window.session.conflict.value]).toEqual(['Hello', 'Hello', undefined])
+  })
+
   test('every record kept for one person goes once a window on any text joins as another, so none is offered when the cookie names the first again', async () => {
     await remountedOffline('offline ')
     server.issuing.user = BOB

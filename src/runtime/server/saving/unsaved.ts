@@ -1,4 +1,4 @@
-// Keeps, for each connection a relay holds, what it changed since a save covered it: every client id it typed with, what its own transactions took out of this server's copy, what else its updates erased, and its undo stack, each only of what the update check accepted from it, given as its credit with a count that rises at every send each time it changes anything, from which a refusal builds the update that takes its unsaved changes back out of a copy, with that copy's snapshot, the change the take-out makes, and which item each one it puts back copies.
+// Keeps, for each connection a relay holds, what it changed since a save covered it: every client id it typed with, and of a connection that came back the words already in the room under the IDs its grants verify past the last save its relay knows for that room, at once or once one is heard, what its own transactions took out of this server's copy, what else its updates erased, and its undo stack, each only of what the update check accepted from it, given as its credit with a count that rises at every send each time it changes anything, from which a refusal builds the update that takes its unsaved changes back out of a copy, with that copy's snapshot, the change the take-out makes, and which item each one it puts back copies.
 import * as Y from 'yjs'
 import { covers, insertsWithin, ofClients, overlap, rangesOf } from '../../co-editing/delete-sets'
 import type { DeleteSet } from '../../co-editing/delete-sets'
@@ -16,6 +16,8 @@ interface Typist {
   undo: Y.UndoManager
   claimed: boolean
   seq: number
+  ids: ReadonlySet<number>
+  based: boolean
 }
 
 export type ConnectionOf = (origin: unknown) => { id: string, accepted?: Accepted } | undefined
@@ -66,6 +68,23 @@ export function createTypists({ connectionOf, claim }: { connectionOf: Connectio
     }
   }
 
+  function credit(typist: Typist, base: Uint8Array) {
+    let saved: Y.Snapshot
+    try {
+      saved = Y.decodeSnapshot(base)
+    }
+    catch {
+      return
+    }
+    typist.based = true
+    const past = [...typist.ids].filter(client => Y.getState(typist.doc.store, client) > Math.max(saved.sv.get(client) ?? 0, typist.typed.get(client) ?? 0))
+    past.forEach(client => typist.typed.set(client, Y.getState(typist.doc.store, client)))
+    if (past.length) {
+      typist.claimed = true
+      claim(typist.conn, typist.room)
+    }
+  }
+
   function clear(typist: Typist, snapshot: Y.Snapshot) {
     typist.typed.clear()
     typist.deleted = []
@@ -75,7 +94,7 @@ export function createTypists({ connectionOf, claim }: { connectionOf: Connectio
   }
 
   return {
-    watch(conn: string, room: string, doc: Y.Doc) {
+    watch(conn: string, { room, doc, ids }: { room: string, doc: Y.Doc, ids: ReadonlySet<number> }, base?: Uint8Array) {
       if (!watched.has(doc)) {
         watched.add(doc)
         doc.on('afterTransaction', changed)
@@ -86,7 +105,12 @@ export function createTypists({ connectionOf, claim }: { connectionOf: Connectio
         stackItem.insertions = ofClients(stackItem.insertions, clients)
         stackItem.deletions = overlap(stackItem.deletions, deletes)
       })
-      typists.set(conn, { conn, room, doc, typed: new Map(), deleted: [], erased: [], undo, claimed: false, seq: 0 })
+      const typist: Typist = { conn, room, doc, typed: new Map(), deleted: [], erased: [], undo, claimed: false, seq: 0, ids, based: false }
+      typists.set(conn, typist)
+      base && credit(typist, base)
+    },
+    based(room: string, base: Uint8Array) {
+      typists.forEach(typist => typist.room === room && !typist.based && credit(typist, base))
     },
     claimed: (conn: string) => !!typists.get(conn)?.claimed,
     creditOf(conn: string) {

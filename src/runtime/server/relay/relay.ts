@@ -1,4 +1,4 @@
-// One server's side of every shared text it holds windows on: each window's session and its messages, heard once its join is in, each text kept held while a join to it is in progress, each change a window makes sent to the owner as its credit, every message for the owner handed straight to an owner on this server as well as sent through Redis, in the order sent, the cookies and users kept for the owner's writes, a refused typist's undo, and that of its person's connections still leaving the text on every server, or of someone the API refused as they came back, and of their window whose save was out once its answer shows anything but stored, sent to each new owner until an op after it unlocks, each window's closing told to whoever joined it, the end of a leaving grace taken as no answer to a save as it that is still out, each window's flush answered once a save holds its typing, and every session closed, and every lock checked against Redis, when Redis is lost or may have dropped what was sent to this server.
+// One server's side of every shared text it holds windows on: each window's session and its messages, heard once its join is in, each text kept held while a join to it is in progress, each change a window makes sent to the owner as its credit, and a window that came back credited with its words already in the room past the last save heard of that room, every message for the owner handed straight to an owner on this server as well as sent through Redis, in the order sent, the cookies and users kept for the owner's writes, a refused typist's undo, and that of its person's connections still leaving the text on every server, or of someone the API refused as they came back, and of their window whose save was out once its answer shows anything but stored, sent to each new owner until an op after it unlocks, each window's closing told to whoever joined it, the end of a leaving grace taken as no answer to a save as it that is still out, each window's flush answered once a save holds its typing, and every session closed, and every lock checked against Redis, when Redis is lost or may have dropped what was sent to this server.
 import type { KeyObject } from 'node:crypto'
 import type * as Y from 'yjs'
 import { encodeMessage } from '../../co-editing/protocol'
@@ -22,7 +22,7 @@ export const LEAVING_MS = 10_000
 const FLUSH_WAIT_MS = 8_000
 const FLUSH_POLL_MS = 100
 
-export interface Joining { id: string, text: Text, iri: string, room: string, doc?: Y.Doc, cookie: string, user: string, canWrite: boolean, ended?: (why: CloseWhy) => void }
+export type Joining = { id: string, text: Text, iri: string, room: string, cookie: string, user: string, canWrite: boolean, ended?: (why: CloseWhy) => void } & ({ doc: Y.Doc, ids: ReadonlySet<number> } | { doc?: undefined, ids?: undefined })
 
 interface Connection extends HeldConnection { room: string, key: string, person: string, doc?: Y.Doc, ended?: (why: CloseWhy) => void }
 
@@ -133,6 +133,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
       endLineage,
       claims: held => typists.claims().filter(({ conn }) => held.has(conn)).forEach(({ conn, room }) => claim(conn, room)),
       saved: (held, room, snapshot) => typists.saved(room, snapshot).filter(conn => held.has(conn)).forEach(conn => claim(conn, room)),
+      based: (room, base) => typists.based(room, base),
       own: () => texts.get(id) === held && own(text),
       lost: () => relay.lost(),
       unlocked: () => held.conns.size || leaveText(held),
@@ -200,7 +201,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
 
   const relay = {
     run,
-    async join({ id, text, iri, room, doc, cookie, user, canWrite, ended }: Joining): Promise<{ lineage?: number }> {
+    async join({ id, text, iri, room, doc, ids, cookie, user, canWrite, ended }: Joining): Promise<{ lineage?: number }> {
       const key = namesOf(text).id
       joining.add(id)
       joins.set(key, (joins.get(key) ?? 0) + 1)
@@ -218,7 +219,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
         const conn: Connection = { id, text: key, published: text.iri, iri, field: text.field, cookie, user, canWrite, open: true, leaving: false, room, key, person: personKey(site, cookie), doc, ended }
         conns.set(id, conn)
         held.conns.add(id)
-        doc && typists.watch(id, room, doc)
+        doc && typists.watch(id, { room, doc, ids: ids! }, held.bases.get(room))
         held.ops.joined(conn)
         await held.presence.renew()
         return {}

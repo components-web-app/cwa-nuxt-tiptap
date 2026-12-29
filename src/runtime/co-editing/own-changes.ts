@@ -1,6 +1,7 @@
-// Records what a window's own transactions did to a text's document, every clientID it typed under and every delete it made, takes on another join's as its own, keeping only the deletes its document holds, and tells which of those IDs hold words a save lacks, whether a save's snapshot lacks any of it, deletes words it had not saved before the op, holds words an op's take-out removed, or holds words that ops removed, by their own deletes or inside what those deleted, that the window hadn't erased itself and that each op's save lacked or its take-out removed, in that document or a copy of it, and gives that document as it was before those ops.
+// Records what a window's own transactions did to a text's document, every clientID it typed under and every delete it made, takes on another join's as its own, keeping only the deletes its document holds, and tells which of those IDs hold words a save lacks, the newest that one join may name beside its fresh one, whether a save's snapshot lacks any of it, deletes words it had not saved before the op, holds words an op's take-out removed, or holds words that ops removed, by their own deletes or inside what those deleted, that the window hadn't erased itself and that each op's save lacked or its take-out removed, in that document or a copy of it, and gives that document as it was before those ops.
 import * as Y from 'yjs'
 import { copyOf } from './copy'
+import { MAX_EDITOR_IDS } from './shared-text'
 import { anyDeleted, deletedIn, deletedUnder, heldIn, minus, overlap, rangesOf, stateBefore, union } from './delete-sets'
 import type { DeleteSet, OpChange } from './delete-sets'
 
@@ -77,7 +78,7 @@ export function ownChanges(doc: Y.Doc, fromRoom: (origin: unknown) => boolean): 
     any: () => clients.size > 0 || deletes.length > 0,
     unsaved(base) {
       const saved = base && readSnapshot(base).sv
-      return [...clients].filter(client => !saved || Y.getState(doc.store, client) > (saved.get(client) ?? 0))
+      return [...clients].filter(client => !saved || Y.getState(doc.store, client) > (saved.get(client) ?? 0)).slice(1 - MAX_EDITOR_IDS)
     },
     pastBase(base, prior, on = doc, takeOut) {
       const snapshot = readSnapshot(base)

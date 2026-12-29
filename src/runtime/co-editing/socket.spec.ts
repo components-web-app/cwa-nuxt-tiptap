@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { freshServer } from '../../../test/utils/session-server'
 import type { FakeProvider, SessionServer } from '../../../test/utils/session-server'
 import { stubPage } from '../../../test/utils/session-window'
-import { askEditorId, closeTabSocket, collaborationUrl, genOf, holdSynced, JOIN_MS, knownTexts, noteGen, open } from './socket'
+import * as Y from 'yjs'
+import { ownChanges } from './own-changes'
+import { askEditorId, closeTabSocket, collaborationUrl, genOf, holdSynced, JOIN_MS, keepRecord, knownTexts, noteGen, open, takeRecord } from './socket'
 
 vi.mock('@hocuspocus/provider', async () => (await import('../../../test/utils/session-server')).hocuspocusDouble)
 
@@ -185,5 +187,19 @@ describe('the gens a tab knows', () => {
     open('/_api/b#html', 'site.test/_api/b#html@0', '/')
 
     expect([start, raised, genOf('/_api/a#html'), knownTexts().sort()]).toEqual([0, 3, 1, ['/_api/a#html', '/_api/b#html']])
+  })
+})
+
+describe('the records of unsaved words a tab keeps', () => {
+  test('records kept for one person on one text are taken newest first, each once', () => {
+    const record = () => {
+      const doc = new Y.Doc()
+      return { doc, own: ownChanges(doc, () => false) }
+    }
+    const [older, newer] = [record(), record()]
+    keepRecord('/_api/users/ann', '/_api/a#html', older)
+    keepRecord('/_api/users/ann', '/_api/a#html', newer)
+
+    expect([takeRecord('/_api/users/ann', '/_api/a#html'), takeRecord('/_api/users/ann', '/_api/a#html'), takeRecord('/_api/users/ann', '/_api/a#html')]).toEqual([newer, older, undefined])
   })
 })

@@ -1,4 +1,4 @@
-// A site of servers that co-edit one text through its owner: the fake Redis on a fake clock, the fake API, each server's rooms, relay and owner, and windows that type into the text's one room, keeping what is deleted from their docs as the browser's do.
+// A site of servers that co-edit one text through its owner: the fake Redis on a fake clock, the fake API, each server's rooms, relay and owner, and windows that type into the text's one room under their doc's ID and any others they name, keeping what is deleted from their docs as the browser's do.
 import { createPrivateKey } from 'node:crypto'
 import { personKey } from '../../src/runtime/server/access/access'
 import * as Y from 'yjs'
@@ -219,7 +219,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
       await settled()
       return { id, cookie, room, inbox, send: (message: Messages['fromWindow']) => server(at).owning.relay.heard(id, message), close: () => server(at).owning.relay.leave(id) }
     },
-    async open(at: string, cookie = `user-${made + 1}`, { iri = LIVE, canWrite = true, gen, doc = new Y.Doc({ gc: false }), prepare, id = `${at}-window-${++made}` }: { iri?: string, canWrite?: boolean, gen?: number, doc?: Y.Doc, prepare?: (window: Window) => void, id?: string } = {}) {
+    async open(at: string, cookie = `user-${made + 1}`, { iri = LIVE, canWrite = true, gen, doc = new Y.Doc({ gc: false }), ids = [], prepare, id = `${at}-window-${++made}` }: { iri?: string, canWrite?: boolean, gen?: number, doc?: Y.Doc, ids?: number[], prepare?: (window: Window) => void, id?: string } = {}) {
       const room = roomName({ site: SITE, iri: LIVE, field: 'html', gen: gen ?? genOf() })
       const hosted = server(at)
       const seat = hosted.rooms.seat(room)
@@ -257,7 +257,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
         reconnect: (to = at) => site.open(to, cookie, { iri, canWrite, doc }),
       }
       stories.set(id, window)
-      const joined = window.joined = seat.ready.then((): Promise<{ lineage?: number }> | { lineage?: number } => unlinked ? {} : hosted.owning.relay.join({ id, text, iri, room, doc: seat.document, cookie, user: userOf(cookie), canWrite }))
+      const joined = window.joined = seat.ready.then((): Promise<{ lineage?: number }> | { lineage?: number } => unlinked ? {} : hosted.owning.relay.join({ id, text, iri, room, doc: seat.document, ids: new Set([doc.clientID, ...ids]), cookie, user: userOf(cookie), canWrite }))
       prepare?.(window)
       joined.then(({ lineage }) => lineage === undefined && !unlinked && (link = connectWindow(doc, seat.document, id)))
       await settled()

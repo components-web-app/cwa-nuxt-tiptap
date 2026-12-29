@@ -1,4 +1,4 @@
-// The fence a session rejoins through: the join its editor was last built on, or the record of unsaved words an earlier session of its person on its text left in the tab, its person being the one the server last said the cookie names, every record of anyone else dropped, whose own changes each next join takes on, even one built without deciding, what the window last saw of the owner, its last save, the last unlock's take-out and the ops whose deletes it hasn't checked its words against, an unlock's save taken as that only once the window checked its words against the op's edit, the lock-time copy of a join that ended locked, which a rejoin decides on, a rejoin's wait for the owner's hello before it builds, taking no save heard meanwhile as its last and counting an op unlocked meanwhile, merges only its own words, or shows them in the conflict message as they were before those ops, and then settles any Keep mine still pending against the fresh doc, and the record it leaves in the tab when it ends with words unsaved.
+// The fence a session rejoins through: the join its editor was last built on, or the record of unsaved words an earlier session of its person on its text left in the tab, its person being the one the server last said the cookie names, every record of anyone else dropped, and what it was built on dropped unshown when the cookie came to name someone else, whose own changes each next join takes on, even one built without deciding, what the window last saw of the owner, its last save, the last unlock's take-out and the ops whose deletes it hasn't checked its words against, an unlock's save taken as that only once the window checked its words against the op's edit, the lock-time copy of a join that ended locked, which a rejoin decides on, a rejoin's wait for the owner's hello before it builds, taking no save heard meanwhile as its last and counting an op unlocked meanwhile, merges only its own words, or shows them in the conflict message as they were before those ops, and then settles any Keep mine still pending against the fresh doc, and the record it leaves in the tab when it ends with words unsaved.
 import * as Y from 'yjs'
 import type { Conflict, Hello, Seen, TextSessionDeps } from './contracts'
 import { copyOf } from './copy'
@@ -88,6 +88,18 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps }: Fence
     release(decided.kind !== 'conflict')
   }
 
+  function drop() {
+    built = undefined
+    carried = undefined
+    lockedCopy = undefined
+    missed = []
+    seen = undefined
+    base = undefined
+    takeOut = undefined
+    waiting && clearTimeout(waiting.timer)
+    waiting = undefined
+  }
+
   return {
     built: () => built,
     base: () => base,
@@ -96,15 +108,7 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps }: Fence
       const last = built ?? carried
       last?.own.stop()
       user && last?.own.pastBase(base ?? EMPTY) && keepRecord(user, last.text, { doc: last.doc, own: last.own, seen, base })
-      built = undefined
-      carried = undefined
-      lockedCopy = undefined
-      missed = []
-      seen = undefined
-      base = undefined
-      takeOut = undefined
-      waiting && clearTimeout(waiting.timer)
-      waiting = undefined
+      drop()
     },
     carry() {
       carried = built ?? carried
@@ -114,6 +118,10 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps }: Fence
     },
     expect(join: OpenJoin, held: boolean, person: string) {
       waiting && clearTimeout(waiting.timer)
+      if (user !== undefined && user !== person) {
+        ;(built ?? carried)?.own.stop()
+        drop()
+      }
       user = person
       keepRecordsOf(person)
       built || carried || restore(join.text, person)

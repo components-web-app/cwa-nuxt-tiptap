@@ -1,4 +1,4 @@
-// A window's hello asked of its text's owner as an ask naming it, asked again of each new owner until its answer is told, and the owner's answer passed to that window alone once the room here holds the owner's room, or the window told the owner's gen and closed when its room is on another.
+// A window's hello asked of its text's owner as an ask naming it, asked again of each new owner until its answer is told, and the owner's answer, its save of the window's room kept as that room's newest, passed to that window alone once the room here holds the owner's room, or the window told the owner's gen and closed when its room is on another.
 import type { Messages } from '../../co-editing/protocol'
 import type * as Y from 'yjs'
 import { createHelloGate } from './hello-gate'
@@ -10,7 +10,7 @@ type Ask = Extract<OpBody, { type: 'ask' }>
 
 export interface Asking { id: string, room: string, open: boolean }
 
-export function createHellos({ server, send, tell, conn, learn, end, docOf, flush }: {
+export function createHellos({ server, send, tell, conn, learn, end, docOf, flush, based }: {
   server: string
   send: (message: OpBody) => void
   tell: (conn: string, message: Messages['toWindow']) => void
@@ -19,6 +19,7 @@ export function createHellos({ server, send, tell, conn, learn, end, docOf, flus
   end: (conn: string, gen: number) => void
   docOf: (room: string) => Y.Doc | undefined
   flush: (room: string) => Promise<void>
+  based: (room: string, base: Uint8Array) => void
 }) {
   const asks = new Map<string, Ask>()
   const gate = createHelloGate({ docOf, flush })
@@ -46,6 +47,7 @@ export function createHellos({ server, send, tell, conn, learn, end, docOf, flus
         end(window.id, gen)
       }
       else {
+        based(window.room, base)
         gate.pass(window.id, window.room, holds, () => {
           asks.delete(id)
           tell(window.id, { type: 'hello', gen, ops, base, ...(notice && { notice }) })

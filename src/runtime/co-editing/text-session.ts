@@ -16,7 +16,7 @@ import { windowLock } from './lock'
 import { encodeMessage, MISSED_AN_OP } from './protocol'
 import type { Messages } from './protocol'
 import { serverSaves } from './saves'
-import { MAX_EDITOR_IDS, pairOf } from './shared-text'
+import { pairOf } from './shared-text'
 import { askEditorId, connected, genOf, JOIN_MS, noteGen, onSocket } from './socket'
 import type { IdAnswer } from './socket'
 
@@ -204,7 +204,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     grants.set(issued.clientId, pairOf(issued))
     const next = openJoin(text, gen, deps.baseURL, handlers, issued, () => {
       const built = fence.built()
-      return built ? built.own.unsaved(fence.base()).slice(1 - MAX_EDITOR_IDS).flatMap(id => grants.get(id) ?? []) : []
+      return built ? built.own.unsaved(fence.base()).flatMap(id => grants.get(id) ?? []) : []
     })
     locks.set(next, windowLock({
       doc: next.doc,
