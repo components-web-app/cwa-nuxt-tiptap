@@ -72,6 +72,7 @@ export function createSaver(deps: SaverDeps): Saver {
       row = written === 'unknown' ? row : written
     }
     if (into.length && !deps.entry.landed(room, write.input.y, into)) {
+      deps.term.check()
       return 'failed'
     }
     if (clean) {
