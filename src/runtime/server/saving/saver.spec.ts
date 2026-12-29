@@ -78,6 +78,21 @@ describe('where a save goes (test 51)', () => {
     expect([outcome, world.writes().length, sent.map(({ method, path, ifMatch }) => [method, path, ifMatch]), world.room.target.row?.version]).toEqual(['saved', 0, [['PATCH', row.iri, `"${row.version}"`]], row.version + 1])
   })
 
+  test('a state written alone with no answer, read back as landed after a change from outside, keeps the target it was written for', async () => {
+    const world = await drafted()
+    const { version, html, row } = world.room.target
+    world.fault((call) => {
+      const outside = isRowWrite(call)
+      outside && (world.api.draft = { iri: D, html: '<p>Someone else</p>', version: version + 1 })
+      return outside
+    }, 'lands-lost')
+    world.doc.transact(() => world.doc.getMap('other').set('mark', 1), { source: 'window' })
+
+    const outcome = await world.save()
+
+    expect([outcome, world.room.target.version, world.room.target.html, world.room.saved.html, world.room.target.row?.version]).toEqual(['saved', version, html, html, row!.version + 1])
+  })
+
   test('a save with nothing new since the last writes nothing', async () => {
     const world = await drafted()
 
