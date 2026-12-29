@@ -74,7 +74,7 @@ export async function holdText(text: Text, deps: HeldDeps) {
     if (!counts && message.type !== 'unlock') {
       return undefined
     }
-    const passed = ops.heard(message)
+    const passed = ops.heard(message, counts)
     switch (message.type) {
       case 'owner':
         held.highest = message.term

@@ -294,6 +294,17 @@ describe('typing and leaving', () => {
 
     expect([alice.told('lock').map(({ until }) => until), alice.told('unlock').map(({ opId }) => opId)]).toEqual([[60_000], ['op-other', 'op-old']])
   })
+
+  test('an older owner\'s unlock of an op leaves a newer owner\'s lock of that op to reach the windows', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    await world.say({ type: 'owner', server: 'b' }, 3)
+    await world.say({ type: 'unlock', opId: 'keep-1', room: alice.room, ops: 1, changed: true, sv: Y.encodeStateVector(world.roomDoc()), edit: Y.encodeStateAsUpdate(world.roomDoc()), base: Y.encodeSnapshot(Y.emptySnapshot), takeOut: Y.encodeSnapshot(Y.emptySnapshot), prior: Y.encodeSnapshot(Y.emptySnapshot) }, 2)
+
+    await world.say({ type: 'lock', opId: 'keep-1', room: alice.room, until: 60_000 }, 3)
+
+    expect([alice.told('unlock').map(({ opId }) => opId), alice.told('lock').map(({ opId }) => opId)]).toEqual([['keep-1'], ['keep-1']])
+  })
 })
 
 describe('refusals', () => {
