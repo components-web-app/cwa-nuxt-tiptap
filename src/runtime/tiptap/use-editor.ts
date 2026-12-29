@@ -1,4 +1,4 @@
-// Builds the field's TipTap editor, on a join's copy of the text or alone on the field's model, keeping the focus, and the caret after the same characters, put there once, when it is built again, so keys typed before it is ready stay where they went.
+// Builds the field's TipTap editor, on a join's copy of the text or alone on the field's model, keeping the focus, and the caret after the same characters, put there once, when it is built again, so keys typed before it is ready stay where they went, and reading the browser's caret before each message from the room.
 import { Placeholder } from '@tiptap/extensions'
 import { Collaboration } from '@tiptap/extension-collaboration'
 import { CollaborationCaret } from '@tiptap/extension-collaboration-caret'
@@ -17,6 +17,7 @@ import type { Caret } from './focus-keep'
 import type { HeldKeys } from './held-keys'
 import { textOfNode } from './held-text'
 import { applyRemoteContent } from './remote-content'
+import { readCaretBeforeMessages } from './unread-caret'
 import type { CaretUser, caretFor } from './caret'
 
 export interface EditorDeps {
@@ -81,6 +82,7 @@ export function useEditorBuild({ html, site, classes, editable, locked, shownLoc
     const caret = caretKept(previous, focus)
     let rendered = !join
     let settled = false
+    let unreadCaret: (() => void) | undefined
     const settleOnce = (on: Editor) => settled ||= settle(on, caret, focus)
     builtOn.value = join
     const made = new Editor({
@@ -91,10 +93,14 @@ export function useEditorBuild({ html, site, classes, editable, locked, shownLoc
       editable: editable(),
       onCreate: ({ editor: created }) => {
         rendered = true
+        unreadCaret = join && readCaretBeforeMessages(join.provider, created as Editor)
         settleOnce(created as Editor)
         created.view.hasFocus() ? keys?.typeInto(created.view) : keys?.stop()
       },
-      onDestroy: () => keys?.stop(),
+      onDestroy: () => {
+        keys?.stop()
+        unreadCaret?.()
+      },
       onUpdate: ({ editor: changed }) => {
         if (join || !changed.isEditable || !(rendered || changed.view.hasFocus())) {
           return

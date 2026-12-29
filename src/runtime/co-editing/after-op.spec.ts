@@ -17,7 +17,7 @@ function locked(typed?: string, { reached = true } = {}) {
   const copy = new Y.Doc()
   Y.applyUpdate(copy, Y.encodeStateAsUpdate(window.doc))
   const atLock = Y.encodeStateVector(room.doc)
-  const ports = { lockInput: vi.fn(), heldText: vi.fn((doc: Y.Doc) => `${peer(0, Y.encodeStateAsUpdate(doc)).text()} +held`), unlockInput: vi.fn(), clearUndo: vi.fn(), focused: () => false }
+  const ports = { lockInput: vi.fn(), held: vi.fn((doc: Y.Doc) => ({ text: `${peer(0, Y.encodeStateAsUpdate(doc)).text()} +held`, words: doc })), unlockInput: vi.fn(), clearUndo: vi.fn(), focused: () => false }
   const prior = saveOf(room.doc)
   const unlocked = (base = saved, notice?: string, changed = true) => afterOp({ copy, own, changed, sv: Y.encodeStateVector(room.doc), edit: Y.encodeStateAsUpdate(room.doc, atLock), base, prior, ports, ...(notice && { notice }) })?.conflict
   return { room, saved, window, copy, ports, unlocked }
@@ -101,7 +101,7 @@ describe('the base rule at an unlock', () => {
 
     unlocked()
 
-    expect([ports.heldText.mock.calls[0]?.[0] === copy, window.text()]).toEqual([true, 'outside'])
+    expect([ports.held.mock.calls[0]?.[0] === copy, window.text()]).toEqual([true, 'outside'])
   })
 
   test('another window\'s unsaved words an edit removed never show this one the message', () => {
@@ -123,7 +123,7 @@ function landedFirst(typed: string) {
   const own = ownChanges(window.doc, fromRoom)
   window.set(D(P(typed)))
   sync(window, room)
-  const ports = { lockInput: vi.fn(), heldText: vi.fn((doc: Y.Doc) => peer(0, Y.encodeStateAsUpdate(doc)).text()), unlockInput: vi.fn(), clearUndo: vi.fn(), focused: () => false }
+  const ports = { lockInput: vi.fn(), held: vi.fn((doc: Y.Doc) => ({ text: peer(0, Y.encodeStateAsUpdate(doc)).text(), words: doc })), unlockInput: vi.fn(), clearUndo: vi.fn(), focused: () => false }
   let prior = saveOf(room.doc)
   let atLock = Y.encodeStateVector(room.doc)
   return {
@@ -212,7 +212,7 @@ describe('the check at an unlock whose lock never came', () => {
       fragment.insert(0, [paragraph])
     }, 'restore')
     const edit = Y.encodeStateAsUpdate(room.doc, atLock)
-    const ports = { heldText: (doc: Y.Doc) => peer(0, Y.encodeStateAsUpdate(doc)).text() }
+    const ports = { held: (doc: Y.Doc) => ({ text: peer(0, Y.encodeStateAsUpdate(doc)).text(), words: doc }) }
     return {
       room,
       window,
@@ -267,7 +267,7 @@ describe('the check at an unlock whose lock never came', () => {
     const copy = new Y.Doc({ gc: false })
     Y.applyUpdate(copy, Y.encodeStateAsUpdate(window.doc))
 
-    const shown = afterUnheld({ copy, own, changed: true, edit, base: first, prior, ports: { heldText: (doc: Y.Doc) => peer(0, Y.encodeStateAsUpdate(doc)).text() } })
+    const shown = afterUnheld({ copy, own, changed: true, edit, base: first, prior, ports: { held: (doc: Y.Doc) => ({ text: peer(0, Y.encodeStateAsUpdate(doc)).text(), words: doc }) } })
 
     expect(shown?.conflict.text).toBe('alpha beta mine gamma delta')
   })
@@ -306,7 +306,7 @@ describe('the check at an unlock whose lock never came', () => {
     const copy = new Y.Doc({ gc: false })
     Y.applyUpdate(copy, Y.encodeStateAsUpdate(window))
 
-    const shown = afterUnheld({ copy, own, changed: true, edit, base: first, prior, ports: { heldText: (doc: Y.Doc) => doc.getXmlFragment('default').toString() } })
+    const shown = afterUnheld({ copy, own, changed: true, edit, base: first, prior, ports: { held: (doc: Y.Doc) => ({ text: doc.getXmlFragment('default').toString(), words: doc }) } })
 
     expect(shown?.conflict.text).toBe('<blockquote><paragraph>alpha</paragraph><paragraph>mine</paragraph></blockquote>')
   })

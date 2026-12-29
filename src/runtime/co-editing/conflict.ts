@@ -1,5 +1,5 @@
-// The conflict message a session shows through the field saver: Keep mine starts a `keep` op with the window's words and what its join holds of the room, and shows them again, one message at a time, if it fails or its unlock or a rejoin leaves theirs, Use theirs drops them, and Copy copies them.
-import { shallowRef } from 'vue'
+// The conflict message a session shows through the field saver: Keep mine starts a `keep` op with the window's words and what its join holds of the room, says while any it started is unanswered, and shows them again, one message at a time, if it fails or its unlock or a rejoin leaves theirs, Use theirs drops them, and Copy copies them.
+import { ref, shallowRef } from 'vue'
 import * as Y from 'yjs'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
 import type { Conflict } from './contracts'
@@ -22,7 +22,9 @@ export function useConflict({ saver, room, copy, tookTheirs, started }: Conflict
   const conflict = shallowRef<Conflict>()
   let words: Y.Doc | undefined
   const keeping = new Map<string, Kept>()
+  const running = ref(false)
   const again: Kept[] = []
+  const counted = () => running.value = keeping.size > 0
 
   function show(shown: Conflict, from: Y.Doc) {
     conflict.value = shown
@@ -49,6 +51,7 @@ export function useConflict({ saver, room, copy, tookTheirs, started }: Conflict
     const opId = newOpId()
     const kept = { shown: open, words }
     keeping.set(opId, kept)
+    counted()
     drop()
     started(opId)
     into.send({ type: 'start', opId, op: { kind: 'keep', room: into.name, update: Y.encodeStateAsUpdate(kept.words), seen: into.seen() } })
@@ -72,6 +75,7 @@ export function useConflict({ saver, room, copy, tookTheirs, started }: Conflict
     const kept = keeping.get(opId)
     if (kept) {
       keeping.delete(opId)
+      counted()
       again.push(notice ? { ...kept, shown: { ...kept.shown, notice } } : kept)
       next()
     }
@@ -79,6 +83,7 @@ export function useConflict({ saver, room, copy, tookTheirs, started }: Conflict
 
   function unlocked(opId: string, text: string) {
     text === keeping.get(opId)?.shown.text ? keeping.delete(opId) : failed(opId)
+    counted()
   }
 
   return {
@@ -88,6 +93,7 @@ export function useConflict({ saver, room, copy, tookTheirs, started }: Conflict
     },
     drop() {
       keeping.clear()
+      counted()
       again.length = 0
       drop()
     },
@@ -97,6 +103,7 @@ export function useConflict({ saver, room, copy, tookTheirs, started }: Conflict
     failed,
     unlocked,
     keeping: () => keeping.size > 0,
+    running,
     rejoined: (text: string) => [...keeping.keys()].forEach(opId => unlocked(opId, text)),
   }
 }

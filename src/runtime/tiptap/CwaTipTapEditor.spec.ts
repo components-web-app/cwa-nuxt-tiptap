@@ -465,7 +465,7 @@ describe('CwaTipTapEditor: keys pressed before the shared text arrives', () => {
     sessions.timing.helloMs = 60_000
     const { editor, ready, session: fake } = await selecting()
     let text: string | undefined
-    onSharedFocus(editor, () => fake.unlock({ conflict: (_, copy) => ({ text: text = fake.deps.ports.heldText(copy) }) }))
+    onSharedFocus(editor, () => fake.unlock({ conflict: (_, copy) => ({ text: text = fake.deps.ports.held(copy).text }) }))
 
     press('m')
     await ready()
@@ -484,7 +484,7 @@ describe('CwaTipTapEditor: keys pressed before the shared text arrives', () => {
     press('!')
     await wait(20)
     let text: string | undefined
-    fake.unlock({ conflict: (_, copy) => ({ text: text = fake.deps.ports.heldText(copy) }) })
+    fake.unlock({ conflict: (_, copy) => ({ text: text = fake.deps.ports.held(copy).text }) })
 
     expect([text, editor().getHTML()]).toEqual(['Hellomy! there', '<p>Hello there</p>'])
   })

@@ -188,6 +188,17 @@ describe('the gens a tab knows', () => {
 
     expect([start, raised, genOf('/_api/a#html'), knownTexts().sort()]).toEqual([0, 3, 1, ['/_api/a#html', '/_api/b#html']])
   })
+
+  test('still name a text whose providers were all let go, so an action on it still reaches its owner, until the tab signs out', async () => {
+    const opened = open('/_api/b#html', 'site.test/_api/b#html@0', '/')
+    opened.release(true)
+    await vi.advanceTimersByTimeAsync(0)
+    const kept = knownTexts()
+
+    closeTabSocket()
+
+    expect([fake(opened.provider).destroyed, kept, knownTexts()]).toEqual([true, ['/_api/b#html'], []])
+  })
 })
 
 describe('the records of unsaved words a tab keeps', () => {

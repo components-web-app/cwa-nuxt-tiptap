@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { API, LOCKED, START, conflict, control, count, editor, expect, field, fieldState, held, holdActions, notice, outcome, plain, releaseActions, stored, test, text, version } from './fixtures'
+import { API, LOCKED, START, conflict, control, count, editor, expect, field, fieldState, held, holdActions, notice, outcome, plain, releaseActions, restore, stored, test, text, version } from './fixtures'
 import { hashText } from '../../src/runtime/server/text/hash'
 import { DELETED_DRAFT, deleteDraft, done, edit, everyStored, expectEditable, inOrder, problems, publishNow, typeAtEnd, watch } from './scenarios'
 
@@ -600,4 +600,117 @@ test('touch: the text panel stays open across a publish made in another window',
   await expect(panel).toBeVisible()
   expect(await touch.evaluate(() => (window as unknown as { panelGone: boolean }).panelGone)).toBe(false)
   await context.close()
+})
+
+async function typeEach(page: Page, words: string[], typed: { count: number }) {
+  for (const word of words) {
+    await page.keyboard.type(` ${word}`, { delay: 30 })
+    typed.count++
+    await page.waitForTimeout(120)
+  }
+}
+
+const tokens = (letter: string) => Array.from({ length: 30 }, (_, index) => `${letter}${String(index).padStart(2, '0')}z`)
+const once = async (words: string[]) => counted(plain(await stored()), words)
+
+test('sbp publish: keys the publisher types while their own Publish runs, which deselects their text once the API has published it, are all stored once and in order, and the text is then read-only', async ({ site, open }) => {
+  const a = await open(site, { path: `${STATES}&publishdeselects` })
+  const errors = problems(a)
+  await draftWith(a, 'warm')
+  const words = tokens('p')
+  const typed = { count: 0 }
+  const typing = typeEach(a, words, typed)
+  await expect(editor(a)).toContainText('p05z')
+  await holdActions(a)
+  await a.evaluate(() => void (window as unknown as { publish: () => Promise<void> }).publish())
+  await expect(held(a)).toBeVisible({ timeout: 10_000 })
+  const lockedAt = typed.count
+  await expect.poll(() => typed.count, { timeout: 10_000 }).toBeGreaterThan(lockedAt + 4)
+  await releaseActions(a)
+  await typing
+
+  const kept = words.slice(0, lockedAt + 4)
+  await expect(outcome(a)).toHaveText('publish done', { timeout: 20_000 })
+  await expect.poll(() => once(kept), { timeout: 20_000 }).toEqual(kept.map(() => 1))
+  expect([inOrder(plain(await stored()), kept.map(word => ` ${word}`)), await field(a).getAttribute('contenteditable'), errors]).toEqual([[], 'false', []])
+})
+
+test('sbp delete: a window typing while another deletes its draft, which deselects it once the API has deleted it, is told "Deleted by admin", and every key it pressed during the delete goes into the next draft once', async ({ site, open }) => {
+  const [a, b] = [await open(site, { path: `${STATES}&removaldeselects` }), await open(site, { path: STATES })]
+  const errors = [...problems(a, DELETED_DRAFT), ...problems(b, DELETED_DRAFT)]
+  await draftWith(b, 'warm')
+  await expect(version(a)).toHaveText('Draft', { timeout: 20_000 })
+  await typeAtEnd(a, ' go')
+  const words = tokens('d')
+  const typed = { count: 0 }
+  const typing = typeEach(a, words, typed)
+  await expect(editor(a)).toContainText('d05z')
+  await holdActions(b)
+  await deleteDraft(b)
+  await expect(held(a)).toBeVisible({ timeout: 10_000 })
+  const lockedAt = typed.count
+  await expect.poll(() => typed.count, { timeout: 10_000 }).toBeGreaterThan(lockedAt + 4)
+  await releaseActions(b)
+  await typing
+
+  const during = words.slice(lockedAt + 1, lockedAt + 4)
+  await expect(notice(a)).toHaveText('Deleted by admin', { timeout: 20_000 })
+  await expect.poll(() => once(during), { timeout: 20_000 }).toEqual(during.map(() => 1))
+  expect([await field(a).getAttribute('contenteditable'), await conflict(a).count(), errors]).toEqual(['false', 0, []])
+})
+
+test('sbp restore: a restore from a window whose editor on the text has closed, while the same admin types in another window, saves the typist\'s words first, says "Restored by admin", asks nothing, and every key pressed during and after it is stored once', async ({ site, open }) => {
+  const [a, b] = [await open(site, { path: STATES }), await open(site, { path: STATES })]
+  const errors = [...problems(a), ...problems(b)]
+  await draftWith(a, 'warm')
+  await expect.poll(() => text(b), { timeout: 20_000 }).toContain('warm')
+  await done(a)
+  await expect(editor(a)).toHaveCount(0)
+  await typeAtEnd(b, ' go')
+  const words = tokens('r')
+  const typed = { count: 0 }
+  const typing = typeEach(b, words, typed)
+  await expect(editor(b)).toContainText('r05z')
+  await holdActions(a)
+  await restore(a, '<p>Restored text</p>')
+  await expect(held(b)).toBeVisible({ timeout: 10_000 })
+  const lockedAt = typed.count
+  await expect.poll(() => typed.count, { timeout: 10_000 }).toBeGreaterThan(lockedAt + 4)
+  await releaseActions(a)
+  await typing
+
+  const after = words.slice(lockedAt + 1)
+  await expect(outcome(a)).toHaveText('restore done', { timeout: 20_000 })
+  await expect(notice(b)).toHaveText('Restored by admin', { timeout: 20_000 })
+  await expect.poll(() => once(after), { timeout: 20_000 }).toEqual(after.map(() => 1))
+  const { writes } = await control()
+  const restoredAt = writes.findIndex((write: { html?: string }) => write.html === '<p>Restored text</p>')
+  const saved = plain(String(writes.slice(0, restoredAt).filter((write: { html?: string }) => write.html).at(-1)?.html))
+  const before = words.slice(0, lockedAt - 1)
+  expect([before.filter(word => !saved.includes(word)), plain(await stored()).includes('Restored text'), await conflict(b).count(), errors]).toEqual([[], true, 0, []])
+})
+
+test('sbp keep mine: keys held while a change from outside runs are in the conflict message, and Keep mine stores them after the words before, once each, and closes the message for good', async ({ site, open }) => {
+  const b = await open(site, { path: STATES })
+  const errors = problems(b)
+  await draftWith(b, 'warm')
+  await typeAtEnd(b, ' go')
+  const words = tokens('k')
+  const typed = { count: 0 }
+  const typing = typeEach(b, words, typed)
+  await expect(editor(b)).toContainText('k03z')
+  await control({ set: { delay: 600 } })
+  await control({ outside: '<p>Written by the API</p>' })
+  await expect(held(b)).toBeVisible({ timeout: 10_000 })
+  const lockedAt = typed.count
+  await expect(conflict(b)).toBeVisible({ timeout: 20_000 })
+  const shownAt = typed.count
+  await control({ set: { delay: 0 } })
+  await typing
+  await b.getByRole('button', { name: 'Keep mine' }).click()
+
+  const kept = words.slice(0, shownAt)
+  await expect.poll(() => once(kept), { timeout: 20_000 }).toEqual(kept.map(() => 1))
+  await b.waitForTimeout(3_000)
+  expect([shownAt > lockedAt, inOrder(plain(await stored()), kept.map(word => ` ${word}`)), await conflict(b).count(), errors]).toEqual([true, [], 0, []])
 })

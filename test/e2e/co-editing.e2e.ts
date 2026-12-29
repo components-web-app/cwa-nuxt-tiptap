@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 import { START, conflict, control, count, editor, expect, expectEverywhere, field, fieldState, held, holdActions, keepingMine, ladder, networkOf, notice, outcome, plain, releaseActions, restore, stored, test, text, typeWords, version } from './fixtures'
-import { expectEditable, publishNow, watch } from './scenarios'
+import { deliverOnNextKey, expectEditable, heldMessages, lateCaret, publishNow, watch } from './scenarios'
 
 const OLD = '<p>An old version</p>'
 
@@ -539,4 +539,25 @@ test('a 500 at the cut leaves everyone editable, publishes nothing, and saves th
   const after = await typeWords(b, 'v', 2, 'end')
   await expectEverywhere([a, b], ['a00', 'a01', ...typed, ...after], 30_000)
   expect([(await control()).published, (await control()).live.html, await conflict(a).count(), await conflict(b).count()]).toEqual([0, START, 0, 0])
+})
+
+test('a click and End made just before another person\'s typing arrives still place the caret, before the browser has reported them', async ({ site, open }) => {
+  await control({ reset: { live: { html: '<p>First</p><p>Second line</p>' } }, set: { reword: 'none' } })
+  const [a, b] = [await open(site), await open(site)]
+  await a.locator('.ProseMirror p').first().click()
+  await a.keyboard.press('End')
+  await lateCaret(a)
+  await a.locator('.ProseMirror p').last().click({ position: { x: 2, y: 4 } })
+  await a.keyboard.press('End')
+  const before = await heldMessages(a)
+  await b.locator('.ProseMirror p').first().click()
+  await b.keyboard.press('End')
+  await b.keyboard.type('Z')
+  await expect.poll(() => heldMessages(a)).toBeGreaterThan(before)
+  await b.waitForTimeout(500)
+  await deliverOnNextKey(a)
+  await a.keyboard.type('X')
+
+  await expect.poll(() => text(a)).toBe('FirstZSecond lineX')
+  await expect.poll(() => text(b)).toBe('FirstZSecond lineX')
 })
