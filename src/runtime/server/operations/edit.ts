@@ -1,4 +1,4 @@
-// Makes an operation's change as one transaction, taking out again any copies it puts back that it is told to, in the text's room through its room entry or in a copy of it to go into the room once saved, takes in that same step what the unlock carries and the save needs, and credits it to nobody, or to whoever chose it, and saves it: a row write when it holds its target's stored text, a copy's taken as saved unless that write was refused, otherwise a save as someone who typed.
+// Makes an operation's change as one transaction through the text's room entry, taking out again any copies it puts back that it is told to, in the text's room or in a copy of it to go into the room once saved, takes in that same step what the unlock carries and the save needs, and credits it to nobody, or to whoever chose it, and saves it: a row write when it holds its target's stored text, a copy's taken as saved unless that write was refused, otherwise a save as someone who typed.
 import * as Y from 'yjs'
 import type { Fresh, Html, OwnerCore, SaveInput, SaveOutcome, Saved, Target } from '../owner/core'
 import type { Holder } from '../saving/proxy'
@@ -35,31 +35,27 @@ function stripOut(transaction: Y.Transaction, strip: DeleteSet) {
   Y.iterateDeletedStructs(transaction, held, struct => struct instanceof Y.Item && !struct.deleted && struct.delete(transaction))
 }
 
-function editIn(core: OwnerCore, doc: Y.Doc, transact: (make: (transaction: Y.Transaction) => void) => void, change: Change, from: Uint8Array, user?: string): Edited {
-  let edited: Edited | undefined
+function editIn(core: OwnerCore, into: { doc: Y.Doc }, change: Change, from: Uint8Array, user?: string): Edited {
+  const { doc } = into
   const was = Y.snapshot(doc)
-  transact((transaction) => {
-    const prior = Y.encodeSnapshot(was)
-    const before = Y.encodeStateVector(doc)
+  const before = Y.encodeStateVector(doc)
+  const edited = core.entry.editIn(into, (transaction): Edited => {
     if (change && 'html' in change) {
       core.texts.toHtml(doc) === change.html || core.texts.replace(doc, change.html)
     }
-    else if (change) {
-      Y.applyUpdate(doc, change.update)
-      change.strip && stripOut(transaction, change.strip)
-    }
+    change && 'strip' in change && change.strip && stripOut(transaction, change.strip)
     const sv = Y.encodeStateVector(doc)
-    edited = { changed: transaction.deleteSet.clients.size > 0 || !same(sv, before), sv, edit: Y.encodeStateAsUpdate(doc, from), prior, state: taken(core, doc) }
-  })
-  core.credit(changeOf(was, edited!.state.snapshot), user)
-  return edited!
+    return { changed: transaction.deleteSet.clients.size > 0 || !same(sv, before), sv, edit: Y.encodeStateAsUpdate(doc, from), prior: Y.encodeSnapshot(was), state: taken(core, doc) }
+  }, change && 'update' in change ? change.update : undefined)
+  core.credit(changeOf(was, edited.state.snapshot), user)
+  return edited
 }
 
-export const applyEdit = (core: OwnerCore, change: Change, from: Uint8Array, user?: string) => editIn(core, core.room().doc, make => core.entry.editIn(core.room(), make), change, from, user)
+export const applyEdit = (core: OwnerCore, change: Change, from: Uint8Array, user?: string) => editIn(core, core.room(), change, from, user)
 
 export function forkEdit(core: OwnerCore, change: Change, from: Uint8Array, user?: string) {
   const fork = forkOf(core.room().doc)
-  const edited = editIn(core, fork, make => fork.transact(make, core.origin), change, from, user)
+  const edited = editIn(core, { doc: fork }, change, from, user)
   fork.destroy()
   return edited
 }

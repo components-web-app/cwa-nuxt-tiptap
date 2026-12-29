@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
+import { REDIS } from '../../../../test/utils/fake-rooms'
 import { createRelayWorld, roomAt, typeInto } from '../../../../test/utils/relay-world'
 
 const BASE = Y.encodeSnapshot(Y.emptySnapshot)
@@ -101,7 +102,7 @@ describe('a window\'s hello', () => {
 
     await world.say({ type: 'hello', id: ask!.id, gen: 0, ops: 1, base: BASE, holds: Y.encodeSnapshot(Y.snapshot(owner)) })
     const before = alice.told('hello').length
-    Y.applyUpdate(world.roomDoc(), Y.encodeStateAsUpdate(owner))
+    Y.applyUpdate(world.roomDoc(), Y.encodeStateAsUpdate(owner), REDIS)
     await world.advance(0)
 
     expect([before, alice.told('hello').length]).toEqual([0, 1])
@@ -136,7 +137,7 @@ describe('a window\'s hello', () => {
     await world.say({ type: 'owner', server: 'b' }, 2)
     const asked = world.of('ask').map(({ id, term }) => ({ id, term }))
     await world.say({ type: 'hello', id: ask!.id, gen: 0, ops: 2, base: BASE, holds: HOLDS }, 2)
-    Y.applyUpdate(world.roomDoc(), Y.encodeStateAsUpdate(ahead))
+    Y.applyUpdate(world.roomDoc(), Y.encodeStateAsUpdate(ahead), REDIS)
     await world.advance(0)
 
     expect([asked, alice.told('hello').map(({ ops }) => ops)]).toEqual([[{ id: ask!.id, term: 0 }, { id: ask!.id, term: 2 }], [2]])
@@ -152,7 +153,7 @@ describe('a window\'s hello', () => {
 
     await world.say({ type: 'hello', id: ask!.id, gen: 0, ops: 1, base: BASE, holds: Y.encodeSnapshot(Y.snapshot(ahead)) })
     await world.say({ type: 'lineage', room: roomAt(1), gen: 1 })
-    Y.applyUpdate(world.roomDoc(), Y.encodeStateAsUpdate(ahead))
+    Y.applyUpdate(world.roomDoc(), Y.encodeStateAsUpdate(ahead), REDIS)
     await world.advance(0)
 
     expect([alice.told('hello'), alice.closed]).toEqual([[], 'lineage'])

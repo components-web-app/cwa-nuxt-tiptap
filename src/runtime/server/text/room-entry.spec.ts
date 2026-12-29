@@ -124,4 +124,12 @@ describe('room entry', () => {
 
     expect([made, texts.toHtml(doc), changes]).toEqual(['made', '<p>Edited</p>', [OWNER]])
   })
+
+  test('an op\'s take-out goes in with its edit as one change under the owner\'s origin, before the edit reads the room', () => {
+    const { entry, doc, room, changes } = world()
+    const takeOut = Y.encodeStateAsUpdate(stateOf('<p>Taken out</p>'))
+    const read = entry.editIn(room, transaction => texts.toHtml(transaction.doc), takeOut)
+
+    expect([read, texts.toHtml(doc), changes]).toEqual(['<p>Taken out</p>', '<p>Taken out</p>', [OWNER]])
+  })
 })

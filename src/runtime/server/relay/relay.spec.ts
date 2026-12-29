@@ -1,6 +1,7 @@
 import { describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { deferred } from '../../../../test/utils/deferred'
+import { REDIS } from '../../../../test/utils/fake-rooms'
 import { createRelayWorld, LIVE, roomAt, SITE, textIn } from '../../../../test/utils/relay-world'
 import type { RelayWindow, RelayWorld } from '../../../../test/utils/relay-world'
 import { afterUnheld } from '../../co-editing/after-op'
@@ -621,7 +622,7 @@ describe('seed regressions', () => {
     const room = world.roomDoc()
     const prior = Y.encodeSnapshot(Y.snapshot(room))
     const from = Y.encodeStateVector(room)
-    room.getXmlFragment('default').delete(0, 1)
+    room.transact(() => room.getXmlFragment('default').delete(0, 1), REDIS)
     await world.advance(0)
     const removed = textIn(alice.doc)
 

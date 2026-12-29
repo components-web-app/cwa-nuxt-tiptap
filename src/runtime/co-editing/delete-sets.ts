@@ -1,6 +1,6 @@
 // Reads and combines Yjs delete sets, range by range: their ranges, size, overlaps, unions, differences, coverage, the part of them a state vector holds, the parts another delete set holds or lacks, the copies an undo made of a part of them, the deleted items of a doc that lie inside items a delete set deletes, an op's own deletes and inserts beside the room it changed with the save and take-out its unlock carried, the deletes one save made past another as an op saved by the first, and a doc as it was without some deletes and inserts, keeping inserts that its kept items stand on.
 import * as Y from 'yjs'
-import { copyOf } from './copy'
+import { copyAt, copyOf } from './copy'
 
 export type DeleteSet = Y.Snapshot['ds']
 
@@ -177,7 +177,7 @@ export function stateBefore(doc: Y.Doc, undone: DeleteSet, upTo: ReadonlyMap<num
   const caps = new Map(upTo)
   for (;;) {
     const sv = new Map([...now.sv].map(([client, clock]) => [client, Math.min(clock, caps.get(client) ?? clock)]))
-    const before = Y.createDocFromSnapshot(origin, Y.createSnapshot(minus(below(now.ds, sv), undone), sv), new Y.Doc({ gc: false }))
+    const before = copyAt(origin, Y.createSnapshot(minus(below(now.ds, sv), undone), sv))
     const capped = [...before.store.pendingStructs?.missing.keys() ?? []].filter(client => caps.delete(client))
     if (!capped.length) {
       origin.destroy()

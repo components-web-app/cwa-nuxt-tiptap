@@ -168,7 +168,6 @@ export function createOwner(deps: OwnerDeps) {
     text,
     server,
     clock,
-    origin,
     texts,
     term,
     ops: counter.ops,
