@@ -34,7 +34,7 @@ describe('a refused typist', () => {
     bob.refuse()
     await site.advance(100)
 
-    expect(heard.filter(({ type }) => type === 'refused').map(({ undo, seen, change, ...rest }) => [rest, undo.length > 0, seen.length > 0, change.length > 0])).toEqual([[{ type: 'refused', term: 0, conn: bob.id, room: bob.room, clientIds: [bob.doc.clientID], copies: [] }, true, true, true]])
+    expect(heard.filter(({ type }) => type === 'refused').map(({ undo, seen, change, ...rest }) => [rest, undo.length > 0, seen.length > 0, change.length > 0])).toEqual([[{ type: 'refused', term: 0, server: 'b', conn: bob.id, room: bob.room, clientIds: [bob.doc.clientID], copies: [] }, true, true, true]])
   })
 
   test('a refused person\'s unsaved typing is undone with their own UndoManager, keeping everyone else\'s', async () => {

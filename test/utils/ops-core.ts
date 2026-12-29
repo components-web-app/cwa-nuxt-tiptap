@@ -127,7 +127,7 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
       pipeline = made
       return made
     },
-    done: (opId: string, ok: boolean, person = 'admin') => pipeline?.heard({ type: 'done', term: 1, opId, ok, person }),
+    done: (opId: string, ok: boolean, person = 'admin') => pipeline?.heard({ type: 'done', term: 1, server: 'a', opId, ok, person }),
     start(op: Operation, { opId = 'op-1', person = 'admin', server = 'a', conn = 'a-admin', user }: { opId?: string, person?: string, server?: string, conn?: string, user?: string } = {}) {
       persons.set(opId, person)
       pipeline!.start({ type: 'start', term: 1, server, conn, person, user: user ?? `/_api/_/users/${person}`, opId, op })

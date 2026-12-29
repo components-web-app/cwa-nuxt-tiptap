@@ -1,4 +1,4 @@
-// One relay's part in a text's operations: a lock older than the newest heard, by term and then until, ignored, each lock passed to its windows in the room unless its unlock was already heard, a lock for another op ending any whose unlock it missed as expired, a window joining during it locked too, the ack sent once every answer is covered or cut, the unlock's edit applied to its doc before the unlock is passed on, one from an outranked owner whose lock it no longer holds passed on without ending or barring any lock of that op, an expired lock ending its windows' joins, go and fail passed to the starter, and a start whose unlock was heard never sent again.
+// One relay's part in a text's operations: a lock older than the newest heard, by term and then until, ignored, each lock passed to its windows in the room unless its unlock was already heard, a lock for another op, or Redis no longer holding it, ending any whose unlock it missed as expired, a window joining during it locked too, the ack sent once every answer is covered or cut, the unlock's edit applied to its doc before the unlock is passed on, one from an outranked owner whose lock it no longer holds passed on without ending or barring any lock of that op, an expired lock ending its windows' joins, go and fail passed to the starter, and a start whose unlock was heard never sent again.
 import * as Y from 'yjs'
 import type { Messages, Operation } from '../../co-editing/protocol'
 import type { Clock } from '../owner/ports'
@@ -145,7 +145,7 @@ export function createRelayOps({ server, clock, conns, docOf, send, tell, close,
     leaving(conn: OpConnection) {
       locks.forEach(held => held.answers.gone(conn.id))
       ;[...starts].filter(([, started]) => started.conn === conn.id).forEach(([opId, started]) => {
-        started.went || send({ type: 'done', opId, ok: false, person: started.person })
+        started.went || send({ type: 'done', server, opId, ok: false, person: started.person })
         starts.delete(opId)
       })
     },
@@ -157,9 +157,10 @@ export function createRelayOps({ server, clock, conns, docOf, send, tell, close,
       starts.forEach((started, opId) => started.went || send({ type: 'start', server, conn: started.conn, person: started.person, user: started.user, opId, op: started.op }))
     },
     done(conn: OpConnection, opId: string, ok: boolean) {
-      send({ type: 'done', opId, ok, person: conn.person })
+      send({ type: 'done', server, opId, ok, person: conn.person })
       starts.delete(opId)
     },
+    missed: (opIds: string[]) => opIds.forEach(expired),
     lockIds: () => [...locks.keys()],
     holdsLock: () => locks.size > 0,
     stop() {

@@ -36,12 +36,12 @@ export interface Messages {
     | { type: 'start', term: number, server: string, conn: string, person: string, user: string, opId: string, op: Operation }
     | { type: 'go', term: number, opId: string }
     | { type: 'fail', term: number, opId: string, reason: string }
-    | { type: 'done', term: number, opId: string, ok: boolean, person: string }
-    | { type: 'refused', term: number, conn: string, room: string, clientIds: number[], undo: Uint8Array, seen: Uint8Array, change: Uint8Array, copies: number[] }
+    | { type: 'done', term: number, server: string, opId: string, ok: boolean, person: string }
+    | { type: 'refused', term: number, server: string, conn: string, room: string, clientIds: number[], undo: Uint8Array, seen: Uint8Array, change: Uint8Array, copies: number[] }
     | { type: 'barred', term: number, person: string }
     | { type: 'here', term: number, server: string, conns: Record<string, string> }
     | { type: 'left', term: number, server: string, conn: string, room: string, update: Uint8Array }
-    | { type: 'refresh', term: number, iri: string }
+    | { type: 'refresh', term: number, server: string, iri: string }
     | { type: 'ask', term: number, id: string, server: string, conn: string, room: string }
     | { type: 'hello', term: number, id: string, gen: number, ops: number, base: Uint8Array, holds: Uint8Array, notice?: string }
     | { type: 'lineage', term: number, room: string, gen: number }
@@ -84,12 +84,12 @@ const shapes: { [H in Hop]: Record<string, Shape> } = {
     start: { term: 'count', server: 'text', conn: 'text', person: 'text', user: 'text', opId: 'text', op: 'op' },
     go: { term: 'count', opId: 'text' },
     fail: { term: 'count', opId: 'text', reason: 'text' },
-    done: { term: 'count', opId: 'text', ok: 'flag', person: 'text' },
-    refused: { term: 'count', conn: 'text', room: 'text', clientIds: 'counts', undo: 'bytes', seen: 'bytes', change: 'bytes', copies: 'counts' },
+    done: { term: 'count', server: 'text', opId: 'text', ok: 'flag', person: 'text' },
+    refused: { term: 'count', server: 'text', conn: 'text', room: 'text', clientIds: 'counts', undo: 'bytes', seen: 'bytes', change: 'bytes', copies: 'counts' },
     barred: { term: 'count', person: 'text' },
     here: { term: 'count', server: 'text', conns: 'textsBy' },
     left: { term: 'count', server: 'text', conn: 'text', room: 'text', update: 'bytes' },
-    refresh: { term: 'count', iri: 'text' },
+    refresh: { term: 'count', server: 'text', iri: 'text' },
     ask: { term: 'count', id: 'text', server: 'text', conn: 'text', room: 'text' },
     hello: { term: 'count', id: 'text', gen: 'count', ops: 'count', base: 'bytes', holds: 'bytes', notice: 'text?' },
     lineage: { term: 'count', room: 'text', gen: 'count' },

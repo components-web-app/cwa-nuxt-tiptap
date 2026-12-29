@@ -102,7 +102,7 @@ describe('what a text\'s owner hears', () => {
     const old = 'example.com/c/1#html@1'
     const [undo, seen] = [new Uint8Array([1]), new Uint8Array([2])]
     heard.heard(typedBy('b', 'c2', { room: old, term: 5 }))
-    heard.heard(op({ type: 'refused', conn: 'c1', room: NAME, clientIds: [4], undo, seen, change: new Uint8Array(), copies: [7] }))
+    heard.heard(op({ type: 'refused', server: 'b', conn: 'c1', room: NAME, clientIds: [4], undo, seen, change: new Uint8Array(), copies: [7] }))
     heard.heard(op({ type: 'ask', id: 'w1', server: 'b', conn: 'c3', room: NAME }))
     const before = [sent.length, pipeline.refuse.mock.calls.length, people.readers().length]
     load()
@@ -130,7 +130,7 @@ describe('what a text\'s owner hears', () => {
   test('a refresh still reading holds back nothing heard after it', () => {
     const { heard, sent, deps } = world()
     deps.reads.fresh.mockImplementationOnce(() => new Promise<Fresh>(() => {}))
-    heard.heard(op({ type: 'refresh', iri: '/c/1' }))
+    heard.heard(op({ type: 'refresh', server: 'b', iri: '/c/1' }))
     heard.heard(op({ type: 'ask', id: 'w1', server: 'b', conn: 'c1', room: NAME }))
 
     expect(sent.map(message => message.type)).toEqual(['hello'])
@@ -170,7 +170,7 @@ describe('what a text\'s owner hears', () => {
     const deleted = world({ fresh: gone })
     const drafted = world()
     drafted.deps.reads.fresh.mockImplementation(async (iri: string) => (iri === '/c/1' ? live : gone))
-    ;[deleted, drafted].forEach(({ heard }) => heard.heard(op({ type: 'refresh', iri: '/c/1' })))
+    ;[deleted, drafted].forEach(({ heard }) => heard.heard(op({ type: 'refresh', server: 'b', iri: '/c/1' })))
     await new Promise(resolve => setImmediate(resolve))
     await new Promise(resolve => setImmediate(resolve))
 
@@ -187,7 +187,7 @@ describe('what a text\'s owner hears', () => {
       }
       return { gone: true }
     })
-    heard.heard(op({ type: 'refresh', iri: '/c/1' }))
+    heard.heard(op({ type: 'refresh', server: 'b', iri: '/c/1' }))
     await new Promise(resolve => setImmediate(resolve))
     await new Promise(resolve => setImmediate(resolve))
     process.off('unhandledRejection', unhandled)
@@ -198,7 +198,7 @@ describe('what a text\'s owner hears', () => {
   test('a refresh runs an outside op only when the stored HTML isn\'t the room\'s last saved HTML', async () => {
     const same = world()
     const other = world({ fresh: { gone: false, iri: '/c/2', draft: true, version: 3, html: '<p>Elsewhere</p>', row: undefined, item: {} } })
-    ;[same, other].forEach(({ heard }) => heard.heard(op({ type: 'refresh', iri: '/c/1' })))
+    ;[same, other].forEach(({ heard }) => heard.heard(op({ type: 'refresh', server: 'b', iri: '/c/1' })))
     await new Promise(resolve => setImmediate(resolve))
 
     expect([same.pipeline.outside.mock.calls.length, other.pipeline.outside.mock.calls.length, other.deps.reads.fresh.mock.calls[0]]).toEqual([0, 1, ['/c/2']])
@@ -213,7 +213,7 @@ describe('what a text\'s owner hears', () => {
     deps.reads.fresh.mockImplementationOnce(() => new Promise<Fresh>((resolve) => {
       release = resolve
     }))
-    heard.heard(op({ type: 'refresh', iri: '/c/1' }))
+    heard.heard(op({ type: 'refresh', server: 'b', iri: '/c/1' }))
     const moved = room()!
     moved.target = { ...moved.target, iri: '/c/3', version: 1, html: '<p>Saved more</p>' }
     moved.saved = { ...moved.saved, html: '<p>Saved more</p>' }
@@ -229,7 +229,7 @@ describe('what a text\'s owner hears', () => {
     const { heard, pipeline, people } = world()
     people.here('b', { c1: NAME })
     const [undo, seen] = [new Uint8Array([1]), new Uint8Array([2])]
-    heard.heard(op({ type: 'refused', conn: 'c1', room: NAME, clientIds: [4], undo, seen, change: new Uint8Array(), copies: [7] }))
+    heard.heard(op({ type: 'refused', server: 'b', conn: 'c1', room: NAME, clientIds: [4], undo, seen, change: new Uint8Array(), copies: [7] }))
 
     expect([pipeline.refuse.mock.calls, people.readers()]).toEqual([[['c1', [4], undo, seen, [7]]], []])
   })
@@ -286,7 +286,7 @@ describe('what a text\'s owner hears', () => {
     heard.heard(op({ type: 'here', server: 'b', conns: { c1: NAME } }))
     heard.heard(typedBy('b', 'c1', { room: NAME, term: 5 }))
     const before = claims.typist()
-    heard.heard(op({ type: 'refused', conn: 'c1', room: NAME, clientIds: [4], undo: new Uint8Array([1]), seen: new Uint8Array([2]), change: new Uint8Array(), copies: [] }))
+    heard.heard(op({ type: 'refused', server: 'b', conn: 'c1', room: NAME, clientIds: [4], undo: new Uint8Array([1]), seen: new Uint8Array([2]), change: new Uint8Array(), copies: [] }))
     heard.heard(op({ type: 'here', server: 'b', conns: { c1: NAME } }))
 
     expect([before, claims.typist()]).toEqual([{ server: 'b', conn: 'c1' }, undefined])
@@ -306,7 +306,7 @@ describe('what a text\'s owner hears', () => {
   test('a refused connection\'s later claim of typing is never taken, so it is never saved as again', () => {
     const { heard, claims } = world()
     heard.heard(op({ type: 'here', server: 'b', conns: { c1: NAME } }))
-    heard.heard(op({ type: 'refused', conn: 'c1', room: NAME, clientIds: [4], undo: new Uint8Array([1]), seen: new Uint8Array([2]), change: new Uint8Array(), copies: [] }))
+    heard.heard(op({ type: 'refused', server: 'b', conn: 'c1', room: NAME, clientIds: [4], undo: new Uint8Array([1]), seen: new Uint8Array([2]), change: new Uint8Array(), copies: [] }))
     heard.heard(typedBy('b', 'c1', { room: NAME, term: 5 }))
 
     expect([claims.typist(), claims.claimed('c1')]).toEqual([undefined, false])
@@ -323,7 +323,7 @@ describe('what a text\'s owner hears', () => {
 
   test('a refusal naming an older room is ignored, so its undo never brings that room\'s text into this one', () => {
     const { heard, pipeline } = world()
-    heard.heard(op({ type: 'refused', conn: 'c1', room: 'example.com/c/1#html@1', clientIds: [4], undo: new Uint8Array([1]), seen: new Uint8Array([2]), change: new Uint8Array(), copies: [] }))
+    heard.heard(op({ type: 'refused', server: 'b', conn: 'c1', room: 'example.com/c/1#html@1', clientIds: [4], undo: new Uint8Array([1]), seen: new Uint8Array([2]), change: new Uint8Array(), copies: [] }))
 
     expect(pipeline.refuse.mock.calls).toEqual([])
   })
@@ -331,7 +331,7 @@ describe('what a text\'s owner hears', () => {
   test('operations go to the pipeline', () => {
     const { heard, pipeline } = world()
     heard.heard(op({ type: 'start', opId: 'o', server: 'b', conn: 'c1', person: 'p1', user: '/_api/users/p1', op: { kind: 'publish', iri: '/c/1', targetIri: '/c/2' } }))
-    heard.heard(op({ type: 'done', opId: 'o', ok: true, person: 'p1' }))
+    heard.heard(op({ type: 'done', server: 'b', opId: 'o', ok: true, person: 'p1' }))
 
     expect([pipeline.start.mock.calls.length, pipeline.heard.mock.calls.length]).toEqual([1, 1])
   })

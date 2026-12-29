@@ -1,4 +1,4 @@
-// Owns one shared text for this server while it holds the lease, hearing the relays from before it takes it: loads its one room, saves as someone who typed, runs its operations with each one's lock kept in Redis until it unlocks, answers windows' hellos, says it owns the text again after Redis may have dropped messages once its lease is renewed, and stands down at once when it can no longer be sure it owns the text.
+// Owns one shared text for this server while it holds the lease, hearing the relays from before it takes it, those on its own server only directly: loads its one room, saves as someone who typed, runs its operations with each one's lock kept in Redis until it unlocks, answers windows' hellos, says it owns the text again after Redis may have dropped messages once its lease is renewed, and stands down at once when it can no longer be sure it owns the text.
 import { randomUUID } from 'node:crypto'
 import * as Y from 'yjs'
 import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
@@ -222,7 +222,7 @@ export function createOwner(deps: OwnerDeps) {
   async function take() {
     stopListening = await bus.listen(names.op, (raw) => {
       const message = decodeMessage('op', raw)
-      message && messages.heard(message)
+      message && !('server' in message && message.server === server) && messages.heard(message)
     })
     const counted = await term.take()
     if (counted === undefined) {

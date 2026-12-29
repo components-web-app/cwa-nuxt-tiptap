@@ -1,4 +1,4 @@
-// One text as one relay holds it: its windows, the highest owner term it has heard, below which it takes only unlocks, passed to its windows though it no longer holds their lock, as the end of a lock it still holds only, and, whatever its term, a person turned away, its op channel heard one message at a time in the order it came, so no message passes an unlock still flushing, and the lock of an operation already running, read when it began to listen and again as each window joins, and its part in the text's locks, hellos, saves, lineage, presence and refusals.
+// One text as one relay holds it: its windows, the highest owner term it has heard, below which it takes only unlocks, passed to its windows though it no longer holds their lock, as the end of a lock it still holds only, and, whatever its term, a person turned away, its op channel heard one message at a time in the order it came, so no message passes an unlock still flushing, and the lock of an operation already running, read when it began to listen, again as each window joins and again after Redis may have dropped messages, when every lock it holds that Redis no longer does ends as expired, and its part in the text's locks, hellos, saves, lineage, presence and refusals.
 import type * as Y from 'yjs'
 import { decodeMessage } from '../../co-editing/protocol'
 import type { Messages } from '../../co-editing/protocol'
@@ -100,9 +100,13 @@ export async function holdText(text: Text, deps: HeldDeps) {
     return passed
   }
 
-  async function recheckLock() {
-    const running = decodeMessage('op', await deps.redis.get(names.lock).catch(() => null) ?? '')
-    running?.type === 'lock' && heard(running)
+  async function recheckLock(gap = false) {
+    const before = ops.lockIds()
+    const read = await deps.redis.get(names.lock).then(value => value ?? '', () => undefined)
+    const running = decodeMessage('op', read ?? '')
+    const lock = running?.type === 'lock' ? running : undefined
+    lock && heard(lock)
+    gap && read !== undefined && ops.missed(before.filter(opId => opId !== lock?.opId))
   }
 
   let stopListening = () => {}

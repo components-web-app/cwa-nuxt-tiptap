@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
-import { assignmentsOf, callsOf, importsOf } from './utils/source-rules'
+import { assignmentsOf, callArgumentsOf, callsOf, importsOf } from './utils/source-rules'
 
 const FIXTURE = join(mkdtempSync(join(tmpdir(), 'source-rules-')), 'fixture.ts')
 writeFileSync(FIXTURE, `import { createInbox, other as renamed } from '../linking/inbox'\nimport type { Op } from '../../co-editing/protocol'\nimport * as Y from 'yjs'\nimport plain from 'plain'\nimport 'side-effect'\nexport { thing } from './thing'\n\nconst doc = new Y.Doc({ gc: false })\nconst map = new Map\nY.applyUpdate(doc, new Uint8Array())\ncreateInbox<Op>().put(renamed)\ncore.acting()\nx?.acting()\n;(core as any).acting()\nthis.held!.close()\nfunction later() {\n  return plain(doc).value.run()\n}\n`)
@@ -30,4 +30,11 @@ test('assignmentsOf names what each assignment writes to, in source order, past 
   writeFileSync(file, `let total = 0\ntotal += 1\ndoc.clientID = 7\n;(context as any).accepted = []\nthis.held!.ids ??= new Set()\nconst same = doc.clientID === 7\nfunction later() {\n  fork.clientID = next()\n}\n`)
 
   expect(assignmentsOf(file)).toEqual(['total', 'doc.clientID', 'context.accepted', 'this.held.ids', 'fork.clientID'])
+})
+
+test('callArgumentsOf names each call\'s callee and arguments, in source order, past parentheses and non-null', () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'source-rules-')), 'arguments.ts')
+  writeFileSync(file, `bus.listen(names.op, (raw) => raw)\nthis.held!.put((message as any), 2)\nstop()\n`)
+
+  expect(callArgumentsOf(file)).toEqual([{ callee: 'bus.listen', args: ['names.op', '(raw) => raw'] }, { callee: 'this.held.put', args: ['message', '2'] }, { callee: 'stop', args: [] }])
 })
