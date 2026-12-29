@@ -21,6 +21,8 @@ export default defineNuxtConfig({
 
 There are no module options. If your site turns auto-imports off, import `useCwaHtmlField` and `defineCwaTipTapConfig` from `#imports`.
 
+To try what's on `main` before a release, install the edge build under the same name: `pnpm add @cwa/nuxt-tiptap@npm:@cwa/nuxt-tiptap-edge@latest`. Each push to `main` that passes CI publishes one, versioned `0.0.0-<minute>.<commit>`. It can change at any time.
+
 ## Use
 
 ```vue
@@ -309,4 +311,4 @@ pnpm test:e2e
 
 `test:fresh-app` installs the packed module in a new app, then type-checks, builds and serves it. `test:e2e` builds the test app and runs the browser tests in Chromium; CI runs them on every pull request and before a release, keeping a trace of any test that fails.
 
-To release, rename **Unreleased** in the changelog to the version, set the same version in `package.json`, and push a `v` tag for it. CI stages the release on npm, where a maintainer approves it.
+To release, rename **Unreleased** in the changelog to the version, set the same version in `package.json`, and push a `v` tag for it. CI stages the release on npm, where a maintainer approves it. Every push to `main` that passes CI also publishes `@cwa/nuxt-tiptap-edge` with no approval.

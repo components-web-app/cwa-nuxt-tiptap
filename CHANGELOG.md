@@ -4,6 +4,10 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
+### Added
+
+- An edge build of `main`, `@cwa/nuxt-tiptap-edge`, published by CI on every push that passes, to try fixes before a release [#34](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/34)
+
 ## [0.1.0-alpha.17] - 2026-12-29
 
 ### Fixed
