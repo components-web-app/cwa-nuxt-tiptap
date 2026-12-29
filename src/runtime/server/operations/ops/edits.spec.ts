@@ -79,6 +79,46 @@ describe('delete draft', () => {
     ])
   })
 
+  test('that deleted the draft says so in its unlock, and the pipeline keeps at which op, for the hellos after', async () => {
+    const { world, pipeline, unlocked } = deleting()
+    world.start(deleteDraft())
+    await world.advance(2000)
+
+    expect([unlocked()?.deleted, pipeline.deleted, unlocked()?.ops]).toEqual([true, unlocked()!.ops, 1])
+  })
+
+  test.each([
+    ['whose module delete failed', (world: OpsWorld) => {
+      world.onGo = (opId, person) => world.done(opId, false, person)
+    }],
+    ['whose component went before its edit', (world: OpsWorld) => {
+      world.onGo = (opId, person) => {
+        world.api.delete(DRAFT)
+        world.api.delete(LIVE)
+        world.done(opId, true, person)
+      }
+    }],
+  ])('%s never says it deleted the draft', async (_case, arrange) => {
+    const { world, pipeline, unlocked } = onDraft()
+    arrange(world)
+    world.start(deleteDraft())
+    await world.advance(2000)
+
+    expect([world.of('unlock').length, unlocked()?.deleted, pipeline.deleted]).toEqual([1, undefined, undefined])
+  })
+
+  test('a Publish or Restore after it keeps the op the draft was deleted at', async () => {
+    const { world, pipeline, unlocked } = deleting()
+    world.start(deleteDraft())
+    await world.advance(2000)
+    const at = pipeline.deleted
+    world.onGo = (opId, person) => world.done(opId, true, person)
+    world.start(restore(), { opId: 'op-2' })
+    await world.advance(2000)
+
+    expect([unlocked()?.deleted, pipeline.deleted, unlocked()!.ops > at!]).toEqual([undefined, at, true])
+  })
+
   test('then the next first edit never brings back the deleted draft\'s text (54, the server\'s side)', async () => {
     const { world, unlocked } = onDraft()
     world.onGo = (opId, person) => {

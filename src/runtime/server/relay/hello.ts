@@ -35,7 +35,7 @@ export function createHellos({ server, send, tell, conn, learn, end, docOf, flus
     resend() {
       asks.forEach(message => send(message))
     },
-    heard({ id, gen, ops, base, holds, notice }: Extract<Op, { type: 'hello' }>) {
+    heard({ id, gen, ops, base, holds, notice, deleted }: Extract<Op, { type: 'hello' }>) {
       const asked = asks.get(id)?.conn
       const window = asked === undefined ? undefined : conn(asked)
       if (!window?.open) {
@@ -50,7 +50,7 @@ export function createHellos({ server, send, tell, conn, learn, end, docOf, flus
         based(window.room, base)
         gate.pass(window.id, window.room, holds, () => {
           asks.delete(id)
-          tell(window.id, { type: 'hello', gen, ops, base, ...(notice && { notice }) })
+          tell(window.id, { type: 'hello', gen, ops, base, ...(notice && { notice }), ...(deleted !== undefined && { deleted }) })
         })
       }
       learn(gen)

@@ -1,4 +1,4 @@
-// Gives a copy of a shared text as it would be with the keys held during a lock typed at this window's caret.
+// Gives a copy of a shared text as it would be with the keys held during a lock typed at this window's caret, and whether they changed it.
 import { Editor, getSchema } from '@tiptap/core'
 import type { Extensions } from '@tiptap/core'
 import { TextSelection } from '@tiptap/pm/state'
@@ -25,7 +25,7 @@ export function caretOf(editor: Pick<Editor, 'state'>): HeldCaret {
 
 export function heldWords(copy: Y.Doc, caret: HeldCaret | undefined, keys: readonly KeyboardEvent[], extensions: Extensions) {
   if (!keys.length) {
-    return copy
+    return { words: copy, typed: false }
   }
   const fragment = copy.getXmlFragment(FRAGMENT)
   const { doc, mapping } = initProseMirrorDoc(fragment, getSchema(extensions))
@@ -35,8 +35,9 @@ export function heldWords(copy: Y.Doc, caret: HeldCaret | undefined, keys: reado
     const size = scratch.state.doc.content.size
     const clamp = (pos: number | null | undefined) => Math.min(Math.max(pos ?? size, 0), size)
     scratch.view.dispatch(scratch.state.tr.setSelection(TextSelection.create(scratch.state.doc, clamp(anchor), clamp(head ?? anchor))))
+    const before = scratch.state.doc
     pressAll(scratch.view, keys)
-    return prosemirrorToYDoc(scratch.state.doc, FRAGMENT)
+    return { words: prosemirrorToYDoc(scratch.state.doc, FRAGMENT), typed: !before.eq(scratch.state.doc) }
   }
   finally {
     scratch.destroy()

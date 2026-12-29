@@ -18,7 +18,7 @@ function editOf(doc: Y.Doc, words: string) {
   return { sv: Y.encodeStateVector(owner), edit: Y.encodeStateAsUpdate(owner, before) }
 }
 
-const unlockOf = (opId: string, { sv, edit }: { sv: Uint8Array, edit: Uint8Array }, more: { notice?: string, actor?: string, changed?: boolean, takeOut?: Uint8Array } = {}) => ({ type: 'unlock' as const, opId, room: ROOM, ops: 1, changed: true, sv, edit, base: Y.encodeSnapshot(Y.emptySnapshot), takeOut: Y.encodeSnapshot(Y.emptySnapshot), prior: Y.encodeSnapshot(Y.emptySnapshot), ...more })
+const unlockOf = (opId: string, { sv, edit }: { sv: Uint8Array, edit: Uint8Array }, more: { notice?: string, actor?: string, changed?: boolean, takeOut?: Uint8Array, deleted?: boolean } = {}) => ({ type: 'unlock' as const, opId, room: ROOM, ops: 1, changed: true, sv, edit, base: Y.encodeSnapshot(Y.emptySnapshot), takeOut: Y.encodeSnapshot(Y.emptySnapshot), prior: Y.encodeSnapshot(Y.emptySnapshot), ...more })
 
 const covers = (doc: Y.Doc, sv: Uint8Array) => [...Y.decodeStateVector(sv)].every(([client, clock]) => (Y.decodeStateVector(Y.encodeStateVector(doc)).get(client) ?? 0) >= clock)
 const holdsAll = (sv: Uint8Array, doc: Y.Doc) => [...Y.decodeStateVector(Y.encodeStateVector(doc))].every(([client, clock]) => (Y.decodeStateVector(sv).get(client) ?? 0) >= clock)
@@ -244,6 +244,19 @@ describe('a relay\'s part in an unlock', () => {
     await world.say(unlockOf('op-1', editOf(world.roomDoc(), 'Live'), { notice: 'Deleted by Ann', actor: actor.id }))
 
     expect([actor.told('unlock')[0]?.notice, sibling.told('unlock')[0]?.notice]).toEqual([undefined, 'Deleted by Ann'])
+  })
+
+  test('says a Delete deleted the draft to every window but the one that started it, its person\'s other windows too, so keys held there go to the conflict message and the deleter\'s own go in', async () => {
+    const world = await createRelayWorld()
+    const actor = await world.open({ cookie: 'session=actor' })
+    const sibling = await world.open({ cookie: 'session=actor' })
+    const other = await world.open({ cookie: 'session=other' })
+
+    await world.say(unlockOf('op-1', editOf(world.roomDoc(), 'Live'), { notice: 'Deleted by Ann', actor: actor.id, deleted: true }))
+    await world.say(unlockOf('op-2', editOf(world.roomDoc(), 'Restored'), { notice: 'Restored by Ann' }))
+
+    const deletedIn = (window: typeof actor) => window.told('unlock').map(unlock => unlock.deleted)
+    expect([deletedIn(actor), deletedIn(sibling), deletedIn(other)]).toEqual([[undefined, undefined], [true, undefined], [true, undefined]])
   })
 
   test('passes the unlock\'s take-out on to every window', async () => {

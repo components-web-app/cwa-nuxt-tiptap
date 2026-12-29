@@ -24,9 +24,10 @@ export interface FenceDeps {
   release: (replay: boolean) => void
   lockedOn: (join: OpenJoin) => boolean
   keeps: { any: () => boolean, rejoined: (doc: Y.Doc) => void }
+  deleted: (notice: string | undefined) => void
 }
 
-export function useFence({ deps, show, notice, release, lockedOn, keeps }: FenceDeps) {
+export function useFence({ deps, show, notice, release, lockedOn, keeps, deleted }: FenceDeps) {
   let built: Built | undefined
   let carried: Built | undefined
   let seen: Seen | undefined
@@ -59,6 +60,8 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps }: Fence
   }
 
   function heard(hello: Hello, join: OpenJoin, check = true) {
+    const missedDelete = !!seen && hello.deleted !== undefined && hello.gen === seen.gen && hello.deleted > seen.ops
+    missedDelete && deleted(hello.notice)
     if (waiting?.join === join) {
       clearTimeout(waiting.timer)
       waiting.hello = hello

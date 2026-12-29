@@ -22,7 +22,7 @@ const events = new CwaEvents(CWA_EVENTS)
 mockNuxtImport('useCwa', () => () => current.cwa)
 mockNuxtImport<typeof useCwaRealtime>('useCwaRealtime', () => () => ({ peers: computed(() => []), send: () => true, on: () => () => {} }))
 
-const HELD = 'Locked while a change elsewhere runs… What you type goes in once it is done.'
+const HELD = 'Locked while a change elsewhere runs… What you type is kept until it is done.'
 const mounted: VueWrapper[] = []
 
 async function locked(html = '<p>Hello</p>', at = 4) {
@@ -89,6 +89,31 @@ describe('CwaTipTapEditor while an operation locks its text', () => {
 
     await vi.waitFor(() => expect(editor().getHTML()).toBe('<p>Helaclo</p>'))
     expect(whileHeld).toBe('<p>Hello</p>')
+  })
+
+  test('a second lock before the unlock, as when a rejoin is locked by the same op, keeps the keys held under the first', async () => {
+    const { editor, fake, lock, press } = await locked()
+    await lock()
+    press('a')
+    await lock()
+    press('b')
+
+    fake.unlock()
+
+    await vi.waitFor(() => expect(editor().getHTML()).toBe('<p>Helablo</p>'))
+  })
+
+  test('a lock that comes after the conflict message took the keys held holds the keys pressed then', async () => {
+    const { editor, fake, lock, press } = await locked()
+    await lock()
+    press('x')
+    fake.deps.ports.held(new Y.Doc())
+    await lock()
+    press('y')
+
+    fake.unlock()
+
+    await vi.waitFor(() => expect(editor().getHTML()).toBe('<p>Helylo</p>'))
   })
 
   test('an unlock that says not to replay drops the keys held', async () => {
@@ -486,9 +511,9 @@ describe('CwaTipTapEditor: the conflict message', () => {
     const copy = new Y.Doc()
     Y.applyUpdate(copy, Y.encodeStateAsUpdate(fake.current()!.doc))
 
-    const { text, words } = fake.deps.ports.held(copy)
+    const { text, words, typed } = fake.deps.ports.held(copy)
 
-    expect([text, sessions.textOf(words), sessions.textOf(copy)]).toEqual(['Helloxy', 'Helloxy', 'Hello'])
+    expect([text, sessions.textOf(words), sessions.textOf(copy), typed]).toEqual(['Helloxy', 'Helloxy', 'Hello', true])
   })
 
   test('keys the conflict message took are never typed in later, also once the message is closed before the window\'s hello', async () => {
@@ -511,7 +536,20 @@ describe('CwaTipTapEditor: the conflict message', () => {
     const copy = new Y.Doc()
     Y.applyUpdate(copy, Y.encodeStateAsUpdate(fake.current()!.doc))
 
-    expect(fake.deps.ports.held(copy)).toEqual({ text: 'Hello', words: copy })
+    expect(fake.deps.ports.held(copy)).toEqual({ text: 'Hello', words: copy, typed: false })
+  })
+
+  test('keys held that leave the text as it was type nothing', async () => {
+    const { fake, lock, press } = await locked('<p>Hello</p>', 6)
+    await lock()
+    press('x')
+    press('Backspace')
+    const copy = new Y.Doc()
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(fake.current()!.doc))
+
+    const { text, typed } = fake.deps.ports.held(copy)
+
+    expect([text, typed]).toEqual(['Hello', false])
   })
 
   test('shows with the module\'s buttons, read-only, and holds no keys typed after', async () => {

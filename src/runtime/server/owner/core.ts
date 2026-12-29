@@ -146,4 +146,5 @@ export interface Pipeline {
   stop: (reason: string) => void
   readonly running: boolean
   readonly notice: string | undefined
+  readonly deleted: number | undefined
 }

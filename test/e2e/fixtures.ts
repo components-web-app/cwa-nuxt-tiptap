@@ -95,7 +95,7 @@ export function text(page: Page) {
   })
 }
 
-export const LOCKED = 'Locked while a change elsewhere runs… What you type goes in once it is done.'
+export const LOCKED = 'Locked while a change elsewhere runs… What you type is kept until it is done.'
 export const held = (page: Page) => page.getByRole('status').filter({ hasText: LOCKED })
 export const notice = (page: Page) => page.locator('.cwa-tiptap-notice')
 export const conflict = (page: Page) => page.getByRole('group', { name: /^This text was changed/ })

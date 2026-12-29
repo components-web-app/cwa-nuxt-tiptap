@@ -54,20 +54,21 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
 
   const ports: LockPorts = {
     lockInput() {
-      inputLocked = true
       const current = editor.live()
-      lockCaret = current?.isInitialized ? caretOf(current) : undefined
       takeStarting()
-      lockKeys?.stop()
-      lockKeys = holdKeys(ports.focused, { limitMs: null, throughShortcuts: true })
+      if (!inputLocked) {
+        inputLocked = true
+        lockCaret = current?.isInitialized ? caretOf(current) : undefined
+      }
+      lockKeys ??= holdKeys(ports.focused, { limitMs: null, throughShortcuts: true })
       current && showLock(current)
     },
     held(copy) {
-      const words = heldWords(copy, lockCaret ?? caretNow(), lockedKeys(), editor.aloneExtensions)
+      const { words, typed } = heldWords(copy, lockCaret ?? caretNow(), lockedKeys(), editor.aloneExtensions)
       startKeys = []
       lockKeys?.stop()
       lockKeys = undefined
-      return { text: editor.textOf(words), words }
+      return { text: editor.textOf(words), words, typed }
     },
     unlockInput(replay) {
       inputLocked = false
