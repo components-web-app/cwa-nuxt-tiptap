@@ -133,6 +133,45 @@ test('themes lock: keys typed while someone publishes go into the next draft in 
   await visitor.context().close()
 })
 
+const counted = (found: string, words: string[]) => words.map(word => count(found, word))
+
+test('themes delete: an admin typing while their other window deletes the draft is told "Deleted by admin", has their words saved into the draft first, and every key they press meanwhile goes into the next draft once', async ({ site, open }) => {
+  const [a, b] = [await open(site, { path: STATES }), await open(site, { path: STATES })]
+  const errors = [...problems(a, DELETED_DRAFT), ...problems(b, DELETED_DRAFT)]
+  await typeAtEnd(b, ' warm', 60)
+  await expect.poll(stored, { timeout: 20_000 }).toContain('warm')
+  await expect(version(a)).toHaveText('Draft')
+  const states = await watch(b)
+  const words = Array.from({ length: 30 }, (_, index) => `d${String(index).padStart(2, '0')}z`)
+  let typed = 0
+  const typing = (async () => {
+    for (const word of words) {
+      await b.keyboard.type(` ${word}`, { delay: 30 })
+      typed++
+      await b.waitForTimeout(120)
+    }
+  })()
+  await expect(editor(b)).toContainText('d05z')
+  await holdActions(a)
+  await deleteDraft(a)
+  await expect(held(b)).toBeVisible({ timeout: 10_000 })
+  const lockedAt = typed
+  await expect.poll(() => typed, { timeout: 10_000 }).toBeGreaterThan(lockedAt + 4)
+  await releaseActions(a)
+  await typing
+
+  const before = words.slice(0, lockedAt - 1)
+  const after = words.slice(lockedAt + 1)
+  await expect(notice(b)).toHaveText('Deleted by admin', { timeout: 20_000 })
+  const draft = async () => plain(await stored())
+  await expect.poll(async () => counted(await draft(), after), { timeout: 20_000 }).toEqual(after.map(() => 1))
+  const shown = await text(b)
+  const { writes } = await control()
+  const saved = before.filter(word => writes.some((write: { html?: string }) => write.html && count(plain(write.html), word)))
+  const seen = await states()
+  expect([saved, before.filter(word => count(shown, word)), counted(shown, after), shown.includes('warm'), seen.some(state => state.conflict), await notice(a).count(), errors]).toEqual([before, [], after.map(() => 1), false, false, 0, []])
+})
+
 for (const variant of ['at once', 'after Done then Edit']) {
   test(`template draft-delete ${variant}: the deleted draft's words are gone, the first click and keys land within 5 s, typing saves with no failed save, and Done gives Edit back`, async ({ site, open }) => {
     const a = await open(site, { path: STATES })

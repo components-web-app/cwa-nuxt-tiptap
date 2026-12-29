@@ -27,7 +27,8 @@ export const useCwaHtmlField = (iriRef: Ref<string>, field = 'html'): CwaHtmlFie
   const model = useCwaResourceModel<string>(iriRef, field)
   const disableEditor = computed(() => {
     const current = stack.currentIri.value
-    const sameComponent = componentOf(current) === componentOf(iriRef.value)
+    const selected = current ?? stack.currentStackItem.value?.iri
+    const sameComponent = componentOf(selected) === componentOf(iriRef.value)
     return !$cwa.admin.isEditing || model.readOnly.value || (current !== iriRef.value && (stack.forcePublishedVersion.value === true || !sameComponent))
   })
 

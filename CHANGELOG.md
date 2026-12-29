@@ -4,6 +4,13 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
+## [0.1.0-alpha.16] - 2026-12-29
+
+### Fixed
+
+- Your other windows on a text are told when you Publish, Delete or Restore from one of them, such as *Deleted by Sam*, rather than changing with no word of why [#32](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/32)
+- A field stays editable on the live version after you publish the draft you were editing [#32](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/32)
+
 ## [0.1.0-alpha.15] - 2026-12-29
 
 ### Added

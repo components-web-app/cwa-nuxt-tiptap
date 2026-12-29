@@ -1,4 +1,4 @@
-// Words the notice an operation leaves on every window but its actor's, naming the newest change-history entry's person or agent when there is one.
+// Words the notice an operation leaves on every window but the one that started it, naming the newest change-history entry's person or agent when there is one.
 import type { OwnerCore } from '../owner/core'
 
 export type NoticeKind = 'publish' | 'delete' | 'restore' | 'keep' | 'outside' | 'refuse' | 'gone'

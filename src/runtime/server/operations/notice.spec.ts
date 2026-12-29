@@ -34,16 +34,16 @@ describe('notice', () => {
     expect(read).toEqual(['Restored', 'Restored', 'Restored'])
   })
 
-  test('every window but the actor\'s gets the notice: the unlock names who acted', async () => {
+  test('every window but the one that started the op gets the notice: the unlock names that window', async () => {
     const { world, unlocked } = ready()
     world.onGo = (opId, person) => {
       world.api.set(LIVE, { draft: false, version: 2, html: '<p>Earlier</p>' })
       world.done(opId, true, person)
     }
-    world.start(restore(), { person: 'ann' })
+    world.start(restore(), { person: 'ann', conn: 'a-ann-window' })
     await world.advance(2000)
 
-    expect([unlocked()?.actor, unlocked()?.notice]).toEqual(['ann', 'Restored by Ann'])
+    expect([unlocked()?.actor, unlocked()?.notice]).toEqual(['a-ann-window', 'Restored by Ann'])
   })
 
   test('no notice offers Undo', () => {

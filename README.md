@@ -190,7 +190,7 @@ While the server taking over a text can't reach the API, windows opened meanwhil
 
 - Who else is in the field, in their colour.
 - Each other caret and selection, in its admin's colour and with their name. Your own other windows show as *You (other window)*.
-- A notice when someone else publishes, deletes, restores or changes the text, such as *Published by Sam*. The name comes from History; with no entry there, it says *Changed outside the editor*.
+- A notice when someone else, or you in another window, publishes, deletes, restores or changes the text, such as *Published by Sam*. The name comes from History; with no entry there, it says *Changed outside the editor*.
 
 What this design accepts, such as two people editing the same spot in the same instant, is in [Known limits](#known-limits).
 

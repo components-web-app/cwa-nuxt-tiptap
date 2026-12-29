@@ -30,7 +30,7 @@ beforeEach(() => {
 })
 
 function show({ editing, data = { html: '<p>Hello</p>' }, ...options }: { editing: boolean, data?: Record<string, string>, props?: Record<string, unknown>, provide?: Record<string, unknown> }) {
-  const admin = { isEditing: editing, resourceStackManager: { currentIri: ref(IRI), forcePublishedVersion: ref(), redrawFocus: vi.fn() } }
+  const admin = { isEditing: editing, resourceStackManager: { currentStackItem: ref(), currentIri: ref(IRI), forcePublishedVersion: ref(), redrawFocus: vi.fn() } }
   state.cwa = { admin, resources: { getResource: () => computed(() => ({ data })), findPublishedComponentIri: () => ref() } }
   const wrapper = mount(CwaHtmlField, { props: { iri: IRI, ...options.props }, global: { provide: options.provide, mocks: { $cwa: state.cwa } } })
   return { wrapper, editor: () => wrapper.findComponent({ name: 'StandInEditor' }) }
