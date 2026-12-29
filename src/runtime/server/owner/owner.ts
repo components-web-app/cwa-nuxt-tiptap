@@ -27,7 +27,7 @@ import type { Clock, DirectRoom, OpenRoom, Redis } from './ports'
 import { createReads } from './reads'
 import { createRequests } from './requests'
 import { createSaveQueue } from './save-queue'
-import { createTerm } from './term'
+import { createTerm, Stopped } from './term'
 import { twoServers } from './two-servers'
 
 export interface OwnerHooks {
@@ -79,7 +79,6 @@ export function createOwner(deps: OwnerDeps) {
   }
   const counter = createOpsCounter({ redis, key: names.ops })
   const others = twoServers({ lone, server, warn: message => hooks.warn?.(message) })
-  const acting = term.acting
   const dirty = () => !!room && !Y.equalSnapshots(Y.snapshot(room.doc), room.saved.snapshot)
   const autosave = createAutosave({ clock, dirty, save: (holder) => {
     save(undefined, holder, false, true)
@@ -103,11 +102,11 @@ export function createOwner(deps: OwnerDeps) {
       return Promise.resolve('refused')
     }
     const { gen, lineage } = label ?? room
-    return reads.writeRow(target, { y, gen, lineage, term: term.term, server, ops: counter.ops() }, texts.hash(html))
+    return term.answer(reads.writeRow(target, { y, gen, lineage, term: term.term, server, ops: counter.ops() }, texts.hash(html)))
   }
 
   function restoreRow(target: Target, before: Row): Promise<Written> {
-    return room ? reads.writeRow(target, before, before.htmlHash) : Promise.resolve('refused')
+    return room ? term.answer(reads.writeRow(target, before, before.htmlHash)) : Promise.resolve('refused')
   }
 
   async function apart(): Promise<Label> {
@@ -171,8 +170,7 @@ export function createOwner(deps: OwnerDeps) {
     clock,
     origin,
     texts,
-    acting,
-    term: () => term.term,
+    term,
     ops: counter.ops,
     nextOps: counter.next,
     send: sendOp,
@@ -235,7 +233,10 @@ export function createOwner(deps: OwnerDeps) {
     }
     hooks.log?.('lease', { term: counted, server })
     await counter.counted()
-    const loaded = await loadText({ text, server, texts, entry, reads, openRoom, newLineage, ops: counter, gens: { remembered: () => rememberedGen(redis, text), present: () => presentGens(redis, names.present), remember: gen => redis.set(names.gen, String(gen)) }, fence, compact: compactLoaded, raise: term.raise, still: () => term.state === 'owning' }).catch((error: unknown) => {
+    const loaded = await loadText({ text, server, texts, entry, reads, openRoom, newLineage, ops: counter, gens: { remembered: () => rememberedGen(redis, text), present: () => presentGens(redis, names.present), remember: gen => redis.set(names.gen, String(gen)) }, fence, compact: compactLoaded, raise: term.raise, term }).catch((error: unknown) => {
+      if (error instanceof Stopped) {
+        return 'stopped' as const
+      }
       hooks.log?.('load failed', { room: names.id, error: error instanceof Error ? error.message : String(error) })
       return 'failed' as const
     })
@@ -318,7 +319,7 @@ export function createOwner(deps: OwnerDeps) {
     flush,
     release,
     standDown,
-    acting,
+    acting: term.acting,
     room: () => room,
     get term() {
       return term.term

@@ -59,6 +59,18 @@ describe('the action and the queue', () => {
     expect([world.of('go'), world.of('unlock')]).toEqual([[], []])
   })
 
+  test('an op whose owner stands down part way is logged as stood down, with nothing more sent', async () => {
+    const { world } = ready()
+    world.onGo = (opId, person) => {
+      world.state.acting = false
+      world.done(opId, true, person)
+    }
+    world.start(restore())
+    await world.advance(5000)
+
+    expect([world.logs.filter(({ event }) => event === 'abort').map(({ fields }) => fields?.reason), world.of('fail'), world.of('unlock')]).toEqual([['stood down'], [], []])
+  })
+
   test('a read the API fails during an op aborts it, unlocked with nothing changed and its starter failed', async () => {
     const { world } = ready()
     world.core.fresh = async iri => Promise.reject(new ReadFailed(iri, 503))

@@ -113,8 +113,7 @@ export interface OwnerCore {
   clock: Clock
   origin: unknown
   texts: OwnerTexts
-  acting: () => boolean
-  term: () => number
+  term: Pick<Term, 'check' | 'act'>
   ops: () => number
   nextOps: () => Promise<number>
   send: (message: OpBody) => void

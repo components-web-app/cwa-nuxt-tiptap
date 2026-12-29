@@ -1,4 +1,4 @@
-// A site of servers that co-edit one text through its owner: the fake Redis on a fake clock, the fake API, each server's rooms, watched for changes outside room entry, relay and owner, and windows that type into the text's one room, keeping what is deleted from their docs as the browser's do.
+// A site of servers that co-edit one text through its owner: the fake Redis on a fake clock, the fake API, each server's rooms, watched for changes outside room entry, each owner's opening of its room held when a test asks, relay and owner, and windows that type into the text's one room, keeping what is deleted from their docs as the browser's do.
 import { createPrivateKey } from 'node:crypto'
 import { personKey } from '../../src/runtime/server/access/access'
 import * as Y from 'yjs'
@@ -184,7 +184,10 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
   for (const name of names) {
     const rooms = createFakeRooms(redis, name, load, clock.for(name), { watched: true })
     const clients = [redis.client(`${name}:commands`), redis.client(`${name}:subscriber`)] as const
-    const owning = await createOwningServer({ site: SITE, server: name, redis: clients[0], subscriber: clients[1], clock: clock.for(name), apiUrl: API_URL, fetch: fetchOf(name), ...(!unsigned && { contributorsKey: createPrivateKey(BUNDLE_PRIVATE_KEY) }), openRoom: rooms.open, texts, blobs: siteBlobs, origin: { source: 'local' }, lone: false, connectionOf, ownerHooks: () => hooks(name), relayHooks: relayHooks(name), windows })
+    const owning = await createOwningServer({ site: SITE, server: name, redis: clients[0], subscriber: clients[1], clock: clock.for(name), apiUrl: API_URL, fetch: fetchOf(name), ...(!unsigned && { contributorsKey: createPrivateKey(BUNDLE_PRIVATE_KEY) }), openRoom: async (room: string) => {
+      await site.opening(name)
+      return rooms.open(room)
+    }, texts, blobs: siteBlobs, origin: { source: 'local' }, lone: false, connectionOf, ownerHooks: () => hooks(name), relayHooks: relayHooks(name), windows })
     servers.set(name, { owning, rooms, clients: [...clients, { quit: rooms.close }] })
   }
 
@@ -192,6 +195,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
   const genOf = () => names.map(name => server(name).owning.owner(text)?.room()?.gen).find(gen => gen !== undefined) ?? Math.max(0, ...rowsOf().map(blob => blob.gen))
 
   const site = {
+    opening: async (_server: string): Promise<void> => {},
     redis,
     clock,
     fake,

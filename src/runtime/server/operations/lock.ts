@@ -27,12 +27,10 @@ export function sendLock(core: OwnerCore, run: Run) {
   const lock = () => core.send({ type: 'lock', opId: run.started.opId, room: core.room().name, until: core.clock.now() + LOCK_UNTIL_MS })
   let cancel = () => {}
   const renew = () => {
-    cancel = core.clock.after(LOCK_RENEW_MS, () => {
-      if (core.acting()) {
-        lock()
-        renew()
-      }
-    })
+    cancel = core.clock.after(LOCK_RENEW_MS, () => core.term.act(() => {
+      lock()
+      renew()
+    }))
   }
   lock()
   renew()

@@ -116,13 +116,13 @@ describe('the lock', () => {
     expect(world.sent.slice(sent)).toEqual([])
   })
 
-  test('an owner that isn\'t acting fails a start without locking', async () => {
+  test('an owner that isn\'t acting never locks for a start, nor asks anything of the API', async () => {
     const { world } = ready()
     world.state.acting = false
     world.start(restore())
     await world.advance(1000)
 
-    expect([world.of('lock').length, world.of('fail').map(({ reason }) => reason)]).toEqual([0, ['stood down']])
+    expect([world.sent, world.saves.length]).toEqual([[], 0])
   })
 
   test('the owner\'s own saves are held from the lock to the unlock', async () => {
