@@ -211,23 +211,33 @@ export async function listenRedis(url: string) {
 
 export interface OpenOptions { user?: string, path?: string, ready?: boolean, cuttable?: boolean }
 
-const cutOffs = new WeakMap<Page, { off: () => void, on: () => void, mute: () => void }>()
+const cutOffs = new WeakMap<Page, { off: () => void, on: () => void, mute: () => void, holdHellos: () => void, hellos: () => number, greet: () => void }>()
+
+const isHello = (message: string | Buffer) => String(message).includes('"type":"hello"')
 
 async function routeSockets(page: Page) {
   const held: (() => void)[] = []
+  const hellos: (() => void)[] = []
   let off = false
   let muted = false
+  let greeting = true
   const pass = (send: () => void) => off ? held.push(send) : send()
   await page.routeWebSocket(/.*/, (socket) => {
     const server = socket.connectToServer()
     socket.onMessage(message => muted || pass(() => server.send(message)))
-    server.onMessage(message => pass(() => socket.send(message)))
+    server.onMessage(message => greeting || !isHello(message) ? pass(() => socket.send(message)) : hellos.push(() => socket.send(message)))
     server.onClose(() => pass(() => socket.close()))
     socket.onClose(() => server.close())
   })
   cutOffs.set(page, {
     off: () => off = true,
     mute: () => muted = true,
+    holdHellos: () => greeting = false,
+    hellos: () => hellos.length,
+    greet() {
+      greeting = true
+      hellos.splice(0).forEach(send => send())
+    },
     on() {
       off = false
       muted = false

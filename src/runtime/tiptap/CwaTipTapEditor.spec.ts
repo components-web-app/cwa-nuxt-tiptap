@@ -4,6 +4,7 @@ import type { VueWrapper } from '@vue/test-utils'
 import { computed, nextTick, ref, toValue } from 'vue'
 import type { MaybeRefOrGetter } from 'vue'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
+import type { Editor } from '@tiptap/core'
 import type { useCwaFieldSaver, useCwaRealtime } from '#imports'
 import type { CwaFieldSaver, CwaFieldSaverOptions } from '#cwa/composables/cwa-field-saver'
 import type { RealtimePeer } from '#cwa/composables/cwa-realtime'
@@ -433,6 +434,44 @@ describe('CwaTipTapEditor: keys pressed before the shared text arrives', () => {
     await wait(20)
 
     expect([editor().getHTML(), sessions.text(TEXT)]).toEqual(['<p>Hellomz there</p>', 'Hellomz there'])
+  })
+
+  const onSharedFocus = (editor: () => Editor, run: () => void) => {
+    const once = (event: FocusEvent) => {
+      if (isShared(editor()) && editor().view.dom.contains(event.target as Node)) {
+        document.removeEventListener('focusin', once)
+        run()
+      }
+    }
+    document.addEventListener('focusin', once)
+  }
+
+  test('keys pressed before the shared text arrives go in before one pressed as the shared editor takes the focus, when the owner\'s hello comes before it is ready', async () => {
+    sessions.timing.helloMs = 60_000
+    const { editor, ready, session: fake } = await selecting()
+    onSharedFocus(editor, () => {
+      press('z')
+      fake.deps.ports.unlockInput(true)
+    })
+
+    press('m')
+    await ready()
+    await wait(20)
+
+    expect([editor().getHTML(), sessions.text(TEXT)]).toEqual(['<p>Hellomz there</p>', 'Hellomz there'])
+  })
+
+  test('keys pressed before the shared text arrives are in the conflict message\'s text when the owner\'s hello shows one before the shared editor is ready', async () => {
+    sessions.timing.helloMs = 60_000
+    const { editor, ready, session: fake } = await selecting()
+    let text: string | undefined
+    onSharedFocus(editor, () => fake.unlock({ conflict: (_, copy) => ({ text: text = fake.deps.ports.heldText(copy) }) }))
+
+    press('m')
+    await ready()
+    await wait(20)
+
+    expect([text, editor().getHTML()]).toEqual(['Hellom there', '<p>Hello there</p>'])
   })
 
   test('keys pressed before the shared text arrives are in the conflict message\'s text, at the click, when the owner\'s hello shows one', async () => {

@@ -57,6 +57,30 @@ test('the server restarting while both type loses nothing, once each window has 
   await expectEverywhere([a, b], [...before, ...during, ...after], 45_000)
 })
 
+test('keys typed as a window rejoins a restarted server, while its timers run late, stay in order where they were typed', async ({ site, open }) => {
+  test.setTimeout(120_000)
+  const a = await open(site, { cuttable: true })
+  await a.clock.install()
+  await a.reload()
+  await a.locator('.ProseMirror p').last().click()
+  await a.keyboard.press('End')
+  await a.keyboard.type(' one.', { delay: 25 })
+  await site.stop('SIGTERM')
+  await a.keyboard.type(' two.', { delay: 25 })
+  networkOf(a).holdHellos()
+  await site.start()
+  await expect.poll(networkOf(a).hellos, { timeout: 60_000 }).toBeGreaterThan(0)
+  await a.evaluate(() => document.querySelector('.ProseMirror')!.setAttribute('data-before', ''))
+  await a.clock.pauseAt(await a.evaluate(() => Date.now() + 5))
+  networkOf(a).greet()
+  await expect.poll(() => a.evaluate(() => !!document.activeElement?.closest('.ProseMirror:not([data-before])'))).toBe(true)
+  await a.keyboard.type(' x')
+  await a.clock.resume()
+  await a.keyboard.type('three.', { delay: 25 })
+
+  await expect.poll(async () => [await text(a), plain(await stored())].map(found => found.endsWith('Last one. two. xthree.')), { timeout: 20_000 }).toEqual([true, true])
+})
+
 test('a server stopped with typing not yet saved saves it before it exits, and names no text as unsaved', async ({ site, open }) => {
   await site.restart({ NITRO_SHUTDOWN_TIMEOUT: '6000' })
   const a = await open(site)
