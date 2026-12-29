@@ -1741,6 +1741,34 @@ describe('the conflict message', () => {
     expect([again, window.session.conflict.value]).toEqual(['mine Hello', undefined])
   })
 
+  test('says a Keep mine runs from its start until its unlock', async () => {
+    const window = await conflicted()
+    const before = window.session.keeping.value
+    await window.session.keepMine()
+    await window.settle()
+    const opId = (sent(window, 'start')[0] as { opId: string }).opId
+    const running = window.session.keeping.value
+    server.lock(room(), opId)
+    await window.settle()
+    server.set(room(), 'mine Hello')
+    server.unlock(room(), { opId, saved: server.save(room()) })
+    await window.settle()
+
+    expect([before, running, window.session.keeping.value]).toEqual([false, true, false])
+  })
+
+  test('says no Keep mine runs once one fails and its words show again', async () => {
+    const window = await conflicted()
+    await window.session.keepMine()
+    await window.settle()
+    const opId = (sent(window, 'start')[0] as { opId: string }).opId
+
+    server.tell(room(), { type: 'fail', opId, reason: 'outside' })
+    await window.settle()
+
+    expect([window.session.keeping.value, !!window.session.conflict.value]).toEqual([false, true])
+  })
+
   test('a keep that fails shows the message again with the same words', async () => {
     const window = await conflicted()
     await window.session.keepMine()

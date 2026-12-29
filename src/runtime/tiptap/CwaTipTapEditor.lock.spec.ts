@@ -214,6 +214,93 @@ describe('CwaTipTapEditor while an operation locks its text', () => {
   })
 })
 
+describe('CwaTipTapEditor deselected while an operation locks its text', () => {
+  test('goes read-only at once but stays on its text until the unlock, where the keys held go into the text and the notice shows, then leaves it', async () => {
+    const { wrapper, editor, fake, lock, press } = await locked()
+    const first = fake.current()!
+    await lock()
+    ;['a', 'b'].forEach(key => press(key))
+    await wrapper.setProps({ disabled: true })
+    await wait(10)
+    const whileHeld = [first.ended, editor().isEditable]
+
+    fake.unlock({ notice: 'Deleted by Ann' })
+    await vi.waitFor(() => expect(first.endedBy).toBe('alone'))
+    await nextTick()
+
+    expect([whileHeld, sessions.text(TEXT), wrapper.find('.cwa-tiptap-notice').text(), editor().isEditable, isShared(editor())]).toEqual([[false, false], 'Helablo', 'Deleted by Ann', false, false])
+  })
+
+  test('with a conflict shown at the unlock stays on its text until the conflict is closed', async () => {
+    const { wrapper, fake, lock } = await locked()
+    const first = fake.current()!
+    await lock()
+    await wrapper.setProps({ disabled: true })
+
+    fake.unlock({ conflict: () => ({ text: 'Hello mine' }) })
+    await wait(10)
+    const whileShown = first.ended
+    fake.session.conflict.value = undefined
+    await vi.waitFor(() => expect(first.endedBy).toBe('alone'))
+
+    expect(whileShown).toBe(false)
+  })
+
+  test('while a Keep mine chosen there runs, stays on its text, and leaves once it is answered', async () => {
+    const { wrapper, fake, lock } = await locked()
+    const first = fake.current()!
+    await lock()
+    await wrapper.setProps({ disabled: true })
+    fake.unlock({ conflict: () => ({ text: 'Hello mine' }) })
+    await wait(10)
+
+    fake.session.keeping.value = true
+    fake.session.conflict.value = undefined
+    await wait(10)
+    const whileKeeping = first.ended
+    fake.session.keeping.value = false
+    await vi.waitFor(() => expect(first.endedBy).toBe('alone'))
+
+    expect(whileKeeping).toBe(false)
+  })
+
+  test('selected again before the unlock stays on its text, editable, and types the keys held once', async () => {
+    const { wrapper, editor, fake, lock, press } = await locked()
+    const first = fake.current()!
+    await lock()
+    press('a')
+    await wrapper.setProps({ disabled: true })
+    await wait(10)
+    await wrapper.setProps({ disabled: false })
+
+    fake.unlock()
+    await wait(10)
+
+    expect([first.ended, editor().isEditable, sessions.text(TEXT)]).toEqual([false, true, 'Helalo'])
+  })
+
+  test('deselected once its hello let typing in, with no lock, leaves its text at once', async () => {
+    sessions.timing.helloMs = 20
+    const { wrapper, fake } = await locked()
+    const first = fake.current()!
+    await wait(60)
+
+    await wrapper.setProps({ disabled: true })
+    await wait(10)
+
+    expect(first.endedBy).toBe('alone')
+  })
+
+  test('deselected with no lock leaves its text at once', async () => {
+    const { wrapper, fake } = await locked()
+    const first = fake.current()!
+
+    await wrapper.setProps({ disabled: true })
+
+    expect(first.endedBy).toBe('alone')
+  })
+})
+
 describe('CwaTipTapEditor: undo across an operation', () => {
   test('undo never reaches back past an unlock', async () => {
     const { editor, fake, lock } = await locked()

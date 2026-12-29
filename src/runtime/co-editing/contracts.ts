@@ -61,6 +61,7 @@ export interface TextSession {
   joined: ShallowRef<Join | undefined>
   locked: Ref<boolean>
   conflict: ShallowRef<Conflict | undefined>
+  keeping: Ref<boolean>
   notice: Ref<string | undefined>
   refused: Ref<boolean>
   gone: Ref<boolean>

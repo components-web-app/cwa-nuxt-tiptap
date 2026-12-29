@@ -613,6 +613,52 @@ async function typeEach(page: Page, words: string[], typed: { count: number }) {
 const tokens = (letter: string) => Array.from({ length: 30 }, (_, index) => `${letter}${String(index).padStart(2, '0')}z`)
 const once = async (words: string[]) => counted(plain(await stored()), words)
 
+test('sbp publish: keys the publisher types while their own Publish runs, which deselects their text once the API has published it, are all stored once and in order, and the text is then read-only', async ({ site, open }) => {
+  const a = await open(site, { path: `${STATES}&publishdeselects` })
+  const errors = problems(a)
+  await draftWith(a, 'warm')
+  const words = tokens('p')
+  const typed = { count: 0 }
+  const typing = typeEach(a, words, typed)
+  await expect(editor(a)).toContainText('p05z')
+  await holdActions(a)
+  await a.evaluate(() => void (window as unknown as { publish: () => Promise<void> }).publish())
+  await expect(held(a)).toBeVisible({ timeout: 10_000 })
+  const lockedAt = typed.count
+  await expect.poll(() => typed.count, { timeout: 10_000 }).toBeGreaterThan(lockedAt + 4)
+  await releaseActions(a)
+  await typing
+
+  const kept = words.slice(0, lockedAt + 4)
+  await expect(outcome(a)).toHaveText('publish done', { timeout: 20_000 })
+  await expect.poll(() => once(kept), { timeout: 20_000 }).toEqual(kept.map(() => 1))
+  expect([inOrder(plain(await stored()), kept.map(word => ` ${word}`)), await field(a).getAttribute('contenteditable'), errors]).toEqual([[], 'false', []])
+})
+
+test('sbp delete: a window typing while another deletes its draft, which deselects it once the API has deleted it, is told "Deleted by admin", and every key it pressed during the delete goes into the next draft once', async ({ site, open }) => {
+  const [a, b] = [await open(site, { path: `${STATES}&removaldeselects` }), await open(site, { path: STATES })]
+  const errors = [...problems(a, DELETED_DRAFT), ...problems(b, DELETED_DRAFT)]
+  await draftWith(b, 'warm')
+  await expect(version(a)).toHaveText('Draft', { timeout: 20_000 })
+  await typeAtEnd(a, ' go')
+  const words = tokens('d')
+  const typed = { count: 0 }
+  const typing = typeEach(a, words, typed)
+  await expect(editor(a)).toContainText('d05z')
+  await holdActions(b)
+  await deleteDraft(b)
+  await expect(held(a)).toBeVisible({ timeout: 10_000 })
+  const lockedAt = typed.count
+  await expect.poll(() => typed.count, { timeout: 10_000 }).toBeGreaterThan(lockedAt + 4)
+  await releaseActions(b)
+  await typing
+
+  const during = words.slice(lockedAt + 1, lockedAt + 4)
+  await expect(notice(a)).toHaveText('Deleted by admin', { timeout: 20_000 })
+  await expect.poll(() => once(during), { timeout: 20_000 }).toEqual(during.map(() => 1))
+  expect([await field(a).getAttribute('contenteditable'), await conflict(a).count(), errors]).toEqual(['false', 0, []])
+})
+
 test('sbp restore: a restore from a window whose editor on the text has closed, while the same admin types in another window, saves the typist\'s words first, says "Restored by admin", asks nothing, and every key pressed during and after it is stored once', async ({ site, open }) => {
   const [a, b] = [await open(site, { path: STATES }), await open(site, { path: STATES })]
   const errors = [...problems(a), ...problems(b)]
