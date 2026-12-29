@@ -391,8 +391,8 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     checked && (one.base = unlock.base)
   }
 
-  function ownerSaid(one: Seen, hello: Hello, check = true) {
-    const shown = check && one.built ? afterHello({ doc: one.built.window.doc, own: one.built.own, seen: one.owner, base: one.base, hello, ports: PORTS }) : undefined
+  function ownerSaid(one: Seen, hello: Hello, window: Window, check = true) {
+    const shown = check && one.built?.window.room === window.room ? afterHello({ doc: one.built.window.doc, own: one.built.own, seen: one.owner, base: one.base, hello, ports: PORTS }) : undefined
     shown && showConflict(one, shown.words, [])
     one.owner = { gen: hello.gen, ops: hello.ops }
     one.base = hello.base
@@ -470,7 +470,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     build(one, window)
     decided.kind === 'conflict' ? showConflict(one, old, held ? one.held.splice(0) : []) : lostSilently(one, old, window.doc, `rejoined by ${decided.kind}`)
     ;[...one.keeping].forEach(([opId, keeping]) => htmlOf(window.doc) === htmlOf(keeping.doc) ? one.keeping.delete(opId) : keepFailed(one, opId))
-    hello && ownerSaid(one, hello, false)
+    hello && ownerSaid(one, hello, window, false)
     release(one, decided.kind !== 'conflict')
   }
 
@@ -493,7 +493,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
           greeted.add(window)
           return decide(one)
         }
-        ownerSaid(one, message)
+        ownerSaid(one, message, window)
         return greet(one, window)
       case 'lineage':
         one.gen = Math.max(one.gen, message.gen)

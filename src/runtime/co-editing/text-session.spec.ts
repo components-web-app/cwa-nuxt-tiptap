@@ -674,6 +674,55 @@ describe('a hello after an op the window never heard the end of', () => {
     expect(shown(window)).toEqual(['mine Hello'])
   })
 
+  test('a rejoin during an op whose unlock never comes shows the words it removed once, when the lock expires and the window rejoins', async () => {
+    const window = await sessionWindow()
+    server.state.base = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    server.lock(room())
+    await window.settle()
+    server.socket().drop()
+    server.socket().back()
+    await window.settle(HELLO_MS)
+    server.lock(room())
+    server.state.ops--
+    await window.settle()
+
+    server.set(room(), 'Hello')
+    server.state.base = server.save(room())
+    await window.settle(LOCK_EXPIRES_MS)
+    await window.settle(HELLO_MS)
+    await window.settle(HELLO_MS)
+
+    expect([window.text(), shown(window)]).toEqual(['Hello', ['mine Hello']])
+  })
+
+  test('a window built with no hello, whose late hello comes during an op with its count and the save before it, shows the words that op removed once, when its unlock never comes and the lock expires', async () => {
+    const window = await sessionWindow()
+    server.state.base = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    const answer = server.answer.hello
+    server.socket().drop()
+    server.answer.hello = () => undefined
+    server.socket().back()
+    await window.settle(HELLO_MS)
+    await window.settle()
+    server.lock(room())
+    await window.settle()
+    hello(server.state.base)
+    await window.settle()
+
+    server.set(room(), 'Hello')
+    server.state.base = server.save(room())
+    server.answer.hello = answer
+    await window.settle(LOCK_EXPIRES_MS)
+    await window.settle(HELLO_MS)
+    await window.settle(HELLO_MS)
+
+    expect([window.text(), shown(window)]).toEqual(['Hello', ['mine Hello']])
+  })
+
   test('words typed again after the message are new, so a later op that removes them shows them again', async () => {
     const { window, saved } = await typedThenRemoved()
     await window.settle()
