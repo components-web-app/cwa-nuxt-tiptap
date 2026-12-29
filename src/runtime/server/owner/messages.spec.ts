@@ -5,15 +5,18 @@ import type { Fresh, Op, OpBody, Pipeline, TextRoom } from './core'
 import { createOwnerSite, LIVE, rowFor } from '../../../../test/utils/owner-site'
 import { createClaims } from './unsaved'
 import { createHeard } from './messages'
+import { createRoomEntry } from '../text/room-entry'
 import { namesOf } from './names'
 import { createPeople } from './people'
 import { typedBy } from '../../../../test/utils/credits'
+import { watchRoom } from '../../../../test/utils/room-watch'
 
 const NAME = 'example.com/c/1#html@2'
 
 function roomOf(): TextRoom {
   const doc = new Y.Doc({ gc: false })
   doc.getText('t').insert(0, 'Saved')
+  watchRoom(doc, origin => origin === 'window')
   return { text: { site: 'example.com', iri: '/c/1', field: 'html' }, name: NAME, gen: 2, lineage: 'l', doc, target: { iri: '/c/2', draft: true, publishable: true, version: 1, html: '<p>Saved</p>', row: undefined }, saved: { y: Y.encodeStateAsUpdate(doc), snapshot: Y.snapshot(doc), html: '<p>Saved</p>' } }
 }
 
@@ -26,7 +29,7 @@ function world({ loaded = true, fresh = { gone: false, iri: '/c/2', draft: true,
   const people = createPeople({ server: 'a', clock, here: () => [] })
   const claims = createClaims({ server: 'a', clock, people })
   const saves: string[] = []
-  const deps = { now: () => now, room: () => room, term: () => 5, ops: () => 7, origin: 'server', people, claims, pipeline, reads: { fresh: vi.fn(async (_iri: string) => fresh) }, changed: vi.fn(), save: vi.fn(async ({ conn }: { conn: string }) => {
+  const deps = { now: () => now, room: () => room, term: () => 5, ops: () => 7, entry: createRoomEntry({ term: { act: effect => effect(), check: () => {} }, origin: 'server' }), people, claims, pipeline, reads: { fresh: vi.fn(async (_iri: string) => fresh) }, changed: vi.fn(), save: vi.fn(async ({ conn }: { conn: string }) => {
     saves.push(`${conn} usable:${people.readers().some(({ conn: held }) => held === conn)}`)
     return 'saved' as const
   }), send: (message: OpBody) => sent.push(message), outranked: vi.fn() }
@@ -60,7 +63,7 @@ describe('what a text\'s owner hears', () => {
 
   test('an ask for the current room is answered with its generation, count of operations, last saved snapshot, the room\'s snapshot as it is now and the last op\'s notice', () => {
     const { heard, sent, room } = world()
-    room()!.doc.getText('t').insert(5, ' and typed')
+    room()!.doc.transact(() => room()!.doc.getText('t').insert(5, ' and typed'), 'window')
     heard.heard(op({ type: 'ask', id: 'w1', server: 'b', conn: 'c1', room: NAME }))
 
     expect(sent).toEqual([{ type: 'hello', id: 'w1', gen: 2, ops: 7, base: Y.encodeSnapshot(room()!.saved.snapshot), holds: Y.encodeSnapshot(Y.snapshot(room()!.doc)), notice: 'Published' }])

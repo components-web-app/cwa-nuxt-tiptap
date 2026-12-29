@@ -138,6 +138,26 @@ describe('an edit given up on whose write lands late', () => {
 })
 
 describe('loading a room', () => {
+  test('a peer\'s state that reaches the owner after it put its own row in leaves one copy of the text', async () => {
+    const site = await createOwnerSite()
+    const alice = await site.open('a', 'alice', { prepare: answersLocks })
+    await site.advance(1000)
+    alice.type('typed')
+    await site.advance(3000)
+    const saved = site.projected()
+    site.redis.messages.hold()
+    site.clock.pause('a')
+    await site.redis.client('test:lease').del(LEASE)
+    const bob = await site.open('b', 'bob', { prepare: answersLocks })
+    await passing(site, 10_000, toRoomOn('b'))
+    const before = [site.owners().includes('b'), textOf(site, site.server('b').rooms.doc(ROOM)), site.redis.messages.waiting.some(toRoomOn('b'))]
+    site.redis.messages.release()
+    await site.clock.resume('a')
+    await site.advance(5000)
+
+    expect([saved, before, converged(site, ['a', 'b'], [alice, bob])]).toEqual([alice.html(), [true, alice.html(), true], Array.from({ length: 6 }, () => alice.html())])
+  })
+
   test('two servers loading at once with no owner both open, from one owner, with no wait on each other', async () => {
     const site = await createOwnerSite()
     const [alice, bob] = await Promise.all([site.open('a', 'alice'), site.open('b', 'bob')])

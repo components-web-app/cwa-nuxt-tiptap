@@ -1,4 +1,4 @@
-// Runs a text's saves one at a time, each with only the cookie it was given: sends its write through the API writes, follows the API's answer to its one next step, and puts what the API stored into the room, with the op's edit a save carries, in one change once it lands; a save carrying an edit writes its HTML alone, then its row with the state it saved, and puts the edit in only once that row write wasn't refused; a write whose outcome stays unknown is judged by what the API holds, and left to be tried again later when nothing there moved; a write found landed late that isn't the save's own is taken as the room's saved past only when the room holds all of it, and the save's words are then written over it; a save its queue calls stale, or whose target moved, once its write is out goes no further, and is tried again later from the room; a content write names whom it changes the text for, worked out once, a background one waiting a little for them, and the cleaning rule's change is the server's own.
+// Runs a text's saves one at a time, each with only the cookie it was given: sends its write through the API writes, follows the API's answer to its one next step, and puts what the API stored into the room through its room entry, with the op's edit a save carries, in one change once it lands; a save carrying an edit writes its HTML alone, then its row with the state it saved, and puts the edit in only once that row write wasn't refused; a write whose outcome stays unknown is judged by what the API holds, and left to be tried again later when nothing there moved; a write found landed late that isn't the save's own is taken as the room's saved past only when the room holds all of it, and the save's words are then written over it; a save its queue calls stale, or whose target moved, once its write is out goes no further, and is tried again later from the room; a content write names whom it changes the text for, worked out once, a background one waiting a little for them, and the cleaning rule's change is the server's own.
 import * as Y from 'yjs'
 import { StateTooLarge } from '../text/state-blob'
 import { readRow } from '../text/state-row'
@@ -76,7 +76,9 @@ export function createSaver(deps: SaverDeps): Saver {
       }
       row = written === 'unknown' ? row : written
     }
-    into.length && deps.acting() && Y.applyUpdate(deps.room().doc, Y.mergeUpdates(into), deps.origin)
+    if (into.length && !deps.entry.landed(deps.room(), write.input.y, into)) {
+      return deps.acting() ? 'failed' : 'stopped'
+    }
     if (clean) {
       cleanedLogged || deps.log?.('cleaned', { name: deps.room().name })
       cleanedLogged = true

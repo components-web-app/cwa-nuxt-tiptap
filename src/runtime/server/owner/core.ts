@@ -3,6 +3,7 @@ import type * as Y from 'yjs'
 import type { Messages } from '../../co-editing/protocol'
 import type { Answer, ReadRequest } from '../linking/relay-write'
 import type { ApiWrites } from '../saving/api-writes'
+import type { RoomEntry } from '../text/room-entry'
 import type { Holder } from '../saving/proxy'
 import type { StateBlob, TextBlobs } from '../text/state-blob'
 import type { Row, Unread } from '../text/state-row'
@@ -72,8 +73,8 @@ export interface SaverDeps {
   server: string
   texts: OwnerTexts
   blobs: TextBlobs
-  origin: unknown
   room: () => TextRoom
+  entry: Pick<RoomEntry, 'landed'>
   term: () => number
   ops: () => number
   acting: () => boolean
@@ -118,6 +119,7 @@ export interface OwnerCore {
   nextOps: () => Promise<number>
   send: (message: OpBody) => void
   room: () => TextRoom
+  entry: Pick<RoomEntry, 'edit' | 'editIn'>
   present: () => string[]
   keyed: () => Promise<string[]>
   hold: (on: boolean) => void

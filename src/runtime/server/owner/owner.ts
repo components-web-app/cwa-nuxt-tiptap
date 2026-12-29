@@ -1,10 +1,11 @@
-// Owns one shared text for this server while it holds the lease, hearing the relays from before it takes it: loads its one room, saves as someone who typed, runs its operations with each one's lock kept in Redis until it unlocks, answers windows' hellos, says it owns the text again after Redis may have dropped messages once its lease is renewed, and stands down at once when it can no longer be sure it owns the text.
+// Owns one shared text for this server while it holds the lease, hearing the relays from before it takes it: loads its one room, putting state into it only through its room entry, saves as someone who typed, runs its operations with each one's lock kept in Redis until it unlocks, answers windows' hellos, says it owns the text again after Redis may have dropped messages once its lease is renewed, and stands down at once when it can no longer be sure it owns the text.
 import { randomUUID } from 'node:crypto'
 import * as Y from 'yjs'
 import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
 import type { Holder, Proxy } from '../saving/proxy'
 import { reportFailed, reportSaved, reportSaving } from '../saving/reported-save'
 import { createStopping } from '../saving/stopping'
+import { createRoomEntry } from '../text/room-entry'
 import type { StateBlobs } from '../text/state-blob'
 import type { Row } from '../text/state-row'
 import { createAutosave } from './autosave'
@@ -68,6 +69,7 @@ export function createOwner(deps: OwnerDeps) {
   let stopGaps = () => {}
 
   const term = createTerm({ redis, clock, names, server, lost: () => standDown() })
+  const entry = createRoomEntry({ term, origin })
   const people = createPeople({ server, clock, here })
   const claims = createClaims({ server, clock, people, log: hooks.log })
   const closed = (conn: string) => {
@@ -131,8 +133,8 @@ export function createOwner(deps: OwnerDeps) {
     server,
     texts,
     blobs: textBlobs,
-    origin,
     room: () => room!,
+    entry,
     term: () => term.term,
     ops: counter.ops,
     acting,
@@ -175,6 +177,7 @@ export function createOwner(deps: OwnerDeps) {
     nextOps: counter.next,
     send: sendOp,
     room: () => room!,
+    entry,
     present: () => people.present(),
     keyed: () => keyedServers(redis, names.present),
     hold(on) {
@@ -197,7 +200,7 @@ export function createOwner(deps: OwnerDeps) {
     log: (event, fields) => hooks.log?.(event, fields),
   }
   const pipeline = deps.pipeline(core)
-  const messages = createHeard({ now: clock.now, room: () => room, term: () => term.term, ops: counter.ops, origin, people, claims, pipeline, reads, changed: () => autosave.changed(), save: holder => save(undefined, holder), send: sendOp, outranked: heard => standDown(heard) })
+  const messages = createHeard({ now: clock.now, room: () => room, term: () => term.term, ops: counter.ops, entry, people, claims, pipeline, reads, changed: () => autosave.changed(), save: holder => save(undefined, holder), send: sendOp, outranked: heard => standDown(heard) })
 
   async function fence(iri: string, row: Row, gen?: number) {
     const fenced = await fenceRow({ iri, row, term: term.term, server, gen, blobs: textBlobs, write: write => writes.write(write, 'any'), readBack: () => reads.fresh(iri), reread: () => reads.rowOf(iri) })
@@ -232,7 +235,7 @@ export function createOwner(deps: OwnerDeps) {
     }
     hooks.log?.('lease', { term: counted, server })
     await counter.counted()
-    const loaded = await loadText({ text, server, texts, origin, reads, openRoom, newLineage, ops: counter, gens: { remembered: () => rememberedGen(redis, text), present: () => presentGens(redis, names.present), remember: gen => redis.set(names.gen, String(gen)) }, fence, compact: compactLoaded, raise: term.raise, still: () => term.state === 'owning' }).catch((error: unknown) => {
+    const loaded = await loadText({ text, server, texts, entry, reads, openRoom, newLineage, ops: counter, gens: { remembered: () => rememberedGen(redis, text), present: () => presentGens(redis, names.present), remember: gen => redis.set(names.gen, String(gen)) }, fence, compact: compactLoaded, raise: term.raise, still: () => term.state === 'owning' }).catch((error: unknown) => {
       hooks.log?.('load failed', { room: names.id, error: error instanceof Error ? error.message : String(error) })
       return 'failed' as const
     })

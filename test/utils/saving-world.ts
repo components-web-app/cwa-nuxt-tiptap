@@ -1,4 +1,4 @@
-// A text's saver on the fake API through the real relay writes and the real API writes: a room on the text, the owner's side of the saver's deps recorded as calls, and faults a test puts on the API's answers.
+// A text's saver on the fake API through the real relay writes and the real API writes: a room on the text, watched for changes outside room entry, the owner's side of the saver's deps recorded as calls, and faults a test puts on the API's answers.
 import { createPrivateKey } from 'node:crypto'
 import * as Y from 'yjs'
 import { createTexts } from '../../src/runtime/server/text/text'
@@ -14,10 +14,12 @@ import type { Change } from '../../src/runtime/server/saving/contributors'
 import { createSaver } from '../../src/runtime/server/saving/saver'
 import { createApiWrites } from '../../src/runtime/server/saving/api-writes'
 import { createReads } from '../../src/runtime/server/owner/reads'
+import { createRoomEntry } from '../../src/runtime/server/text/room-entry'
 import { bodyOf, createFakeCwaApi, userOf } from './fake-cwa-api'
 import { BUNDLE_PRIVATE_KEY, readSigned } from './contributors-keys'
 import type { FakeApiOptions } from './fake-cwa-api'
 import { deferred } from './deferred'
+import { watchRoom } from './room-watch'
 
 export const P = '/_api/component/html_contents/1'
 export const D = `${P}-draft-1`
@@ -60,6 +62,7 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
   else {
     api.state = { state: blobOf(y, texts.hash(html)), htmlHash: texts.hash(html), version: 1 }
   }
+  watchRoom(doc, origin => (origin as { source?: string } | null)?.source === 'window')
   const calls: Call[] = []
   const faults: Fault[] = []
   const seen = new Map<string, Set<string>>()
@@ -178,13 +181,14 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
   const reads = createReads({ field: FIELD, live: P, blobs, request: (build, iri) => request(build, iri, readers()[0]!), write: writes.write })
 
   const origin = { source: 'server' }
+  const entry = createRoomEntry({ term: { act: effect => world.acting ? effect() : undefined, check: () => {} }, origin })
   const deps: SaverDeps = {
     text: room.text,
     server: 'a',
     texts,
     blobs,
-    origin,
     room: () => room,
+    entry,
     term: () => world.term,
     ops: () => world.ops,
     acting: () => world.acting,

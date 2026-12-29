@@ -1,4 +1,4 @@
-// A fake owner core for the operation pipeline's specs: one room on a real Yjs document, the API's versions and rows in memory, a bus that records what the owner sends, and linked servers whose documents ack a lock with their own state vector.
+// A fake owner core for the operation pipeline's specs: one room on a real Yjs document, watched for changes outside room entry, the API's versions and rows in memory, a bus that records what the owner sends, and linked servers whose documents ack a lock with their own state vector.
 import * as Y from 'yjs'
 import type { Messages, Operation } from '../../src/runtime/co-editing/protocol'
 import { createTexts } from '../../src/runtime/server/text/text'
@@ -8,6 +8,8 @@ import type { Row } from '../../src/runtime/server/text/state-row'
 import type { OwnerRequest } from '../../src/runtime/server/linking/relay-write'
 import { createFakeRedis } from './fake-redis'
 import { createFakeClock } from './fake-clock'
+import { watchRoom } from './room-watch'
+import { createRoomEntry } from '../../src/runtime/server/text/room-entry'
 import type { Change } from '../../src/runtime/server/saving/contributors'
 
 export const LIVE = '/_/components/text'
@@ -44,6 +46,7 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
   const clock = createFakeClock(createFakeRedis())
   const doc = new Y.Doc({ gc: false })
   doc.transact(() => texts.replace(doc, html), 'seed')
+  watchRoom(doc, origin => origin === 'seed' || !!(origin as { peer?: string } | null)?.peer)
   const api = new Map<string, Version>([[LIVE, { draft: false, version: 1, html }]])
   draft && api.set(DRAFT, { draft: true, version: 1, html })
   const sent: OpBody[] = []
@@ -136,11 +139,12 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
     advance: (ms: number) => clock.advance(ms),
   }
 
+  const origin = { source: 'owner' }
   const core: OwnerCore = {
     text: room.text,
     server: 'a',
     clock,
-    origin: { source: 'owner' },
+    origin,
     texts,
     acting: () => state.acting,
     term: () => 1,
@@ -164,6 +168,7 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
       }
     },
     room: () => room,
+    entry: createRoomEntry({ term: { act: effect => state.acting ? effect() : undefined, check: () => {} }, origin }),
     present: () => state.present,
     keyed: async () => state.keyed,
     hold: on => holds.push(on),
