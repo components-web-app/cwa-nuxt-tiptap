@@ -78,7 +78,7 @@ export function createTypists({ connectionOf, claim }: { connectionOf: Connectio
       return
     }
     typist.based = true
-    const past = [...typist.ids].filter(client => Y.getState(typist.doc.store, client) > Math.max(saved.sv.get(client) ?? 0, typist.typed.get(client) ?? 0))
+    const past = [...typist.ids].filter(client => Y.getState(typist.doc.store, client) > (saved.sv.get(client) ?? 0))
     past.forEach((client) => {
       const to = Y.getState(typist.doc.store, client)
       const clock = saved.sv.get(client) ?? 0

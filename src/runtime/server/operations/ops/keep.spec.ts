@@ -5,6 +5,7 @@ import { ready } from '../../../../../test/utils/ops-run'
 import { createPipeline } from '../pipeline'
 import { MISSED_AN_OP } from '../../../co-editing/protocol'
 import { ownChanges } from '../../../co-editing/own-changes'
+import { acceptedIfWhole } from '../../text/update-guard'
 
 const keepOf = (html: string, from: Uint8Array, seen = Y.encodeSnapshot(Y.snapshot(docOf(from)))) => {
   const copy = docOf(from)
@@ -276,6 +277,26 @@ describe('refuse', () => {
     await world.advance(2000)
 
     expect([world.html(), world.of('lock').length]).toEqual(['<p>Restored</p>', 1])
+  })
+
+  test('a refusal built on a copy without the text as this owner loaded it, of words typed and erased again, leaves nothing in the room that a window\'s sync would be refused for', async () => {
+    const world = createOpsWorld()
+    const a = world.peers.get('a')!
+    a.type('<p>Mine</p>')
+    const copy = docOf(Y.encodeStateAsUpdate(world.doc))
+    const seen = Y.encodeSnapshot(Y.snapshot(copy))
+    copy.transact(() => texts.replace(copy, '<p>Start again</p>'))
+    copy.transact(() => texts.replace(copy, '<p>Start</p>'))
+    const undo = Y.encodeStateAsUpdate(copy, Y.encodeStateVector(world.doc))
+    world.doc.transact(() => texts.replace(world.doc, '<p>Restored</p>'), 'seed')
+    world.room.saved = { y: Y.encodeStateAsUpdate(world.doc), snapshot: Y.snapshot(world.doc), html: '<p>Restored</p>' }
+    const pipeline = world.attach(createPipeline(world.core))
+    pipeline.open()
+    pipeline.refuse('a1', [a.doc.clientID], undo, seen)
+    await world.advance(2000)
+    const joining = docOf(Y.encodeStateAsUpdate(world.doc))
+
+    expect([world.html(), acceptedIfWhole(world.doc, Y.encodeStateAsUpdate(joining, Y.encodeStateVector(world.doc))) !== undefined]).toEqual(['<p>Restored</p>', true])
   })
 
   test('two refusals of one typist folded into one put back nothing when either was built on a copy without the text as this owner loaded it', async () => {

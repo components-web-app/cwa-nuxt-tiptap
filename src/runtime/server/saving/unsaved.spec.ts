@@ -547,4 +547,26 @@ describe('a connection that dropped and came back', () => {
 
     expect(copy.getText('t').toString()).toBe(kept)
   })
+
+  test('a refusal after a rejoin takes out the window\'s words from before it, though the window sent words under the same ID before the last save was heard', () => {
+    const room = new Y.Doc({ gc: false })
+    const window = new Y.Doc({ gc: false })
+    window.clientID = 21
+    window.getText('t').insert(0, 'a')
+    const base = Y.encodeSnapshot(Y.snapshot(window))
+    window.getText('t').insert(1, 'b')
+    Y.applyUpdate(room, Y.encodeStateAsUpdate(window), REDIS)
+    const typists = createTypists({ connectionOf, claim: () => {} })
+    typists.watch('back', { room: 'room', doc: room, ids: new Set([21]) })
+    const from = Y.encodeStateVector(window)
+    window.getText('t').insert(2, 'c')
+    const merged = Y.encodeStateAsUpdate(window, from)
+    Y.applyUpdate(room, merged, connectionOrigin('back', acceptedIfWhole(room, merged)))
+    typists.based('room', base)
+    const copy = new Y.Doc({ gc: false })
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(room))
+    Y.applyUpdate(copy, typists.refuse('back').undo)
+
+    expect(copy.getText('t').toString()).toBe('a')
+  })
 })

@@ -7,7 +7,7 @@ import { changeOf } from '../saving/contributors'
 import { below } from '../../co-editing/delete-sets'
 import type { DeleteSet } from '../../co-editing/delete-sets'
 
-export type Change = { html: Html } | { update: Uint8Array, strip?: DeleteSet } | undefined
+export type Change = { html: Html } | { update?: Uint8Array, strip?: DeleteSet } | undefined
 
 export interface Edited {
   changed: boolean
