@@ -1,4 +1,4 @@
-// Owns one shared text for this server while it holds the lease, hearing the relays from before it takes it: loads its one room, putting state into it only through its room entry, saves as someone who typed, runs its operations with each one's lock kept in Redis until it unlocks, answers windows' hellos, says it owns the text again after Redis may have dropped messages once its lease is renewed, and stands down at once when it can no longer be sure it owns the text.
+// Owns one shared text for this server while it holds the lease, hearing the relays from before it takes it: loads its one room, putting state into it only through its room entry, saves as someone who typed, runs its operations with each one's lock kept in Redis until it unlocks, answers windows' hellos, reports to them only while its term holds, ends quietly any timed work that runs past its term, says it owns the text again after Redis may have dropped messages once its lease is renewed, and stands down at once when it can no longer be sure it owns the text.
 import { randomUUID } from 'node:crypto'
 import * as Y from 'yjs'
 import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
@@ -59,7 +59,7 @@ export interface OwnerDeps {
 }
 
 export function createOwner(deps: OwnerDeps) {
-  const { text, server, bus, redis, clock, openRoom, proxy, texts, blobs, origin, lone, here, local: toRelay = () => {}, hooks = {}, newLineage = randomUUID } = deps
+  const { text, server, bus, redis, clock: given, openRoom, proxy, texts, blobs, origin, lone, here, local: toRelay = () => {}, hooks = {}, newLineage = randomUUID } = deps
   const names = namesOf(text)
   const textBlobs = blobs.of(text)
   let room: TextRoom | undefined
@@ -68,7 +68,8 @@ export function createOwner(deps: OwnerDeps) {
   let unwatch = () => {}
   let stopGaps = () => {}
 
-  const term = createTerm({ redis, clock, names, server, lost: () => standDown() })
+  const term = createTerm({ redis, clock: given, names, server, lost: () => standDown() })
+  const clock: Clock = { now: given.now, after: (ms, run) => given.after(ms, () => term.quiet(run)) }
   const entry = createRoomEntry({ term, origin })
   const people = createPeople({ server, clock, here })
   const claims = createClaims({ server, clock, people, log: hooks.log })
@@ -83,9 +84,9 @@ export function createOwner(deps: OwnerDeps) {
   const autosave = createAutosave({ clock, dirty, save: (holder) => {
     save(undefined, holder, false, true)
   } })
-  const windows = (conn?: string) => ({ all: (message: string) => room && hooks.report?.(room.name, message), own: (message: string) => room && hooks.report?.(room.name, message, conn) })
+  const windows = (conn?: string) => ({ all: (message: string) => term.act(() => room && hooks.report?.(room.name, message)), own: (message: string) => term.act(() => room && hooks.report?.(room.name, message, conn)) })
 
-  const requests = createRequests({ server, proxy, people, closed, term: () => term.term, acting })
+  const requests = createRequests({ server, proxy, people, closed, term })
   const { writes } = requests
   const reads = createReads({ field: text.field, live: text.iri, blobs: textBlobs, request: requests.any, write: writes.write })
   const readsAs = (holder: Holder) => createReads({ field: text.field, live: text.iri, blobs: textBlobs, request: build => requests.as(build, holder), write: writes.write })
@@ -135,9 +136,8 @@ export function createOwner(deps: OwnerDeps) {
     blobs: textBlobs,
     room: () => room!,
     entry,
-    term: () => term.term,
+    term,
     ops: counter.ops,
-    acting,
     request: (build, _iri, holder) => requests.as(build, holder),
     write: writes.write,
     fresh: (iri, holder) => (people.answering(holder) ? readsAs(holder) : reads).fresh(iri),
@@ -162,7 +162,7 @@ export function createOwner(deps: OwnerDeps) {
     log: hooks.log,
   })
 
-  const saves = createSaveQueue({ clock, people, claims, saver: () => saver, room: () => room, ops: counter.ops, acting, dirty, texts, send: sendOp, log: hooks.log })
+  const saves = createSaveQueue({ clock, people, claims, saver: () => saver, room: () => room, ops: counter.ops, term, dirty, texts, send: sendOp, log: hooks.log })
   const save = saves.save
 
   const core: OwnerCore = {

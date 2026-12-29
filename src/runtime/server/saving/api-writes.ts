@@ -2,6 +2,8 @@
 import type { Answer, WriteRequest } from '../linking/relay-write'
 import { MISDIRECTED } from '../linking/relay-write'
 import type { Fresh, Html } from '../owner/core'
+import { Stopped } from '../owner/term'
+import type { Term } from '../owner/term'
 import type { TextBlobs } from '../text/state-blob'
 import { readRow } from '../text/state-row'
 import type { Row } from '../text/state-row'
@@ -52,8 +54,20 @@ function holdsOurs(fresh: Fresh, { state }: WriteOf) {
   return !fresh.gone && fresh.row?.state === state
 }
 
-export function createApiWrites({ acting, send, readers }: { acting: () => boolean, send: (request: WriteRequest, holder: Holder) => Promise<Answer>, readers: () => Holder[] }) {
+export function createApiWrites({ term, send, readers }: { term: Pick<Term, 'check' | 'answer'>, send: (request: WriteRequest, holder: Holder) => Promise<Answer>, readers: () => Holder[] }) {
   async function write(of: WriteOf, holder: Holder | 'any'): Promise<Written> {
+    try {
+      return await writing(of, holder)
+    }
+    catch (error) {
+      if (error instanceof Stopped) {
+        return STOPPED
+      }
+      throw error
+    }
+  }
+
+  async function writing(of: WriteOf, holder: Holder | 'any'): Promise<Written> {
     const holders = holder === 'any' ? [...readers()] : [holder]
     const create = of.request.kind === 'createRow'
     const rowWrite = of.request.kind !== 'write'
@@ -63,17 +77,12 @@ export function createApiWrites({ acting, send, readers }: { acting: () => boole
     let unknown = false
     let reason = 'refused'
     const readBack = async (): Promise<Written | undefined> => {
-      fresh = await of.readBack().catch(() => undefined)
-      return !acting() ? STOPPED : landedIn(fresh, of) ? { is: 'landed', body: undefined, fresh } : undefined
+      fresh = await term.answer(of.readBack().catch(() => undefined))
+      return landedIn(fresh, of) ? { is: 'landed', body: undefined, fresh } : undefined
     }
     while (at < holders.length && tries < TRIES) {
-      if (!acting()) {
-        return STOPPED
-      }
-      const answer = await send(of.request, holders[at]!)
-      if (!acting()) {
-        return STOPPED
-      }
+      term.check()
+      const answer = await term.answer(send(of.request, holders[at]!))
       if (ok(answer)) {
         return { is: 'landed', body: answer.body }
       }

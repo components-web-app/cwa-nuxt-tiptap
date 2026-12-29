@@ -519,7 +519,15 @@ describe('a stale owner (test 44)', () => {
     expect([await saving, world.heard.outside.length]).toEqual(['stopped', 0])
   })
 
-  test('a lease lost while a new draft\'s row is read writes no row', async () => {
+  test('a save that fails for any reason but the term ending fails with it', async () => {
+    const world = await createSavingWorld()
+    world.world.naming = Promise.reject(new Error('a bug'))
+    world.write('<p>Start more</p>')
+
+    await expect(world.save()).rejects.toThrow('a bug')
+  })
+
+  test('a lease lost while a cleaned save\'s row is read writes no row and throws nothing', async () => {
     const world = await createSavingWorld({ stores: html => html.replace(' evil', '') })
     const release = world.hold(call => call.method === 'GET' && call.path.includes('collaboration_states'))
     world.write('<p>Start evil words</p>')
@@ -527,9 +535,9 @@ describe('a stale owner (test 44)', () => {
     await new Promise(resolve => setTimeout(resolve, 20))
     world.world.acting = false
     release()
-    await saving
+    const outcome = await saving.catch((error: unknown) => String(error))
 
-    expect(world.calls.filter(isRowWrite).length).toBe(0)
+    expect([outcome, world.calls.filter(isRowWrite).length, world.heard.reports.map(([kind]) => kind), texts.toHtml(world.doc)]).toEqual(['stopped', 0, ['saving'], '<p>Start evil words</p>'])
   })
 
   test('a row of a higher term stops the save and is named to the owner, with nothing written again', async () => {

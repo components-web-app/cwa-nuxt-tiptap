@@ -1,4 +1,4 @@
-// A text's saver on the fake API through the real relay writes and the real API writes: a room on the text, watched for changes outside room entry, the owner's side of the saver's deps recorded as calls, and faults a test puts on the API's answers.
+// A text's saver on the fake API through the real relay writes and the owner's real requests and API writes: a room on the text, watched for changes outside room entry, its owner's term real and stood down at the n-th call to the API or for whom a save names when a test asks, counting the requests the owner sends after, the owner's side of the saver's deps recorded as calls, and faults a test puts on the API's answers.
 import { createPrivateKey } from 'node:crypto'
 import * as Y from 'yjs'
 import { createTexts } from '../../src/runtime/server/text/text'
@@ -6,19 +6,22 @@ import { blobs, encodeBlob } from './signed-blobs'
 import { readRow } from '../../src/runtime/server/text/state-row'
 import type { Row } from '../../src/runtime/server/text/state-row'
 import { createRelayWrites } from '../../src/runtime/server/linking/relay-write'
-import type { Answer, HeldConnection } from '../../src/runtime/server/linking/relay-write'
+import type { Answer, HeldConnection, OwnerRequest } from '../../src/runtime/server/linking/relay-write'
 import type { ApiRequest, ApiResponse } from '../../src/runtime/server/owner/ports'
 import type { Fresh, Html, SaveInput, SaveOptions, Saved, SaverDeps, Target, TextRoom } from '../../src/runtime/server/owner/core'
 import type { Holder } from '../../src/runtime/server/saving/proxy'
 import type { Change } from '../../src/runtime/server/saving/contributors'
 import { createSaver } from '../../src/runtime/server/saving/saver'
-import { createApiWrites } from '../../src/runtime/server/saving/api-writes'
+import { createRequests } from '../../src/runtime/server/owner/requests'
 import { createReads } from '../../src/runtime/server/owner/reads'
 import { createRoomEntry } from '../../src/runtime/server/text/room-entry'
 import { bodyOf, createFakeCwaApi, userOf } from './fake-cwa-api'
 import { BUNDLE_PRIVATE_KEY, readSigned } from './contributors-keys'
 import type { FakeApiOptions } from './fake-cwa-api'
 import { deferred } from './deferred'
+import { createFakeRedis } from './fake-redis'
+import { createFakeClock } from './fake-clock'
+import { createTerm } from '../../src/runtime/server/owner/term'
 import { watchRoom } from './room-watch'
 
 export const P = '/_api/component/html_contents/1'
@@ -73,6 +76,7 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
     const search = new URLSearchParams(query).toString()
     const call: Call = { method: request.method, path: search ? `${path}?${search}` : path, ifMatch: request.headers['if-match'], cookie: request.headers.cookie ?? '', background: request.headers['x-cwa-background'] === '1', body: structuredClone(bodyOf(request.body)) as Record<string, any> | undefined, ...(request.headers['x-cwa-contributors'] && { signed: readSigned(request.headers['x-cwa-contributors']).claims }) }
     calls.push(call)
+    step()
     const at = faults.findIndex(({ when }) => when(call))
     const then = at >= 0 ? faults[at]!.then : undefined
     if (at >= 0 && --faults[at]!.times <= 0) {
@@ -123,15 +127,40 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
     connections.set(conn, { id: conn, text: `${SITE}:${P}#${FIELD}`, published: P, iri: P, field: FIELD, cookie, user: userOf(cookie), canWrite: true, open: true, leaving: false })
     return { server: 'a', conn }
   }
+  const redis = createFakeRedis()
+  const term = createTerm({ redis: redis.client('a'), clock: createFakeClock(redis), names: { lease: 'lease', term: 'term' }, server: 'a', lost: () => {} })
+  await term.take()
+  const sweep = { at: 0, steps: 0, sent: 0, stood: undefined as { sent: number, room: Uint8Array, reports: number, retargets: number } | undefined }
+  const step = () => {
+    if (++sweep.steps === sweep.at) {
+      sweep.stood = { sent: sweep.sent, room: Y.encodeSnapshot(Y.snapshot(doc)), reports: heard.reports.length, retargets: heard.retargets.length }
+      term.standDown()
+    }
+  }
   const world = {
-    acting: true,
+    get acting() {
+      return term.acting()
+    },
+    set acting(on: boolean) {
+      on || term.standDown()
+    },
     term: 1,
     ops: 0,
     contributors: [] as string[],
     naming: Promise.resolve() as Promise<unknown>,
   }
   const relay = createRelayWrites({ apiUrl: API_URL, fetch, contributorsKey: createPrivateKey(BUNDLE_PRIVATE_KEY), connection: id => connections.get(id), highestTerm: () => true })
-  const request = (build: Parameters<SaverDeps['request']>[0], _iri: string, holder: Holder): Promise<Answer> => relay.run(holder.conn, build, world.term)
+  const readers = () => [...connections.values()].filter(({ open }) => open).map(({ id }): Holder => ({ server: 'a', conn: id }))
+  const proxy = { send: (holder: Holder, build: OwnerRequest, at: number): Promise<Answer> => {
+    sweep.sent++
+    return relay.run(holder.conn, build, at)
+  } }
+  const owner = { get term() {
+    return world.term
+  }, check: term.check, answer: term.answer }
+  const requests = createRequests({ server: 'a', proxy, people: { readers, heardFrom: () => {}, unheard: () => {} }, closed: () => {}, term: owner })
+  const { writes } = requests
+  const request = (build: Parameters<SaverDeps['request']>[0], _iri: string, holder: Holder): Promise<Answer> => requests.as(build, holder)
 
   async function fresh(iri: string, holder: Holder): Promise<Fresh> {
     const read = await request({ kind: 'read', iri, ...(iri === P && { published: true }), background: true }, iri, holder)
@@ -176,22 +205,19 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
     named: [] as { base: Y.Snapshot, now: Y.Snapshot, wait: boolean }[],
   }
 
-  const readers = () => [...connections.values()].filter(({ open }) => open).map(({ id }): Holder => ({ server: 'a', conn: id }))
-  const writes = createApiWrites({ acting: () => world.acting, send: (build, holder) => relay.run(holder.conn, build, world.term), readers })
   const reads = createReads({ field: FIELD, live: P, blobs, request: (build, iri) => request(build, iri, readers()[0]!), write: writes.write })
 
   const origin = { source: 'server' }
-  const entry = createRoomEntry({ term: { act: effect => world.acting ? effect() : undefined, check: () => {} }, origin })
+  const entry = createRoomEntry({ term, origin })
   const deps: SaverDeps = {
     text: room.text,
     server: 'a',
     texts,
     blobs,
-    room: () => room,
+    room: () => (term.state === 'over' ? undefined : room) as TextRoom,
     entry,
-    term: () => world.term,
+    term: owner,
     ops: () => world.ops,
-    acting: () => world.acting,
     request,
     write: writes.write,
     fresh,
@@ -208,6 +234,7 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
     later: holder => heard.later.push(holder),
     credit: change => heard.credits.push(change),
     contributors: async (base, now, wait) => {
+      step()
       heard.named.push({ base, now, wait })
       await world.naming
       return world.contributors
@@ -268,6 +295,10 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
       return gate.resolve
     },
     versionsSeen: (iri: string) => seen.get(iri) ?? new Set<string>(),
+    standDownAt(at: number) {
+      sweep.at = sweep.steps + at
+    },
+    stoodDown: (): { sent: number, room: boolean, reports: unknown[][], retargets: number } | undefined => sweep.stood && { sent: sweep.sent - sweep.stood.sent, room: Y.equalSnapshots(Y.decodeSnapshot(sweep.stood.room), Y.snapshot(doc)), reports: heard.reports.slice(sweep.stood.reports), retargets: heard.retargets.length - sweep.stood.retargets },
   }
 }
 

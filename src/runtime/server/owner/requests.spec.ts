@@ -4,8 +4,10 @@ import { MISDIRECTED } from '../linking/relay-write'
 import type { Holder } from '../saving/proxy'
 import { createPeople } from './people'
 import { createRequests } from './requests'
+import { guardsOf, Stopped } from './term'
 
 function world(answers: Record<string, Answer>, acting = () => true) {
+  const term = { ...guardsOf(acting), term: 4 }
   const people = createPeople({ server: 'a', clock: { now: () => 0 }, here: () => [{ server: 'a', conn: 'a1' }] })
   people.here('b', { b1: 'room' })
   people.here('c', { c1: 'room' })
@@ -14,7 +16,7 @@ function world(answers: Record<string, Answer>, acting = () => true) {
   const requests = createRequests({ server: 'a', people, closed: (conn) => {
     closed.push(conn)
     people.closed(conn)
-  }, term: () => 4, acting, proxy: { send: async (holder: Holder, _build, term) => {
+  }, term, proxy: { send: async (holder: Holder, _build, term) => {
     tried.push(`${holder.conn}@${term}`)
     return answers[holder.conn] ?? { status: 200 }
   } } })
@@ -59,7 +61,16 @@ describe('the owner\'s requests', () => {
   test('send nothing once the owner can\'t act', async () => {
     const { requests, tried } = world({}, () => false)
 
-    expect([(await requests.any(read)).status, tried]).toEqual([0, []])
+    expect([await requests.any(read).catch(error => error instanceof Stopped), tried]).toEqual([true, []])
+  })
+
+  test('a read\'s answer that comes after the term ended is never taken', async () => {
+    let holds = true
+    const { requests } = world({ a1: { status: 200 } }, () => holds)
+    const asked = requests.as(read, { server: 'a', conn: 'a1' })
+    holds = false
+
+    expect(await asked.catch(error => error instanceof Stopped)).toBe(true)
   })
 
   test('a holder whose connection closed is never asked again, and one that twice never answered is passed over', async () => {

@@ -11,6 +11,7 @@ import type { Change } from '../saving/contributors'
 import type { DeleteSet } from '../../co-editing/delete-sets'
 import type { Text } from './names'
 import type { Clock } from './ports'
+import type { Term } from './term'
 
 export type Html = string | null
 
@@ -75,9 +76,8 @@ export interface SaverDeps {
   blobs: TextBlobs
   room: () => TextRoom
   entry: Pick<RoomEntry, 'landed'>
-  term: () => number
+  term: Pick<Term, 'term' | 'check' | 'answer'>
   ops: () => number
-  acting: () => boolean
   request: (build: ReadRequest, iri: string, holder: Holder) => Promise<Answer>
   write: ApiWrites['write']
   fresh: (iri: string, holder: Holder) => Promise<Fresh>

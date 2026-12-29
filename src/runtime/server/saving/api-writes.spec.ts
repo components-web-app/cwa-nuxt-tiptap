@@ -3,6 +3,7 @@ import type { Answer, WriteRequest } from '../linking/relay-write'
 import type { Fresh } from '../owner/core'
 import type { Row } from '../text/state-row'
 import { createApiWrites } from './api-writes'
+import { guardsOf } from '../owner/term'
 import type { WriteOf } from './api-writes'
 import type { Holder } from './proxy'
 
@@ -25,7 +26,7 @@ function world(answers: Answering[], reads: (() => Fresh | Promise<Fresh>)[] = [
   const sent: { request: WriteRequest, holder: Holder }[] = []
   let readBacks = 0
   const writes = createApiWrites({
-    acting: () => term.holds,
+    term: guardsOf(() => term.holds),
     send: async (request, holder) => {
       sent.push({ request, holder })
       return answers.shift()!(request, holder)
@@ -49,6 +50,14 @@ function world(answers: Answering[], reads: (() => Fresh | Promise<Fresh>)[] = [
 const status = (code: number, more: Omit<Answer, 'status'> = {}): Answering => () => ({ status: code, ...more })
 
 describe('the API writes', () => {
+  test('a write that fails for any reason but the term ending fails with it', async () => {
+    const failing = world([() => {
+      throw new Error('a bug')
+    }])
+
+    await expect(failing.writes.write(failing.of(), 'any')).rejects.toThrow('a bug')
+  })
+
   test('a write with no answer has landed when its row holds its state for the version just read and that version\'s HTML', async () => {
     const landed = world([status(0)], [() => fresh()])
     const otherHash = world([status(0)], [() => fresh({ row: row({ htmlHash: '#<p>B</p>' }) })])
