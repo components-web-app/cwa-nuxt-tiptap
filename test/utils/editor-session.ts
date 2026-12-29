@@ -1,4 +1,4 @@
-// A stand-in for co-editing's useTextSession, as contracts.ts gives it to the editor: rooms by name, joins on fresh copies that sync with their room, each under the editor ID the test gives or a random one, and the lock, conflict and notices driven by the test.
+// A stand-in for co-editing's useTextSession, as contracts.ts gives it to the editor: rooms by name, joins on fresh copies that sync with their room, each under the editor ID the test gives or a random one, input held from each build until a hello the test can time, and the lock, conflict and notices driven by the test.
 import { ref, shallowRef, watch } from 'vue'
 import { vi } from 'vitest'
 import * as Y from 'yjs'
@@ -39,7 +39,7 @@ export interface FakeSession {
 const rooms = new Map<string, Y.Doc>()
 const seeds: Record<string, string | null | undefined> = {}
 const sessions: FakeSession[] = []
-const timing = { joinMs: 0, beforeBuild: undefined as undefined | (() => void) }
+const timing = { joinMs: 0, helloMs: undefined as undefined | number, beforeBuild: undefined as undefined | (() => void) }
 const ELSEWHERE = Symbol('elsewhere')
 const clientIds: number[] = []
 
@@ -116,8 +116,14 @@ function startSession(deps: TextSessionDeps): TextSession {
       fake.builds.push({ join: made, focus })
       joined.value = made
       deps.build(made, focus)
+      timing.helloMs === undefined || greet(made, timing.helloMs)
     }
     timing.joinMs ? setTimeout(build, timing.joinMs) : queueMicrotask(build)
+  }
+
+  function greet(made: FakeJoin, ms: number) {
+    deps.ports.lockInput()
+    setTimeout(() => deps.ports.unlockInput(!made.ended), ms)
   }
 
   const session: TextSession = {
@@ -207,6 +213,7 @@ export const editorSessions = {
     rooms.clear()
     Object.keys(seeds).forEach(name => delete seeds[name])
     timing.joinMs = 0
+    timing.helloMs = undefined
     timing.beforeBuild = undefined
     clientIds.splice(0)
   },
