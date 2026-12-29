@@ -174,6 +174,71 @@ describe('keep mine', () => {
     expect([world.html(), world.of('fail').map(({ opId }) => opId)]).toEqual(['<p>Earlier</p>', ['keep-1']])
   })
 
+  test('a keep naming the text its keys were typed onto puts only those keys onto the text as it is now, so words typed and saved since stay, each once', async () => {
+    const { world, unlocked } = ready({ html: '<p>Buying a house</p>', servers: ['a', 'b'] })
+    const onto = Y.encodeSnapshot(Y.snapshot(world.doc))
+    const words = keepOf('<p>Buying mine a house</p>', world.room.saved.y)
+    world.peers.get('a')!.type('<p>Buying a house theirs</p>')
+    world.start({ ...words, seen: Y.encodeSnapshot(Y.snapshot(world.doc)), onto }, { server: 'b', conn: 'b-keeper', user: '/_api/users/keeper' })
+    await world.advance(2000)
+
+    expect([world.html(), world.saves.map(({ html }) => html), applyUnlock(world.peers.get('a')!.doc, unlocked()!), world.of('fail'), unlocked()?.notice]).toEqual([
+      '<p>Buying mine a house theirs</p>',
+      ['<p>Buying a house theirs</p>', '<p>Buying mine a house theirs</p>'],
+      '<p>Buying mine a house theirs</p>',
+      [],
+      'Ann kept their version',
+    ])
+  })
+
+  test.each([['removed', '<p>Second</p>'], ['made a heading', '<h2>Buying a house</h2><p>Second</p>']])('a keep naming the text its keys were typed onto, whose paragraph someone else %s since, puts the window\'s whole text back, never losing the keys', async (_change, theirs) => {
+    const { world } = ready({ html: '<p>Buying a house</p><p>Second</p>', servers: ['a', 'b'] })
+    const onto = Y.encodeSnapshot(Y.snapshot(world.doc))
+    const words = keepOf('<p>Buying a house mine</p><p>Second</p>', world.room.saved.y)
+    world.peers.get('a')!.type(theirs)
+    world.start({ ...words, seen: Y.encodeSnapshot(Y.snapshot(world.doc)), onto }, { server: 'b', conn: 'b-keeper' })
+    await world.advance(2000)
+
+    expect([world.html(), world.of('fail')]).toEqual(['<p>Buying a house mine</p><p>Second</p>', []])
+  })
+
+  test('a keep naming the text its keys were typed onto, sent again once its first went in, changes nothing more', async () => {
+    const { world } = ready({ html: '<p>Buying a house</p>', servers: ['a', 'b'] })
+    const onto = Y.encodeSnapshot(Y.snapshot(world.doc))
+    const words = keepOf('<p>Buying mine a house</p>', world.room.saved.y)
+    world.peers.get('a')!.type('<p>Buying a house theirs</p>')
+    const op = { ...words, seen: Y.encodeSnapshot(Y.snapshot(world.doc)), onto }
+    world.start(op, { opId: 'keep-1', server: 'b', conn: 'b-keeper' })
+    await world.advance(2000)
+    const saves = world.saves.length
+    world.start({ ...op, seen: Y.encodeSnapshot(Y.snapshot(world.doc)) }, { opId: 'keep-2', server: 'b', conn: 'b-keeper' })
+    await world.advance(2000)
+
+    expect([world.html(), world.saves.slice(saves).filter(({ input }) => input.edit), world.of('fail'), world.of('unlock').at(-1)?.notice]).toEqual(['<p>Buying mine a house theirs</p>', [], [], undefined])
+  })
+
+  test('a keep naming text with deletes the room never had puts the window\'s whole text back', async () => {
+    const { world } = ready({ html: '<p>Buying a house</p>', servers: ['a', 'b'] })
+    const elsewhere = docOf(world.room.saved.y)
+    ;((elsewhere.getXmlFragment('default').get(0) as Y.XmlElement).get(0) as Y.XmlText).delete(0, 7)
+    world.peers.get('a')!.type('<p>Buying a house theirs</p>')
+    world.start({ ...keepOf('<p>mine a house</p>', world.room.saved.y), seen: Y.encodeSnapshot(Y.snapshot(world.doc)), onto: Y.encodeSnapshot(Y.snapshot(elsewhere)) }, { server: 'b', conn: 'b-keeper' })
+    await world.advance(2000)
+
+    expect([world.html(), world.of('fail')]).toEqual(['<p>mine a house</p>', []])
+  })
+
+  test('a keep naming text the room doesn\'t hold puts the window\'s whole text back, as any other keep', async () => {
+    const { world } = ready({ html: '<p>Buying a house</p>', servers: ['a', 'b'] })
+    const elsewhere = docOf(world.room.saved.y)
+    elsewhere.transact(() => texts.replace(elsewhere, '<p>Never sent</p>'))
+    world.peers.get('a')!.type('<p>Buying a house theirs</p>')
+    world.start({ ...keepOf('<p>Buying mine a house</p>', world.room.saved.y), seen: Y.encodeSnapshot(Y.snapshot(world.doc)), onto: Y.encodeSnapshot(Y.snapshot(elsewhere)) }, { server: 'b', conn: 'b-keeper' })
+    await world.advance(2000)
+
+    expect([world.html(), world.of('fail')]).toEqual(['<p>Buying mine a house</p>', []])
+  })
+
   test('use theirs changes nothing: a window keeping the text the room already holds edits nothing and notices nobody (26)', async () => {
     const { world, unlocked } = ready()
     const before = Y.encodeStateVector(world.doc)

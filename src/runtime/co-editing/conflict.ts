@@ -1,4 +1,4 @@
-// The conflict message a session shows through the field saver: Keep mine starts a `keep` op with the window's words and what its join holds of the room, says while any it started is unanswered, and shows them again, one message at a time, if it fails or its unlock or a rejoin leaves theirs, Use theirs drops them, and Copy copies them.
+// The conflict message a session shows through the field saver: Keep mine starts a `keep` op with the window's words, what its join holds of the room and any text they were typed onto, says while any it started is unanswered, and shows them again, one message at a time, if it fails, or if its unlock, for words with no text they were typed onto, or a rejoin leaves theirs, Use theirs drops them, and Copy copies them.
 import { ref, shallowRef } from 'vue'
 import * as Y from 'yjs'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
@@ -13,7 +13,7 @@ export interface ConflictDeps {
   started: (opId: string) => void
 }
 
-interface Kept { shown: Conflict, words: Y.Doc }
+interface Kept { shown: Conflict, words: Y.Doc, onto?: Uint8Array }
 
 let opCount = 0
 const newOpId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}-${++opCount}`
@@ -21,14 +21,16 @@ const newOpId = () => `${Date.now().toString(36)}-${Math.random().toString(36).s
 export function useConflict({ saver, room, copy, tookTheirs, started }: ConflictDeps) {
   const conflict = shallowRef<Conflict>()
   let words: Y.Doc | undefined
+  let onto: Uint8Array | undefined
   const keeping = new Map<string, Kept>()
   const running = ref(false)
   const again: Kept[] = []
   const counted = () => running.value = keeping.size > 0
 
-  function show(shown: Conflict, from: Y.Doc) {
+  function show(shown: Conflict, from: Y.Doc, typedOnto?: Uint8Array) {
     conflict.value = shown
     words = from
+    onto = typedOnto
     shown.copyOnly || saver().conflict({ value: shown.text, keepMine, loadNew: useTheirs })
   }
 
@@ -36,6 +38,7 @@ export function useConflict({ saver, room, copy, tookTheirs, started }: Conflict
     const open = conflict.value
     conflict.value = undefined
     words = undefined
+    onto = undefined
     open && saver().resolved()
   }
 
@@ -49,12 +52,12 @@ export function useConflict({ saver, room, copy, tookTheirs, started }: Conflict
       throw new Error('This text is not connected yet.')
     }
     const opId = newOpId()
-    const kept = { shown: open, words }
+    const kept: Kept = { shown: open, words, ...(onto && { onto }) }
     keeping.set(opId, kept)
     counted()
     drop()
     started(opId)
-    into.send({ type: 'start', opId, op: { kind: 'keep', room: into.name, update: Y.encodeStateAsUpdate(kept.words), seen: into.seen() } })
+    into.send({ type: 'start', opId, op: { kind: 'keep', room: into.name, update: Y.encodeStateAsUpdate(kept.words), seen: into.seen(), ...(kept.onto && { onto: kept.onto }) } })
     next()
   }
 
@@ -68,7 +71,7 @@ export function useConflict({ saver, room, copy, tookTheirs, started }: Conflict
 
   function next() {
     const kept = conflict.value ? undefined : again.shift()
-    kept && show(kept.shown, kept.words)
+    kept && show(kept.shown, kept.words, kept.onto)
   }
 
   function failed(opId: string, notice?: string) {
@@ -81,15 +84,20 @@ export function useConflict({ saver, room, copy, tookTheirs, started }: Conflict
     }
   }
 
-  function unlocked(opId: string, text: string) {
+  function judged(opId: string, text: string) {
     text === keeping.get(opId)?.shown.text ? keeping.delete(opId) : failed(opId)
+    counted()
+  }
+
+  function unlocked(opId: string, text: string) {
+    keeping.get(opId)?.onto ? keeping.delete(opId) : judged(opId, text)
     counted()
   }
 
   return {
     conflict,
-    show(shown: Conflict, from: Y.Doc) {
-      conflict.value || show(shown, from)
+    show(shown: Conflict, from: Y.Doc, typedOnto?: Uint8Array) {
+      conflict.value || show(shown, from, typedOnto)
     },
     drop() {
       keeping.clear()
@@ -104,6 +112,6 @@ export function useConflict({ saver, room, copy, tookTheirs, started }: Conflict
     unlocked,
     keeping: () => keeping.size > 0,
     running,
-    rejoined: (text: string) => [...keeping.keys()].forEach(opId => unlocked(opId, text)),
+    rejoined: (text: string) => [...keeping.keys()].forEach(opId => judged(opId, text)),
   }
 }

@@ -1,4 +1,4 @@
-// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, locks and unlocks with each op, checks its words at an unlock whose lock never came without unlocking anything, and shows the conflict message when a change lost a window's own words or the room would not take them, or, in place of putting them in, when keys held through a Delete type something, so a deleted draft comes back only by Keep mine.
+// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, locks and unlocks with each op, checks its words at an unlock whose lock never came without unlocking anything, and shows the conflict message when a change lost a window's own words or the room would not take them, or, in place of putting them in, when keys held through a Delete type something, with the text they were typed onto, so a deleted draft comes back only by Keep mine and with the words typed since.
 import { ref, shallowRef, watch } from 'vue'
 import { WebSocketStatus } from '@hocuspocus/provider'
 import * as Y from 'yjs'
@@ -70,8 +70,10 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     if (!replay || !asking || !built || conflicts.conflict.value) {
       return false
     }
-    const { text, words, typed } = deps.ports.held(copyOf(built.doc))
-    typed && conflicts.show({ text, ...(asking.notice && { notice: asking.notice }) }, words)
+    const copy = copyOf(built.doc)
+    const onto = Y.encodeSnapshot(Y.snapshot(copy))
+    const { text, words, typed } = deps.ports.held(copy)
+    typed && conflicts.show({ text, ...(asking.notice && { notice: asking.notice }) }, words, onto)
     return typed
   }
 
