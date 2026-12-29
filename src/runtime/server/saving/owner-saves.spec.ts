@@ -3,6 +3,7 @@ import type * as Y from 'yjs'
 import { decompressRelay } from '../linking/relay-write'
 import { HOCUSPOCUS_REDIS, storeNothing } from '../owner/hocuspocus'
 import { createOwnerSite, LIVE, rowFor, SITE } from '../../../../test/utils/owner-site'
+import { REDIS } from '../../../../test/utils/fake-rooms'
 import { createStateBlobs } from '../text/state-blob'
 import { answersLocks, DRAFT, heardOn, publish, restore, runOp, startOp } from '../../../../test/utils/owner-ops'
 import { TEST_TEXT } from '../../../../test/utils/signed-blobs'
@@ -105,7 +106,7 @@ describe('the one-write save', () => {
     await site.advance(3000)
     const room = site.server('a').rooms.doc(alice.room)
     const line = (room.getXmlFragment('default').get(0) as Y.XmlElement).get(0) as Y.XmlText
-    room.transact(() => line.insert(line.length, ' server'), { source: 'local' })
+    room.transact(() => line.insert(line.length, ' server'), REDIS)
     await site.advance(3000)
 
     expect(site.writes().slice(from).map(({ request }) => request.headers['x-cwa-background'])).toEqual([undefined, '1'])

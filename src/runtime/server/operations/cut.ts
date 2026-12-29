@@ -20,9 +20,7 @@ export async function cutSave(core: OwnerCore, run: Run, desc: OpDescription, go
   if (!desc.saveFirst) {
     return { landed: false, stored: core.room().saved.html }
   }
-  if (!core.acting()) {
-    throw new Aborted('stood down')
-  }
+  core.term.check()
   const outcome = await within(core, core.save(inputOf(stateOf(core)), core.typist()), CUT_SAVE_MS, 'failed')
   if (outcome === 'saved' || outcome === 'nothing') {
     return { landed: true, stored: core.room().saved.html }

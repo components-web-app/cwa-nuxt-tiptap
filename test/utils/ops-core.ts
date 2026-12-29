@@ -1,4 +1,4 @@
-// A fake owner core for the operation pipeline's specs: one room on a real Yjs document, the API's versions and rows in memory, a bus that records what the owner sends, and linked servers whose documents ack a lock with their own state vector.
+// A fake owner core for the operation pipeline's specs: one room on a real Yjs document, watched for changes outside room entry, the owner's term guards over a flag a test turns off or stands down at the n-th await of an op, with its requests, row writes, saves and messages answered as the owner's are after a term ends and any effect asked after recorded, the API's versions and rows in memory, a bus that records what the owner sends, and linked servers whose documents ack a lock with their own state vector.
 import * as Y from 'yjs'
 import type { Messages, Operation } from '../../src/runtime/co-editing/protocol'
 import { createTexts } from '../../src/runtime/server/text/text'
@@ -8,7 +8,10 @@ import type { Row } from '../../src/runtime/server/text/state-row'
 import type { OwnerRequest } from '../../src/runtime/server/linking/relay-write'
 import { createFakeRedis } from './fake-redis'
 import { createFakeClock } from './fake-clock'
+import { watchRoom } from './room-watch'
+import { createRoomEntry } from '../../src/runtime/server/text/room-entry'
 import type { Change } from '../../src/runtime/server/saving/contributors'
+import { guardsOf, Stopped } from '../../src/runtime/server/owner/term'
 
 export const LIVE = '/_/components/text'
 export const DRAFT = '/_/components/text-draft'
@@ -44,6 +47,7 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
   const clock = createFakeClock(createFakeRedis())
   const doc = new Y.Doc({ gc: false })
   doc.transact(() => texts.replace(doc, html), 'seed')
+  watchRoom(doc, origin => origin === 'seed' || !!(origin as { peer?: string } | null)?.peer)
   const api = new Map<string, Version>([[LIVE, { draft: false, version: 1, html }]])
   draft && api.set(DRAFT, { draft: true, version: 1, html })
   const sent: OpBody[] = []
@@ -55,6 +59,34 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
   const logs: { event: string, fields?: Record<string, unknown> }[] = []
   const state = { acting: true, ops: 0, typist: { server: 'a', conn: 'a1' } as Holder | undefined, history: 'Ann' as string | undefined, present: [...servers], keyed: [] as string[], stoodDown: false, erased: Y.createDeleteSet() }
   let pipeline: Pipeline | undefined
+  const term = guardsOf(() => state.acting)
+  const sweep = { at: 0, steps: 0, stood: undefined as { room: Uint8Array, target: Target, saved: Saved } | undefined, after: [] as string[] }
+  const step = () => {
+    if (++sweep.steps === sweep.at) {
+      sweep.stood = { room: Y.encodeSnapshot(Y.snapshot(doc)), target: room.target, saved: room.saved }
+      state.acting = false
+    }
+  }
+  const asked = (effect: string) => {
+    sweep.stood && sweep.after.push(effect)
+  }
+  async function answered<T>(effect: string, stopped: () => T, work: () => T | Promise<T>): Promise<T> {
+    asked(effect)
+    if (!state.acting) {
+      return stopped()
+    }
+    step()
+    await Promise.resolve()
+    return state.acting ? work() : stopped()
+  }
+  async function heard<T>(work: () => T | Promise<T>): Promise<T> {
+    step()
+    await Promise.resolve()
+    return work()
+  }
+  const stop = (): never => {
+    throw new Stopped()
+  }
   const snapshot = () => Y.snapshot(doc)
   const room: TextRoom = {
     text: { site: 'site.test', iri: LIVE, field: 'html' },
@@ -93,7 +125,11 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
 
   const persons = new Map<string, string>()
   const acked = new Set<string>()
-  const ack = (made: Peer, opId: string) => pipeline?.heard({ type: 'ack', term: 1, opId, server: made.server, conns: made.conns, sv: Y.encodeStateVector(made.doc), seen: Y.encodeSnapshot(Y.snapshot(made.doc)) })
+  const deliver = (message: Parameters<Pipeline['heard']>[0]) => {
+    step()
+    pipeline?.heard(message)
+  }
+  const ack = (made: Peer, opId: string) => deliver({ type: 'ack', term: 1, opId, server: made.server, conns: made.conns, sv: Y.encodeStateVector(made.doc), seen: Y.encodeSnapshot(Y.snapshot(made.doc)) })
 
   const world = {
     clock,
@@ -127,7 +163,11 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
       pipeline = made
       return made
     },
-    done: (opId: string, ok: boolean, person = 'admin') => pipeline?.heard({ type: 'done', term: 1, server: 'a', opId, ok, person }),
+    standDownAt(at: number) {
+      sweep.at = sweep.steps + at
+    },
+    stoodDown: (): { after: string[], room: boolean, target: boolean, saved: boolean } | undefined => sweep.stood && { after: sweep.after, room: Y.equalSnapshots(Y.decodeSnapshot(sweep.stood.room), Y.snapshot(doc)), target: room.target === sweep.stood.target, saved: room.saved === sweep.stood.saved },
+    done: (opId: string, ok: boolean, person = 'admin') => deliver({ type: 'done', term: 1, server: 'a', opId, ok, person }),
     start(op: Operation, { opId = 'op-1', person = 'admin', server = 'a', conn = 'a-admin', user }: { opId?: string, person?: string, server?: string, conn?: string, user?: string } = {}) {
       persons.set(opId, person)
       pipeline!.start({ type: 'start', term: 1, server, conn, person, user: user ?? `/_api/_/users/${person}`, opId, op })
@@ -136,17 +176,18 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
     advance: (ms: number) => clock.advance(ms),
   }
 
+  const origin = { source: 'owner' }
   const core: OwnerCore = {
     text: room.text,
     server: 'a',
     clock,
-    origin: { source: 'owner' },
+    origin,
     texts,
-    acting: () => state.acting,
-    term: () => 1,
+    term,
     ops: () => state.ops,
-    nextOps: async () => ++state.ops,
-    send(message) {
+    nextOps: () => heard(() => ++state.ops),
+    send: message => term.act(() => {
+      asked(message.type)
       sent.push(message)
       if (message.type === 'lock') {
         peers.forEach((made) => {
@@ -162,46 +203,48 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
         const person = persons.get(message.opId) ?? 'admin'
         clock.after(0, () => world.onGo(message.opId, person))
       }
-    },
+    }),
     room: () => room,
+    entry: createRoomEntry({ term, origin }),
     present: () => state.present,
-    keyed: async () => state.keyed,
+    keyed: () => heard(() => state.keyed),
     hold: on => holds.push(on),
-    save: async (input, holder) => {
+    save: (input, holder) => answered('save', () => 'stopped' as const, () => {
       saves.push({ input, holder, html: input.html })
       return world.saving(input, holder)
-    },
+    }),
     typist: () => state.typist,
     erasedBesides: () => state.erased,
     credit: (change, user) => credits.push({ change, user }),
-    fresh: async (iri): Promise<Fresh> => {
+    fresh: iri => answered('fresh', stop, (): Fresh => {
       const known = api.get(iri)
       return known ? { gone: false, iri, draft: known.draft, version: known.version, html: known.html, row: known.row, item: { '@id': iri, ...(known.draftResource && { draftResource: known.draftResource }) } } : { gone: true }
-    },
-    request: async (build: OwnerRequest) => build.kind === 'history' && state.history !== undefined
+    }),
+    request: (build: OwnerRequest) => answered('request', stop, () => build.kind === 'history' && state.history !== undefined
       ? { status: 200, body: { entries: [{ user: { username: state.history } }] } }
-      : { status: 403 },
-    writeRow: async (target, y, written, { gen, lineage } = room) => {
+      : { status: 403 }),
+    writeRow: (target, y, written, { gen, lineage } = room) => answered('writeRow', stop, () => {
       writes.push({ iri: target.iri, forVersion: target.version, y, html: written, hash: texts.hash(written), created: !target.row, gen, lineage, state: '' })
       const row: Row = { iri: `${target.iri}/row`, version: writes.length, forVersion: target.version, htmlHash: texts.hash(written), state: '', y, gen, lineage, term: 1, server: 'a', ops: state.ops }
       const known = api.get(target.iri)
       known && api.set(target.iri, { ...known, row })
       return row
-    },
-    restoreRow: async (target, before) => {
+    }),
+    restoreRow: (target, before) => answered('restoreRow', stop, () => {
       writes.push({ iri: target.iri, forVersion: target.version, y: before.y, html: target.html, hash: before.htmlHash, created: !target.row, gen: before.gen, lineage: before.lineage, state: before.state })
       const row: Row = { ...before, iri: `${target.iri}/row`, version: writes.length }
       const known = api.get(target.iri)
       known && api.set(target.iri, { ...known, row })
       return row
-    },
-    apart: async () => ({ gen: room.gen + 1, lineage: 'lineage-apart' }),
+    }),
+    apart: () => heard(() => ({ gen: room.gen + 1, lineage: 'lineage-apart' })),
     retarget: (target, saved?: Saved) => {
+      asked('retarget')
       retargets.push(target)
       room.target = target
       saved && (room.saved = saved)
     },
-    reportSaved: () => {},
+    reportSaved: () => term.act(() => asked('reportSaved')),
     standDown() {
       state.acting = false
       state.stoodDown = true

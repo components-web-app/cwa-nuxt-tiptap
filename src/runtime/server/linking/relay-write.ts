@@ -13,9 +13,16 @@ import { CONTRIBUTORS_HEADER, MOST_CONTRIBUTORS, signContributors } from '../sav
 export const MISDIRECTED = 421
 const MIN_CALL_MS = 500
 const HISTORY = '/_/change_history_entries'
-const WRITES: RequestKind[] = ['write', 'writeRow', 'createRow']
+
+export type WriteKind = Extract<RequestKind, 'write' | 'writeRow' | 'createRow'>
+
+const WRITES: readonly RequestKind[] = ['write', 'writeRow', 'createRow'] satisfies readonly WriteKind[]
 
 export interface OwnerRequest { kind: RequestKind, iri: string, row?: string, published?: boolean, ifMatch?: string, background: boolean, body?: Record<string, unknown>, within?: number, contributors?: string[] }
+
+export type ReadRequest = OwnerRequest & { kind: Exclude<RequestKind, WriteKind> }
+
+export type WriteRequest = OwnerRequest & { kind: WriteKind }
 
 export interface Answer { status: number, etag?: string, body?: unknown }
 

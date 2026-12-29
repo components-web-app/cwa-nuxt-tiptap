@@ -6,6 +6,7 @@ import { readRow } from '../text/state-row'
 import type { Row } from '../text/state-row'
 import type { Answer, OwnerRequest } from '../linking/relay-write'
 import { createApiWrites } from '../saving/api-writes'
+import { guardsOf } from './term'
 import type { Fresh } from './core'
 import { fenceRow } from './fence'
 
@@ -33,7 +34,7 @@ function api(answers: ((request: OwnerRequest) => Answer)[], rereads: unknown[] 
 const written = (request: OwnerRequest, version = 4) => ({ status: 200, body: { ...stored(), state: request.body!.state, _metadata: { version } } })
 const blobOf = (request: OwnerRequest) => blobs.decode(request.body!.state as string, 'h')
 function fence(row: Row, world: ReturnType<typeof api>, gen?: number) {
-  const writes = createApiWrites({ acting: () => true, send: world.send, readers: () => [{ server: 'new', conn: 'c' }] })
+  const writes = createApiWrites({ term: guardsOf(() => true), send: world.send, readers: () => [{ server: 'new', conn: 'c' }] })
   const readBack = async (): Promise<Fresh> => ({ gone: false, iri: '/c/1', draft: true, version: 2, html: null, row: await world.reread(), item: {} })
   return fenceRow({ iri: '/c/1', row, term: 5, server: 'new', gen, blobs, write: write => writes.write(write, 'any'), readBack, reread: () => world.reread() })
 }

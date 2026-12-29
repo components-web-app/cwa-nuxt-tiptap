@@ -1,7 +1,9 @@
 // The contracts between a text's owner and the parts it runs: the room it holds, the version its saves go to, one save, and what an operation may ask of it.
 import type * as Y from 'yjs'
 import type { Messages } from '../../co-editing/protocol'
-import type { Answer, OwnerRequest } from '../linking/relay-write'
+import type { Answer, ReadRequest } from '../linking/relay-write'
+import type { ApiWrites } from '../saving/api-writes'
+import type { RoomEntry } from '../text/room-entry'
 import type { Holder } from '../saving/proxy'
 import type { StateBlob, TextBlobs } from '../text/state-blob'
 import type { Row, Unread } from '../text/state-row'
@@ -9,6 +11,7 @@ import type { Change } from '../saving/contributors'
 import type { DeleteSet } from '../../co-editing/delete-sets'
 import type { Text } from './names'
 import type { Clock } from './ports'
+import type { Term } from './term'
 
 export type Html = string | null
 
@@ -71,12 +74,12 @@ export interface SaverDeps {
   server: string
   texts: OwnerTexts
   blobs: TextBlobs
-  origin: unknown
   room: () => TextRoom
-  term: () => number
+  entry: Pick<RoomEntry, 'landed'>
+  term: Pick<Term, 'term' | 'check' | 'answer'>
   ops: () => number
-  acting: () => boolean
-  request: (build: OwnerRequest, iri: string, holder: Holder) => Promise<Answer>
+  request: (build: ReadRequest, iri: string, holder: Holder) => Promise<Answer>
+  write: ApiWrites['write']
   fresh: (iri: string, holder: Holder) => Promise<Fresh>
   writeRow: (target: Target, y: Uint8Array, html: Html) => Promise<Written>
   retarget: (target: Target, saved?: Saved) => void
@@ -110,12 +113,12 @@ export interface OwnerCore {
   clock: Clock
   origin: unknown
   texts: OwnerTexts
-  acting: () => boolean
-  term: () => number
+  term: Pick<Term, 'check' | 'act'>
   ops: () => number
   nextOps: () => Promise<number>
   send: (message: OpBody) => void
   room: () => TextRoom
+  entry: Pick<RoomEntry, 'edit' | 'editIn'>
   present: () => string[]
   keyed: () => Promise<string[]>
   hold: (on: boolean) => void
@@ -124,7 +127,7 @@ export interface OwnerCore {
   erasedBesides: (conn: string) => DeleteSet
   credit: (change: Change, user?: string) => void
   fresh: (iri: string) => Promise<Fresh>
-  request: (build: OwnerRequest, iri: string) => Promise<Answer>
+  request: (build: ReadRequest, iri: string) => Promise<Answer>
   writeRow: (target: Target, y: Uint8Array, html: Html, label?: Label) => Promise<Written>
   restoreRow: (target: Target, before: Row) => Promise<Written>
   apart: () => Promise<Label>

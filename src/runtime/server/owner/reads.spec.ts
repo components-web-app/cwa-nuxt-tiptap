@@ -3,6 +3,7 @@ import * as Y from 'yjs'
 import { blobs, TEST_TEXT } from '../../../../test/utils/signed-blobs'
 import type { Answer, OwnerRequest } from '../linking/relay-write'
 import { createApiWrites } from '../saving/api-writes'
+import { guardsOf } from './term'
 import { createReads, ReadFailed } from './reads'
 import { createStateBlobs } from '../text/state-blob'
 import type { Row } from '../text/state-row'
@@ -20,7 +21,7 @@ function api(answer: (request: OwnerRequest) => Answer) {
     sent.push(request)
     return answer(request)
   }
-  const writes = createApiWrites({ acting: () => true, send: request, readers: () => [{ server: 's', conn: 'c' }] })
+  const writes = createApiWrites({ term: guardsOf(() => true), send: request, readers: () => [{ server: 's', conn: 'c' }] })
   const reads = createReads({ field: 'html', live: LIVE, blobs, request, write: writes.write })
   return { reads, sent }
 }

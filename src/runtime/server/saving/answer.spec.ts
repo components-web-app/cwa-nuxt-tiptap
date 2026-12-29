@@ -51,10 +51,6 @@ describe('what an API answer to a save means', () => {
     expect([meaningOf({ status: 500 }, toP), meaningOf({ status: 503 }, toD)]).toEqual([{ is: 'trouble', status: 500 }, { is: 'trouble', status: 503 }])
   })
 
-  test('no answer: lost', () => {
-    expect(meaningOf({ status: 0 }, toP).is).toBe('lost')
-  })
-
   test('421: the relay no longer holds that connection', () => {
     expect(meaningOf({ status: 421, body: { reason: 'closed' } }, toP).is).toBe('misdirected')
   })

@@ -5,9 +5,10 @@ import type { OwnerTexts, SaveOutcome, TextRoom } from './core'
 import { createClaims } from './unsaved'
 import { createPeople } from './people'
 import { createSaveQueue } from './save-queue'
+import { guardsOf } from './term'
 import { typedBy } from '../../../../test/utils/credits'
 
-function queueOver(answers: Record<string, SaveOutcome | Promise<SaveOutcome>>, local = ['a1', 'a2', 'a3']) {
+function queueOver(answers: Record<string, SaveOutcome | Promise<SaveOutcome>>, local = ['a1', 'a2', 'a3'], acting = () => true) {
   const doc = new Y.Doc()
   doc.getText('t').insert(0, 'typed')
   const room = { name: 'room', doc, target: { version: 1 }, saved: { snapshot: Y.emptySnapshot } } as unknown as TextRoom
@@ -30,7 +31,7 @@ function queueOver(answers: Record<string, SaveOutcome | Promise<SaveOutcome>>, 
     } }),
     room: () => room,
     ops: () => counted.ops,
-    acting: () => true,
+    term: guardsOf(acting),
     dirty: () => true,
     texts: { toHtml: () => '<p>typed</p>' } as unknown as OwnerTexts,
     send: () => {},
@@ -57,6 +58,12 @@ describe('the save queue', () => {
     const { queue, asked } = queueOver({ a1: 'unsaved' })
 
     expect([await queue.save(undefined), asked]).toEqual(['saved', ['a1', 'a2']])
+  })
+
+  test('a save asked once the term ended stops before anyone is asked', async () => {
+    const { queue, asked } = queueOver({}, undefined, () => false)
+
+    expect([await queue.save(undefined), asked]).toEqual(['stopped', []])
   })
 
   test('a save as someone named, as one who left, is never tried as anyone else', async () => {
