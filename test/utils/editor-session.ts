@@ -130,6 +130,7 @@ function startSession(deps: TextSessionDeps): TextSession {
     joined,
     locked: ref(false),
     conflict: shallowRef(),
+    keeping: ref(false),
     notice: ref(),
     refused: ref(false),
     gone: ref(false),

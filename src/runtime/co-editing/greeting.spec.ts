@@ -1,4 +1,5 @@
 import { describe, expect, test, vi } from 'vitest'
+import type * as Y from 'yjs'
 import { awaitHello } from './greeting'
 
 function editor() {
@@ -12,7 +13,7 @@ function editor() {
       replay && typed.push(...held ?? [])
       held = undefined
     }),
-    heldText: vi.fn(() => ''),
+    held: vi.fn((words: Y.Doc) => ({ text: '', words })),
     clearUndo: vi.fn(),
     focused: () => false,
   }
