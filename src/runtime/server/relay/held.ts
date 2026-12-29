@@ -1,4 +1,4 @@
-// One text as one relay holds it: its windows, the highest owner term it has heard, below which it takes only the unlock of a lock it still holds and, whatever its term, a person turned away, its op channel heard one message at a time in the order it came, so no message passes an unlock still flushing, and the lock of an operation already running, read when it began to listen and again as each window joins, and its part in the text's locks, hellos, saves, lineage, presence and refusals.
+// One text as one relay holds it: its windows, the highest owner term it has heard, below which it takes only unlocks, passed to its windows though it no longer holds their lock, as the end of a lock it still holds only, and, whatever its term, a person turned away, its op channel heard one message at a time in the order it came, so no message passes an unlock still flushing, and the lock of an operation already running, read when it began to listen and again as each window joins, and its part in the text's locks, hellos, saves, lineage, presence and refusals.
 import type * as Y from 'yjs'
 import { decodeMessage } from '../../co-editing/protocol'
 import type { Messages } from '../../co-editing/protocol'
@@ -70,7 +70,8 @@ export async function holdText(text: Text, deps: HeldDeps) {
     if (message.type === 'barred') {
       return deps.barred(message.person)
     }
-    if (message.term < held.highest && !(message.type === 'unlock' && ops.lockIds().includes(message.opId))) {
+    const counts = message.term >= held.highest || (message.type === 'unlock' && ops.lockIds().includes(message.opId))
+    if (!counts && message.type !== 'unlock') {
       return undefined
     }
     const passed = ops.heard(message)
@@ -88,7 +89,7 @@ export async function holdText(text: Text, deps: HeldDeps) {
         deps.saved(conns, message.room, message.snapshot)
         break
       case 'unlock':
-        refusals.unlocked(message.opId)
+        counts && refusals.unlocked(message.opId)
         break
       case 'hello':
         hellos.heard(message)

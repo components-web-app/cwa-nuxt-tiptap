@@ -1,8 +1,11 @@
 import { describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { deferred } from '../../../../test/utils/deferred'
-import { createRelayWorld, LIVE, roomAt, SITE } from '../../../../test/utils/relay-world'
+import { createRelayWorld, LIVE, roomAt, SITE, textIn } from '../../../../test/utils/relay-world'
 import type { RelayWindow, RelayWorld } from '../../../../test/utils/relay-world'
+import { afterUnheld } from '../../co-editing/after-op'
+import { windowLock } from '../../co-editing/lock'
+import { ownChanges } from '../../co-editing/own-changes'
 import type { Messages } from '../../co-editing/protocol'
 import { personKey } from '../access/access'
 import { MISDIRECTED } from '../linking/relay-write'
@@ -277,7 +280,7 @@ describe('typing and leaving', () => {
     expect(alice.told('lock')).toEqual([])
   })
 
-  test('an older owner\'s unlock of a lock its windows still hold reaches them, though a newer owner spoke first, and nothing else of that owner\'s does', async () => {
+  test('an older owner\'s unlocks reach its windows, though a newer owner spoke first and whether or not they still hold its lock, and nothing else of that owner\'s does', async () => {
     const world = await createRelayWorld()
     const alice = await world.open()
     await world.say({ type: 'lock', opId: 'op-old', room: alice.room, until: 60_000 }, 2)
@@ -289,11 +292,28 @@ describe('typing and leaving', () => {
     await world.say(unlock('op-other'), 2)
     await world.say(unlock('op-old'), 2)
 
-    expect([alice.told('lock').map(({ until }) => until), alice.told('unlock').map(({ opId }) => opId)]).toEqual([[60_000], ['op-old']])
+    expect([alice.told('lock').map(({ until }) => until), alice.told('unlock').map(({ opId }) => opId)]).toEqual([[60_000], ['op-other', 'op-old']])
   })
 })
 
 describe('refusals', () => {
+  test('an older owner\'s unlock of a lock the relay never held leaves a refused typist\'s typing to go again to the next owner', async () => {
+    const fetch = vi.fn<ApiFetch>(async () => ({ status: 403, headers: {}, body: {} }))
+    const world = await createRelayWorld({ fetch })
+    const alice = await world.open()
+    const bob = await world.open()
+    alice.type('refused')
+    await world.advance(0)
+    await world.relay().run(alice.id, { kind: 'write', iri: LIVE, background: false, body: {} }, 1)
+    await world.advance(0)
+    await world.say({ type: 'owner', server: 'b' }, 3)
+
+    await world.say({ type: 'unlock', opId: 'op-old', room: alice.room, ops: 1, changed: true, sv: Y.encodeStateVector(world.roomDoc()), edit: new Uint8Array([0, 0]), base: Y.encodeSnapshot(Y.emptySnapshot), takeOut: Y.encodeSnapshot(Y.emptySnapshot), prior: Y.encodeSnapshot(Y.emptySnapshot) }, 2)
+    await world.say({ type: 'owner', server: 'c' }, 4)
+
+    expect([bob.told('unlock').map(({ opId }) => opId), world.of('refused').length]).toEqual([['op-old'], 3])
+  })
+
   test('a typist the API refuses is closed as refused, and its unsaved typing goes to the owner to take back out, again to each new owner until an op after it unlocks', async () => {
     const fetch = vi.fn<ApiFetch>(async () => ({ status: 403, headers: {}, body: {} }))
     const world = await createRelayWorld({ fetch })
@@ -516,5 +536,31 @@ describe('a room the text moved down from', () => {
     const late = await world.open({ gen: 5 })
 
     expect(late.told('lineage')).toEqual([{ type: 'lineage', gen: 2 }])
+  })
+})
+
+describe('seed regressions', () => {
+  test('seed 977: a Delete whose owner was outranked before its lock reached the relay still shows its window the unsaved words its edit removed, though the relay dropped that lock', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open({ doc: new Y.Doc({ gc: false }) })
+    const own = ownChanges(alice.doc, () => false)
+    alice.type('mine')
+    await world.advance(0)
+    await world.say({ type: 'owner', server: 'a' }, 5)
+    const room = world.roomDoc()
+    const prior = Y.encodeSnapshot(Y.snapshot(room))
+    const from = Y.encodeStateVector(room)
+    room.getXmlFragment('default').delete(0, 1)
+    await world.advance(0)
+    const removed = textIn(alice.doc)
+
+    await world.say({ type: 'lock', opId: 'delete-1', room: alice.room, until: 60_000 }, 4)
+    await world.say({ type: 'unlock', opId: 'delete-1', room: alice.room, ops: 2, changed: true, sv: Y.encodeStateVector(room), edit: Y.encodeStateAsUpdate(room, from), base: Y.encodeSnapshot(Y.emptySnapshot), takeOut: Y.encodeSnapshot(Y.emptySnapshot), prior }, 4)
+    const shown: (string | undefined)[] = []
+    const ports = { lockInput: vi.fn(), heldText: textIn, unlockInput: vi.fn(), clearUndo: vi.fn(), focused: () => false }
+    const lock = windowLock({ doc: alice.doc, ports, send: alice.send, expired: vi.fn(), uncovered: vi.fn(), unlocked: vi.fn(), unheld: (unlock, copy) => shown.push(afterUnheld({ copy, own, changed: unlock.changed, edit: unlock.edit, base: unlock.base, prior: unlock.prior, ports })?.conflict.text) })
+    alice.inbox.forEach(message => message.type === 'lock' ? lock.heard(message.opId) : message.type === 'unlock' && lock.unlock(message))
+
+    expect([removed, alice.told('lock'), shown, ports.unlockInput.mock.calls]).toEqual(['', [], ['mine'], []])
   })
 })
