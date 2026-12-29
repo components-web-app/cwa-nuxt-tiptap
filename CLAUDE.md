@@ -41,6 +41,7 @@ A site's own extensions and `toStoredHtml` go in `app/tiptap.config.ts`. Only th
 - **Every op runs one pipeline:** lock every window on the text, wait up to 2 seconds for typing still crossing Redis, save everyone's latest typing, do the one piece of work, then unlock with the new base and a notice. Publish, Delete, Restore, Keep mine, a refusal and a change from outside all go through it. A relay passes an op's messages on in the order it heard them, and a change from outside that didn't go in is tried again.
 - **A publish, or a save of the text's own, is never a change from outside.**
 - **Nobody's unsaved words are lost without being shown.** A window's words stay its own until a save holds them, across every rejoin. Anyone whose unsaved words an op removes gets the module's conflict popover: Keep mine runs as an op, Use theirs changes nothing, Copy copies. The exception is someone who leaves before their words reach the server.
+- **A Delete never brings its draft back:** keys someone holds through another person's Delete go to the conflict popover, and only Keep mine makes the draft again.
 - **Rooms keep deleted content** (`gc: false`). A history over 1 MB is rebuilt from the saved HTML only on a load after nobody had the text open.
 - **A site on several Nuxt servers links them through Redis,** one that never evicts keys, with the same secret on every server.
 - The README's "Known limits" lists what this design accepts. Add to it, never silently.

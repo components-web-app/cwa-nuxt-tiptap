@@ -22,7 +22,7 @@ const events = new CwaEvents(CWA_EVENTS)
 mockNuxtImport('useCwa', () => () => current.cwa)
 mockNuxtImport<typeof useCwaRealtime>('useCwaRealtime', () => () => ({ peers: computed(() => []), send: () => true, on: () => () => {} }))
 
-const HELD = 'Locked while a change elsewhere runs… What you type goes in once it is done.'
+const HELD = 'Locked while a change elsewhere runs… What you type is kept until it is done.'
 const mounted: VueWrapper[] = []
 
 async function locked(html = '<p>Hello</p>', at = 4) {
