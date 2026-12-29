@@ -197,6 +197,32 @@ for (const variant of ['at once', 'after Done then Edit']) {
   })
 }
 
+for (const change of ['another window typed', 'another window published it', 'another window deleted its draft']) {
+  test(`sbp reselect: clicking back into a text deselected while ${change}, and typing at once while the API is slow, keeps every key, once and in order, where the click put the caret`, async ({ site, open }) => {
+    const [a, b] = [await open(site, { path: `${STATES}&clickselect` }), await open(site, { path: STATES })]
+    const errors = [...problems(a, DELETED_DRAFT), ...problems(b, DELETED_DRAFT)]
+    await draftWith(a, 'warm')
+    await expect(version(b)).toHaveText('Draft', { timeout: 20_000 })
+    await done(a)
+    await expect(editor(a)).toHaveCount(0)
+    change.includes('published') && await publishNow(b)
+    change.includes('deleted') && await deleteDraft(b)
+    await expect(version(b)).toHaveText(change.includes('typed') ? 'Draft' : 'Live', { timeout: 20_000 })
+    await typeAtEnd(b, ' bravo')
+    await expect.poll(() => text(a), { timeout: 20_000 }).toContain('bravo')
+    await control({ set: { delay: 700 } })
+    const first = (await a.locator('.ProseMirror p').first().boundingBox())!
+    await a.mouse.click(first.x + 2, first.y + first.height / 2)
+    await a.keyboard.type('sbp1 sbp2 sbp3 ', { delay: 40 })
+    await control({ set: { delay: 0 } })
+
+    const kept = ['sbp1', 'sbp2', 'sbp3']
+    await expect.poll(async () => plain(await stored()), { timeout: 20_000 }).toContain('sbp3')
+    const shown = await text(a)
+    expect([shown.startsWith('sbp1 sbp2 sbp3 First'), plain(await stored()).startsWith('sbp1 sbp2 sbp3 First'), counted(shown, kept), errors]).toEqual([true, true, [1, 1, 1], []])
+  })
+}
+
 test('template lock survives reload: a fresh window opened after a draft was deleted and its window closed types at its first try, within 5 s of being ready, and that first key lands in the new draft', async ({ site, open }) => {
   const a = await open(site, { path: STATES })
   await draftWith(a, 'lockprobe')

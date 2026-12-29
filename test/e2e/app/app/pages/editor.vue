@@ -1,12 +1,14 @@
 <template>
   <ClientOnly>
-    <LazyCwaTipTapEditor
-      v-if="!trashed"
-      :model="resourceModel"
-      :iri="current"
-      field="html"
-      :disabled="deselected"
-    />
+    <div @click="clickSelect">
+      <LazyCwaTipTapEditor
+        v-if="!trashed"
+        :model="resourceModel"
+        :iri="current"
+        field="html"
+        :disabled="deselected"
+      />
+    </div>
     <button @click="deselected = !deselected">
       {{ deselected ? 'Select' : 'Deselect' }}
     </button>
@@ -124,6 +126,7 @@ const restore = (html: string) => run({ name: 'restore', iri, targetIri: iri, fr
 })
 const trash = () => run({ name: 'delete', iri, targetIri: current.value, recoverable: true }, async () => trashed.value = true)
 const signOut = () => $cwa.auth.signOut()
+const clickSelect = () => route.query.clickselect === undefined || (deselected.value = false)
 
 function selectText() {
   const stack = $cwa.admin.resourceStackManager as unknown as { currentResourceStack: Ref<Item[]>, showManager: Ref<boolean> }

@@ -399,6 +399,71 @@ describe('CwaTipTapEditor: keys pressed before the shared text arrives', () => {
     expect([editor().getHTML(), sessions.text(TEXT), editor().state.selection.from]).toEqual(['<p>Hello my there</p>', 'Hello my there', 9])
   })
 
+  test('keys pressed before the shared text arrives wait with those pressed after it for the owner\'s hello, then go in once, in order, where the text was clicked', async () => {
+    sessions.timing.helloMs = 120
+    const { editor, ready } = await selecting()
+
+    press('m')
+    press('y')
+    await ready()
+    press('!')
+    await vi.waitFor(() => expect(sessions.text(TEXT)).not.toBe('Hello there'))
+    await wait(20)
+
+    expect([editor().getHTML(), sessions.text(TEXT), editor().state.selection.from]).toEqual(['<p>Hellomy! there</p>', 'Hellomy! there', 9])
+    sessions.last().lock()
+    sessions.last().unlock()
+    expect(editor().getHTML()).toBe('<p>Hellomy! there</p>')
+  })
+
+  test('a key pressed as the shared editor takes the focus, before it is ready, goes in once at the owner\'s hello', async () => {
+    sessions.timing.helloMs = 120
+    const { editor, ready } = await selecting()
+    const pressOnFocus = (event: FocusEvent) => {
+      if (isShared(editor()) && editor().view.dom.contains(event.target as Node)) {
+        document.removeEventListener('focusin', pressOnFocus)
+        press('z')
+      }
+    }
+    document.addEventListener('focusin', pressOnFocus)
+
+    press('m')
+    await ready()
+    await vi.waitFor(() => expect(sessions.text(TEXT)).not.toBe('Hello there'))
+    await wait(20)
+
+    expect([editor().getHTML(), sessions.text(TEXT)]).toEqual(['<p>Hellomz there</p>', 'Hellomz there'])
+  })
+
+  test('keys pressed before the shared text arrives are in the conflict message\'s text, at the click, when the owner\'s hello shows one', async () => {
+    sessions.timing.helloMs = 60_000
+    const { editor, ready, session: fake } = await selecting()
+
+    press('m')
+    press('y')
+    await ready()
+    press('!')
+    await wait(20)
+    let text: string | undefined
+    fake.unlock({ conflict: (_, copy) => ({ text: text = fake.deps.ports.heldText(copy) }) })
+
+    expect([text, editor().getHTML()]).toEqual(['Hellomy! there', '<p>Hello there</p>'])
+  })
+
+  test('keys pressed before the shared text arrives are never typed here at the owner\'s hello once the focus has moved to another field', async () => {
+    sessions.timing.helloMs = 30
+    const { editor } = await selecting()
+    const other = document.body.appendChild(document.createElement('input'))
+
+    press('x')
+    other.focus()
+    await vi.waitFor(() => expect([isShared(editor()), editor().isInitialized]).toEqual([true, true]))
+    await wait(80)
+
+    expect(document.activeElement).toBe(other)
+    expect([editor().getHTML(), sessions.text(TEXT)]).toEqual(['<p>Hello there</p>', 'Hello there'])
+  })
+
   test('once the shared editor is ready, keys are its own again', async () => {
     const { editor, ready } = await selecting()
     press('!')

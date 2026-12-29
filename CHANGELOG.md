@@ -4,6 +4,12 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
+## [0.1.0-alpha.17] - 2026-12-29
+
+### Fixed
+
+- Keys pressed at once after clicking into a text whose editor was disabled are all kept, in order, where you clicked, also while the server is slow to answer [#33](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/33)
+
 ## [0.1.0-alpha.16] - 2026-12-29
 
 ### Fixed
