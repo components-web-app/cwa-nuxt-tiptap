@@ -1,5 +1,6 @@
 // Reads and writes what the API stores for a text's owner: a component as published or as its draft, its state row or, when that can't be used, where it is, both together, the row written for a version through the API writes, read back with its version, and refused only when the API stored nothing, the text a version leads to now, and a read of the room's target that no save or op moved on meanwhile.
-import type { Answer, OwnerRequest } from '../linking/relay-write'
+import type { Answer, ReadRequest, WriteRequest } from '../linking/relay-write'
+import { writtenRow } from '../saving/api-writes'
 import type { ApiWrites, Written } from '../saving/api-writes'
 import type { StateBlob, TextBlobs } from '../text/state-blob'
 import { readRow, readUnread } from '../text/state-row'
@@ -16,7 +17,7 @@ const ok = (answer: Answer) => answer.status >= 200 && answer.status < 300
 
 type RowTarget = Pick<Target, 'iri' | 'version' | 'unread'> & { row: Pick<Row, 'iri' | 'version'> | undefined }
 
-export function createReads({ field, live, blobs, request, write }: { field: string, live: string, blobs: TextBlobs, request: (build: OwnerRequest, iri: string) => Promise<Answer>, write: ApiWrites['write'] }) {
+export function createReads({ field, live, blobs, request, write }: { field: string, live: string, blobs: TextBlobs, request: (build: ReadRequest, iri: string) => Promise<Answer>, write: ApiWrites['write'] }) {
   async function storedRow(iri: string) {
     const answer = await request({ kind: 'rows', iri, background: true }, iri)
     if (!ok(answer)) {
@@ -48,27 +49,20 @@ export function createReads({ field, live, blobs, request, write }: { field: str
   function sendRow(target: RowTarget, blob: StateBlob, htmlHash: string): Promise<Written> {
     const body = { state: blobs.encode(blob, htmlHash), htmlHash, forVersion: target.version }
     const row = target.row ?? target.unread
-    const build: OwnerRequest = row
+    const build: WriteRequest = row
       ? { kind: 'writeRow', iri: target.iri, row: row.iri, ifMatch: `"${row.version}"`, background: true, body }
       : { kind: 'createRow', iri: target.iri, background: true, body }
-    return write({ request: build, state: body.state, resend: !!row, readBack: () => fresh(target.iri) }, 'any')
-  }
-
-  function writtenRow(written: Written): Row | undefined {
-    if (written.is !== 'landed') {
-      return undefined
-    }
-    return written.fresh ? (written.fresh.gone ? undefined : written.fresh.row) : readRow(written.body, blobs)
+    return write({ request: build, state: body.state, htmlHash, resend: !!row, readBack: () => fresh(target.iri) }, 'any')
   }
 
   return {
     rowOf,
     fresh,
     sendRow,
-    writtenRow,
+    writtenRow: (written: Written) => writtenRow(written, blobs),
     async writeRow(target: RowTarget, blob: StateBlob, htmlHash: string): Promise<Row | 'refused' | 'unknown'> {
       const written = await sendRow(target, blob, htmlHash)
-      return writtenRow(written) ?? (written.is === 'answered' || written.is === 'unsent' ? 'refused' : 'unknown')
+      return writtenRow(written, blobs) ?? (written.is === 'answered' || written.is === 'unsent' ? 'refused' : 'unknown')
     },
   }
 }

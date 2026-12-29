@@ -1,8 +1,9 @@
-// Handles what a text's owner hears from the relays, held from before it takes the lease until its room loads and then in the order heard, once each though this server's relay also passes it on directly: operations, claims of typing and their credits, presence, leavers, refusals, refresh hints that find the text changed or gone, and hellos asked; any message naming a higher term outranks it, unacted on.
+// Handles what a text's owner hears from the relays, held from before it takes the lease until its room loads and then in the order heard, once each though this server's relay also passes it on directly: operations, claims of typing and their credits, presence, leavers, their last typing put into the room through its room entry, refusals, refresh hints that find the text changed or gone, and hellos asked; any message naming a higher term outranks it, unacted on.
 import * as Y from 'yjs'
 import { encodeMessage } from '../../co-editing/protocol'
 import { createInbox } from '../linking/inbox'
 import type { Holder } from '../saving/proxy'
+import type { RoomEntry } from '../text/room-entry'
 import type { Claims } from './unsaved'
 import type { Op, OpBody, Pipeline, SaveOutcome, TextRoom } from './core'
 import type { People } from './people'
@@ -19,7 +20,7 @@ export interface HeardDeps {
   room: () => TextRoom | undefined
   term: () => number
   ops: () => number
-  origin: unknown
+  entry: Pick<RoomEntry, 'peer'>
   people: People
   claims: Claims
   pipeline: Pipeline
@@ -101,7 +102,7 @@ export function createHeard(deps: HeardDeps) {
         if (!room || message.room !== room.name) {
           return
         }
-        Y.applyUpdate(room.doc, message.update, deps.origin)
+        deps.entry.peer(room, message.update)
         claims.left(message.conn)
         deps.save({ server: message.server, conn: message.conn }).finally(() => closed(message.conn))
         return

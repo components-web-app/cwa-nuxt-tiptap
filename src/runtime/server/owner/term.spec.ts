@@ -180,4 +180,33 @@ describe('the term', () => {
       [landed, inFlight.term.state, inFlight.term.acting(), await inFlight.other.get(KEY)],
     ]).toEqual([[undefined, 'over', false, 'a:1', null, '1'], [undefined, 'over', false, null, '1'], [undefined, 'over', false, null]])
   })
+
+  test('work nobody awaits that runs past a stand-down ends quietly, while any other failure still surfaces', async () => {
+    const { term } = termWorld()
+    await term.take()
+    const unhandled: unknown[] = []
+    const heard = (reason: unknown) => unhandled.push(reason)
+    process.on('unhandledRejection', heard)
+    const gate = later<boolean>()
+    let ran = 0
+    term.quiet(async () => {
+      await gate.pending
+      ran++
+      term.check()
+      ran++
+    })
+    term.standDown()
+    term.quiet(() => {
+      ran++
+      term.check()
+    })
+    gate.settle(true)
+    await new Promise(resolve => setTimeout(resolve, 10))
+    process.off('unhandledRejection', heard)
+
+    expect([ran, unhandled]).toEqual([2, []])
+    expect(() => term.quiet(() => {
+      throw new Error('a bug')
+    })).toThrow('a bug')
+  })
 })

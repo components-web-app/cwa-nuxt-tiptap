@@ -78,6 +78,21 @@ describe('where a save goes (test 51)', () => {
     expect([outcome, world.writes().length, sent.map(({ method, path, ifMatch }) => [method, path, ifMatch]), world.room.target.row?.version]).toEqual(['saved', 0, [['PATCH', row.iri, `"${row.version}"`]], row.version + 1])
   })
 
+  test('a state written alone with no answer, read back as landed after a change from outside, keeps the target it was written for', async () => {
+    const world = await drafted()
+    const { version, html, row } = world.room.target
+    world.fault((call) => {
+      const outside = isRowWrite(call)
+      outside && (world.api.draft = { iri: D, html: '<p>Someone else</p>', version: version + 1 })
+      return outside
+    }, 'lands-lost')
+    world.doc.transact(() => world.doc.getMap('other').set('mark', 1), { source: 'window' })
+
+    const outcome = await world.save()
+
+    expect([outcome, world.room.target.version, world.room.target.html, world.room.saved.html, world.room.target.row?.version]).toEqual(['saved', version, html, html, row!.version + 1])
+  })
+
   test('a save with nothing new since the last writes nothing', async () => {
     const world = await drafted()
 
@@ -236,6 +251,17 @@ describe('each answer of the API leads to its one next step (final.md §4)', () 
     const outcome = await world.save()
 
     expect([outcome, world.writes().map(({ path, ifMatch, status }) => [path, ifMatch, status]), world.heard.outside.length, world.room.target.iri, world.api.draft]).toEqual(['saved', [[D, '"1"', 404], [P, '"2"', 200]], 0, D2, { iri: D2, html: '<p>Start more again</p>', version: 1 }])
+  })
+
+  test('no answer from the draft, then a re-read finding it gone and a live version holding our last saved HTML: a publish took our words, and the save makes a new draft', async () => {
+    const world = await drafted()
+    world.api.publish()
+    world.fault(isWrite, 'lost')
+    world.write('<p>Start more again</p>')
+
+    const outcome = await world.save()
+
+    expect([outcome, world.writes().map(({ path, ifMatch, status }) => [path, ifMatch, status]), world.heard.outside.length, world.room.target.iri, world.api.draft]).toEqual(['saved', [[D, '"1"', 0], [P, '"2"', 200]], 0, D2, { iri: D2, html: '<p>Start more again</p>', version: 1 }])
   })
 
   test('a save whose target an op moves while its write is out is never sent to where the op moved it, and is tried again later from the room', async () => {
@@ -508,7 +534,15 @@ describe('a stale owner (test 44)', () => {
     expect([await saving, world.heard.outside.length]).toEqual(['stopped', 0])
   })
 
-  test('a lease lost while a new draft\'s row is read writes no row', async () => {
+  test('a save that fails for any reason but the term ending fails with it', async () => {
+    const world = await createSavingWorld()
+    world.world.naming = Promise.reject(new Error('a bug'))
+    world.write('<p>Start more</p>')
+
+    await expect(world.save()).rejects.toThrow('a bug')
+  })
+
+  test('a lease lost while a cleaned save\'s row is read writes no row and throws nothing', async () => {
     const world = await createSavingWorld({ stores: html => html.replace(' evil', '') })
     const release = world.hold(call => call.method === 'GET' && call.path.includes('collaboration_states'))
     world.write('<p>Start evil words</p>')
@@ -516,9 +550,9 @@ describe('a stale owner (test 44)', () => {
     await new Promise(resolve => setTimeout(resolve, 20))
     world.world.acting = false
     release()
-    await saving
+    const outcome = await saving.catch((error: unknown) => String(error))
 
-    expect(world.calls.filter(isRowWrite).length).toBe(0)
+    expect([outcome, world.calls.filter(isRowWrite).length, world.heard.reports.map(([kind]) => kind), texts.toHtml(world.doc)]).toEqual(['stopped', 0, ['saving'], '<p>Start evil words</p>'])
   })
 
   test('a row of a higher term stops the save and is named to the owner, with nothing written again', async () => {
@@ -643,6 +677,18 @@ describe('the API cleaning what it stores (tests 56 and 60)', () => {
     await Promise.all([first, second])
 
     expect([texts.toHtml(world.doc), world.room.saved.html]).toEqual(['<p>Start good words typed</p>', '<p>Start good words typed</p>'])
+  })
+
+  test('a cleaned save whose row write gets no answer and never landed sends it again at once over the same version, so the row holds the cleaned state', async () => {
+    const world = await createSavingWorld({ stores })
+    const rowPatch = (call: { method: string, path: string }) => isRowWrite(call as never) && call.method === 'PATCH'
+    world.fault(rowPatch, 'lost')
+    world.write('<p>Start evil words</p>')
+
+    const outcome = await world.save()
+    const row = world.rowOf(D)!
+
+    expect([outcome, world.calls.filter(rowPatch).map(({ ifMatch, status }) => [ifMatch, status]), htmlOf(row.y), staleRow(row, world.api.draft!, texts.hash), world.room.target.row?.version]).toEqual(['saved', [['"1"', 0], ['"1"', 200]], '<p>Start words</p>', false, row.version])
   })
 
   test('a draft made by a save whose stored HTML was cleaned, with the row read after it failing, is never taken for a change from outside on the next save', async () => {

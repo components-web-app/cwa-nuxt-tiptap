@@ -1,4 +1,4 @@
-// Runs a text's operations one at a time on its owner, each through the same steps: lock every window and server, cover their typing, save the cut, run the op's action, make its edit and save it, put it into the room only once saved unless it only takes typing out, and unlock with the edit itself, or with none and the target as it was when its save fails; an outside write of another version than the room's target is read again from the target first, one that is the room's own saved past is no change, the target moving on to it when it is newer, a Keep mine decided before the last op's edit reached its window fails at once, and one whose first save meets a change from outside fails as that change goes in, a refusal goes ahead of every op still waiting, with saves held while it waits, and one heard while an op is locked but before its save is taken into that op, its unlock sending what it took out apart from the base, which fails if its starter was refused, and an op its starter gave up on while queued is dropped; an outside op that takes nothing in goes first again after a wait, with saves held meanwhile while the room's target is already that write's version, and its owner stands down after the last try.
+// Runs a text's operations one at a time on its owner, each through the same steps: lock every window and server, cover their typing, save the cut, run the op's action, make its edit and save it, put it into the room only once saved unless it only takes typing out, and unlock with the edit itself, or with none and the target as it was when its save fails; an outside write of another version than the room's target is read again from the target first, one that is the room's own saved past is no change, the target moving on to it when it is newer, a Keep mine decided before the last op's edit reached its window fails at once, and one whose first save meets a change from outside fails as that change goes in, a refusal goes ahead of every op still waiting, with saves held while it waits, and one heard while an op is locked but before its save is taken into that op, its unlock sending what it took out apart from the base, which fails if its starter was refused, and an op its starter gave up on while queued is dropped; an outside op that takes nothing in goes first again after a wait, with saves held meanwhile while the room's target is already that write's version, and its owner stands down after the last try; an op whose owner's term ends stops at its next step, taking no answer that comes after.
 import * as Y from 'yjs'
 import { MISSED_AN_OP } from '../../co-editing/protocol'
 import { lackedBy } from '../../co-editing/delete-sets'
@@ -23,6 +23,7 @@ import { movedOnly, outsideOp } from './ops/outside'
 import { keepOp, missed } from './ops/keep'
 import { refuseOp, withoutStalePutBacks, takeOut } from './ops/refuse'
 import { goneOp } from './ops/gone'
+import { Stopped } from '../owner/term'
 
 const WORK_MS = 30_000
 
@@ -55,11 +56,6 @@ export function createPipeline(core: OwnerCore): Pipeline {
   let notice: string | undefined
   let made = 0
 
-  const acting = () => {
-    if (!core.acting()) {
-      throw new Aborted('stood down')
-    }
-  }
   const refusing = () => queue.waiting(job => !!job.urgent)
   const onTarget = (outside?: Outside) => !!outside && outside.iri === core.room().target.iri && outside.version <= core.room().target.version
   const holding = () => refusing() || onTarget(waiting.get('outside')?.outside)
@@ -100,7 +96,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
   function goOnce(run: Run) {
     let going: Promise<boolean> | undefined
     return () => going ??= (async () => {
-      acting()
+      core.term.check()
       core.send({ type: 'go', opId: run.started.opId })
       await waitUntil(core.clock, run, WORK_MS, () => run.done !== undefined)
       return run.done === true
@@ -109,9 +105,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
 
   async function run(started: Started) {
     const desc = OPS[started.kind]()
-    if (!core.acting()) {
-      return fail(started, 'stood down')
-    }
+    core.term.check()
     if ((started.kind === 'publish' || started.kind === 'delete') && !core.room().target.publishable) {
       return fail(started, 'not publishable')
     }
@@ -148,9 +142,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
   }
 
   function again(started: Started) {
-    if (!core.acting()) {
-      return
-    }
+    core.term.check()
     core.hold(onTarget(started.outside) || refusing())
     const tries = (started.tries ?? 0) + 1
     if (outsideWait(tries) === undefined) {
@@ -176,7 +168,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
     let taken: Edited | undefined
     try {
       ops = await core.nextOps()
-      acting()
+      core.term.check()
       const atLock = Y.decodeStateVector(Y.encodeStateVector(core.room().doc))
       from = Y.encodeStateVector(atLock)
       stopLock = sendLock(core, current)
@@ -196,7 +188,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
       base = Y.encodeSnapshot(core.room().saved.snapshot)
       await desc.before?.(ctx)
       const ok = desc.action === 'go' ? await ctx.go() : true
-      acting()
+      core.term.check()
       ok || await desc.failed?.(ctx)
       if (!ok && current.done === undefined) {
         throw new Aborted('undone')
@@ -205,15 +197,15 @@ export function createPipeline(core: OwnerCore): Pipeline {
       const own: Change = ok ? await desc.edit(ctx) : undefined
       const moved = core.room().target
       const folded = !own && current.folded && core.room().target === current.folded.target ? current.folded.fresh : undefined
-      acting()
+      core.term.check()
       current.edited = true
       const planned = (desc.takesOutTyping ? applyEdit : forkEdit)(core, own ?? (folded && { html: folded.html }), from, started.kind === 'keep' && own ? started.user : undefined)
       const forked = planned.changed && !desc.takesOutTyping
       if (planned.changed || taken?.changed || core.room().target !== settled || current.folded) {
         landed = ['saved', 'nothing'].includes(await saveEdit(core, planned, holderFor(started), forked))
       }
+      core.term.check()
       if (forked) {
-        acting()
         if (!landed) {
           core.room().target === moved && core.retarget(untouched)
           throw new Aborted('unsaved')
@@ -226,7 +218,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
       said = desc.notice(ctx) ?? (folded && edited.changed ? noticeOf('outside') : undefined)
     }
     catch (error) {
-      reason = error instanceof Aborted ? error.message : error instanceof ReadFailed ? 'unreadable' : 'failed'
+      reason = error instanceof Stopped ? 'stood down' : error instanceof Aborted ? error.message : error instanceof ReadFailed ? 'unreadable' : 'failed'
     }
     finally {
       stopLock?.()
@@ -234,9 +226,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
       running = undefined
     }
     reason && core.log('abort', { op: started.opId, kind: started.kind, reason })
-    if (!core.acting()) {
-      return false
-    }
+    core.term.check()
     reason === 'unsaved' && started.kind !== 'outside' && readAgain(core, addOutside, addGone)
     if (!stopLock || !from) {
       fail(started, reason ?? 'failed')

@@ -4,17 +4,23 @@ import { MISDIRECTED } from '../linking/relay-write'
 import type { Holder } from '../saving/proxy'
 import { createPeople } from './people'
 import { createRequests } from './requests'
+import { guardsOf, Stopped } from './term'
 
 function world(answers: Record<string, Answer>, acting = () => true) {
+  const term = { ...guardsOf(acting), term: 4 }
   const people = createPeople({ server: 'a', clock: { now: () => 0 }, here: () => [{ server: 'a', conn: 'a1' }] })
   people.here('b', { b1: 'room' })
   people.here('c', { c1: 'room' })
   const tried: string[] = []
-  const requests = createRequests({ server: 'a', people, term: () => 4, acting, proxy: { send: async (holder: Holder, _build, term) => {
+  const closed: string[] = []
+  const requests = createRequests({ server: 'a', people, closed: (conn) => {
+    closed.push(conn)
+    people.closed(conn)
+  }, term, proxy: { send: async (holder: Holder, _build, term) => {
     tried.push(`${holder.conn}@${term}`)
     return answers[holder.conn] ?? { status: 200 }
   } } })
-  return { requests, people, tried }
+  return { requests, people, tried, closed }
 }
 
 const read = { kind: 'read' as const, iri: '/c/1', background: true }
@@ -55,7 +61,16 @@ describe('the owner\'s requests', () => {
   test('send nothing once the owner can\'t act', async () => {
     const { requests, tried } = world({}, () => false)
 
-    expect([(await requests.any(read)).status, tried]).toEqual([0, []])
+    expect([await requests.any(read).catch(error => error instanceof Stopped), tried]).toEqual([true, []])
+  })
+
+  test('a read\'s answer that comes after the term ended is never taken', async () => {
+    let holds = true
+    const { requests } = world({ a1: { status: 200 } }, () => holds)
+    const asked = requests.as(read, { server: 'a', conn: 'a1' })
+    holds = false
+
+    expect(await asked.catch(error => error instanceof Stopped)).toBe(true)
   })
 
   test('a holder whose connection closed is never asked again, and one that twice never answered is passed over', async () => {
@@ -64,6 +79,13 @@ describe('the owner\'s requests', () => {
     await requests.as(read, { server: 'b', conn: 'b1' })
 
     expect(people.readers()).toEqual([{ server: 'c', conn: 'c1' }])
+  })
+
+  test('a request answered closed closes that connection for the whole owner, its claims as well as its people, through the owner\'s one callback', async () => {
+    const { requests, closed } = world({ a1: { status: MISDIRECTED, body: { reason: 'closed' } }, b1: { status: MISDIRECTED, body: { reason: 'refused' } } })
+    await requests.any(read)
+
+    expect(closed).toEqual(['a1'])
   })
 
   test('hearing from a server again makes its holders usable again', async () => {

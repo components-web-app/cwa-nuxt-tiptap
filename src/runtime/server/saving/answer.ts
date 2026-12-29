@@ -1,4 +1,4 @@
-// Tells what the API's answer to a save means, from its status and body and where the save was sent.
+// Tells what the API's answer to a save means, from its status and body and where the save was sent; a save with no answer never reaches it, its outcome being the API writes' to settle.
 import type { RequestKind } from '../../co-editing/protocol'
 import { MISDIRECTED } from '../linking/relay-write'
 import type { Answer } from '../linking/relay-write'
@@ -13,7 +13,6 @@ export type Meaning
     | { is: 'refused', status: number }
     | { is: 'invalid', status: number, reason: string }
     | { is: 'trouble', status: number }
-    | { is: 'lost' }
     | { is: 'misdirected' }
 
 export interface SentTo { kind: RequestKind, iri: string, published: string }
@@ -24,9 +23,6 @@ export function meaningOf({ status, body }: Answer, { kind, iri, published }: Se
   const toDraft = iri !== published
   if (status >= 200 && status < 300) {
     return { is: 'saved', item: body }
-  }
-  if (status === 0) {
-    return { is: 'lost' }
   }
   if (status === MISDIRECTED) {
     return { is: 'misdirected' }

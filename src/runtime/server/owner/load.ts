@@ -1,8 +1,9 @@
-// Loads a text for a new term: reads what the API stores, with a row on a gen below the one Redis remembers read as unusable, takes a term above every row's, fences each row, seeds a row when none can be used or loads the row another created first, compacts a history over 1 MB, remembers its gen in Redis, and opens the text's one room with it.
+// Loads a text for a new term: reads what the API stores, with a row on a gen below the one Redis remembers read as unusable, takes a term above every row's, fences each row, seeds a row when none can be used or loads the row another created first, compacts a history over 1 MB, remembers its gen in Redis, and opens the text's one room with it, put in through its room entry, going no further once its term ends and closing a room it opened.
 import * as Y from 'yjs'
 import { roomName } from '../../co-editing/room-name'
 import type { Written } from '../saving/api-writes'
 import { forkOf } from '../text/fork'
+import type { RoomEntry } from '../text/room-entry'
 import type { Row, Unread } from '../text/state-row'
 import type { Fresh, OwnerTexts, Saved, Target, TextRoom } from './core'
 import type { Fenced } from './fence'
@@ -11,6 +12,7 @@ import type { Found } from './load-rule'
 import type { Text } from './names'
 import type { DirectRoom, OpenRoom } from './ports'
 import type { Reads } from './reads'
+import type { Term } from './term'
 
 export interface Loaded { room: TextRoom, direct: DirectRoom, outside?: Extract<Fresh, { gone: false }>, compactedFrom?: string }
 
@@ -20,7 +22,7 @@ export interface LoadDeps {
   text: Text
   server: string
   texts: OwnerTexts
-  origin: unknown
+  entry: Pick<RoomEntry, 'load'>
   reads: Reads
   openRoom: OpenRoom
   newLineage: () => string
@@ -29,7 +31,7 @@ export interface LoadDeps {
   raise: (rowTerms: number[]) => number
   fence: (iri: string, row: Row, gen?: number) => Promise<Fenced>
   compact: (target: Target, history: { y: Uint8Array, gen: number }) => Promise<{ y: Uint8Array, gen: number, lineage: string, row: Row } | 'failed' | undefined>
-  still: () => boolean
+  term: Pick<Term, 'check'>
 }
 
 export function savedOf(y: Uint8Array, texts: OwnerTexts): Saved {
@@ -96,13 +98,18 @@ export async function loadText(deps: LoadDeps): Promise<Loaded | NotLoaded> {
     ({ y, gen, lineage } = compacted)
     plan.target.row = compacted.row
   }
-  if (!deps.still()) {
-    return 'stopped'
-  }
+  deps.term.check()
   await deps.gens.remember(gen)
   const name = roomName({ site: text.site, iri: text.iri, field: text.field, gen })
   const direct = await deps.openRoom(name)
-  await direct.transact(doc => Y.applyUpdate(doc, y, deps.origin))
+  try {
+    await deps.entry.load(direct, y)
+    deps.term.check()
+  }
+  catch (error) {
+    direct.disconnect().catch(() => {})
+    throw error
+  }
   const room: TextRoom = { text, name, gen, lineage, doc: direct.document!, target: plan.target, saved: savedOf(y, texts) }
   return { room, direct, outside: plan.outside ? { ...(drafted ?? live), row: plan.target.row } : undefined, compactedFrom }
 }
