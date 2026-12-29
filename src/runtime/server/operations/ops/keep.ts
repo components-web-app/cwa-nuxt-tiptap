@@ -1,5 +1,6 @@
 // Keep mine: puts the text a window held at the lock back into the room as an edit for everyone, saved as that person, with "X kept their version", or, for keys held through a Delete that name the text they were typed onto, only those keys onto the text as it is now, falling back to the whole text when they can't go in that way, unless the window decided it before the last op's edit reached it, or before a change from outside its first save met.
 import * as Y from 'yjs'
+import { copyOf } from '../../../co-editing/copy'
 import { anyDeleted } from '../../../co-editing/delete-sets'
 import { forkOf } from '../../text/fork'
 import { keysOnto } from '../../text/keys-onto'
@@ -26,8 +27,7 @@ export function missed(seen: Uint8Array, last: Edited | undefined) {
 }
 
 function htmlWith(core: OwnerCore, update: Uint8Array) {
-  const copy = forkOf(core.room().doc)
-  Y.applyUpdate(copy, update)
+  const copy = copyOf(core.room().doc, update)
   const html = core.texts.toHtml(copy)
   copy.destroy()
   return html

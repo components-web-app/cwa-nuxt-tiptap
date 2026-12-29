@@ -1,9 +1,10 @@
 // Puts the keys a window typed onto an earlier state of a text's room onto the room as it is now: the change from that state to the window's HTML, made in a copy of the room at that state under an editor ID no grant names, the same ID for the same state and HTML so a repeat is no change, or nothing when the room doesn't hold that state whole or the change would go in with any of its words deleted.
 import { createHash } from 'node:crypto'
 import * as Y from 'yjs'
-import { copyAt, copyOf } from '../../co-editing/copy'
+import { copyOf } from '../../co-editing/copy'
 import type { Html, OwnerTexts } from '../owner/core'
 import { newClientId } from '../access/grants'
+import { forkAt } from './fork'
 import { holdsAll } from './holds'
 
 export type KeysOnto = { update: Uint8Array } | 'held' | undefined
@@ -27,13 +28,13 @@ function holdsState(room: Y.Doc, onto: Y.Snapshot) {
   return whole
 }
 
-function typedOn(room: Y.Doc, onto: Uint8Array) {
+function typedOn(room: Y.Doc, onto: Uint8Array, html: Html) {
   try {
     const snapshot = Y.decodeSnapshot(onto)
     if (!holdsState(room, snapshot)) {
       return undefined
     }
-    const at = copyAt(copyOf(room), snapshot)
+    const at = forkAt(room, snapshot, idFor(onto, html))
     return at.store.pendingStructs || at.store.pendingDs ? (at.destroy(), undefined) : at
   }
   catch {
@@ -51,11 +52,10 @@ function lostIn(room: Y.Doc, at: Y.Doc, update: Uint8Array) {
 }
 
 export function keysOnto(room: Y.Doc, onto: Uint8Array, html: Html, texts: Pick<OwnerTexts, 'replace'>): KeysOnto {
-  const at = typedOn(room, onto)
+  const at = typedOn(room, onto, html)
   if (!at) {
     return undefined
   }
-  at.clientID = idFor(onto, html)
   let update: Uint8Array | undefined
   const take = (made: Uint8Array) => {
     update = made
