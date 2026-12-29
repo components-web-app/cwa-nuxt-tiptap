@@ -12,7 +12,7 @@ export const FRAGMENT = 'default'
 const schema = getSchema(textExtensions(true))
 
 export interface FakeJoin extends Join {
-  provider: { sendStateless: (payload: string) => void, awareness: Awareness }
+  provider: Join['provider'] & { awareness: Awareness }
   sent: string[]
   endedBy?: JoinEnd
 }
@@ -92,7 +92,7 @@ function startSession(deps: TextSessionDeps): TextSession {
       name,
       sessionId: `session-${fake.joins.length + 1}`,
       doc,
-      provider: { sendStateless: payload => sent.push(payload), awareness: new Awareness(doc) },
+      provider: { sendStateless: payload => sent.push(payload), awareness: new Awareness(doc), on: () => {}, off: () => {} },
       sent,
       ended: false,
       end(reason) {

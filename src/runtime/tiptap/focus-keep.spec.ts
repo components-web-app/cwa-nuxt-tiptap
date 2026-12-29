@@ -48,6 +48,15 @@ describe('keeping the caret when the editor rebuilds', () => {
 
     expect([caretIn(old), caretIn(undefined)]).toEqual([undefined, undefined])
   })
+
+  test('no caret is kept when the selection only starts in the old editor', () => {
+    const old = editorIn()
+    const outside = field()
+    const words = old.view.dom.querySelector('p')!.firstChild!
+    document.getSelection()!.setBaseAndExtent(words, 1, outside, 0)
+
+    expect(caretIn(old)).toBeUndefined()
+  })
 })
 
 describe('never taking focus from another field', () => {

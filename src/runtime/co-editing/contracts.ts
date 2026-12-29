@@ -22,7 +22,12 @@ export interface Join {
   name: string
   sessionId: string
   doc: Y.Doc
-  provider: { sendStateless: (payload: string) => void, awareness: Awareness | null }
+  provider: {
+    sendStateless: (payload: string) => void
+    awareness: Awareness | null
+    on: (event: 'message', listener: () => void) => unknown
+    off: (event: 'message', listener: () => void) => unknown
+  }
   ended: boolean
   end: (reason: JoinEnd) => void
 }

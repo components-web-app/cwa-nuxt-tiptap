@@ -7,7 +7,7 @@ export type Caret = { from: number, to: number, anchors?: Anchors } | undefined
 
 export function caretIn(previous: Editor | undefined): Caret {
   const selection = document.getSelection()
-  if (!previous || !selection?.anchorNode || !selection.focusNode || !previous.view.dom.contains(selection.anchorNode)) {
+  if (!previous || !selection?.anchorNode || !selection.focusNode || !previous.view.dom.contains(selection.anchorNode) || !previous.view.dom.contains(selection.focusNode)) {
     return
   }
   try {

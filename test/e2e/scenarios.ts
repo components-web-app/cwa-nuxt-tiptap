@@ -81,3 +81,31 @@ export function gone(states: Seen[], pattern: RegExp) {
   })
   return flickers
 }
+
+export function lateCaret(page: Page) {
+  return page.evaluate(() => {
+    const view = (document.querySelector('.ProseMirror') as HTMLElement & { editor: { extensionManager: { extensions: { name: string, options: { provider?: { onMessage: (event: MessageEvent) => void } } }[] } } }).editor
+    const provider = view.extensionManager.extensions.find(extension => extension.name === 'collaborationCaret')!.options.provider!
+    const receive = provider.onMessage
+    const held: MessageEvent[] = []
+    const unreported = (event: Event) => event.isTrusted && event.stopImmediatePropagation()
+    window.addEventListener('selectionchange', unreported, true)
+    provider.onMessage = event => held.push(event)
+    const late = window as unknown as { held: () => number, deliver: () => void }
+    late.held = () => held.length
+    late.deliver = () => {
+      window.removeEventListener('selectionchange', unreported, true)
+      provider.onMessage = receive
+      held.splice(0).forEach(event => receive.call(provider, event))
+    }
+  })
+}
+
+export const heldMessages = (page: Page) => page.evaluate(() => (window as unknown as { held: () => number }).held())
+
+export function deliverOnNextKey(page: Page) {
+  return page.evaluate(() => {
+    const deliver = () => (window as unknown as { deliver: () => void }).deliver()
+    window.addEventListener('keydown', deliver, { capture: true, once: true })
+  })
+}
