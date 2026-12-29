@@ -1260,7 +1260,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     }
     checkWrites()
     rowsHeld(false)
-    if (admins.every(({ finished }) => finished) && !open().some(one => one.keeping.size)) {
+    if (admins.every(({ finished }) => finished) && !open().some(one => one.keeping.size || one.inputLocked)) {
       for (const name of live().filter(at => site.owner(at)?.acting())) {
         const room = site.owner(name)!.room()
         const back = wordsOf(htmlOf(room?.doc)).filter(word => deletedFromDraft.has(word) && removedByOp.has(word) && !discardBack.has(word) && !gapBack.has(word) && !lateBack.has(word))
