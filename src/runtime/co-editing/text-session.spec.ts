@@ -358,6 +358,340 @@ describe('a dropped socket', () => {
   })
 })
 
+describe('a hello after an op the window never heard the end of', () => {
+  const shown = (window: SessionWindow) => window.calls.filter(([call]) => call === 'conflict').map(([, text]) => (text as { text?: string } | undefined)?.text ?? text)
+
+  async function typedThenRemoved() {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    server.state.ops++
+    server.set(room(), 'Hello')
+    return { window, saved: server.save(room()) }
+  }
+
+  const hello = (base: Uint8Array) => server.tell(room(), { type: 'hello', gen: server.state.gen, ops: server.state.ops, base })
+
+  test('a window whose unsaved words an op it never heard the end of removed is shown them when the next owner\'s hello says that op ran', async () => {
+    const { window, saved } = await typedThenRemoved()
+    await window.settle()
+
+    hello(saved)
+    await window.settle()
+
+    expect([window.text(), shown(window)]).toEqual(['Hello', ['mine Hello']])
+  })
+
+  test('a hello that comes before the op\'s edit reaches the window shows the words once, and the edit then shows nothing more', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    server.hold(window.provider())
+    server.state.ops++
+    server.set(room(), 'Hello')
+    const saved = server.save(room())
+
+    hello(saved)
+    await window.settle()
+    const before = [window.text(), shown(window)]
+    server.release(window.provider())
+    await window.settle()
+
+    expect([before, window.text(), shown(window)]).toEqual([['mine Hello', ['mine Hello']], 'Hello', ['mine Hello']])
+  })
+
+  test('the op\'s unlock that comes after the hello showed its words shows nothing more', async () => {
+    const window = await sessionWindow()
+    const before = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    const prior = server.save(room())
+    server.state.ops++
+    server.set(room(), 'Hello')
+    await window.settle()
+    hello(server.save(room()))
+    await window.settle()
+    await window.session.useTheirs()
+
+    server.unlock(room(), { saved: before, prior })
+    await window.settle()
+
+    expect([shown(window), window.session.conflict.value]).toEqual([['mine Hello'], undefined])
+  })
+
+  test('the op\'s unlock heard during a later lock, after the hello showed its words, shows nothing more', async () => {
+    const window = await sessionWindow()
+    const before = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    const prior = server.save(room())
+    server.state.ops++
+    server.set(room(), 'Hello')
+    await window.settle()
+    hello(server.save(room()))
+    await window.settle()
+    await window.session.useTheirs()
+
+    server.lock(room(), 'op-2')
+    await window.settle()
+    server.unlock(room(), { opId: 'op-1', saved: before, prior })
+    await window.settle()
+    server.unlock(room(), { opId: 'op-2', saved: server.save(room()) })
+    await window.settle()
+
+    expect([shown(window), window.session.conflict.value]).toEqual([['mine Hello'], undefined])
+  })
+
+  test('a hello after the op\'s unlock, heard with no lock, showed its words shows nothing more', async () => {
+    const window = await sessionWindow()
+    const before = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    const prior = server.save(room())
+    server.state.ops++
+    server.set(room(), 'Hello')
+    await window.settle()
+    server.unlock(room(), { saved: before, prior })
+    await window.settle()
+    await window.session.useTheirs()
+
+    hello(server.save(room()))
+    await window.settle()
+
+    expect([shown(window), window.session.conflict.value]).toEqual([['mine Hello'], undefined])
+  })
+
+  test('a hello after the op\'s unlock, heard under its lock, showed its words shows nothing more', async () => {
+    const window = await sessionWindow()
+    const before = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    const prior = server.save(room())
+    server.lock(room())
+    await window.settle()
+    server.set(room(), 'Hello')
+    server.unlock(room(), { saved: before, prior })
+    await window.settle()
+    await window.session.useTheirs()
+
+    server.state.ops++
+    hello(server.save(room()))
+    await window.settle()
+
+    expect([shown(window), window.session.conflict.value]).toEqual([['mine Hello'], undefined])
+  })
+
+  test('a hello while a newer op holds the window shows the words the missed op removed once, and that newer op\'s unlock shows nothing more', async () => {
+    const { window, saved } = await typedThenRemoved()
+    await window.settle()
+    server.lock(room(), 'op-2')
+    await window.settle()
+
+    hello(saved)
+    await window.settle()
+    const during = shown(window)
+    await window.session.useTheirs()
+    server.unlock(room(), { opId: 'op-2', saved })
+    await window.settle()
+
+    expect([during, shown(window), window.session.locked.value]).toEqual([['mine Hello'], ['mine Hello'], false])
+  })
+
+  test('a hello under the op\'s own lock, after its save, shows the words once, and that op\'s unlock shows nothing more', async () => {
+    const window = await sessionWindow()
+    const before = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    const prior = server.save(room())
+    server.lock(room())
+    await window.settle()
+    server.set(room(), 'Hello')
+    await window.settle()
+    hello(server.save(room()))
+    await window.settle()
+    await window.session.useTheirs()
+
+    server.unlock(room(), { saved: before, prior })
+    await window.settle()
+
+    expect([shown(window), window.session.conflict.value, window.session.locked.value]).toEqual([['mine Hello'], undefined, false])
+  })
+
+  test('words that reached the owner after an op\'s first save, and that its edit removed, are shown', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    const cut = server.save(room())
+    window.type('more ')
+    await window.settle()
+    const prior = server.save(room())
+    server.state.ops++
+    server.set(room(), 'Hello')
+
+    server.unlock(room(), { saved: cut, prior })
+    await window.settle()
+
+    expect(shown(window)).toEqual(['more mine Hello'])
+  })
+
+  test('words the window erased itself before the op are never shown', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    ;((window.doc().getXmlFragment('default').get(0) as Y.XmlElement).get(0) as Y.XmlText).delete(0, 5)
+    await window.settle()
+    server.state.ops++
+    server.set(room(), 'Hello')
+    await window.settle()
+
+    hello(server.save(room()))
+    await window.settle()
+
+    expect(shown(window)).toEqual([])
+  })
+
+  test('words a save the window heard held, that the op then removed, are never shown', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    server.tell(room(), { type: 'saved', base: server.save(room()) })
+    await window.settle()
+    server.state.ops++
+    server.set(room(), 'Hello')
+    await window.settle()
+
+    hello(server.save(room()))
+    await window.settle()
+
+    expect(shown(window)).toEqual([])
+  })
+
+  test('a hello with the op count it already saw judges nothing', async () => {
+    const { window, saved } = await typedThenRemoved()
+    server.state.ops--
+    await window.settle()
+
+    hello(saved)
+    await window.settle()
+
+    expect(shown(window)).toEqual([])
+  })
+
+  test('a hello for another gen judges nothing', async () => {
+    const { window, saved } = await typedThenRemoved()
+    await window.settle()
+
+    server.tell(room(), { type: 'hello', gen: server.state.gen + 1, ops: server.state.ops, base: saved })
+    await window.settle()
+
+    expect(shown(window)).toEqual([])
+  })
+
+  test('words a hello showed are never shown again by that op\'s unlock heard on the next join', async () => {
+    const window = await sessionWindow()
+    const before = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    const prior = server.save(room())
+    server.state.ops++
+    server.set(room(), 'Hello')
+    await window.settle()
+    hello(server.save(room()))
+    await window.settle()
+    await window.session.useTheirs()
+    server.socket().drop()
+    server.socket().back()
+    await window.settle(HELLO_MS)
+
+    server.unlock(room(), { saved: before, prior })
+    await window.settle()
+
+    expect([shown(window), window.session.conflict.value]).toEqual([['mine Hello'], undefined])
+  })
+
+  test('words a rejoin showed are never shown again by a later hello for the op that removed them', async () => {
+    const window = await sessionWindow()
+    const before = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    server.socket().drop()
+    server.state.ops++
+    server.set(room(), 'Hello')
+    server.state.base = before
+    server.socket().back()
+    await window.settle(HELLO_MS)
+    await window.session.useTheirs()
+
+    server.state.ops++
+    hello(server.save(room()))
+    await window.settle()
+
+    expect([shown(window), window.session.conflict.value]).toEqual([['mine Hello'], undefined])
+  })
+
+  test('words a rejoin showed for an op it heard the unlock of while waiting are never shown again by a later hello', async () => {
+    const window = await sessionWindow()
+    const before = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    const prior = server.save(room())
+    server.socket().drop()
+    server.answer.hello = () => undefined
+    server.socket().back()
+    await window.settle()
+    server.state.ops++
+    server.set(room(), 'Hello')
+    server.unlock(room(), { saved: before, prior })
+    await window.settle(HELLO_MS)
+    await window.session.useTheirs()
+
+    server.state.ops++
+    hello(server.save(room()))
+    await window.settle()
+
+    expect([shown(window), window.session.conflict.value]).toEqual([['mine Hello'], undefined])
+  })
+
+  test('an op a hello came too early to judge, as a join during the op, still shows the words it removed at its unlock', async () => {
+    const window = await sessionWindow()
+    const before = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    const prior = server.save(room())
+    server.lock(room())
+    await window.settle()
+    server.socket().drop()
+    server.socket().back()
+    await window.settle(HELLO_MS)
+    server.lock(room())
+    server.state.ops--
+    await window.settle()
+
+    server.set(room(), 'Hello')
+    server.unlock(room(), { saved: before, prior })
+    await window.settle()
+
+    expect(shown(window)).toEqual(['mine Hello'])
+  })
+
+  test('words typed again after the message are new, so a later op that removes them shows them again', async () => {
+    const { window, saved } = await typedThenRemoved()
+    await window.settle()
+    hello(saved)
+    await window.settle()
+    await window.session.useTheirs()
+    window.type('mine ')
+    await window.settle()
+
+    server.state.ops++
+    server.set(room(), 'Hello')
+    hello(server.save(room()))
+    await window.settle()
+
+    expect(shown(window)).toEqual(['mine Hello', 'mine Hello'])
+  })
+})
+
 describe('the owner\'s hello', () => {
   test('a join with nothing unsaved builds at once but holds typing, past 2 s, until the owner\'s hello comes', async () => {
     server.answer.hello = () => undefined

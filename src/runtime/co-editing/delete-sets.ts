@@ -1,4 +1,4 @@
-// Reads and combines Yjs delete sets, range by range: their ranges, size, overlaps, unions, differences, coverage, the part of them a state vector holds, the parts another delete set holds or lacks, the copies an undo made of a part of them, the deleted items of a doc that lie inside items a delete set deletes, an op's own deletes and inserts beside the room it changed with the save and take-out its unlock carried, and a doc as it was without some deletes and inserts, keeping inserts that its kept items stand on.
+// Reads and combines Yjs delete sets, range by range: their ranges, size, overlaps, unions, differences, coverage, the part of them a state vector holds, the parts another delete set holds or lacks, the copies an undo made of a part of them, the deleted items of a doc that lie inside items a delete set deletes, an op's own deletes and inserts beside the room it changed with the save and take-out its unlock carried, the deletes one save made past another as an op saved by the first, and a doc as it was without some deletes and inserts, keeping inserts that its kept items stand on.
 import * as Y from 'yjs'
 import { copyOf } from './copy'
 
@@ -164,6 +164,11 @@ export function opChangeOf({ edit, prior, base, takeOut }: { edit: Uint8Array, p
   catch {
     return { ds: Y.createDeleteSet(), before: Y.createDeleteSet(), upTo: new Map(), saved, takeOut: taken }
   }
+}
+
+export function opBetween(was: Uint8Array | undefined, now: Uint8Array): OpChange {
+  const before = snapshotOf(was)
+  return { ds: minus(snapshotOf(now).ds, before.ds), before: before.ds, upTo: new Map(), saved: before.sv, takeOut: Y.createDeleteSet() }
 }
 
 export function stateBefore(doc: Y.Doc, undone: DeleteSet, upTo: ReadonlyMap<number, number>) {

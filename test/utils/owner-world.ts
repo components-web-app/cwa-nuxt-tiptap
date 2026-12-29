@@ -1,8 +1,8 @@
-// A seeded world of three servers, their windows, the fake API and the fake Redis co-editing one text in its one room through its owner: a chooser picks typing, erasing, splits, closes, refusals, restores, publishes, deletes of the draft, deletes of the component, Keep mine, Use theirs, outside writes that add, remove or change nothing, mid-op and at a takeover, refresh hints, message delivery and gaps in which a connection to Redis loses what was on its way to it, time, pauses, crashes, Redis restarts and API faults; windows lock, unlock, end their joins and rejoin through the fence as the browser does, naming the IDs of their unsaved words, and the invariants are checked after every step, a window's writes after it closes allowed once for each of its connections that ended with typing past its base.
+// A seeded world of three servers, their windows, the fake API and the fake Redis co-editing one text in its one room through its owner: a chooser picks typing, erasing, splits, closes, refusals, restores, publishes, deletes of the draft, deletes of the component, Keep mine, Use theirs, outside writes that add, remove or change nothing, mid-op and at a takeover, refresh hints, message delivery and gaps in which a connection to Redis loses what was on its way to it, time, pauses, crashes, Redis restarts and API faults; windows lock, unlock, end their joins and rejoin through the fence as the browser does, check a hello saying an op ran that they never heard the end of as the browser does, naming the IDs of their unsaved words, and the invariants are checked after every step, a window's writes after it closes allowed once for each of its connections that ended with typing past its base.
 import { appendFileSync } from 'node:fs'
 import * as Y from 'yjs'
 import { decodeBlob } from './signed-blobs'
-import { afterOp, afterUnheld } from '../../src/runtime/co-editing/after-op'
+import { afterHello, afterOp, afterUnheld } from '../../src/runtime/co-editing/after-op'
 import { EMPTY, HELLO_MS } from '../../src/runtime/co-editing/fence'
 import { COVER_MS, holds, LOCK_EXPIRES_MS } from '../../src/runtime/co-editing/lock'
 import { LEASE_MS } from '../../src/runtime/server/owner/lease'
@@ -391,7 +391,9 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     checked && (one.base = unlock.base)
   }
 
-  function ownerSaid(one: Seen, hello: Hello) {
+  function ownerSaid(one: Seen, hello: Hello, check = true) {
+    const shown = check && one.built ? afterHello({ doc: one.built.window.doc, own: one.built.own, seen: one.owner, base: one.base, hello, ports: PORTS }) : undefined
+    shown && showConflict(one, shown.words, [])
     one.owner = { gen: hello.gen, ops: hello.ops }
     one.base = hello.base
   }
@@ -464,10 +466,11 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     decided.kind === 'merge' && Y.applyUpdate(window.doc, decided.update, MERGED)
     lastAct += ` DECIDED ${one.label} ${decided.kind}`
     decided.kind === 'conflict' || (one.splitWhileRejoining = undefined)
+    decided.kind === 'conflict' && own.shownIn(window.doc, old)
     build(one, window)
     decided.kind === 'conflict' ? showConflict(one, old, held ? one.held.splice(0) : []) : lostSilently(one, old, window.doc, `rejoined by ${decided.kind}`)
     ;[...one.keeping].forEach(([opId, keeping]) => htmlOf(window.doc) === htmlOf(keeping.doc) ? one.keeping.delete(opId) : keepFailed(one, opId))
-    hello && ownerSaid(one, hello)
+    hello && ownerSaid(one, hello, false)
     release(one, decided.kind !== 'conflict')
   }
 
