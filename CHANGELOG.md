@@ -10,6 +10,9 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
+- Someone refused after their connection dropped and came back has the words they typed before the drop taken back out too [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- A refusal whose copy of the text was behind no longer stops other windows joining the text afterwards [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- A Publish, Delete or Restore asked for without an open editor never starts once its request has closed or timed out [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - Someone who never heard the end of a Publish, Restore or other change because Redis restarted is shown the unsaved words it removed [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - Someone whose connection dropped and came back is saved as themselves for the words they typed before the drop [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A window whose sign-in becomes someone else's starts from the text, never keeping the first person's unsaved words [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)

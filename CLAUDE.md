@@ -26,9 +26,9 @@ Each folder in `src/runtime/` has one job. `html-field/` and `co-editing/` never
 | Folder | Holds |
 |---|---|
 | `html-field/` | `<CwaHtmlField>`, `useCwaHtmlField`, and the props and `ready` event any editor must have |
-| `co-editing/` | The browser side of a shared text: its name, the tab's one WebSocket, its editor IDs, its server's saves, and the conflict prompt |
+| `co-editing/` | The browser side of a shared text: its name, the tab's one WebSocket with each window's unsaved words per person and text, its editor IDs, its server's saves, the conflict prompt, its copies of a doc (`copy.ts`), and the one place delete sets are combined (`delete-sets.ts`) |
 | `tiptap/` | `<CwaTipTapEditor>`, the extensions, the menus, the popovers and the touch panel |
-| `server/` | The site's own Hocuspocus. `hooks/` lets windows in and out, `access/` decides who may connect and issues editor IDs, `relay/` holds each server's windows on a text, `owner/` is the one server that saves a text, `operations/` runs Publish, Restore and the rest, `saving/` saves to the API as someone, `linking/` links servers through Redis, `text/` turns HTML into a shared document and back |
+| `server/` | The site's own Hocuspocus. `hooks/` lets windows in and out, `access/` decides who may connect and issues editor IDs, `relay/` holds each server's windows on a text, `owner/` is the one server that saves a text: its term, its loads and who typed since a save, `operations/` runs Publish, Restore and the rest through one pipeline, `saving/` is the one way writes reach the API (`api-writes.ts`) and holds each relay's typists, `linking/` links servers through Redis, `text/` turns HTML into a shared document and back, makes the server's copies, and is the one way state goes into a live room (`room-entry.ts`) |
 
 A site's own extensions and `toStoredHtml` go in `app/tiptap.config.ts`. Only the editor and the server import it. The server uses the editor's extensions, so both read and write HTML alike.
 
