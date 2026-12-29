@@ -15,6 +15,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 - A text deselected during a Publish, Delete or Restore keeps the keys typed meanwhile and shows its notice, such as *Deleted by Sam* [#36](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/36)
 - Keep mine keeps the keys typed while the change ran, and its conflict message no longer comes back after it [#36](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/36)
 - A click, or a key that moves the caret, made just before another person's change arrives keeps the caret where it was put, rather than typing going in where the caret was before [#37](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/37)
+- After Redis restarts, the server whose hold on a text lapsed takes it again at once, so people typing while Redis was away keep their words with no conflict message [#38](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/38)
 
 ## [0.1.0-alpha.17] - 2026-12-29
 

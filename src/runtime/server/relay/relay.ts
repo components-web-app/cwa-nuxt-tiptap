@@ -1,4 +1,4 @@
-// One server's side of every shared text it holds windows on: each window's session and its messages, heard once its join is in, each text kept held while a join to it is in progress, each change a window makes sent to the owner as its credit, and a window that came back credited with its words already in the room past the last save heard of that room, every message for the owner handed straight to an owner on this server as well as sent through Redis, in the order sent, the cookies and users kept for the owner's writes, a refused typist's undo, and that of its person's connections still leaving the text on every server, or of someone the API refused as they came back, and of their window whose save was out once its answer shows anything but stored, sent to each new owner until an op after it unlocks, each window's closing told to whoever joined it, the end of a leaving grace taken as no answer to a save as it that is still out, each window's flush answered once a save holds its typing, and every session closed, and every lock checked against Redis, when Redis is lost or may have dropped what was sent to this server.
+// One server's side of every shared text it holds windows on: each window's session and its messages, heard once its join is in, each text kept held while a join to it is in progress, each change a window makes sent to the owner as its credit, and a window that came back credited with its words already in the room past the last save heard of that room, every message for the owner handed straight to an owner on this server as well as sent through Redis, in the order sent, the cookies and users kept for the owner's writes, a refused typist's undo, and that of its person's connections still leaving the text on every server, or of someone the API refused as they came back, and of their window whose save was out once its answer shows anything but stored, sent to each new owner until an op after it unlocks, each window's closing told to whoever joined it, the end of a leaving grace taken as no answer to a save as it that is still out, each window's flush answered once a save holds its typing, every session closed, and every lock checked against Redis, when Redis is lost or may have dropped what was sent to this server, and a text's lease taken if it is free when this server's owner of that text stands down.
 import type { KeyObject } from 'node:crypto'
 import type * as Y from 'yjs'
 import { encodeMessage } from '../../co-editing/protocol'
@@ -300,6 +300,9 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
     },
     lost() {
       ;[...conns.values()].filter(conn => conn.open && conn.doc).forEach(conn => close(conn.id, 'redis'))
+    },
+    ownerGone(text: Text) {
+      void texts.get(namesOf(text).id)?.presence.takeIfFree()
     },
     holders: (text: Text) => [...texts.get(namesOf(text).id)?.conns ?? []].filter(id => conns.get(id)?.open).map(conn => ({ server, conn, shows: conns.get(conn)!.doc && conns.get(conn)!.room })),
     claimed: (id: string) => typists.claimed(id),
