@@ -76,6 +76,24 @@ describe('the lease', () => {
     expect([site.owners(), (await site.lease())?.split(':')[0]]).toEqual([['b'], 'b'])
   })
 
+  test('after a Redis restart, an owner that stands down while windows are still on its server takes the text again at once, so a window asking then has its hello within 2 s', async () => {
+    const stoodDown = vi.fn()
+    const site = await createOwnerSite({ hooks: () => ({ stoodDown }) })
+    const alice = await site.open('a', 'alice')
+    await site.advance(4900)
+    site.redis.disconnect(name => name === 'a:commands')
+    site.redis.restart()
+    await site.advance(10)
+    site.redis.reconnect(name => name === 'a:commands')
+    const again = await site.open('a', 'alice', { doc: alice.doc })
+    await site.advance(90)
+    const before = stoodDown.mock.calls.length
+    again.send({ type: 'hello' })
+    await site.advance(1999)
+
+    expect([alice.closed, before, again.closed, again.inbox.filter(({ type }) => type === 'hello').length]).toEqual(['redis', 1, undefined, 1])
+  })
+
   test('an owner whose last renewal is over 10 s old sends and writes nothing', async () => {
     const site = await createOwnerSite()
     const heard = spy(site)

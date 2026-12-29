@@ -1,4 +1,4 @@
-// One server of a site that co-edits: its relay for every text it holds connections to, whose writes it signs when the site has a key, its proxy for an owner's requests, and an owner for each text whose lease it holds.
+// One server of a site that co-edits: its relay for every text it holds connections to, whose writes it signs when the site has a key, its proxy for an owner's requests, and an owner for each text whose lease it holds, the text taken again at once if its lease is free when its owner stands down.
 import type { KeyObject } from 'node:crypto'
 import { createProxy } from '../saving/proxy'
 import { createBus } from './bus'
@@ -71,6 +71,7 @@ export async function createOwningServer({ site, server, redis, subscriber, cloc
         stoodDown: () => {
           forget()
           hooks.stoodDown?.()
+          relay.ownerGone(text)
         },
       },
     })

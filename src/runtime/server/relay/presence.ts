@@ -1,4 +1,4 @@
-// One relay's presence on a text: which of its windows are in which room, written to Redis for 10 s and renewed every 5, and none written at once when its last window goes, told to the owner with each window's typing claim again, the lease taken whenever it is free, and Redis counted lost when the write fails.
+// One relay's presence on a text: which of its windows are in which room, written to Redis for 10 s and renewed every 5, and none written at once when its last window goes, told to the owner with each window's typing claim again, the lease taken whenever it is found free, at each renewal or when asked, and Redis counted lost when the write fails.
 import type { Messages } from '../../co-editing/protocol'
 import { RENEW_MS } from '../owner/lease'
 import type { namesOf } from '../owner/names'
@@ -38,12 +38,17 @@ export function createPresence({ server, clock, redis, names, open, send, reclai
     }
     send({ type: 'here', server, conns })
     reclaim()
+    await takeIfFree()
+  }
+
+  async function takeIfFree() {
     const owner = await redis.get(names.lease).catch(() => undefined)
     owner === null && !stopped && Object.keys(open()).length && own()
   }
 
   return {
     renew,
+    takeIfFree,
     stop() {
       stopped = true
       renewal?.()
