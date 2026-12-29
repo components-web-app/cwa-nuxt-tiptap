@@ -223,18 +223,27 @@ describe('a relay\'s part in an unlock', () => {
     expect([held, textIn(world.roomDoc()), textIn(alice.doc)]).toEqual([[true], 'Start edited', 'Start edited'])
   })
 
-  test('passes the unlock on with its edit, state vector, base, prior, op count and whether it changed the text, and its notice to all but whoever acted', async () => {
+  test('passes the unlock on with its edit, state vector, base, prior, op count and whether it changed the text, and its notice to every window but the one that started the op', async () => {
     const world = await createRelayWorld()
     const actor = await world.open({ cookie: 'session=actor' })
     const other = await world.open({ cookie: 'session=other' })
     const op = editOf(world.roomDoc(), 'Restored')
-    const person = (await import('../access/access')).personKey(world.text.site, 'session=actor')
 
-    await world.say(unlockOf('op-1', op, { notice: 'Restored by Ann', actor: person, changed: false }))
+    await world.say(unlockOf('op-1', op, { notice: 'Restored by Ann', actor: actor.id, changed: false }))
 
     const [mine] = actor.told('unlock')
     const [theirs] = other.told('unlock')
     expect([mine?.notice, theirs?.notice, theirs?.ops, theirs && [...theirs.edit], theirs && [...theirs.sv], mine?.changed, theirs?.changed]).toEqual([undefined, 'Restored by Ann', 1, [...op.edit], [...op.sv], false, false])
+  })
+
+  test('the notice reaches the other windows of whoever started the op, so their text never changes unexplained', async () => {
+    const world = await createRelayWorld()
+    const actor = await world.open({ cookie: 'session=actor' })
+    const sibling = await world.open({ cookie: 'session=actor' })
+
+    await world.say(unlockOf('op-1', editOf(world.roomDoc(), 'Live'), { notice: 'Deleted by Ann', actor: actor.id }))
+
+    expect([actor.told('unlock')[0]?.notice, sibling.told('unlock')[0]?.notice]).toEqual([undefined, 'Deleted by Ann'])
   })
 
   test('passes the unlock\'s take-out on to every window', async () => {

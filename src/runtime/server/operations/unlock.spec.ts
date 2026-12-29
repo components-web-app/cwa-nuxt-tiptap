@@ -12,13 +12,13 @@ const restoredTo = (world: ReturnType<typeof ready>['world'], html: string) => {
 }
 
 describe('the edit and the unlock', () => {
-  test('the unlock names the room, the op count, the actor and the notice', async () => {
+  test('the unlock names the room, the op count, the window that started it and the notice', async () => {
     const { world, unlocked } = ready()
     restoredTo(world, '<p>Earlier</p>')
-    world.start(restore(), { person: 'ann' })
+    world.start(restore(), { person: 'ann', conn: 'a-ann-window' })
     await world.advance(1000)
 
-    expect(unlocked()).toMatchObject({ type: 'unlock', opId: 'op-1', room: ROOM, ops: 1, actor: 'ann', notice: 'Restored by Ann' })
+    expect(unlocked()).toMatchObject({ type: 'unlock', opId: 'op-1', room: ROOM, ops: 1, actor: 'a-ann-window', notice: 'Restored by Ann' })
   })
 
   test('the edit is the owner\'s own change, never anyone\'s typing', async () => {

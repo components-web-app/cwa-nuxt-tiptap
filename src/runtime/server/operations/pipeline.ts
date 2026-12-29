@@ -239,7 +239,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
       notice = said
       started.kind === 'keep' && (!landed || current.folded) && fail(started, 'unsaved')
     }
-    unlock(core, { opId: started.opId, ops, edited: edited ?? joined(taken, applyEdit(core, undefined, from)), base, takeOut: takeOutOf(taken), notice: edited && said, actor: started.person })
+    unlock(core, { opId: started.opId, ops, edited: edited ?? joined(taken, applyEdit(core, undefined, from)), base, takeOut: takeOutOf(taken), notice: edited && said, actor: started.conn })
     core.log('unlock', { op: started.opId, kind: started.kind })
     edited && desc.readOnly && core.send({ type: 'gone' })
     return !!edited
