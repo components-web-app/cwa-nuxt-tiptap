@@ -46,6 +46,14 @@ describe('keep mine', () => {
     ])
   })
 
+  test('its edit is credited to the person who chose it', async () => {
+    const { world } = ready({ servers: ['a', 'b'] })
+    world.start(keepOf('<p>Mine</p>', world.room.saved.y), { server: 'b', conn: 'b-keeper', user: '/_api/users/keeper' })
+    await world.advance(2000)
+
+    expect(world.credits.filter(({ change }) => change.clients.length).map(({ user }) => user)).toEqual(['/_api/users/keeper'])
+  })
+
   test.each(['outside', 'failed', 'unsaved'] as const)('a keep whose own save ends %s fails before its unlock and leaves the room as it was, so its window shows its words again', async (outcome) => {
     const { world } = ready({ servers: ['a', 'b'] })
     world.saving = async input => input.html === world.room.saved.html ? 'nothing' : outcome

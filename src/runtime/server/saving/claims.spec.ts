@@ -2,12 +2,14 @@ import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
 import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
 import { acceptedIfWhole } from '../text/update-guard'
-import { createTypists } from './typists'
+import { createTypists } from './unsaved'
 import { connectionOf, connectionOrigin } from '../../../../test/utils/fake-rooms'
 import { createOwnerSite, LIVE, SITE, typeInto } from '../../../../test/utils/owner-site'
 import type { OwnerSite } from '../../../../test/utils/owner-site'
 import type { HeldMessage } from '../../../../test/utils/fake-redis'
 import { decodeBlob } from '../../../../test/utils/signed-blobs'
+import { userOf } from '../../../../test/utils/fake-cwa-api'
+import { sizeOf } from '../../co-editing/delete-sets'
 
 const OP = `${SITE}:op:${LIVE}#html`
 
@@ -56,17 +58,27 @@ function typist() {
 }
 
 describe('claims and saved', () => {
-  test('a relay sends `typed` once per connection and room after its last covering `saved`', async () => {
+  test('every change a window makes sends the owner its credit, with its user, a higher count, and what it changed since the last save that held it', async () => {
     const { site, bob, heard } = await ready()
-    bob.type('one')
-    bob.type('two')
-    await site.advance(100)
-    bob.type('three')
+    const credits = () => heard.filter(({ type, conn }) => type === 'typed' && conn === bob.id)
+    const seen: Record<string, any>[] = []
+    const after = async (change: () => void) => {
+      change()
+      await site.settle()
+      seen.push(credits().at(-1)!)
+    }
+    await after(() => bob.type('one'))
+    await after(() => bob.erase(2))
     await site.advance(3000)
-    bob.type('four')
-    await site.advance(3000)
+    await after(() => bob.type('three'))
+    const typed = (message: Record<string, any>) => Y.decodeSnapshot(message.credit).sv.has(bob.doc.clientID)
+    const erased = (message: Record<string, any>) => sizeOf(Y.decodeSnapshot(message.credit).ds)
 
-    expect(heard.filter(({ type }) => type === 'typed').map(({ conn, room }) => [conn, room])).toEqual([[bob.id, bob.room], [bob.id, bob.room]])
+    expect(seen.map(message => [message.user, message.room, message.seq > (seen[seen.indexOf(message) - 1]?.seq ?? 0), typed(message), erased(message)])).toEqual([
+      [userOf('bob'), bob.room, true, true, 0],
+      [userOf('bob'), bob.room, true, true, 2],
+      [userOf('bob'), bob.room, true, true, 0],
+    ])
   })
 
   test('`saved` carries the snapshot of the state that was written', async () => {

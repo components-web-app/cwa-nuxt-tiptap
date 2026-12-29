@@ -61,6 +61,8 @@ export function createPipeline(core: OwnerCore): Pipeline {
     }
   }
   const refusing = () => queue.waiting(job => !!job.urgent)
+  const onTarget = (outside?: Outside) => !!outside && outside.iri === core.room().target.iri && outside.version <= core.room().target.version
+  const holding = () => refusing() || onTarget(waiting.get('outside')?.outside)
   const fail = (started: Started, reason: string) => {
     started.conn && core.send({ type: 'fail', opId: started.opId, reason })
   }
@@ -88,7 +90,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
       queue.drop(job => job.id === queued.opId)
       withoutStalePutBacks(queued.refused, last, loaded)
       starter ||= queued.refused.conn === started.conn
-      const change = takeOut(queued.refused)
+      const change = takeOut(core, queued.refused)
       change && (taken = joined(taken, applyEdit(core, change, from)))
     })
     taken?.changed && (last = taken)
@@ -149,8 +151,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
     if (!core.acting()) {
       return
     }
-    const { target } = core.room()
-    core.hold((started.outside!.iri === target.iri && started.outside!.version <= target.version) || refusing())
+    core.hold(onTarget(started.outside) || refusing())
     const tries = (started.tries ?? 0) + 1
     if (outsideWait(tries) === undefined) {
       core.log('given up', { op: started.opId, kind: started.kind })
@@ -206,7 +207,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
       const folded = !own && current.folded && core.room().target === current.folded.target ? current.folded.fresh : undefined
       acting()
       current.edited = true
-      const planned = (desc.takesOutTyping ? applyEdit : forkEdit)(core, own ?? (folded && { html: folded.html }), from)
+      const planned = (desc.takesOutTyping ? applyEdit : forkEdit)(core, own ?? (folded && { html: folded.html }), from, started.kind === 'keep' && own ? started.user : undefined)
       const forked = planned.changed && !desc.takesOutTyping
       if (planned.changed || taken?.changed || core.room().target !== settled || current.folded) {
         landed = ['saved', 'nothing'].includes(await saveEdit(core, planned, holderFor(started), forked))
@@ -229,7 +230,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
     }
     finally {
       stopLock?.()
-      core.hold(refusing())
+      core.hold(holding())
       running = undefined
     }
     reason && core.log('abort', { op: started.opId, kind: started.kind, reason })
@@ -289,7 +290,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
 
   return {
     start(message) {
-      add({ opId: message.opId, kind: message.op.kind, op: message.op, server: message.server, conn: message.conn, person: message.person }, `start ${message.opId}`)
+      add({ opId: message.opId, kind: message.op.kind, op: message.op, server: message.server, conn: message.conn, person: message.person, user: message.user }, `start ${message.opId}`)
     },
     heard(message) {
       const queued = waiting.get(`start ${message.opId}`)
@@ -332,14 +333,15 @@ export function createPipeline(core: OwnerCore): Pipeline {
       }
     },
     gone: addGone,
-    refuse(conn, clientIds, undo, seen) {
+    refuse(conn, clientIds, undo, seen, copies = []) {
       const queued = waiting.get(`refuse ${conn}`)?.refused
       if (!queued) {
-        add({ opId: nextId('refuse'), kind: 'refuse', refused: { conn, clientIds, undo, seen: [seen] } }, `refuse ${conn}`)
+        add({ opId: nextId('refuse'), kind: 'refuse', refused: { conn, clientIds, undo, seen: [seen], copies } }, `refuse ${conn}`)
         refusing() && core.hold(true)
         return
       }
       queued.seen.push(seen)
+      queued.copies = [...queued.copies, ...copies]
       queued.clientIds = [...new Set([...queued.clientIds, ...clientIds])]
       queued.undo = [queued.undo, undo].filter(update => update.length).reduce((all, update) => all.length ? Y.mergeUpdates([all, update]) : update, new Uint8Array())
     },

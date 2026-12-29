@@ -11,6 +11,7 @@ import type { ApiFetch } from '../../src/runtime/server/owner/ports'
 import { createRelay } from '../../src/runtime/server/relay/relay'
 import type { CloseWhy, Relay } from '../../src/runtime/server/relay/relay'
 import { createFakeRedis } from './fake-redis'
+import { userOf } from './fake-cwa-api'
 import { createFakeClock, settled } from './fake-clock'
 import { connectionOf, connectWindow, createFakeRooms } from './fake-rooms'
 
@@ -127,7 +128,7 @@ export async function createRelayWorld({ servers: names = ['a'], fetch = vi.fn<A
       await redis.client('owner:say').publish(channels.op, encodeMessage('op', { ...message, term: at } as Op))
       await settled()
     },
-    async open({ server = names[0]!, gen = 0, cookie = `user-${made + 1}`, doc = new Y.Doc(), canWrite = true, joining = (_: RelayWindow) => {} } = {}) {
+    async open({ server = names[0]!, gen = 0, cookie = `user-${made + 1}`, user = userOf(cookie), doc = new Y.Doc(), canWrite = true, joining = (_: RelayWindow) => {} } = {}) {
       const room = roomAt(gen)
       const hosted = relays.get(server)!
       const id = `${server}:socket-${++made}:${room}:session-${made}`
@@ -152,7 +153,7 @@ export async function createRelayWorld({ servers: names = ['a'], fetch = vi.fn<A
         },
       }
       windows.set(id, window)
-      const joined = hosted.relay.join({ id, text, iri: LIVE, room, doc: serverDoc, cookie, canWrite })
+      const joined = hosted.relay.join({ id, text, iri: LIVE, room, doc: serverDoc, cookie, user, canWrite })
       joining(window)
       await joined
       await settled()

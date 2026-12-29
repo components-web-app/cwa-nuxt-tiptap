@@ -18,6 +18,7 @@ async function drafted(options: Parameters<typeof createSavingWorld>[0] = {}) {
   world.write('<p>Start more</p>')
   await world.save()
   world.calls.length = 0
+  world.heard.named.length = 0
   return world
 }
 
@@ -590,6 +591,17 @@ describe('the API cleaning what it stores (tests 56 and 60)', () => {
     expect([outcome, draft.html, texts.toHtml(world.doc), staleRow(row, draft, texts.hash), htmlOf(row.y), world.room.saved.html, world.room.target.row?.version]).toEqual(['saved', '<p>Start words</p>', '<p>Start words</p>', false, '<p>Start words</p>', '<p>Start words</p>', row.version])
   })
 
+  test('the cleaning is the server\'s own change, credited to nobody, all of it', async () => {
+    const world = await createSavingWorld({ stores })
+    world.write('<p>Start evil words</p>')
+    const before = Y.snapshot(world.doc)
+    await world.save()
+    const after = Y.snapshot(world.doc)
+    const [credit] = world.heard.credits
+
+    expect([world.heard.credits.length, credit!.clients.every(client => (after.sv.get(client) ?? 0) > (before.sv.get(client) ?? 0)), Y.equalDeleteSets(credit!.ds, Y.createDeleteSet()), [...credit!.ds.clients.keys()].every(client => before.sv.has(client))]).toEqual([1, true, false, true])
+  })
+
   test('the cleaning changes only what the API changed, never typing that arrived after the send (test 60)', async () => {
     const world = await createSavingWorld({ stores })
     const release = world.hold(isWrite)
@@ -847,5 +859,83 @@ describe('a save carrying an op\'s edit the room doesn\'t hold yet', () => {
     await saving
 
     expect(texts.toHtml(world.doc)).toBe('<p>Start</p>')
+  })
+})
+
+describe('a save naming who changed the text', () => {
+  const ANN = '/_api/_/users/ann'
+  const BOB = '/_api/_/users/bob'
+
+  test('a content write names the people its owner worked out, signed as its cookie\'s user for the path and version it goes to, and the API keeps them', async () => {
+    const world = await drafted()
+    world.world.contributors = [ANN, BOB]
+    world.write('<p>Start more again</p>')
+    const base = world.room.saved.snapshot
+
+    const outcome = await world.save()
+    const [write] = world.writes()
+
+    expect([outcome, write!.signed && [write!.signed.htu, write!.signed.if_match, write!.signed.sub, write!.signed.contributors], world.api.signed.map(({ iri, contributors }) => [iri, contributors]), Y.equalSnapshots(world.heard.named[0]!.base, base), Y.equalSnapshots(world.heard.named[0]!.now, Y.snapshot(world.doc))]).toEqual(['saved', [D, '"1"', '/_api/_/users/alice', [ANN, BOB]], [[D, [ANN, BOB]]], true, true])
+  })
+
+  test('a save sent again after a 412 and an adopt names the same people, signed again for the draft\'s path and version', async () => {
+    const world = await createSavingWorld()
+    world.world.contributors = [ANN]
+    world.api.draft = { iri: D, html: '<p>Start</p>', version: 4 }
+    world.api.draftState = { state: blobOf(world.room.saved.y, texts.hash('<p>Start</p>')), htmlHash: texts.hash('<p>Start</p>'), version: 2, forVersion: 4 }
+    world.write('<p>Start more</p>')
+
+    const outcome = await world.save()
+
+    expect([outcome, world.writes().map(({ signed }) => [signed?.htu, signed?.if_match, signed?.contributors]), world.heard.named.length]).toEqual(['saved', [[P, '"1"', [ANN]], [D, '"4"', [ANN]]], 1])
+  })
+
+  test('a signed save the API refuses the claim of is failed once in the bar, logged as signed with the API\'s reason, and never sent again without it', async () => {
+    const world = await drafted()
+    world.world.contributors = [ANN]
+    world.api.users.alice = '/_api/_/users/someone-else'
+    world.write('<p>Start more again</p>')
+
+    const outcome = await world.save()
+
+    expect([outcome, world.writes().map(({ status, signed }) => [status, !!signed]), world.heard.reports.filter(([kind]) => kind === 'failed'), world.heard.logs.filter(({ event }) => event === 'invalid').map(({ fields }) => fields)]).toEqual(['failed', [[400, true]], [['failed', 400, 'alice']], [{ status: 400, reason: 'contributors_claim_refused', signed: true }]])
+  })
+
+  test('a save naming nobody carries no header', async () => {
+    const world = await drafted()
+    world.write('<p>Start more again</p>')
+
+    expect([await world.save(), world.writes().map(({ signed }) => signed)]).toEqual(['saved', [undefined]])
+  })
+
+  test('a save of the state alone never asks whom it names', async () => {
+    const world = await drafted()
+    world.doc.transact(() => world.doc.getMap('other').set('mark', 1), { source: 'window' })
+
+    expect([await world.save(), world.heard.named.length]).toEqual(['saved', 0])
+  })
+
+  test('only a save asked to wait for its people waits for them', async () => {
+    const world = await drafted()
+    world.write('<p>Start more again</p>')
+    await world.save()
+    world.write('<p>Start more once more</p>')
+    await world.save(world.alice, { wait: true })
+
+    expect(world.heard.named.map(({ wait }) => wait)).toEqual([false, true])
+  })
+
+  test('a save that an op makes stale while it waits for its people goes no further, and is tried again later', async () => {
+    const world = await drafted()
+    let named = () => {}
+    world.world.naming = new Promise<void>(resolve => named = resolve)
+    world.write('<p>Start more again</p>')
+
+    const saving = world.save(world.alice, { wait: true })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    world.lockOp()
+    named()
+
+    expect([await saving, world.writes().length, world.heard.later]).toEqual(['failed', 0, [world.alice]])
   })
 })

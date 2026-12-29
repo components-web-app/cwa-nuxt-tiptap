@@ -24,7 +24,7 @@ function entryOn(entering: (log: unknown[]) => Promise<unknown> = async () => {}
   const entry = createOpEntry({ relay, clock, newId: () => `entry-${++made}` })
   const send = (body: EntryBody, closed: Promise<unknown> = new Promise(() => {})) => {
     let answer: unknown
-    entry.handle({ text, iri: LIVE, cookie: 'admin', body, closed }).then(result => answer = result)
+    entry.handle({ text, iri: LIVE, cookie: 'admin', user: '/_api/users/admin', body, closed }).then(result => answer = result)
     return () => answer
   }
   const tell = (conn: string, message: Messages['toWindow']) => entry.tell(conn, message)
@@ -40,7 +40,7 @@ describe('the entry route', () => {
     await clock.advance(0)
 
     expect([started(), log]).toEqual([{ go: true }, [
-      ['join', { id: 'entry-1', text, iri: LIVE, room: `site.test${LIVE}#html@2`, cookie: 'admin', canWrite: true }],
+      ['join', { id: 'entry-1', text, iri: LIVE, room: `site.test${LIVE}#html@2`, cookie: 'admin', user: '/_api/users/admin', canWrite: true }],
       ['heard', 'entry-1', { type: 'start', opId: 'op-1', op: restore() }],
       ['leave', 'entry-1'],
     ]])

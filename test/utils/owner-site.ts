@@ -1,4 +1,5 @@
 // A site of servers that co-edit one text through its owner: the fake Redis on a fake clock, the fake API, each server's rooms, relay and owner, and windows that type into the text's one room, keeping what is deleted from their docs as the browser's do.
+import { createPrivateKey } from 'node:crypto'
 import { personKey } from '../../src/runtime/server/access/access'
 import * as Y from 'yjs'
 import { roomName, parseRoom } from '../../src/runtime/co-editing/room-name'
@@ -14,7 +15,8 @@ import type { ApiFetch, ApiRequest, ApiResponse } from '../../src/runtime/server
 import type { Messages } from '../../src/runtime/co-editing/protocol'
 import { createFakeRedis } from './fake-redis'
 import { createFakeClock, settled } from './fake-clock'
-import { createFakeCwaApi } from './fake-cwa-api'
+import { bodyOf, createFakeCwaApi, userOf } from './fake-cwa-api'
+import { BUNDLE_PRIVATE_KEY } from './contributors-keys'
 import type { FakeApiOptions } from './fake-cwa-api'
 import { connectionOf, connectWindow, createFakeRooms } from './fake-rooms'
 
@@ -22,7 +24,7 @@ export const SITE = 'example.com'
 export const API_URL = 'https://api.example.com'
 export const LIVE = '/_api/component/html_contents/1'
 
-export interface Call { server: string, url: string, request: ApiRequest, response?: ApiResponse, at: number }
+export interface Call { server: string, url: string, request: ApiRequest, sent: unknown, response?: ApiResponse, at: number }
 
 type Fault = 'lost' | 'hang' | 'lands-late' | number | { delay: number, landsAt?: number, status?: number } | ((call: Call) => ApiResponse | undefined)
 
@@ -87,7 +89,7 @@ export function rowFor(words: string[], { gen = 0, term = 1, lineage = 'l-1', se
   return { state: signedWith.encode({ y: Y.encodeStateAsUpdate(doc), gen, lineage, term, server, ops }, htmlHash), htmlHash, version }
 }
 
-export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () => ({}), relayHooks = () => ({}), ...options }: FakeApiOptions & { servers?: string[], hooks?: (server: string) => OwnerHooks, relayHooks?: (server: string) => RelayHooks } = {}) {
+export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () => ({}), relayHooks = () => ({}), unsigned = false, ...options }: FakeApiOptions & { servers?: string[], hooks?: (server: string) => OwnerHooks, relayHooks?: (server: string) => RelayHooks, unsigned?: boolean } = {}) {
   const redis = createFakeRedis()
   const clock = createFakeClock(redis)
   const fake = createFakeCwaApi({ iri: LIVE, publishable: false, ...options })
@@ -125,7 +127,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
     const url = new URL(call.url)
     const query = call.request.query ?? {}
     try {
-      const body = fake.handle(call.request.headers.cookie ?? '', url.pathname, { method: call.request.method, headers: call.request.headers, body: structuredClone(call.request.body), query })
+      const body = fake.handle(call.request.headers.cookie ?? '', url.pathname, { method: call.request.method, headers: call.request.headers, body: structuredClone(call.sent), query })
       const version = (body as { _metadata?: { version?: number } } | undefined)?._metadata?.version
       return { status: call.request.method === 'POST' ? 201 : 200, headers: { ...(version !== undefined && { etag: `"${version}"` }) }, body: structuredClone(body) }
     }
@@ -142,7 +144,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
     if (crashed.has(server)) {
       return new Promise(() => {})
     }
-    const call: Call = { server, url, request, at: clock.now() }
+    const call: Call = { server, url, request: { ...request, body: bodyOf(request.body) }, sent: request.body, at: clock.now() }
     calls.push(call)
     const at = faults.findIndex(({ when }) => when(call))
     const fault = at >= 0 ? faults[at]!.fault : undefined
@@ -182,7 +184,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
   for (const name of names) {
     const rooms = createFakeRooms(redis, name, load, clock.for(name))
     const clients = [redis.client(`${name}:commands`), redis.client(`${name}:subscriber`)] as const
-    const owning = await createOwningServer({ site: SITE, server: name, redis: clients[0], subscriber: clients[1], clock: clock.for(name), apiUrl: API_URL, fetch: fetchOf(name), openRoom: rooms.open, texts, blobs: siteBlobs, origin: { source: 'local' }, lone: false, connectionOf, ownerHooks: () => hooks(name), relayHooks: relayHooks(name), windows })
+    const owning = await createOwningServer({ site: SITE, server: name, redis: clients[0], subscriber: clients[1], clock: clock.for(name), apiUrl: API_URL, fetch: fetchOf(name), ...(!unsigned && { contributorsKey: createPrivateKey(BUNDLE_PRIVATE_KEY) }), openRoom: rooms.open, texts, blobs: siteBlobs, origin: { source: 'local' }, lone: false, connectionOf, ownerHooks: () => hooks(name), relayHooks: relayHooks(name), windows })
     servers.set(name, { owning, rooms, clients: [...clients, { quit: rooms.close }] })
   }
 
@@ -213,7 +215,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
       const inbox: ToWindow[] = []
       asked.set(id, { inbox })
       const room = roomName({ site: SITE, iri: LIVE, field: 'html', gen: genOf() })
-      await server(at).owning.relay.join({ id, text, iri, room, cookie, canWrite: true })
+      await server(at).owning.relay.join({ id, text, iri, room, cookie, user: userOf(cookie), canWrite: true })
       await settled()
       return { id, cookie, room, inbox, send: (message: Messages['fromWindow']) => server(at).owning.relay.heard(id, message), close: () => server(at).owning.relay.leave(id) }
     },
@@ -255,7 +257,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
         reconnect: (to = at) => site.open(to, cookie, { iri, canWrite, doc }),
       }
       stories.set(id, window)
-      const joined = window.joined = seat.ready.then((): Promise<{ lineage?: number }> | { lineage?: number } => unlinked ? {} : hosted.owning.relay.join({ id, text, iri, room, doc: seat.document, cookie, canWrite }))
+      const joined = window.joined = seat.ready.then((): Promise<{ lineage?: number }> | { lineage?: number } => unlinked ? {} : hosted.owning.relay.join({ id, text, iri, room, doc: seat.document, cookie, user: userOf(cookie), canWrite }))
       prepare?.(window)
       joined.then(({ lineage }) => lineage === undefined && !unlinked && (link = connectWindow(doc, seat.document, id)))
       await settled()

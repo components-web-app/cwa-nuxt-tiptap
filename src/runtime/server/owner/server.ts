@@ -1,4 +1,5 @@
-// One server of a site that co-edits: its relay for every text it holds connections to, its proxy for an owner's requests, and an owner for each text whose lease it holds.
+// One server of a site that co-edits: its relay for every text it holds connections to, whose writes it signs when the site has a key, its proxy for an owner's requests, and an owner for each text whose lease it holds.
+import type { KeyObject } from 'node:crypto'
 import { createProxy } from '../saving/proxy'
 import { createBus } from './bus'
 import { createSaver } from '../saving/saver'
@@ -9,7 +10,7 @@ import type { OwnerTexts } from './core'
 import type { StateBlobs } from '../text/state-blob'
 import { createRelay } from '../relay/relay'
 import type { RelayHooks, WindowPorts } from '../relay/relay'
-import type { ConnectionOf } from '../saving/typists'
+import type { ConnectionOf } from '../saving/unsaved'
 import { namesOf } from './names'
 import type { Text } from './names'
 import type { ApiFetch, Clock, OpenRoom, Redis, Subscriber } from './ports'
@@ -22,6 +23,7 @@ export interface OwningServerDeps {
   clock: Clock
   apiUrl: string
   fetch: ApiFetch
+  contributorsKey?: KeyObject
   openRoom: OpenRoom
   texts: OwnerTexts
   blobs: StateBlobs
@@ -33,7 +35,7 @@ export interface OwningServerDeps {
   windows?: WindowPorts
 }
 
-export async function createOwningServer({ site, server, redis, subscriber, clock, apiUrl, fetch, openRoom, texts, blobs, origin, lone, connectionOf, ownerHooks = () => ({}), relayHooks, windows }: OwningServerDeps) {
+export async function createOwningServer({ site, server, redis, subscriber, clock, apiUrl, fetch, contributorsKey, openRoom, texts, blobs, origin, lone, connectionOf, ownerHooks = () => ({}), relayHooks, windows }: OwningServerDeps) {
   const bus = createBus(redis, subscriber, clock)
   const owners = new Map<string, Owner>()
 
@@ -76,7 +78,7 @@ export async function createOwningServer({ site, server, redis, subscriber, cloc
     owner.take().then(won => won || forget(), forget)
   }
 
-  const relay = await createRelay({ site, server, bus, redis, clock, apiUrl, fetch, connectionOf, own, toOwner: (text, message) => owners.get(namesOf(text).id)?.heardLocal(message), windows, hooks: relayHooks })
+  const relay = await createRelay({ site, server, bus, redis, clock, apiUrl, fetch, contributorsKey, connectionOf, own, toOwner: (text, message) => owners.get(namesOf(text).id)?.heardLocal(message), windows, hooks: relayHooks })
   const proxy = await createProxy({ bus, clock, site, server, local: relay.run })
 
   return {

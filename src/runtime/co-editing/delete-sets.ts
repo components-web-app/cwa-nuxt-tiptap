@@ -1,4 +1,4 @@
-// Reads and combines Yjs delete sets, range by range: their ranges, overlaps, unions, coverage, the parts another delete set holds or lacks, the deleted items of a doc that lie inside items a delete set deletes, an op's own deletes and inserts beside the room it changed with the save and take-out its unlock carried, and a doc as it was without some deletes and inserts, keeping inserts that its kept items stand on.
+// Reads and combines Yjs delete sets, range by range: their ranges, size, overlaps, unions, differences, coverage, the part of them a state vector holds, the parts another delete set holds or lacks, the copies an undo made of a part of them, the deleted items of a doc that lie inside items a delete set deletes, an op's own deletes and inserts beside the room it changed with the save and take-out its unlock carried, and a doc as it was without some deletes and inserts, keeping inserts that its kept items stand on.
 import * as Y from 'yjs'
 import { copyOf } from './copy'
 
@@ -34,6 +34,33 @@ export function overlap(set: DeleteSet, other: DeleteSet) {
   })
   return both
 }
+
+const inOrder = (items: DeleteItem[]) => [...items].sort((one, other) => one.clock - other.clock)
+
+export function below(set: DeleteSet, sv: ReadonlyMap<number, number>) {
+  const held = Y.createDeleteSet()
+  rangesOf(set).forEach((items, client) => {
+    const reach = sv.get(client) ?? 0
+    const kept = items.flatMap(({ clock, len }) => clock < reach ? [{ clock, len: Math.min(len, reach - clock) }] : [])
+    kept.length && rangesOf(held).set(client, kept)
+  })
+  return held
+}
+
+export function copiesOf(copies: readonly number[], set: DeleteSet) {
+  const made = new Map<number, DeleteItem[]>()
+  for (let at = 0; at + 4 < copies.length; at += 5) {
+    const [client, clock, len, copyClient, copyClock] = copies.slice(at, at + 5) as [number, number, number, number, number]
+    const original = Y.createDeleteSet()
+    rangesOf(original).set(client, [{ clock, len }])
+    rangesOf(overlap(original, set)).get(client)?.forEach(part => made.set(copyClient, [...made.get(copyClient) ?? [], { clock: copyClock + part.clock - clock, len: part.len }]))
+  }
+  const merged = Y.createDeleteSet()
+  made.forEach((items, client) => rangesOf(merged).set(client, inOrder(items)))
+  return merged
+}
+
+export const sizeOf = (set: DeleteSet) => [...rangesOf(set).values()].reduce((all, items) => items.reduce((sum, { len }) => sum + len, all), 0)
 
 export function insertsWithin(snapshot: Y.Snapshot, item: { insertions: DeleteSet }) {
   return [...rangesOf(item.insertions)].every(([client, items]) => items.every(({ clock, len }) => (snapshot.sv.get(client) ?? 0) >= clock + len))
@@ -91,16 +118,6 @@ export function minus(set: DeleteSet, other: DeleteSet) {
     runs.length && rangesOf(left).set(client, runs)
   })
   return left
-}
-
-function below(set: DeleteSet, sv: ReadonlyMap<number, number>) {
-  const kept = Y.createDeleteSet()
-  rangesOf(set).forEach((items, client) => {
-    const end = sv.get(client) ?? 0
-    const runs = items.filter(({ clock }) => clock < end).map(({ clock, len }) => ({ clock, len: Math.min(len, end - clock) }))
-    runs.length && rangesOf(kept).set(client, runs)
-  })
-  return kept
 }
 
 function under(item: Y.Item, ds: DeleteSet) {

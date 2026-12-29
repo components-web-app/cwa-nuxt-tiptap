@@ -1,9 +1,9 @@
-// Handles what a text's owner hears from the relays, held from before it takes the lease until its room loads and then in the order heard, once each though this server's relay also passes it on directly: operations, claims of typing, presence, leavers, refusals, refresh hints that find the text changed or gone, and hellos asked; any message naming a higher term outranks it, unacted on.
+// Handles what a text's owner hears from the relays, held from before it takes the lease until its room loads and then in the order heard, once each though this server's relay also passes it on directly: operations, claims of typing and their credits, presence, leavers, refusals, refresh hints that find the text changed or gone, and hellos asked; any message naming a higher term outranks it, unacted on.
 import * as Y from 'yjs'
 import { encodeMessage } from '../../co-editing/protocol'
 import { createInbox } from '../linking/inbox'
 import type { Holder } from '../saving/proxy'
-import type { Claims } from './claims'
+import type { Claims } from './unsaved'
 import type { Op, OpBody, Pipeline, SaveOutcome, TextRoom } from './core'
 import type { People } from './people'
 import { settledRead } from './reads'
@@ -50,6 +50,17 @@ export function createHeard(deps: HeardDeps) {
     claims.closed(conn)
   }
 
+  function creditTakeOut(change: Uint8Array) {
+    let taken: Y.Snapshot
+    try {
+      taken = Y.decodeSnapshot(change)
+    }
+    catch {
+      return
+    }
+    claims.own({ clients: [...taken.sv.keys()], ds: taken.ds })
+  }
+
   function stale(room: TextRoom, name: string) {
     name === room.name || deps.send({ type: 'lineage', room: name, gen: room.gen })
     return name !== room.name
@@ -80,8 +91,7 @@ export function createHeard(deps: HeardDeps) {
         if (room && stale(room, message.room)) {
           return
         }
-        people.typed(message)
-        claims.typed(message)
+        claims.typed(message) && people.typed(message)
         return deps.changed()
       case 'here':
         people.here(message.server, message.conns)
@@ -97,7 +107,9 @@ export function createHeard(deps: HeardDeps) {
         return
       case 'refused':
         closed(message.conn)
-        return room && message.room === room.name && pipeline.refuse(message.conn, message.clientIds, message.undo, message.seen)
+        claims.disown(message.conn, message.clientIds)
+        creditTakeOut(message.change)
+        return room && message.room === room.name && pipeline.refuse(message.conn, message.clientIds, message.undo, message.seen, message.copies)
       case 'refresh':
         return room && settledRead(deps.room, deps.reads.fresh).then(async (fresh) => {
           const now = deps.room()

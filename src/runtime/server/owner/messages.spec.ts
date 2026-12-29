@@ -3,10 +3,11 @@ import * as Y from 'yjs'
 import { encodeMessage } from '../../co-editing/protocol'
 import type { Fresh, Op, OpBody, Pipeline, TextRoom } from './core'
 import { createOwnerSite, LIVE, rowFor } from '../../../../test/utils/owner-site'
-import { createClaims } from './claims'
+import { createClaims } from './unsaved'
 import { createHeard } from './messages'
 import { namesOf } from './names'
 import { createPeople } from './people'
+import { typedBy } from '../../../../test/utils/credits'
 
 const NAME = 'example.com/c/1#html@2'
 
@@ -21,7 +22,7 @@ function world({ loaded = true, fresh = { gone: false, iri: '/c/2', draft: true,
   const sent: OpBody[] = []
   const pipeline = { start: vi.fn(), heard: vi.fn(), outside: vi.fn(), gone: vi.fn(), refuse: vi.fn(), open: vi.fn(), stop: vi.fn(), running: false, notice: 'Published' } satisfies Pipeline
   let now = 0
-  const clock = { now: () => now }
+  const clock = { now: () => now, after: () => () => {} }
   const people = createPeople({ server: 'a', clock, here: () => [] })
   const claims = createClaims({ server: 'a', clock, people })
   const saves: string[] = []
@@ -69,7 +70,7 @@ describe('what a text\'s owner hears', () => {
     const { heard, sent, claims } = world()
     const old = 'example.com/c/1#html@1'
     heard.heard(op({ type: 'ask', id: 'w1', server: 'b', conn: 'c1', room: old }))
-    heard.heard(op({ type: 'typed', server: 'b', conn: 'c1', room: old }))
+    heard.heard(typedBy('b', 'c1', { room: old, term: 5 }))
     heard.heard(op({ type: 'here', server: 'b', conns: { c1: old, c2: NAME } }))
 
     expect([sent, claims.claimed('c1')]).toEqual([[1, 2, 3].map(() => ({ type: 'lineage', room: old, gen: 2 })), false])
@@ -100,13 +101,13 @@ describe('what a text\'s owner hears', () => {
     people.here('b', { c1: NAME })
     const old = 'example.com/c/1#html@1'
     const [undo, seen] = [new Uint8Array([1]), new Uint8Array([2])]
-    heard.heard(op({ type: 'typed', server: 'b', conn: 'c2', room: old }))
-    heard.heard(op({ type: 'refused', conn: 'c1', room: NAME, clientIds: [4], undo, seen }))
+    heard.heard(typedBy('b', 'c2', { room: old, term: 5 }))
+    heard.heard(op({ type: 'refused', conn: 'c1', room: NAME, clientIds: [4], undo, seen, change: new Uint8Array(), copies: [7] }))
     heard.heard(op({ type: 'ask', id: 'w1', server: 'b', conn: 'c3', room: NAME }))
     const before = [sent.length, pipeline.refuse.mock.calls.length, people.readers().length]
     load()
 
-    expect([before, sent.map(message => message.type), pipeline.refuse.mock.calls, claims.claimed('c2'), people.readers()]).toEqual([[0, 0, 1], ['lineage', 'hello'], [['c1', [4], undo, seen]], false, []])
+    expect([before, sent.map(message => message.type), pipeline.refuse.mock.calls, claims.claimed('c2'), people.readers()]).toEqual([[0, 0, 1], ['lineage', 'hello'], [['c1', [4], undo, seen, [7]]], false, []])
   })
 
   test('a leaver\'s last typing heard while the owner loads goes into the room and is saved as them once it has', async () => {
@@ -138,14 +139,14 @@ describe('what a text\'s owner hears', () => {
   test('an owner that has let its text go handles nothing it hears after', () => {
     const { heard, pipeline } = world()
     heard.close()
-    heard.heard(op({ type: 'start', opId: 'o', server: 'b', conn: 'c1', person: 'p1', op: { kind: 'publish', iri: '/c/1', targetIri: '/c/2' } }))
+    heard.heard(op({ type: 'start', opId: 'o', server: 'b', conn: 'c1', person: 'p1', user: '/_api/users/p1', op: { kind: 'publish', iri: '/c/1', targetIri: '/c/2' } }))
 
     expect(pipeline.start.mock.calls).toEqual([])
   })
 
   test('a claim of typing in the current room is counted, and may start a save', () => {
     const { heard, claims, deps } = world()
-    heard.heard(op({ type: 'typed', server: 'b', conn: 'c1', room: NAME }))
+    heard.heard(typedBy('b', 'c1', { room: NAME, term: 5 }))
 
     expect([claims.claimed('c1'), deps.changed.mock.calls.length]).toEqual([true, 1])
   })
@@ -228,14 +229,14 @@ describe('what a text\'s owner hears', () => {
     const { heard, pipeline, people } = world()
     people.here('b', { c1: NAME })
     const [undo, seen] = [new Uint8Array([1]), new Uint8Array([2])]
-    heard.heard(op({ type: 'refused', conn: 'c1', room: NAME, clientIds: [4], undo, seen }))
+    heard.heard(op({ type: 'refused', conn: 'c1', room: NAME, clientIds: [4], undo, seen, change: new Uint8Array(), copies: [7] }))
 
-    expect([pipeline.refuse.mock.calls, people.readers()]).toEqual([[['c1', [4], undo, seen]], []])
+    expect([pipeline.refuse.mock.calls, people.readers()]).toEqual([[['c1', [4], undo, seen, [7]]], []])
   })
 
   test('any message naming a term above this owner\'s outranks it at once, unacted on, and one at or below its term doesn\'t', () => {
     const { heard, deps, pipeline } = world()
-    const start = (opId: string, term: number) => op({ type: 'start', opId, server: 'b', conn: 'c1', person: 'p1', op: { kind: 'publish', iri: '/c/1', targetIri: '/c/2' }, term })
+    const start = (opId: string, term: number) => op({ type: 'start', opId, server: 'b', conn: 'c1', person: 'p1', user: '/_api/users/p1', op: { kind: 'publish', iri: '/c/1', targetIri: '/c/2' }, term })
     heard.heard(op({ type: 'owner', server: 'b', term: 5 }))
     heard.heard(start('older', 4))
     heard.heard(start('same', 5))
@@ -260,7 +261,7 @@ describe('what a text\'s owner hears', () => {
 
   test('the same op message heard from this server\'s relay and over Redis counts once, and again after 5 s', () => {
     const { heard, pipeline, sent, later } = world()
-    const start = op({ type: 'start', opId: 'o', server: 'b', conn: 'c1', person: 'p1', op: { kind: 'publish', iri: '/c/1', targetIri: '/c/2' } })
+    const start = op({ type: 'start', opId: 'o', server: 'b', conn: 'c1', person: 'p1', user: '/_api/users/p1', op: { kind: 'publish', iri: '/c/1', targetIri: '/c/2' } })
     const ask = op({ type: 'ask', id: 'w1', server: 'b', conn: 'c1', room: NAME })
     ;[start, start, ask, ask].forEach(message => heard.heard(message))
     const once = [pipeline.start.mock.calls.length, sent.length]
@@ -272,9 +273,9 @@ describe('what a text\'s owner hears', () => {
 
   test('a claim of typing repeated after a save still counts, so that typing is saved as its typist', () => {
     const { heard, claims } = world()
-    const typed = op({ type: 'typed', server: 'b', conn: 'c1', room: NAME })
+    const typed = typedBy('b', 'c1', { room: NAME, term: 5 })
     heard.heard(typed)
-    claims.saved(0)
+    claims.saved(0, Y.emptySnapshot)
     heard.heard(typed)
 
     expect(claims.claimed('c1')).toBe(true)
@@ -283,27 +284,38 @@ describe('what a text\'s owner hears', () => {
   test('a connection closed by a refusal is never the typist again, even when its server lists it once more', () => {
     const { heard, claims } = world()
     heard.heard(op({ type: 'here', server: 'b', conns: { c1: NAME } }))
-    heard.heard(op({ type: 'typed', server: 'b', conn: 'c1', room: NAME }))
+    heard.heard(typedBy('b', 'c1', { room: NAME, term: 5 }))
     const before = claims.typist()
-    heard.heard(op({ type: 'refused', conn: 'c1', room: NAME, clientIds: [4], undo: new Uint8Array([1]), seen: new Uint8Array([2]) }))
+    heard.heard(op({ type: 'refused', conn: 'c1', room: NAME, clientIds: [4], undo: new Uint8Array([1]), seen: new Uint8Array([2]), change: new Uint8Array(), copies: [] }))
     heard.heard(op({ type: 'here', server: 'b', conns: { c1: NAME } }))
 
     expect([before, claims.typist()]).toEqual([{ server: 'b', conn: 'c1' }, undefined])
   })
 
-  test('a closed connection that types again is open again, and its claim counts', () => {
+  test('a closed connection that types again is open again, and its claim counts', async () => {
     const { heard, claims } = world()
     heard.heard(op({ type: 'here', server: 'b', conns: { c1: NAME } }))
-    heard.heard(op({ type: 'refused', conn: 'c1', room: NAME, clientIds: [4], undo: new Uint8Array([1]), seen: new Uint8Array([2]) }))
-    heard.heard(op({ type: 'typed', server: 'b', conn: 'c1', room: NAME }))
+    heard.heard(op({ type: 'left', server: 'b', conn: 'c1', room: NAME, update: Y.encodeStateAsUpdate(new Y.Doc()) }))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const closed = claims.typist()
+    heard.heard(typedBy('b', 'c1', { room: NAME, term: 5 }))
 
-    expect(claims.typist()).toEqual({ server: 'b', conn: 'c1' })
+    expect([closed, claims.typist()]).toEqual([undefined, { server: 'b', conn: 'c1' }])
+  })
+
+  test('a refused connection\'s later claim of typing is never taken, so it is never saved as again', () => {
+    const { heard, claims } = world()
+    heard.heard(op({ type: 'here', server: 'b', conns: { c1: NAME } }))
+    heard.heard(op({ type: 'refused', conn: 'c1', room: NAME, clientIds: [4], undo: new Uint8Array([1]), seen: new Uint8Array([2]), change: new Uint8Array(), copies: [] }))
+    heard.heard(typedBy('b', 'c1', { room: NAME, term: 5 }))
+
+    expect([claims.typist(), claims.claimed('c1')]).toEqual([undefined, false])
   })
 
   test('a leaver\'s claim goes as soon as it has left, while the save made as them is still out', () => {
     const { heard, claims, deps } = world()
     deps.save.mockReturnValueOnce(new Promise(() => {}))
-    heard.heard(op({ type: 'typed', server: 'b', conn: 'c1', room: NAME }))
+    heard.heard(typedBy('b', 'c1', { room: NAME, term: 5 }))
     heard.heard(op({ type: 'left', server: 'b', conn: 'c1', room: NAME, update: Y.encodeStateAsUpdate(new Y.Doc()) }))
 
     expect([deps.save.mock.calls.length, claims.claimed('c1')]).toEqual([1, false])
@@ -311,14 +323,14 @@ describe('what a text\'s owner hears', () => {
 
   test('a refusal naming an older room is ignored, so its undo never brings that room\'s text into this one', () => {
     const { heard, pipeline } = world()
-    heard.heard(op({ type: 'refused', conn: 'c1', room: 'example.com/c/1#html@1', clientIds: [4], undo: new Uint8Array([1]), seen: new Uint8Array([2]) }))
+    heard.heard(op({ type: 'refused', conn: 'c1', room: 'example.com/c/1#html@1', clientIds: [4], undo: new Uint8Array([1]), seen: new Uint8Array([2]), change: new Uint8Array(), copies: [] }))
 
     expect(pipeline.refuse.mock.calls).toEqual([])
   })
 
   test('operations go to the pipeline', () => {
     const { heard, pipeline } = world()
-    heard.heard(op({ type: 'start', opId: 'o', server: 'b', conn: 'c1', person: 'p1', op: { kind: 'publish', iri: '/c/1', targetIri: '/c/2' } }))
+    heard.heard(op({ type: 'start', opId: 'o', server: 'b', conn: 'c1', person: 'p1', user: '/_api/users/p1', op: { kind: 'publish', iri: '/c/1', targetIri: '/c/2' } }))
     heard.heard(op({ type: 'done', opId: 'o', ok: true, person: 'p1' }))
 
     expect([pipeline.start.mock.calls.length, pipeline.heard.mock.calls.length]).toEqual([1, 1])

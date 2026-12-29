@@ -26,18 +26,18 @@ export interface Messages {
     | { type: 'saved', base: Uint8Array }
   op:
     | { type: 'owner', term: number, server: string }
-    | { type: 'typed', term: number, server: string, conn: string, room: string }
+    | { type: 'typed', term: number, server: string, conn: string, room: string, user: string, seq: number, credit: Uint8Array, erased: Uint8Array }
     | { type: 'saved', term: number, room: string, version: number, snapshot: Uint8Array }
     | { type: 'lock', term: number, opId: string, room: string, until: number }
     | { type: 'ack', term: number, opId: string, server: string, conns: string[], sv: Uint8Array, seen: Uint8Array }
     | { type: 'cut', term: number, opId: string, conns: string[] }
     | { type: 'gone', term: number }
     | { type: 'unlock', term: number, opId: string, room: string, ops: number, changed: boolean, sv: Uint8Array, edit: Uint8Array, base: Uint8Array, takeOut: Uint8Array, prior: Uint8Array, notice?: string, actor?: string }
-    | { type: 'start', term: number, server: string, conn: string, person: string, opId: string, op: Operation }
+    | { type: 'start', term: number, server: string, conn: string, person: string, user: string, opId: string, op: Operation }
     | { type: 'go', term: number, opId: string }
     | { type: 'fail', term: number, opId: string, reason: string }
     | { type: 'done', term: number, opId: string, ok: boolean, person: string }
-    | { type: 'refused', term: number, conn: string, room: string, clientIds: number[], undo: Uint8Array, seen: Uint8Array }
+    | { type: 'refused', term: number, conn: string, room: string, clientIds: number[], undo: Uint8Array, seen: Uint8Array, change: Uint8Array, copies: number[] }
     | { type: 'barred', term: number, person: string }
     | { type: 'here', term: number, server: string, conns: Record<string, string> }
     | { type: 'left', term: number, server: string, conn: string, room: string, update: Uint8Array }
@@ -46,7 +46,7 @@ export interface Messages {
     | { type: 'hello', term: number, id: string, gen: number, ops: number, base: Uint8Array, holds: Uint8Array, notice?: string }
     | { type: 'lineage', term: number, room: string, gen: number }
   relay:
-    | { type: 'write', term: number, id: string, server: string, conn: string, kind: RequestKind, iri: string, row?: string, published?: boolean, ifMatch?: string, background: boolean, body?: Record<string, unknown>, within?: number }
+    | { type: 'write', term: number, id: string, server: string, conn: string, kind: RequestKind, iri: string, row?: string, published?: boolean, ifMatch?: string, background: boolean, body?: Record<string, unknown>, within?: number, contributors?: string[] }
     | { type: 'written', id: string, status: number, etag?: string, body?: unknown }
 }
 
@@ -74,18 +74,18 @@ const shapes: { [H in Hop]: Record<string, Shape> } = {
   },
   op: {
     owner: { term: 'count', server: 'text' },
-    typed: { term: 'count', server: 'text', conn: 'text', room: 'text' },
+    typed: { term: 'count', server: 'text', conn: 'text', room: 'text', user: 'text', seq: 'count', credit: 'bytes', erased: 'bytes' },
     saved: { term: 'count', room: 'text', version: 'count', snapshot: 'bytes' },
     lock: { term: 'count', opId: 'text', room: 'text', until: 'count' },
     ack: { term: 'count', opId: 'text', server: 'text', conns: 'texts', sv: 'bytes', seen: 'bytes' },
     cut: { term: 'count', opId: 'text', conns: 'texts' },
     gone: { term: 'count' },
     unlock: { term: 'count', opId: 'text', room: 'text', ops: 'count', changed: 'flag', sv: 'bytes', edit: 'bytes', base: 'bytes', takeOut: 'bytes', prior: 'bytes', notice: 'text?', actor: 'text?' },
-    start: { term: 'count', server: 'text', conn: 'text', person: 'text', opId: 'text', op: 'op' },
+    start: { term: 'count', server: 'text', conn: 'text', person: 'text', user: 'text', opId: 'text', op: 'op' },
     go: { term: 'count', opId: 'text' },
     fail: { term: 'count', opId: 'text', reason: 'text' },
     done: { term: 'count', opId: 'text', ok: 'flag', person: 'text' },
-    refused: { term: 'count', conn: 'text', room: 'text', clientIds: 'counts', undo: 'bytes', seen: 'bytes' },
+    refused: { term: 'count', conn: 'text', room: 'text', clientIds: 'counts', undo: 'bytes', seen: 'bytes', change: 'bytes', copies: 'counts' },
     barred: { term: 'count', person: 'text' },
     here: { term: 'count', server: 'text', conns: 'textsBy' },
     left: { term: 'count', server: 'text', conn: 'text', room: 'text', update: 'bytes' },
@@ -95,7 +95,7 @@ const shapes: { [H in Hop]: Record<string, Shape> } = {
     lineage: { term: 'count', room: 'text', gen: 'count' },
   },
   relay: {
-    write: { term: 'count', id: 'text', server: 'text', conn: 'text', kind: 'request', iri: 'text', row: 'text?', published: 'flag?', ifMatch: 'text?', background: 'flag', body: 'object?', within: 'count?' },
+    write: { term: 'count', id: 'text', server: 'text', conn: 'text', kind: 'request', iri: 'text', row: 'text?', published: 'flag?', ifMatch: 'text?', background: 'flag', body: 'object?', within: 'count?', contributors: 'texts?' },
     written: { id: 'text', status: 'count', etag: 'text?', body: 'json?' },
   },
 }

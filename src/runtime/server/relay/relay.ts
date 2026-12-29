@@ -1,12 +1,13 @@
-// One server's side of every shared text it holds windows on: each window's session and its messages, those sent while it is still joining heard once it is in, each text kept held while a join to it is in progress, the typing claims and cookies kept for the owner's writes, a refused typist's undo, and that of its person's connections still leaving the text on every server, or of someone the API refused as they came back, and of their window whose save was out once its answer shows anything but stored, sent to each new owner until an op after it unlocks, each window's closing told to whoever joined it, the end of a leaving grace taken as no answer to a save as it that is still out, each window's flush answered once a save holds its typing, and every session closed when Redis is lost or may have dropped what was sent to this server.
+// One server's side of every shared text it holds windows on: each window's session and its messages, those sent while it is still joining heard once it is in, each text kept held while a join to it is in progress, each change a window makes sent to the owner as its credit, heard at once by an owner on this server, the cookies and users kept for the owner's writes, a refused typist's undo, and that of its person's connections still leaving the text on every server, or of someone the API refused as they came back, and of their window whose save was out once its answer shows anything but stored, sent to each new owner until an op after it unlocks, each window's closing told to whoever joined it, the end of a leaving grace taken as no answer to a save as it that is still out, each window's flush answered once a save holds its typing, and every session closed when Redis is lost or may have dropped what was sent to this server.
+import type { KeyObject } from 'node:crypto'
 import type * as Y from 'yjs'
 import { encodeMessage } from '../../co-editing/protocol'
 import type { Messages } from '../../co-editing/protocol'
 import { personKey } from '../access/access'
 import { createRelayWrites, serveRelayWrites } from '../linking/relay-write'
 import type { Answer, HeldConnection, OwnerRequest } from '../linking/relay-write'
-import { createTypists } from '../saving/typists'
-import type { ConnectionOf } from '../saving/typists'
+import { createTypists } from '../saving/unsaved'
+import type { ConnectionOf } from '../saving/unsaved'
 import { namesOf } from '../owner/names'
 import type { Text } from '../owner/names'
 import type { Bus } from '../owner/bus'
@@ -21,7 +22,7 @@ export const LEAVING_MS = 10_000
 const FLUSH_WAIT_MS = 8_000
 const FLUSH_POLL_MS = 100
 
-export interface Joining { id: string, text: Text, iri: string, room: string, doc?: Y.Doc, cookie: string, canWrite: boolean, ended?: (why: CloseWhy) => void }
+export interface Joining { id: string, text: Text, iri: string, room: string, doc?: Y.Doc, cookie: string, user: string, canWrite: boolean, ended?: (why: CloseWhy) => void }
 
 interface Connection extends HeldConnection { room: string, key: string, person: string, doc?: Y.Doc, ended?: (why: CloseWhy) => void }
 
@@ -39,10 +40,10 @@ export interface WindowPorts {
   doc?: (room: string) => Y.Doc | undefined
 }
 
-const LOCAL: Op['type'][] = ['ack', 'start', 'done', 'refresh', 'ask']
+const LOCAL: Op['type'][] = ['ack', 'start', 'done', 'refresh', 'ask', 'typed']
 const NO_WINDOWS: WindowPorts = { tell: () => {}, close: () => {}, flush: async () => {}, allowed: async () => true }
 
-export async function createRelay({ site, server, bus, redis, clock, apiUrl, fetch, connectionOf, own, toOwner = () => {}, windows = NO_WINDOWS, hooks = {} }: { site: string, server: string, bus: Bus, redis: Redis, clock: Clock, apiUrl: string, fetch: ApiFetch, connectionOf: ConnectionOf, own: (text: Text) => void, toOwner?: (text: Text, message: Op) => void, windows?: WindowPorts, hooks?: RelayHooks }) {
+export async function createRelay({ site, server, bus, redis, clock, apiUrl, fetch, contributorsKey, connectionOf, own, toOwner = () => {}, windows = NO_WINDOWS, hooks = {} }: { site: string, server: string, bus: Bus, redis: Redis, clock: Clock, apiUrl: string, fetch: ApiFetch, contributorsKey?: KeyObject, connectionOf: ConnectionOf, own: (text: Text) => void, toOwner?: (text: Text, message: Op) => void, windows?: WindowPorts, hooks?: RelayHooks }) {
   const texts = new Map<string, Held>()
   const entering = new Map<string, Promise<Held>>()
   const conns = new Map<string, Connection>()
@@ -76,13 +77,17 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
 
   function claim(conn: string, room: string) {
     const held = heldOf(conn)
-    held && send(held, { type: 'typed', term: held.highest, server, conn, room })
+    const user = conns.get(conn)?.user
+    const credit = held && user && typists.creditOf(conn)
+    credit && send(held, { type: 'typed', term: held.highest, server, conn, room, user, ...credit })
   }
 
   const typists = createTypists({ connectionOf, claim })
   const writes = createRelayWrites({
     apiUrl,
     fetch,
+    contributorsKey,
+    now: clock.now,
     connection: id => conns.get(id),
     highestTerm(key, term) {
       const held = texts.get(key)
@@ -174,10 +179,10 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
 
   function turnAway(held: Held, refused: Connection[]) {
     for (const one of refused) {
-      const { clientIds, undo, seen } = typists.refuse(one.id)
+      const { clientIds, undo, seen, change, copies } = typists.refuse(one.id)
       held.ops.leaving(one)
       one.open = false
-      held.refusals.add({ type: 'refused', conn: one.id, room: one.room, clientIds, undo, seen }, held.ops.lockIds())
+      held.refusals.add({ type: 'refused', conn: one.id, room: one.room, clientIds, undo, seen, change, copies }, held.ops.lockIds())
     }
     refused.length && held.presence.renew()
     refused.forEach(one => drop(one.id))
@@ -197,7 +202,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
 
   const relay = {
     run,
-    async join({ id, text, iri, room, doc, cookie, canWrite, ended }: Joining): Promise<{ lineage?: number }> {
+    async join({ id, text, iri, room, doc, cookie, user, canWrite, ended }: Joining): Promise<{ lineage?: number }> {
       const key = namesOf(text).id
       joining.add(id)
       joins.set(key, (joins.get(key) ?? 0) + 1)
@@ -214,7 +219,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
           endLineage(id, newer)
           return { lineage: newer }
         }
-        const conn: Connection = { id, text: key, published: text.iri, iri, field: text.field, cookie, canWrite, open: true, leaving: false, room, key, person: personKey(site, cookie), doc, ended }
+        const conn: Connection = { id, text: key, published: text.iri, iri, field: text.field, cookie, user, canWrite, open: true, leaving: false, room, key, person: personKey(site, cookie), doc, ended }
         conns.set(id, conn)
         held.conns.add(id)
         doc && typists.watch(id, room, doc)
