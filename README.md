@@ -21,7 +21,14 @@ export default defineNuxtConfig({
 
 There are no module options. If your site turns auto-imports off, import `useCwaHtmlField` and `defineCwaTipTapConfig` from `#imports`.
 
-To try what's on `main` before a release, install the edge build under the same name: `pnpm add @cwa/nuxt-tiptap@npm:@cwa/nuxt-tiptap-edge@latest`. Each push to `main` that passes CI publishes one, versioned `0.0.0-<minute>.<commit>`. It can change at any time.
+To try what's on `main` before a release, install the edge build under the same name: `pnpm add @cwa/nuxt-tiptap@npm:@cwa/nuxt-tiptap-edge@latest`. Each push to `main` that passes CI publishes one, versioned `0.0.0-<minute>.<commit>`. It can change at any time. Nuxt's generated types name it by its own package name, `@cwa/nuxt-tiptap-edge`. If your type check then misses this module's types, map that name back in `nuxt.config.ts`:
+
+```ts
+typescript: {
+  tsConfig: { compilerOptions: { paths: { '@cwa/nuxt-tiptap-edge': ['../node_modules/@cwa/nuxt-tiptap'] } } },
+  nodeTsConfig: { compilerOptions: { paths: { '@cwa/nuxt-tiptap-edge': ['../node_modules/@cwa/nuxt-tiptap'] } } },
+},
+```
 
 ## Use
 
