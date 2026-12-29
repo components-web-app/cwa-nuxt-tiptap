@@ -13,7 +13,7 @@ function editor() {
       replay && typed.push(...held ?? [])
       held = undefined
     }),
-    held: vi.fn((words: Y.Doc) => ({ text: '', words })),
+    held: vi.fn((words: Y.Doc) => ({ text: '', words, typed: false })),
     clearUndo: vi.fn(),
     focused: () => false,
   }
@@ -34,5 +34,18 @@ describe('a window awaiting the owner\'s hello', () => {
     greeting.hello(join)
 
     expect(typed).toEqual(['after'])
+  })
+
+  test('puts in no keys the session takes at the hello, and asks it once, for that unlock', () => {
+    const { ports, typed, press } = editor()
+    const takes = vi.fn((keys: boolean) => keys)
+    const greeting = awaitHello({ ports, ms: 20_000, unreachable: () => undefined, takes })
+    const join = {}
+    greeting.built(join)
+    press('held')
+
+    greeting.hello(join)
+
+    expect([typed, takes.mock.calls, ports.unlockInput.mock.calls]).toEqual([[], [[true]], [[false]]])
   })
 })

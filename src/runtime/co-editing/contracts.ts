@@ -14,6 +14,7 @@ export interface Seen {
 export interface Hello extends Seen {
   base: Uint8Array
   notice?: string
+  deleted?: number
 }
 
 export type JoinEnd = 'drop' | 'closed' | 'cut' | 'expired' | 'lineage' | 'alone' | 'unmount' | 'refused' | 'unapplied'
@@ -45,7 +46,7 @@ export interface Conflict {
 
 export interface LockPorts {
   lockInput: () => void
-  held: (copy: Y.Doc) => { text: string, words: Y.Doc }
+  held: (copy: Y.Doc) => { text: string, words: Y.Doc, typed: boolean }
   unlockInput: (replay: boolean) => void
   clearUndo: () => void
   focused: () => boolean

@@ -1653,6 +1653,158 @@ describe('a lock', () => {
   })
 })
 
+describe('keys held through a Delete', () => {
+  const DELETED = 'Deleted by Ann'
+
+  async function deleting(typed = 'held ') {
+    const window = await sessionWindow()
+    const prior = await savedAndLocked(window)
+    typed && window.type(typed)
+    server.set(room(), 'Live')
+    return { window, prior }
+  }
+
+  test('that type words show the conflict message with them typed into the live text, with its notice, and never go into the text', async () => {
+    const { window, prior } = await deleting()
+
+    server.unlock(room(), { saved: prior, notice: DELETED, deleted: true })
+    await window.settle()
+
+    expect([window.session.conflict.value, window.calls.filter(([call]) => call === 'conflict'), window.text(), server.text(room()), window.session.locked.value]).toEqual([{ text: 'held Live', notice: DELETED }, [['conflict', 'held Live']], 'Live', 'Live', false])
+  })
+
+  test('show the message though the Delete changed nothing in the room', async () => {
+    const { window, prior } = await deleting()
+
+    server.unlock(room(), { saved: prior, notice: DELETED, deleted: true, changed: false })
+    await window.settle()
+
+    expect([window.session.conflict.value?.text, window.text()]).toEqual(['held Live', 'Live'])
+  })
+
+  test('none held: the Delete shows only its notice', async () => {
+    const { window, prior } = await deleting('')
+
+    server.unlock(room(), { saved: prior, notice: DELETED, deleted: true })
+    await window.settle()
+
+    expect([window.session.conflict.value, window.session.notice.value, window.text()]).toEqual([undefined, DELETED, 'Live'])
+  })
+
+  test('Keep mine starts a keep op with the live text and those keys', async () => {
+    const { window, prior } = await deleting()
+    server.unlock(room(), { saved: prior, notice: DELETED, deleted: true })
+    await window.settle()
+
+    await window.session.keepMine()
+    const [start] = sent(window, 'start') as { op: { kind: string, update: Uint8Array } }[]
+    const words = new Y.Doc()
+    Y.applyUpdate(words, start!.op.update)
+
+    expect([start!.op.kind, textOf(words), window.session.conflict.value]).toEqual(['keep', 'held Live', undefined])
+  })
+
+  test('Use theirs drops them, starts nothing and leaves the live text', async () => {
+    const { window, prior } = await deleting()
+    server.unlock(room(), { saved: prior, notice: DELETED, deleted: true })
+    await window.settle()
+
+    window.session.useTheirs()
+    await window.settle()
+
+    expect([sent(window, 'start'), window.session.conflict.value, window.text(), server.text(room())]).toEqual([[], undefined, 'Live', 'Live'])
+  })
+
+  test('while another conflict message is open leave it as it is, and are never typed in', async () => {
+    const window = await sessionWindow()
+    const prior = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    server.lock(room())
+    await window.settle()
+    server.set(room(), 'Outside')
+    server.unlock(room(), { saved: prior, notice: 'Changed outside the editor' })
+    await window.settle()
+    const open = window.session.conflict.value
+    server.lock(room(), 'op-2')
+    await window.settle()
+    window.type('held ')
+    server.set(room(), 'Live')
+
+    server.unlock(room(), { opId: 'op-2', saved: server.save(room()), notice: DELETED, deleted: true })
+    await window.settle()
+
+    expect([window.session.conflict.value === open, window.ports.held.mock.calls.length]).toEqual([true, 1])
+  })
+
+  test('whose unlock the window missed while its connection dropped are shown once the owner\'s hello says the Delete ran', async () => {
+    const { window } = await deleting()
+    server.socket().drop()
+    server.state.deleted = server.state.ops
+    server.state.notice = DELETED
+    server.state.base = server.save(room())
+
+    server.socket().back()
+    await window.settle(HELLO_MS)
+
+    expect([window.session.conflict.value, window.text(), server.text(room())]).toEqual([{ text: 'held Live', notice: DELETED }, 'Live', 'Live'])
+  })
+
+  test('whose unlock the window missed go in once the owner\'s hello says the last Delete is one the window already saw', async () => {
+    const { window, prior } = await deleting('')
+    server.unlock(room(), { saved: prior, notice: DELETED, deleted: true })
+    await window.settle()
+    server.state.deleted = server.state.ops
+    server.lock(room(), 'op-2')
+    await window.settle()
+    window.type('held ')
+    server.socket().drop()
+    server.state.base = server.save(room())
+
+    server.socket().back()
+    await window.settle(HELLO_MS)
+
+    expect([window.session.conflict.value, window.text()]).toEqual([undefined, 'held Live'])
+  })
+
+  test('whose unlock\'s edit doesn\'t arrive in 2 s are shown once the window rejoins', async () => {
+    const window = await sessionWindow()
+    const prior = await savedAndLocked(window)
+    window.type('held ')
+    server.hold(window.provider())
+    server.set(room(), 'Live')
+
+    server.unlock(room(), { saved: prior, notice: DELETED, deleted: true })
+    await window.settle(COVER_MS + HELLO_MS)
+
+    expect([window.session.conflict.value?.text, window.text(), server.text(room())]).toEqual(['held Live', 'Live', 'Live'])
+  })
+
+  test('whose unlock reaches the rejoined join while it waits for the owner\'s hello are shown', async () => {
+    const window = await sessionWindow()
+    window.type('saved ')
+    await window.settle()
+    server.state.base = server.save(room())
+    await savedAndLocked(window)
+    window.type('held ')
+    server.socket().drop()
+    server.answer.holdJoins = true
+    server.socket().back()
+    await window.settle()
+    server.tell(room(), { type: 'lock', opId: 'op-1', until: Date.now() + 5000 })
+    server.answer.holdJoins = false
+    server.releaseJoins()
+    await window.settle()
+    server.set(room(), 'saved Live')
+    server.state.base = server.save(room())
+
+    server.unlock(room(), { saved: server.state.base, notice: DELETED, deleted: true })
+    await window.settle(HELLO_MS)
+
+    expect([window.session.conflict.value?.text, window.text(), server.text(room())]).toEqual(['held saved Live', 'saved Live', 'saved Live'])
+  })
+})
+
 describe('the conflict message', () => {
   async function conflicted() {
     const window = await sessionWindow()

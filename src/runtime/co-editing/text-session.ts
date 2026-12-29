@@ -1,10 +1,11 @@
-// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, locks and unlocks with each op, checks its words at an unlock whose lock never came without unlocking anything, and shows the conflict message when a change lost a window's own words or the room would not take them.
+// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, locks and unlocks with each op, checks its words at an unlock whose lock never came without unlocking anything, and shows the conflict message when a change lost a window's own words or the room would not take them, or, in place of putting them in, when keys held through a Delete type something, so a deleted draft comes back only by Keep mine.
 import { ref, shallowRef, watch } from 'vue'
 import { WebSocketStatus } from '@hocuspocus/provider'
 import * as Y from 'yjs'
 import type { TextSession, TextSessionDeps } from './contracts'
 import { afterOp, afterUnheld } from './after-op'
 import { useConflict } from './conflict'
+import { copyOf } from './copy'
 import type { OpChange } from './delete-sets'
 import { EMPTY, useFence } from './fence'
 import { awaitHello } from './greeting'
@@ -30,7 +31,8 @@ const CLOSES_FORGOTTEN_MS = 30_000
 type Unlock = Extract<Messages['toWindow'], { type: 'unlock' }>
 
 export function useTextSession(deps: TextSessionDeps): TextSession {
-  const greeting = awaitHello({ ports: deps.ports, ms: 2 * JOIN_MS, unreachable: on => handlers.unreachable(on) })
+  let deletedBy: { notice?: string } | undefined
+  const greeting = awaitHello({ ports: deps.ports, ms: 2 * JOIN_MS, unreachable: on => handlers.unreachable(on), takes: askedHeld })
   const ports = greeting.ports
   const joined = shallowRef<OpenJoin>()
   const locked = ref(false)
@@ -53,13 +55,33 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
   const fence = useFence({ deps: { textOf: deps.textOf, ports, build: (join, focus) => {
     deps.build(join, focus)
     greeting.built(join)
-  } }, show: conflicts.show, notice: text => notice.value = text, release, lockedOn: join => !!locks.get(join)?.current.value, keeps: { any: conflicts.keeping, rejoined: doc => conflicts.rejoined(deps.textOf(doc)) } })
+  } }, show: conflicts.show, notice: text => notice.value = text, release, lockedOn: join => !!locks.get(join)?.current.value, keeps: { any: conflicts.keeping, rejoined: doc => conflicts.rejoined(deps.textOf(doc)) }, deleted: deletedWith })
   let wanted = false
   let closes = 0
   let lastClose = 0
   let rejoining: (() => void) | undefined
   const grants = new Map<number, string>()
   let unissued: ReturnType<typeof setTimeout> | undefined
+
+  function askedHeld(replay: boolean) {
+    const asking = deletedBy
+    const built = fence.built()
+    deletedBy = undefined
+    if (!replay || !asking || !built || conflicts.conflict.value) {
+      return false
+    }
+    const { text, words, typed } = deps.ports.held(copyOf(built.doc))
+    typed && conflicts.show({ text, ...(asking.notice && { notice: asking.notice }) }, words)
+    return typed
+  }
+
+  function deletedWith(by: string | undefined) {
+    deletedBy = { notice: by }
+  }
+
+  function deleting(unlock: Unlock) {
+    unlock.deleted && deletedWith(unlock.notice)
+  }
 
   function release(replay: boolean) {
     if (locked.value) {
@@ -212,6 +234,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
       send: message => send(next, message),
       expired: () => next.end('expired'),
       uncovered(unlock) {
+        deleting(unlock)
         fence.saw(unlock)
         next.end('expired')
       },
@@ -224,6 +247,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
 
   function afterUnlock(join: OpenJoin, unlock: Unlock, copy: Y.Doc, also: readonly OpChange[]) {
     ladder.end(`start:${unlock.opId}`)
+    deleting(unlock)
     fence.saw(unlock)
     if (fence.unlocked(join, unlock, also)) {
       return

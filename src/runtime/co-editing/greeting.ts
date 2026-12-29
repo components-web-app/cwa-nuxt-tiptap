@@ -1,7 +1,7 @@
-// Holds a window's typing from the moment a join is built until the owner's hello for the join it is built on comes, through every lock and unlock meanwhile, dropping only the keys an unlock gives up and putting the rest in then, or, for a join built after its hello, at the session's next release, and says the server can't be reached after 20 s without it.
+// Holds a window's typing from the moment a join is built until the owner's hello for the join it is built on comes, through every lock and unlock meanwhile, dropping only the keys an unlock gives up and putting the rest in then unless the session takes them instead, or, for a join built after its hello, at the session's next release, and says the server can't be reached after 20 s without it.
 import type { LockPorts } from './contracts'
 
-export function awaitHello({ ports, ms, unreachable }: { ports: LockPorts, ms: number, unreachable: (on: boolean) => void }) {
+export function awaitHello({ ports, ms, unreachable, takes = () => false }: { ports: LockPorts, ms: number, unreachable: (on: boolean) => void, takes?: (keys: boolean) => boolean }) {
   let waitingOn: object | undefined
   let held = false
   let opHeld = false
@@ -16,7 +16,8 @@ export function awaitHello({ ports, ms, unreachable }: { ports: LockPorts, ms: n
 
   function unlock(keys: boolean) {
     held = false
-    ports.unlockInput(keys)
+    const taken = takes(keys)
+    ports.unlockInput(keys && !taken)
   }
 
   function stopWaiting() {
