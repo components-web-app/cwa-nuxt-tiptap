@@ -219,6 +219,7 @@ The text stays read-only in your window until you choose. Anyone who had nothing
 - If Redis restarts while a Publish, Delete, Restore or Keep mine is running, a change from outside made during it, such as the draft being deleted, can be undone by the unsaved words saved straight after. History keeps both.
 - A server holding the text that stalls for longer than a takeover (about 15 s) and then comes back can remove words typed meanwhile inside paragraphs it had removed, or a change made outside meanwhile, without a message.
 - Someone who leaves just as Redis drops messages between servers can have their last typing saved late, or not at all if the draft is deleted outside meanwhile.
+- A save the API stores only after the server stopped waiting for it, on an API more than 10 seconds slow, can bring back words a Publish, Delete or Restore removed after it was sent, or a deleted draft. They come back as a change from outside, and History keeps them.
 - **Keep mine** replaces what others typed since the change, and they are told who kept their version. History keeps both.
 - History records who saved each change. In co-edited text, a save can include other people's typing.
 - Closing the page, or moving away, before you answer **Keep mine** or **Use theirs** loses your unsaved words.
