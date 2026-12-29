@@ -268,6 +268,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     joined,
     locked,
     conflict: conflicts.conflict,
+    keeping: conflicts.running,
     notice,
     refused,
     gone,

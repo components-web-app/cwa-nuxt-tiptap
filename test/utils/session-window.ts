@@ -56,9 +56,11 @@ export async function sessionWindow({ text = TEXT, alone = false, connect = true
     lockInput: vi.fn(() => {
       input.locked = true
     }),
-    heldText: vi.fn((copy: Y.Doc) => {
-      keys.forEach(key => typeInto(copy, key))
-      return textOf(copy)
+    held: vi.fn((copy: Y.Doc) => {
+      const words = new Y.Doc()
+      Y.applyUpdate(words, Y.encodeStateAsUpdate(copy))
+      keys.splice(0).forEach(key => typeInto(words, key))
+      return { text: textOf(words), words }
     }),
     unlockInput: vi.fn((replay: boolean) => {
       input.locked = false

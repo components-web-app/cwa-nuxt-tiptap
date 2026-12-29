@@ -1,4 +1,4 @@
-// Joins the field's shared text through co-editing's session, lends it the editor's lock, and says when the field edits alone, through its model, instead.
+// Joins the field's shared text through co-editing's session, lends it the editor's lock, and says when the field edits alone, through its model, instead: a field made read-only while an operation holds its text, or while its conflict message is open or the Keep mine chosen there runs, leaves the text only once it is done.
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { EditorView } from '@tiptap/pm/view'
 import type { LockPorts } from '../co-editing/contracts'
@@ -9,7 +9,7 @@ import { useTextSession } from '../co-editing/text-session'
 import { focusTaken } from './focus-keep'
 import { holdKeys, pressAll } from './held-keys'
 import type { HeldKeys } from './held-keys'
-import { caretOf, heldText } from './held-text'
+import { caretOf, heldWords } from './held-text'
 import type { HeldCaret } from './held-text'
 import { showLock } from './input-lock'
 import type { useEditorBuild } from './use-editor'
@@ -33,6 +33,8 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
   })
   const aloneByDesign = computed(() => $cwa.resources.isNewResource(iri()) || liveBeside.value)
   const offline = computed(() => disabled() || readOnly() || signedOut.value)
+  const holdsText = ref(false)
+  const away = computed(() => signedOut.value || (offline.value && !holdsText.value))
   const published = new Map<string, string>()
   const name = computed(() => {
     const shown = iri()
@@ -60,7 +62,13 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
       lockKeys = holdKeys(ports.focused, { limitMs: null, throughShortcuts: true })
       current && showLock(current)
     },
-    heldText: copy => heldText(copy, lockCaret ?? caretNow(), lockedKeys(), editor.aloneExtensions),
+    held(copy) {
+      const words = heldWords(copy, lockCaret ?? caretNow(), lockedKeys(), editor.aloneExtensions)
+      startKeys = []
+      lockKeys?.stop()
+      lockKeys = undefined
+      return { text: editor.textOf(words), words }
+    },
     unlockInput(replay) {
       inputLocked = false
       const keys = [...ports.focused() ? startKeys : [], ...lockKeys?.held() ?? []]
@@ -88,7 +96,7 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
   const saver = useCwaFieldSaver(() => aloneByDesign.value || signedOut.value ? undefined : iri(), field, { flush: () => session.flush(), label })
   const session = useTextSession({
     name: () => name.value,
-    alone: () => aloneByDesign.value || offline.value,
+    alone: () => aloneByDesign.value || away.value,
     baseURL: useRuntimeConfig().app.baseURL,
     saver: () => saver,
     ports,
@@ -132,7 +140,11 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
   const locked = () => !replaying && (inputLocked || shownLocked())
   const editable = computed(() => !offline.value && !session.refused.value && !session.gone.value && (aloneByDesign.value ? !editor.builtOn.value : !!editor.builtOn.value))
 
-  watch(() => [offline.value, aloneByDesign.value, readOnly()] as const, ([isOff, isAlone], [wasOff, , wasViewing]) => {
+  watch(() => session.locked.value || !!session.conflict.value || session.keeping.value, (held) => {
+    holdsText.value = held
+  })
+
+  watch(() => [away.value, aloneByDesign.value, readOnly()] as const, ([isOff, isAlone], [wasOff, , wasViewing]) => {
     const focus = wasOff && !isOff && !wasViewing
     if (isOff || isAlone) {
       early?.stop()

@@ -28,7 +28,7 @@ const LOCKED_MS = LOCK_EXPIRES_MS + 10_000
 const HELD_JOIN_MS = 65_000
 const WORD = /\bw\d+\b/g
 const MERGED = { source: 'merged' }
-const PORTS = { heldText: () => '', unlockInput: () => {}, clearUndo: () => {} } as unknown as LockPorts
+const PORTS = { held: (words: Y.Doc) => ({ text: '', words }), unlockInput: () => {}, clearUndo: () => {} } as unknown as LockPorts
 
 export interface Broken { invariant: string, step: number, seed: number, detail: string }
 

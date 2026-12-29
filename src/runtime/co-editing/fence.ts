@@ -80,13 +80,18 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps }: Fence
     const own = built.own
     const last = held ? copyOf(lockedCopy ?? built.doc) : built.doc
     const old = missed.length ? own.beforeOp(missed, last) : last
-    const textOf = held ? deps.ports.heldText : deps.textOf
-    const decided = rejoin({ old, own, seen, base, fresh: join.doc, hello, changed: pending.changed, takeOut, ops: missed, textOf })
+    let words = old
+    const heldTextOf = (doc: Y.Doc) => {
+      const shown = deps.ports.held(doc)
+      words = shown.words
+      return shown.text
+    }
+    const decided = rejoin({ old, own, seen, base, fresh: join.doc, hello, changed: pending.changed, takeOut, ops: missed, textOf: held ? heldTextOf : deps.textOf })
     decided.kind === 'conflict' && own.shownIn(join.doc, old)
     missed = []
     decided.kind === 'merge' && Y.applyUpdate(join.doc, decided.update, MERGED)
     build(join)
-    decided.kind === 'conflict' && show({ text: decided.text, ...(decided.notice && { notice: decided.notice }) }, old)
+    decided.kind === 'conflict' && show({ text: decided.text, ...(decided.notice && { notice: decided.notice }) }, words)
     keeps.rejoined(join.doc)
     hello && heard(hello, join, false)
     release(decided.kind !== 'conflict')

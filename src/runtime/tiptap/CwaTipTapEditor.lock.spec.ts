@@ -214,6 +214,93 @@ describe('CwaTipTapEditor while an operation locks its text', () => {
   })
 })
 
+describe('CwaTipTapEditor deselected while an operation locks its text', () => {
+  test('goes read-only at once but stays on its text until the unlock, where the keys held go into the text and the notice shows, then leaves it', async () => {
+    const { wrapper, editor, fake, lock, press } = await locked()
+    const first = fake.current()!
+    await lock()
+    ;['a', 'b'].forEach(key => press(key))
+    await wrapper.setProps({ disabled: true })
+    await wait(10)
+    const whileHeld = [first.ended, editor().isEditable]
+
+    fake.unlock({ notice: 'Deleted by Ann' })
+    await vi.waitFor(() => expect(first.endedBy).toBe('alone'))
+    await nextTick()
+
+    expect([whileHeld, sessions.text(TEXT), wrapper.find('.cwa-tiptap-notice').text(), editor().isEditable, isShared(editor())]).toEqual([[false, false], 'Helablo', 'Deleted by Ann', false, false])
+  })
+
+  test('with a conflict shown at the unlock stays on its text until the conflict is closed', async () => {
+    const { wrapper, fake, lock } = await locked()
+    const first = fake.current()!
+    await lock()
+    await wrapper.setProps({ disabled: true })
+
+    fake.unlock({ conflict: () => ({ text: 'Hello mine' }) })
+    await wait(10)
+    const whileShown = first.ended
+    fake.session.conflict.value = undefined
+    await vi.waitFor(() => expect(first.endedBy).toBe('alone'))
+
+    expect(whileShown).toBe(false)
+  })
+
+  test('while a Keep mine chosen there runs, stays on its text, and leaves once it is answered', async () => {
+    const { wrapper, fake, lock } = await locked()
+    const first = fake.current()!
+    await lock()
+    await wrapper.setProps({ disabled: true })
+    fake.unlock({ conflict: () => ({ text: 'Hello mine' }) })
+    await wait(10)
+
+    fake.session.keeping.value = true
+    fake.session.conflict.value = undefined
+    await wait(10)
+    const whileKeeping = first.ended
+    fake.session.keeping.value = false
+    await vi.waitFor(() => expect(first.endedBy).toBe('alone'))
+
+    expect(whileKeeping).toBe(false)
+  })
+
+  test('selected again before the unlock stays on its text, editable, and types the keys held once', async () => {
+    const { wrapper, editor, fake, lock, press } = await locked()
+    const first = fake.current()!
+    await lock()
+    press('a')
+    await wrapper.setProps({ disabled: true })
+    await wait(10)
+    await wrapper.setProps({ disabled: false })
+
+    fake.unlock()
+    await wait(10)
+
+    expect([first.ended, editor().isEditable, sessions.text(TEXT)]).toEqual([false, true, 'Helalo'])
+  })
+
+  test('deselected once its hello let typing in, with no lock, leaves its text at once', async () => {
+    sessions.timing.helloMs = 20
+    const { wrapper, fake } = await locked()
+    const first = fake.current()!
+    await wait(60)
+
+    await wrapper.setProps({ disabled: true })
+    await wait(10)
+
+    expect(first.endedBy).toBe('alone')
+  })
+
+  test('deselected with no lock leaves its text at once', async () => {
+    const { wrapper, fake } = await locked()
+    const first = fake.current()!
+
+    await wrapper.setProps({ disabled: true })
+
+    expect(first.endedBy).toBe('alone')
+  })
+})
+
 describe('CwaTipTapEditor: undo across an operation', () => {
   test('undo never reaches back past an unlock', async () => {
     const { editor, fake, lock } = await locked()
@@ -374,7 +461,7 @@ describe('CwaTipTapEditor rebuilt on a new join', () => {
 })
 
 describe('CwaTipTapEditor: the conflict message', () => {
-  const conflictOf = (copyOnly = false) => (_: unknown, copy: Y.Doc) => ({ text: sessions.last().deps.ports.heldText(copy), notice: 'Restored by Ann', copyOnly })
+  const conflictOf = (copyOnly = false) => (_: unknown, copy: Y.Doc) => ({ text: sessions.last().deps.ports.held(copy).text, notice: 'Restored by Ann', copyOnly })
 
   test('keys held during the lock are in the conflict message\'s text, at the caret', async () => {
     const { editor, fake, lock, press } = await locked('<p>Hello</p>', 6)
@@ -385,10 +472,37 @@ describe('CwaTipTapEditor: the conflict message', () => {
     press('y')
 
     let text: string | undefined
-    fake.unlock({ edit: sessions.replace('<p>Theirs</p>'), conflict: (join, copy) => ({ text: text = fake.deps.ports.heldText(copy) }) })
+    fake.unlock({ edit: sessions.replace('<p>Theirs</p>'), conflict: (join, copy) => ({ text: text = fake.deps.ports.held(copy).text }) })
 
     expect(text).toBe('Oh Hello minexy')
     expect(editor().getText()).toBe('Theirs')
+  })
+
+  test('the conflict message\'s words hold the keys held during the lock, so Keep mine puts them back, and its text is read from those words', async () => {
+    const { fake, lock, press } = await locked('<p>Hello</p>', 6)
+    await lock()
+    press('x')
+    press('y')
+    const copy = new Y.Doc()
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(fake.current()!.doc))
+
+    const { text, words } = fake.deps.ports.held(copy)
+
+    expect([text, sessions.textOf(words), sessions.textOf(copy)]).toEqual(['Helloxy', 'Helloxy', 'Hello'])
+  })
+
+  test('keys the conflict message took are never typed in later, also once the message is closed before the window\'s hello', async () => {
+    const { editor, fake, lock, press } = await locked('<p>Hello</p>', 6)
+    await lock()
+    press('x')
+    const copy = new Y.Doc()
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(fake.current()!.doc))
+    fake.deps.ports.held(copy)
+
+    fake.deps.ports.unlockInput(true)
+    await nextTick()
+
+    expect(editor().getText()).toBe('Hello')
   })
 
   test('with no keys held, the conflict message\'s text is the copy\'s own', async () => {
@@ -397,7 +511,7 @@ describe('CwaTipTapEditor: the conflict message', () => {
     const copy = new Y.Doc()
     Y.applyUpdate(copy, Y.encodeStateAsUpdate(fake.current()!.doc))
 
-    expect(fake.deps.ports.heldText(copy)).toBe('Hello')
+    expect(fake.deps.ports.held(copy)).toEqual({ text: 'Hello', words: copy })
   })
 
   test('shows with the module\'s buttons, read-only, and holds no keys typed after', async () => {

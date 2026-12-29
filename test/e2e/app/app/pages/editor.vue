@@ -91,6 +91,7 @@ async function read() {
   const gone = current.value !== seen['@id'] && current.value
   store(live)
   gone && gone !== iri && $cwa.resourcesManager.removeResource({ resource: gone })
+  gone && gone !== iri && route.query.removaldeselects !== undefined && (deselected.value = true)
   seen['@id'] === iri || store(seen)
 }
 
@@ -114,7 +115,9 @@ async function run(action: Parameters<typeof $cwa.events.run>[0], change: () => 
 
 const publish = () => run({ name: 'publish', iri, targetIri: current.value }, async () => {
   const draft = await latest(iri)
-  return $fetch(`/fake${draft['@id']}`, { method: 'PATCH', body: { publishedAt: 'now' }, headers: versioned(draft) })
+  const published = await $fetch(`/fake${draft['@id']}`, { method: 'PATCH', body: { publishedAt: 'now' }, headers: versioned(draft) })
+  route.query.publishdeselects === undefined || (deselected.value = true)
+  return published
 })
 const deleteDraft = () => run({ name: 'delete', iri, targetIri: current.value, recoverable: false }, async () => {
   const draft = await latest(iri)
@@ -145,6 +148,7 @@ onMounted(() => {
   onBeforeUnmount(() => events.close())
   Object.assign(window, {
     restore,
+    publish,
     holdActions: () => gate = new Promise(resolve => open = resolve),
     releaseActions: () => {
       gate = undefined
