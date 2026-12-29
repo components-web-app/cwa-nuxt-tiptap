@@ -78,13 +78,13 @@ export function createTypists({ connectionOf, claim }: { connectionOf: Connectio
       return
     }
     typist.based = true
-    const past = [...typist.ids].filter(client => Y.getState(typist.doc.store, client) > (saved.sv.get(client) ?? 0))
-    past.forEach((client) => {
-      const to = Y.getState(typist.doc.store, client)
+    const unsaved = [...typist.ids].filter(client => Y.getState(typist.doc.store, client) > (saved.sv.get(client) ?? 0))
+    unsaved.forEach((client) => {
       const clock = saved.sv.get(client) ?? 0
-      typist.typed.set(client, to)
-      typist.earlier.set(client, { clock, len: to - clock })
+      typist.earlier.set(client, { clock, len: Y.getState(typist.doc.store, client) - clock })
     })
+    const past = unsaved.filter(client => Y.getState(typist.doc.store, client) > (typist.typed.get(client) ?? 0))
+    past.forEach(client => typist.typed.set(client, Y.getState(typist.doc.store, client)))
     if (past.length) {
       typist.claimed = true
       claim(typist.conn, typist.room)
