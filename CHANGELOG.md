@@ -10,6 +10,9 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
+- A save with no answer is never sent again as someone else [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- A server that loses a text mid-save stops at once, never failing with an error or writing after the next owner [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- A server that loses a text during a Publish or a load changes nothing after the next owner takes it [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A Keep mine that has finished is no longer run again when another server takes over the text [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - Words a Publish, Delete, Restore or change from outside removed are shown, and Keep mine puts them back, even when its edit reached the window before its lock or its lock never came because a newer owner had taken over [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A Keep mine whose save meets a change from outside shows the keeper their words again, instead of ending without them [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
