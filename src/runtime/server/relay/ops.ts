@@ -1,4 +1,4 @@
-// One relay's part in a text's operations: a lock older than the newest heard, by term and then until, ignored, each lock passed to its windows in the room unless its unlock was already heard, a lock for another op ending any whose unlock it missed as expired, a window joining during it locked too, the ack sent once every answer is covered or cut, the unlock's edit applied to its doc before the unlock is passed on, one from an outranked owner whose lock it no longer holds passed on without ending or barring any lock of that op, an expired lock ending its windows' joins, and go and fail passed to the starter.
+// One relay's part in a text's operations: a lock older than the newest heard, by term and then until, ignored, each lock passed to its windows in the room unless its unlock was already heard, a lock for another op ending any whose unlock it missed as expired, a window joining during it locked too, the ack sent once every answer is covered or cut, the unlock's edit applied to its doc before the unlock is passed on, one from an outranked owner whose lock it no longer holds passed on without ending or barring any lock of that op, an expired lock ending its windows' joins, go and fail passed to the starter, and a start whose unlock was heard never sent again.
 import * as Y from 'yjs'
 import type { Messages, Operation } from '../../co-editing/protocol'
 import type { Clock } from '../owner/ports'
@@ -101,7 +101,10 @@ export function createRelayOps({ server, clock, conns, docOf, send, tell, close,
     await flush(message.room).catch(() => {})
     const { opId, ops, changed, sv, edit, base, takeOut, prior, notice, actor } = message
     conns().filter(conn => conn.open && (!conn.doc || conn.room === message.room)).forEach(conn => tell(conn.id, { type: 'unlock', opId, ops, changed, sv, edit, base, takeOut, prior, ...(notice && conn.person !== actor && { notice }) }))
-    counts && end(opId)
+    if (counts) {
+      end(opId)
+      starts.delete(opId)
+    }
   }
 
   return {

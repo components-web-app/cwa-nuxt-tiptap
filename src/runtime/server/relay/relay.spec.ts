@@ -396,6 +396,20 @@ describe('a window\'s other messages', () => {
 
     expect([world.of('start').length, world.of('done').map(({ opId, ok }) => [opId, ok])]).toEqual([2, [['op-1', false]]])
   })
+
+  test('a Keep mine whose unlock was heard is never sent again to a new owner, since it already ran', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    alice.send({ type: 'start', opId: 'keep-1', op: { kind: 'keep', room: alice.room, update: Y.encodeStateAsUpdate(world.roomDoc()), seen: Y.encodeSnapshot(Y.emptySnapshot) } })
+    await world.advance(0)
+
+    await world.say({ type: 'unlock', opId: 'keep-1', room: alice.room, ops: 1, changed: true, sv: Y.encodeStateVector(world.roomDoc()), edit: Y.encodeStateAsUpdate(world.roomDoc()), base: Y.encodeSnapshot(Y.emptySnapshot), takeOut: Y.encodeSnapshot(Y.emptySnapshot), prior: Y.encodeSnapshot(Y.emptySnapshot) }, 2)
+    await world.say({ type: 'owner', server: 'b' }, 3)
+    alice.close()
+    await world.advance(0)
+
+    expect([world.of('start').map(({ opId }) => opId), world.of('done')]).toEqual([['keep-1'], []])
+  })
 })
 
 describe('a window\'s starts and their access checks', () => {

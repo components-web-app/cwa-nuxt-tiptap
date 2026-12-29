@@ -6,6 +6,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
+- A Keep mine that has finished is no longer run again when another server takes over the text [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - Words a Publish, Delete, Restore or change from outside removed are shown, and Keep mine puts them back, even when its edit reached the window before its lock or its lock never came because a newer owner had taken over [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A Keep mine whose save meets a change from outside shows the keeper their words again, instead of ending without them [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - Typing that Redis drops while it reconnects is no longer lost: every window rejoins with its words [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
