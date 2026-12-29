@@ -2047,6 +2047,49 @@ describe('an op whose edit, lock and unlock reach the window out of order', () =
     expect([asked, window.text(), window.session.conflict.value]).toEqual(['mine Hello', 'Restored', undefined])
   })
 
+  test('an unlock whose lock never came, heard while another op holds the lock, is judged by its own save, though that op\'s save holds the words', async () => {
+    const { window, base, prior } = await typedThenEdited('Gone')
+    server.lock(room(), 'op-2')
+    await window.settle()
+    server.unlock(room(), { opId: 'delete-old', saved: base, prior })
+    await window.settle()
+    server.unlock(room(), { opId: 'op-2', saved: server.save(room()) })
+    await window.settle()
+
+    expect([window.text(), window.session.conflict.value?.text]).toEqual(['Gone', 'mine Hello'])
+  })
+
+  test('an unlock whose lock never came, heard while another op holds a lock that expires after a save, has the rejoin judge it by its own save', async () => {
+    const { window, base, prior } = await typedThenEdited('Gone')
+    server.lock(room(), 'op-2')
+    await window.settle()
+    server.unlock(room(), { opId: 'delete-old', saved: base, prior })
+    await window.settle()
+    const cut = server.save(room())
+    server.state.base = cut
+    server.tell(room(), { type: 'saved', base: cut })
+    await window.settle(LOCK_EXPIRES_MS)
+    await window.settle(HELLO_MS)
+
+    expect([window.text(), window.session.conflict.value?.text]).toEqual(['Gone', 'mine Hello'])
+  })
+
+  test('an unlock whose lock never came, for an op that changed nothing, heard while a rejoin waits for the owner, still merges the window\'s words with no message', async () => {
+    const window = await sessionWindow()
+    server.socket().drop()
+    window.type('offline ')
+    const hello = server.answer.hello
+    server.answer.hello = () => undefined
+    server.socket().back()
+    await window.settle()
+    server.unlock(room(), { opId: 'nothing', saved: server.save(room()), changed: false })
+    await window.settle()
+    server.tell(room(), hello(server.room(room()))!)
+    await window.settle()
+
+    expect([window.text(), window.session.conflict.value]).toEqual(['offline Hello', undefined])
+  })
+
   test('an unlock whose lock never came and whose edit doesn\'t arrive in 2 s ends the join, and the rejoin shows the words that edit removed', async () => {
     const window = await sessionWindow()
     const first = window.join()
@@ -2060,5 +2103,104 @@ describe('an op whose edit, lock and unlock reach the window out of order', () =
     await window.settle(COVER_MS + HELLO_MS)
 
     expect([first.ended, window.text(), window.session.conflict.value?.text]).toEqual([true, 'Gone', 'mine Hello'])
+  })
+
+  test('words typed after the op\'s last save, which its edit carries and removes, still show in the words to keep when that edit reached the window before its lock', async () => {
+    const window = await sessionWindow()
+    const base = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    const prior = server.save(room())
+    window.type('more ')
+    await window.settle()
+    server.set(room(), 'Gone')
+    await window.settle()
+    server.lock(room())
+    await window.settle()
+    server.unlock(room(), { saved: base, prior })
+    await window.settle()
+
+    expect([window.text(), window.session.conflict.value?.text]).toEqual(['Gone', 'more mine Hello'])
+  })
+
+  test('words a refusal took out, though its save holds them, still show when its edit reached the window before its lock', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    const prior = server.save(room())
+    let takenOut: Y.Snapshot['ds'] | undefined
+    server.room(room()).owner.doc.once('afterTransaction', (transaction: Y.Transaction) => takenOut = transaction.deleteSet)
+    server.set(room(), 'Hello')
+    await window.settle()
+    const cut = server.save(room())
+    server.lock(room())
+    await window.settle()
+    server.unlock(room(), { saved: cut, prior, takeOut: Y.encodeSnapshot(Y.createSnapshot(takenOut!, new Map())) })
+    await window.settle()
+
+    expect([window.text(), window.session.conflict.value?.text]).toEqual(['Hello', 'mine Hello'])
+  })
+
+  test('an unlock whose lock never came, still waiting for the rest of its edit when the connection drops, is counted by the rejoin, though a later save holds what it left', async () => {
+    const window = await sessionWindow()
+    const base = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    const prior = server.save(room())
+    server.set(room(), 'Gone')
+    await window.settle()
+    server.hold(window.provider())
+    server.set(room(), 'Gone again')
+    server.unlock(room(), { opId: 'delete-old', saved: base, prior })
+    await window.settle()
+    server.state.base = server.save(room())
+    server.socket().drop()
+    server.socket().back()
+    await window.settle(HELLO_MS)
+
+    expect([window.text(), window.session.conflict.value?.text]).toEqual(['Gone again', 'mine Hello'])
+  })
+
+  async function refusedWhileRejoining() {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    const saved = server.save(room())
+    server.state.base = saved
+    server.tell(room(), { type: 'saved', base: saved })
+    await window.settle()
+    server.socket().drop()
+    let takenOut: Y.Snapshot['ds'] | undefined
+    server.room(room()).owner.doc.once('afterTransaction', (transaction: Y.Transaction) => takenOut = transaction.deleteSet)
+    server.set(room(), 'Hello')
+    const hello = server.answer.hello
+    server.answer.hello = () => undefined
+    server.socket().back()
+    await window.settle()
+    return { window, saved, hello, takeOut: Y.encodeSnapshot(Y.createSnapshot(takenOut!, new Map())) }
+  }
+
+  test('an unlock whose lock never came, heard while a rejoin waits for the owner, has the words its take-out removed shown, though its save holds them', async () => {
+    const { window, saved, hello, takeOut } = await refusedWhileRejoining()
+    server.unlock(room(), { opId: 'refusal', saved, prior: saved, takeOut })
+    await window.settle()
+    server.tell(room(), hello(server.room(room()))!)
+    await window.settle()
+
+    expect([window.text(), window.session.conflict.value?.text]).toEqual(['Hello', 'mine Hello'])
+  })
+
+  test('an unlock whose lock never came, heard while a rejoin waits for the owner and another op holds the lock, has the words its take-out removed shown at that op\'s unlock', async () => {
+    const { window, saved, hello, takeOut } = await refusedWhileRejoining()
+    server.tell(room(), { type: 'lock', opId: 'op-2', until: Date.now() + 5000 })
+    await window.settle()
+    server.unlock(room(), { opId: 'refusal', saved, prior: saved, takeOut })
+    await window.settle()
+    server.unlock(room(), { opId: 'op-2', saved })
+    await window.settle()
+    server.tell(room(), hello(server.room(room()))!)
+    await window.settle()
+
+    expect([window.text(), window.session.conflict.value?.text]).toEqual(['Hello', 'mine Hello'])
   })
 })

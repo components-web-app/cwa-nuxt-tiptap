@@ -3,7 +3,7 @@ import { shallowRef } from 'vue'
 import * as Y from 'yjs'
 import type { LockPorts } from './contracts'
 import { copyOf } from './copy'
-import { anyDeleted, bothOps, opChangeOf } from './delete-sets'
+import { anyDeleted, opChangeOf } from './delete-sets'
 import type { OpChange } from './delete-sets'
 import type { Messages } from './protocol'
 
@@ -18,7 +18,7 @@ export interface WindowLockDeps {
   send: (message: Messages['fromWindow']) => void
   expired: () => void
   uncovered: (unlock: Unlock) => void
-  unlocked: (unlock: Unlock, copy: Y.Doc, also?: OpChange) => void
+  unlocked: (unlock: Unlock, copy: Y.Doc, also: readonly OpChange[]) => void
   unheld: (unlock: Unlock, copy: Y.Doc) => void
 }
 
@@ -53,11 +53,11 @@ function waitFor(doc: Y.Doc, unlock: Unlock, done: () => void, gaveUp: () => voi
 }
 
 export function windowLock({ doc, ports, send, expired, uncovered, unlocked, unheld }: WindowLockDeps) {
-  const current = shallowRef<{ opId: string, copy: Y.Doc, also?: OpChange }>()
+  const current = shallowRef<{ opId: string, copy: Y.Doc, also: OpChange[] }>()
   let expiry: ReturnType<typeof setTimeout> | undefined
   let waiting: Unlock | undefined
   let stopWaiting = () => {}
-  let unfinished: { copy: Y.Doc, also?: OpChange } | undefined
+  let unfinished: { copy: Y.Doc, also: OpChange[] } | undefined
   const unchecked = new Map<string, { op: OpChange, stop: () => void }>()
   const done = new Set<string>()
 
@@ -92,10 +92,10 @@ export function windowLock({ doc, ports, send, expired, uncovered, unlocked, unh
     if (done.has(unlock.opId) || unchecked.has(unlock.opId)) {
       return
     }
-    const op = opChangeOf(unlock.edit, unlock.prior)
+    const op = opChangeOf(unlock)
     done.add(unlock.opId)
     if (current.value) {
-      current.value.also = bothOps(current.value.also, op)
+      current.value.also.push(op)
       return
     }
     const check = () => {
@@ -123,9 +123,9 @@ export function windowLock({ doc, ports, send, expired, uncovered, unlocked, unh
       stopWaiting()
       ports.lockInput()
       unchecked.forEach(one => one.stop())
-      const folded = [...unchecked.values()].reduce<OpChange | undefined>((all, one) => bothOps(all, one.op), current.value?.also)
+      const also = [...current.value?.also ?? [], ...[...unchecked.values()].map(one => one.op)]
       unchecked.clear()
-      current.value = { opId, copy: current.value?.copy ?? copyOf(doc), ...(folded && { also: folded }) }
+      current.value = { opId, copy: current.value?.copy ?? copyOf(doc), also }
       unfinished = current.value
       send({ type: 'locked', opId, sv: Y.encodeStateVector(doc), seen: Y.encodeSnapshot(Y.snapshot(doc)) })
     },
@@ -151,6 +151,6 @@ export function windowLock({ doc, ports, send, expired, uncovered, unlocked, unh
     },
     end,
     unfinished: () => unfinished?.copy,
-    missed: () => [...unchecked.values()].reduce<OpChange | undefined>((all, one) => bothOps(all, one.op), unfinished?.also),
+    missed: () => [...unfinished?.also ?? [], ...[...unchecked.values()].map(one => one.op)],
   }
 }

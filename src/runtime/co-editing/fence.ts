@@ -2,7 +2,7 @@
 import * as Y from 'yjs'
 import type { Conflict, Hello, Seen, TextSessionDeps } from './contracts'
 import { copyOf } from './copy'
-import { bothOps, opChangeOf } from './delete-sets'
+import { opChangeOf } from './delete-sets'
 import type { OpChange } from './delete-sets'
 import type { OpenJoin } from './join'
 import { rejoin } from './rejoin'
@@ -34,7 +34,7 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps }: Fence
   let waiting: Waiting | undefined
   let user: string | undefined
   let lockedCopy: Y.Doc | undefined
-  let missed: OpChange | undefined
+  let missed: OpChange[] = []
 
   function build(join: OpenJoin) {
     const before = built ?? carried
@@ -76,10 +76,10 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps }: Fence
     const { join, hello, held } = pending
     const own = built.own
     const last = held ? copyOf(lockedCopy ?? built.doc) : built.doc
-    const old = missed ? own.beforeOp(missed, last) : last
+    const old = missed.length ? own.beforeOp(missed, last) : last
     const textOf = held ? deps.ports.heldText : deps.textOf
-    const decided = rejoin({ old, own, seen, base, fresh: join.doc, hello, changed: pending.changed, takeOut, textOf })
-    missed = undefined
+    const decided = rejoin({ old, own, seen, base, fresh: join.doc, hello, changed: pending.changed, takeOut, ops: missed, textOf })
+    missed = []
     decided.kind === 'merge' && Y.applyUpdate(join.doc, decided.update, MERGED)
     build(join)
     decided.kind === 'conflict' && show({ text: decided.text, ...(decided.notice && { notice: decided.notice }) }, old)
@@ -99,7 +99,7 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps }: Fence
       built = undefined
       carried = undefined
       lockedCopy = undefined
-      missed = undefined
+      missed = []
       seen = undefined
       base = undefined
       takeOut = undefined
@@ -135,32 +135,32 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps }: Fence
     saved(next: Uint8Array) {
       waiting || (base = next)
     },
-    saw(unlock: { ops: number, takeOut: Uint8Array, edit: Uint8Array, prior: Uint8Array }) {
+    saw(unlock: { ops: number, takeOut: Uint8Array, edit: Uint8Array, prior: Uint8Array, base: Uint8Array }) {
       seen &&= { ...seen, ops: unlock.ops }
       takeOut = unlock.takeOut
-      missed = bothOps(missed, opChangeOf(unlock.edit, unlock.prior))
+      missed.push(opChangeOf(unlock))
     },
     checked() {
-      missed = undefined
+      missed = []
     },
-    ended(join: OpenJoin, copy: Y.Doc | undefined, also?: OpChange) {
+    ended(join: OpenJoin, copy: Y.Doc | undefined, also: readonly OpChange[] = []) {
       join === built && (lockedCopy = copy)
-      missed = bothOps(missed, also)
+      missed.push(...also)
     },
-    unheld(join: OpenJoin, unlock: { edit: Uint8Array, prior: Uint8Array }) {
+    unheld(join: OpenJoin, unlock: { changed: boolean, edit: Uint8Array, prior: Uint8Array, base: Uint8Array, takeOut: Uint8Array }) {
       if (waiting?.join !== join) {
         return false
       }
-      waiting.changed = true
-      missed = bothOps(missed, opChangeOf(unlock.edit, unlock.prior))
+      waiting.changed ||= unlock.changed
+      missed.push(opChangeOf(unlock))
       decide()
       return true
     },
-    unlocked(join: OpenJoin, unlock: { base: Uint8Array, notice?: string }, also?: OpChange) {
+    unlocked(join: OpenJoin, unlock: { base: Uint8Array, notice?: string }, also: readonly OpChange[] = []) {
       if (waiting?.join !== join) {
         return false
       }
-      missed = bothOps(missed, also)
+      missed.push(...also)
       waiting.changed = true
       waiting.held = true
       waiting.hello &&= { ...waiting.hello, base: unlock.base }

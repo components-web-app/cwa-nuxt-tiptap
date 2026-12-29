@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
-import { afterOp } from './after-op'
+import { afterOp, afterUnheld } from './after-op'
 import { ownChanges } from './own-changes'
 import { D, P, peer, saveOf, sync } from '../../../test/utils/y-peers'
 
@@ -184,5 +184,61 @@ describe('the base rule when the op\'s edit reached the window before its lock',
     op('restored')
 
     expect([window.text(), unlocked()]).toEqual(['restored', undefined])
+  })
+})
+
+describe('the check at an unlock whose lock never came', () => {
+  function replaced(typed: string) {
+    const room = peer(1)
+    room.set(D(P('alpha beta')), 'owner')
+    const first = saveOf(room.doc)
+    const window = peer(11, Y.encodeStateAsUpdate(room.doc), new Y.Doc({ gc: false }))
+    const own = ownChanges(window.doc, fromRoom)
+    window.set(D(P(typed)))
+    sync(window, room)
+    const prior = saveOf(room.doc)
+    const atLock = Y.encodeStateVector(room.doc)
+    const fragment = room.doc.getXmlFragment('default')
+    room.doc.transact(() => {
+      const paragraph = new Y.XmlElement('paragraph')
+      paragraph.insert(0, [new Y.XmlText('restored')])
+      fragment.delete(0, 1)
+      fragment.insert(0, [paragraph])
+    }, 'restore')
+    const edit = Y.encodeStateAsUpdate(room.doc, atLock)
+    const ports = { heldText: (doc: Y.Doc) => peer(0, Y.encodeStateAsUpdate(doc)).text() }
+    return {
+      room,
+      window,
+      first,
+      prior,
+      edit,
+      checked: (base: Uint8Array) => {
+        const copy = new Y.Doc({ gc: false })
+        Y.applyUpdate(copy, Y.encodeStateAsUpdate(window.doc))
+        return afterUnheld({ copy, own, changed: true, edit, base, prior, ports })
+      },
+    }
+  }
+
+  test('words the window typed into a paragraph the op had already deleted, before the edit reached it, still show', () => {
+    const { room, window, prior, edit, checked } = replaced('alpha beta mine')
+    window.set(D(P('alpha beta mine late')))
+    Y.applyUpdate(room.doc, Y.encodeStateAsUpdate(window.doc, Y.encodeStateVector(room.doc)), 'sync')
+    Y.applyUpdate(window.doc, edit, 'sync')
+
+    expect([window.text(), checked(prior)?.conflict.text]).toEqual(['restored', 'alpha beta mine late'])
+  })
+
+  test('the words shown keep what the window typed into the op\'s own text after its edit came, and every later word of the window\'s', () => {
+    const { window, first, edit, checked } = replaced('alpha beta mine')
+    Y.applyUpdate(window.doc, edit, 'sync')
+    const restored = (window.doc.getXmlFragment('default').get(0) as Y.XmlElement).get(0) as Y.XmlText
+    restored.insert(8, ' more')
+    restored.insert(0, 'then ')
+
+    const text = checked(first)?.conflict.text ?? ''
+
+    expect(['mine', 'more', 'then'].map(word => text.includes(word))).toEqual([true, true, true])
   })
 })

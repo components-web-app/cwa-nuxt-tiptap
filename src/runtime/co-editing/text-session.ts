@@ -222,7 +222,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     fence.expect(next, wasLocked, issued.user)
   }
 
-  function afterUnlock(join: OpenJoin, unlock: Unlock, copy: Y.Doc, also?: OpChange) {
+  function afterUnlock(join: OpenJoin, unlock: Unlock, copy: Y.Doc, also: readonly OpChange[]) {
     ladder.end(`start:${unlock.opId}`)
     fence.saw(unlock)
     if (fence.unlocked(join, unlock, also)) {
@@ -231,7 +231,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     fence.saved(unlock.base)
     locked.value = false
     ladder.end('locked')
-    const shown = afterOp({ copy, own: join.own, changed: unlock.changed, sv: unlock.sv, edit: unlock.edit, base: unlock.base, prior: unlock.prior, takeOut: unlock.takeOut, ...(also && { also }), ports, ...(unlock.notice && { notice: unlock.notice }) })
+    const shown = afterOp({ copy, own: join.own, changed: unlock.changed, sv: unlock.sv, edit: unlock.edit, base: unlock.base, prior: unlock.prior, takeOut: unlock.takeOut, also, ports, ...(unlock.notice && { notice: unlock.notice }) })
     fence.checked()
     shown ? conflicts.show(shown.conflict, shown.words) : notice.value = unlock.notice
     conflicts.unlocked(unlock.opId, deps.textOf(join.doc))
