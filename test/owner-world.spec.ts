@@ -1,12 +1,13 @@
 import { describe, expect, test } from 'vitest'
 import { runOwnerWorld } from './utils/owner-world'
 
-const ONCE_BROKEN = [44, 46, 50, 69, 100, 104, 123, 191]
+const KNOWN = new Set<number>([])
 const RANGE = Array.from({ length: Number(process.env.OWNER_WORLD_SEEDS ?? 40) }, (_, at) => Number(process.env.OWNER_WORLD_FROM ?? 1) + at)
-const SEEDS = process.env.OWNER_WORLD_SEEDS ? RANGE : [...RANGE, ...ONCE_BROKEN]
+const REGRESSIONS = [801, 900]
+const SEEDS = process.env.OWNER_WORLD_SEEDS ? RANGE : [...RANGE.filter(seed => !KNOWN.has(seed)), ...REGRESSIONS]
 
 describe('the owner world', () => {
-  test.each(SEEDS)('seed %i keeps every invariant: typing stored or shown, nothing twice, the state matching its HTML, removals sticking, every lock ending, outside writes surviving, terms rising, writes only as someone open or leaving, and one owner acting', async (seed) => {
+  test.each(SEEDS)('seed %i keeps every invariant: typing stored or shown, nothing twice, a state matching the HTML it names, a row holding only what its room held or an op\'s stored edit, removals sticking, every lock ending, outside writes surviving, terms rising, writes only as someone open or leaving, one owner acting, notices on changes, Keep mine putting its words back, the conflict message at an unlock only for unsaved words the room lost, and no window editable once its component is deleted', async (seed) => {
     const { broken } = await runOwnerWorld(seed)
 
     expect(broken).toEqual([])

@@ -15,10 +15,13 @@ export default defineWebSocketHandler({
       throw new Response('Forbidden', { status: 403 })
     }
     collaboration = await collaborationServer()
+    if (!collaboration) {
+      throw new Response('Service Unavailable', { status: 503 })
+    }
   },
   open(peer) {
     const request = peer.request as Request
-    connections.set(peer, collaboration!.hocuspocus.handleConnection(peer.websocket as WebSocket, request, { address: visitorAddress(request, peer.remoteAddress) }))
+    connections.set(peer, collaboration!.hocuspocus.handleConnection(peer.websocket as WebSocket, request, { address: visitorAddress(request.headers, peer.remoteAddress) }))
   },
   message(peer, message) {
     connections.get(peer)?.handleMessage(message.uint8Array())

@@ -3,59 +3,56 @@ import { decodeMessage, encodeMessage } from './protocol'
 import type { Hop, Messages } from './protocol'
 
 const bytes = (...values: number[]) => new Uint8Array(values)
-const ROOM = 'example.com/_api/component/html_contents/1#html@2'
-const OLD_ROOM = 'example.com/_api/component/html_contents/1#html@1'
+const ROOM = 'example.com/_api/component/html_contents/1#html@0'
 
 const samples: { [H in Hop]: Messages[H][] } = {
   fromWindow: [
-    { type: 'locked', opId: 'op-1' },
+    { type: 'locked', opId: 'op-1', sv: bytes(1, 2), seen: bytes(4) },
     { type: 'start', opId: 'op-1', op: { kind: 'publish', iri: '/_api/component/html_contents/1', targetIri: '/_api/component/html_contents/1-draft', at: '2026-12-25T00:00:00Z' } },
     { type: 'start', opId: 'op-2', op: { kind: 'delete', iri: '/_api/component/html_contents/1-draft', targetIri: '/_api/component/html_contents/1-draft' } },
     { type: 'start', opId: 'op-3', op: { kind: 'restore', iri: '/_api/component/html_contents/1', targetIri: '/_api/component/html_contents/1' } },
-    { type: 'start', opId: 'op-4', op: { kind: 'keep', room: ROOM, update: bytes(1, 2, 3) } },
-    { type: 'start', opId: 'op-5', op: { kind: 'handoff', room: ROOM } },
-    { type: 'start', opId: 'op-6', op: { kind: 'moved', room: ROOM } },
+    { type: 'start', opId: 'op-4', op: { kind: 'keep', room: ROOM, update: bytes(1, 2, 3), seen: bytes(4) } },
     { type: 'done', opId: 'op-1', ok: false },
-    { type: 'resync', room: ROOM },
+    { type: 'hello' },
+    { type: 'refresh' },
   ],
   toWindow: [
     { type: 'lock', opId: 'op-1', until: 1_800_000_000_000 },
-    { type: 'unlock', opId: 'op-1', epoch: 3, base: bytes(0, 255) },
-    { type: 'unlock', opId: 'op-1', epoch: 0, base: bytes(), name: '/_api/component/html_contents/1-draft' },
-    { type: 'unlock', opId: 'op-1', epoch: 4, base: bytes(1), notice: 'Restored by Ann' },
-    { type: 'unlock', opId: 'op-1', epoch: 4, base: bytes(1), prior: bytes(2) },
-    { type: 'moved', epoch: 4 },
-    { type: 'moved', epoch: 0, name: '/_api/component/html_contents/1' },
-    { type: 'ended', name: '/_api/component/html_contents/1' },
+    { type: 'unlock', opId: 'op-1', ops: 3, changed: true, sv: bytes(4), edit: bytes(5, 6), base: bytes(0, 255), takeOut: bytes(8), prior: bytes(7) },
+    { type: 'unlock', opId: 'op-1', ops: 4, changed: false, sv: bytes(4), edit: bytes(), base: bytes(1), takeOut: bytes(8), prior: bytes(2), notice: 'Restored by Ann' },
+    { type: 'hello', gen: 0, ops: 3, base: bytes(9) },
+    { type: 'hello', gen: 1, ops: 5, base: bytes(9), notice: 'Published by Ann' },
+    { type: 'lineage', gen: 2 },
     { type: 'go', opId: 'op-1' },
     { type: 'fail', opId: 'op-1', reason: 'timeout' },
+    { type: 'saved', base: bytes(3, 4) },
   ],
   op: [
     { type: 'owner', term: 7, server: 'server-a' },
-    { type: 'typed', term: 7, server: 'server-b', conn: 'conn-1', room: ROOM },
+    { type: 'typed', term: 7, server: 'server-b', conn: 'conn-1', room: ROOM, user: '/_api/users/1', seq: 3, credit: bytes(5, 6), erased: bytes(7) },
     { type: 'saved', term: 7, room: ROOM, version: 12, snapshot: bytes(9, 8, 7) },
-    { type: 'moved', term: 7, server: 'server-b', room: OLD_ROOM, epoch: 2 },
-    { type: 'moved', term: 7, server: 'server-b', room: OLD_ROOM, epoch: 0, name: '/_api/component/html_contents/1' },
-    { type: 'lock', term: 7, opId: 'op-1', rooms: { [ROOM]: bytes(1), [OLD_ROOM]: bytes(2) }, until: 1_800_000_000_000 },
-    { type: 'ack', term: 7, opId: 'op-1', server: 'server-b', conns: ['conn-1', 'conn-2'] },
-    { type: 'ack', term: 7, opId: 'op-1', server: 'server-c', conns: [] },
-    { type: 'reply', term: 7, opId: 'op-1', conn: 'conn-1', room: ROOM, update: bytes(4, 5) },
+    { type: 'lock', term: 7, opId: 'op-1', room: ROOM, until: 1_800_000_000_000 },
+    { type: 'ack', term: 7, opId: 'op-1', server: 'server-b', conns: ['conn-1', 'conn-2'], sv: bytes(3), seen: bytes(5) },
+    { type: 'ack', term: 7, opId: 'op-1', server: 'server-c', conns: [], sv: bytes(), seen: bytes() },
     { type: 'cut', term: 7, opId: 'op-1', conns: ['conn-2'] },
-    { type: 'unlock', term: 7, opId: 'op-1', epochs: { [OLD_ROOM]: 2 }, bases: { [OLD_ROOM]: bytes(6) }, name: '/_api/component/html_contents/1' },
-    { type: 'unlock', term: 7, opId: 'op-1', epochs: { [ROOM]: 3 }, bases: { [ROOM]: bytes(6) } },
-    { type: 'unlock', term: 7, opId: 'op-1', epochs: { [ROOM]: 3 }, bases: { [ROOM]: bytes(6) }, notice: 'Restored by Ann', actor: 'p-1' },
-    { type: 'unlock', term: 7, opId: 'op-1', epochs: { [ROOM]: 3 }, bases: { [ROOM]: bytes(6) }, priors: { [ROOM]: bytes(5) } },
-    { type: 'ended', term: 7, room: ROOM, name: '/_api/component/html_contents/1' },
-    { type: 'start', term: 7, server: 'server-b', conn: 'conn-1', person: 'p-1', opId: 'op-1', op: { kind: 'handoff', room: ROOM } },
+    { type: 'gone', term: 7 },
+    { type: 'unlock', term: 7, opId: 'op-1', room: ROOM, ops: 3, changed: false, sv: bytes(4), edit: bytes(5), base: bytes(6), takeOut: bytes(8), prior: bytes(7) },
+    { type: 'unlock', term: 7, opId: 'op-1', room: ROOM, ops: 3, changed: true, sv: bytes(4), edit: bytes(5), base: bytes(6), takeOut: bytes(8), prior: bytes(7), notice: 'Restored by Ann', actor: 'p-1' },
+    { type: 'start', term: 7, server: 'server-b', conn: 'conn-1', person: 'p-1', user: '/_api/users/1', opId: 'op-1', op: { kind: 'keep', room: ROOM, update: bytes(1), seen: bytes(2) } },
     { type: 'go', term: 7, opId: 'op-1' },
     { type: 'fail', term: 7, opId: 'op-1', reason: 'busy' },
-    { type: 'done', term: 7, opId: 'op-1', ok: true, person: 'p-1' },
-    { type: 'refused', term: 7, conn: 'conn-1', room: ROOM, clientIds: [12, 3_000_000_000], undo: new Uint8Array([0, 0]) },
-    { type: 'here', term: 7, server: 'server-b', conns: { 'conn-1': ROOM, 'conn-2': OLD_ROOM } },
+    { type: 'done', term: 7, server: 'server-a', opId: 'op-1', ok: true, person: 'p-1' },
+    { type: 'refused', term: 7, server: 'server-a', conn: 'conn-1', room: ROOM, clientIds: [12, 3_000_000_000], undo: new Uint8Array([0, 0]), seen: new Uint8Array([1]), change: new Uint8Array([2]), copies: [12, 0, 3, 99, 4] },
+    { type: 'here', term: 7, server: 'server-b', conns: { 'conn-1': ROOM } },
     { type: 'left', term: 7, server: 'server-b', conn: 'conn-1', room: ROOM, update: bytes(3, 1) },
+    { type: 'refresh', term: 7, server: 'server-a', iri: '/_api/component/html_contents/1' },
+    { type: 'ask', term: 7, id: 'a-1', server: 'server-b', conn: 'conn-1', room: ROOM },
+    { type: 'hello', term: 7, id: 'a-1', gen: 0, ops: 3, base: bytes(9), holds: bytes(8) },
+    { type: 'hello', term: 7, id: 'a-1', gen: 0, ops: 3, base: bytes(9), holds: bytes(8), notice: 'Published by Ann' },
+    { type: 'lineage', term: 7, room: ROOM, gen: 1 },
   ],
   relay: [
-    { type: 'write', term: 7, id: 'w-1', server: 'server-a', conn: 'conn-1', kind: 'write', iri: '/_api/component/html_contents/1', published: true, ifMatch: '"3"', background: false, body: { html: '<p>A</p>', collaborationStates: { html: { state: 'AQID', htmlHash: 'h', version: 2 } } } },
+    { type: 'write', term: 7, id: 'w-1', server: 'server-a', conn: 'conn-1', kind: 'write', iri: '/_api/component/html_contents/1', published: true, ifMatch: '"3"', background: false, body: { html: '<p>A</p>', collaborationStates: { html: { state: 'AQID', htmlHash: 'h', version: 2 } } }, contributors: ['/_api/users/1', '/_api/users/2'] },
     { type: 'write', term: 7, id: 'w-2', server: 'server-a', conn: 'conn-1', kind: 'read', iri: '/_api/component/html_contents/1', background: true },
     { type: 'write', term: 7, id: 'w-3', server: 'server-a', conn: 'conn-1', kind: 'writeRow', iri: '/_api/component/html_contents/1', row: '/_api/_/collaboration_states/4', ifMatch: '"2"', background: true, body: { state: 'AQID', htmlHash: 'h' } },
     { type: 'write', term: 7, id: 'w-4', server: 'server-a', conn: 'conn-1', kind: 'history', iri: '/_api/component/html_contents/1', background: true },
@@ -72,7 +69,7 @@ describe('the messages between window, relay and owner', () => {
   })
 
   test('Yjs bytes cross as base64 text, never as a list of numbers', () => {
-    const text = encodeMessage('op', { type: 'reply', term: 1, opId: 'o', conn: 'c', room: ROOM, update: bytes(251, 255, 0) })
+    const text = encodeMessage('op', { type: 'left', term: 1, server: 's', conn: 'c', room: ROOM, update: bytes(251, 255, 0) })
 
     expect(JSON.parse(text).update).toBe('+/8A')
   })
@@ -81,9 +78,16 @@ describe('the messages between window, relay and owner', () => {
     const every = Uint8Array.from({ length: 256 }, (_, index) => index)
     const long = Uint8Array.from({ length: 300_000 }, (_, index) => (index * 7) % 256)
 
-    const back = (update: Uint8Array) => (decodeMessage('op', encodeMessage('op', { type: 'reply', term: 1, opId: 'o', conn: 'c', room: ROOM, update })) as { update: Uint8Array }).update
+    const back = (update: Uint8Array) => (decodeMessage('op', encodeMessage('op', { type: 'left', term: 1, server: 's', conn: 'c', room: ROOM, update })) as { update: Uint8Array }).update
 
     expect([back(every), back(long)]).toEqual([every, long])
+  })
+
+  test('an unlock carries its take-out', () => {
+    const toWindow = { type: 'unlock', opId: 'o', ops: 1, changed: true, sv: bytes(1), edit: bytes(2), base: bytes(3), takeOut: bytes(4, 5), prior: bytes(6) } as const
+    const op = { ...toWindow, term: 1, room: ROOM }
+
+    expect([decodeMessage('toWindow', encodeMessage('toWindow', toWindow)), decodeMessage('op', encodeMessage('op', op))]).toEqual([toWindow, op])
   })
 
   test('a field the message does not have is left out of what is decoded', () => {
@@ -101,20 +105,31 @@ describe('the messages between window, relay and owner', () => {
     ['a negative term', 'op', { type: 'go', term: -1, opId: 'o' }],
     ['a term that is not whole', 'op', { type: 'go', term: 1.5, opId: 'o' }],
     ['an empty opId', 'op', { type: 'go', term: 1, opId: '' }],
-    ['bytes that are not base64', 'op', { type: 'reply', term: 1, opId: 'o', conn: 'c', room: ROOM, update: 'AQ*D' }],
-    ['base64 of a wrong length', 'op', { type: 'reply', term: 1, opId: 'o', conn: 'c', room: ROOM, update: 'AQI' }],
+    ['bytes that are not base64', 'op', { type: 'left', term: 1, server: 's', conn: 'c', room: ROOM, update: 'AQ*D' }],
+    ['base64 of a wrong length', 'op', { type: 'left', term: 1, server: 's', conn: 'c', room: ROOM, update: 'AQI' }],
     ['a list of connections holding a number', 'op', { type: 'cut', term: 1, opId: 'o', conns: ['c', 2] }],
-    ['bases holding a number', 'op', { type: 'unlock', term: 1, opId: 'o', epochs: { [ROOM]: 1 }, bases: { [ROOM]: 1 } }],
-    ['epochs holding text', 'op', { type: 'unlock', term: 1, opId: 'o', epochs: { [ROOM]: 'one' }, bases: {} }],
-    ['epochs that are a list', 'op', { type: 'unlock', term: 1, opId: 'o', epochs: [1], bases: {} }],
+    ['an unlock with no edit', 'op', { type: 'unlock', term: 1, opId: 'o', room: ROOM, ops: 1, changed: true, sv: 'AA==', base: 'AA==', takeOut: 'AA==', prior: 'AA==' }],
+    ['an unlock whose op count is text', 'toWindow', { type: 'unlock', opId: 'o', ops: 'one', changed: true, sv: 'AA==', edit: 'AA==', base: 'AA==', takeOut: 'AA==', prior: 'AA==' }],
+    ['an unlock that doesn\'t say whether its op changed the text', 'toWindow', { type: 'unlock', opId: 'o', ops: 1, sv: 'AA==', edit: 'AA==', base: 'AA==', takeOut: 'AA==', prior: 'AA==' }],
+    ['an unlock whose change is text', 'op', { type: 'unlock', term: 1, opId: 'o', room: ROOM, ops: 1, changed: 'yes', sv: 'AA==', edit: 'AA==', base: 'AA==', takeOut: 'AA==', prior: 'AA==' }],
+    ['a lock answered with no state vector', 'fromWindow', { type: 'locked', opId: 'o' }],
+    ['a lock answered with no snapshot', 'fromWindow', { type: 'locked', opId: 'o', sv: 'AA==' }],
+    ['an ack with no snapshot', 'op', { type: 'ack', term: 1, opId: 'o', server: 's', conns: [], sv: 'AA==' }],
+    ['an owner\'s hello with no snapshot of its room', 'op', { type: 'hello', term: 1, id: 'a-1', gen: 0, ops: 0, base: 'AA==' }],
+    ['an ack with no state vector', 'op', { type: 'ack', term: 1, opId: 'o', server: 's', conns: [] }],
+    ['a hello with no base', 'toWindow', { type: 'hello', gen: 0, ops: 0 }],
+    ['a lineage that is negative', 'toWindow', { type: 'lineage', gen: -1 }],
+    ['the move of a room per version', 'toWindow', { type: 'moved', epoch: 1 }],
+    ['the handoff of a room per version', 'fromWindow', { type: 'start', opId: 'o', op: { kind: 'handoff', room: ROOM } }],
     ['an unknown operation', 'fromWindow', { type: 'start', opId: 'o', op: { kind: 'merge', room: ROOM } }],
     ['a Keep mine with no text', 'fromWindow', { type: 'start', opId: 'o', op: { kind: 'keep', room: ROOM } }],
+    ['a Keep mine with no view of the room', 'fromWindow', { type: 'start', opId: 'o', op: { kind: 'keep', room: ROOM, update: 'AA==' } }],
     ['a done whose outcome is text', 'fromWindow', { type: 'done', opId: 'o', ok: 'yes' }],
     ['a write of a kind the relay never runs', 'relay', { type: 'write', term: 1, id: 'w', server: 's', conn: 'c', iri: '/a', kind: 'delete', background: false }],
     ['a write with no server to answer', 'relay', { type: 'write', term: 1, id: 'w', conn: 'c', iri: '/a', kind: 'write', background: false }],
     ['a write whose body is not an object', 'relay', { type: 'write', term: 1, id: 'w', server: 's', conn: 'c', iri: '/a', kind: 'write', background: false, body: 'html' }],
     ['presence naming a connection\'s room by a number', 'op', { type: 'here', term: 1, server: 's', conns: { c: 2 } }],
-    ['an optional name that is not text', 'toWindow', { type: 'moved', epoch: 1, name: 5 }],
+    ['an optional notice that is not text', 'toWindow', { type: 'hello', gen: 0, ops: 0, base: 'AA==', notice: 5 }],
   ] as const)('%s is refused', (_reason, hop, input) => {
     expect(decodeMessage(hop as Hop, typeof input === 'string' ? input : JSON.stringify(input))).toBeUndefined()
   })

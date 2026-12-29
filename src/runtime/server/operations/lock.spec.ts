@@ -1,255 +1,291 @@
-import { readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { encodeMessage } from '../../co-editing/protocol'
-import { roomName } from '../../co-editing/room-name'
-import { createRelayOps } from './relay-ops'
-import type { OpConnection } from './relay-ops'
-import { createFakeRedis } from '../../../../test/utils/fake-redis'
-import { createFakeClock } from '../../../../test/utils/fake-clock'
-import { createOwnerSite, LIVE, SITE } from '../../../../test/utils/owner-site'
-import { answersLocks, deleteDraft, DRAFT, heardOn, OP, publish, restore, runOp, startOp } from '../../../../test/utils/owner-ops'
+import { ReadFailed } from '../owner/reads'
+import { DRAFT, LIVE, publish, ROOM, restore } from '../../../../test/utils/ops-core'
+import { ready } from '../../../../test/utils/ops-run'
 
-const room = (iri: string, epoch: number) => roomName({ site: SITE, iri, field: 'html', epoch })
+describe('the lock', () => {
+  test('an op counts itself before its lock, and the lock names the room and an until 20 s ahead', async () => {
+    const { world, unlocked } = ready()
+    world.state.ops = 6
+    const at = world.clock.now()
+    world.start(restore())
+    await world.advance(1000)
 
-async function ready(options: Parameters<typeof createOwnerSite>[0] = {}) {
-  const site = await createOwnerSite(options)
-  const alice = answersLocks(await site.open('a', 'alice'))
-  await site.advance(1000)
-  return { site, alice, heard: heardOn(site) }
-}
-
-const drafted = { publishable: true, draft: { iri: DRAFT, html: '<p>Draft</p>', version: 1 } }
-
-function relayOps() {
-  const clock = createFakeClock(createFakeRedis())
-  const told: [string, string, number?][] = []
-  const sent: Record<string, any>[] = []
-  const conns: OpConnection[] = []
-  const ops = createRelayOps({
-    server: 'b',
-    live: LIVE,
-    clock,
-    conns: () => conns,
-    send: message => sent.push(message),
-    tell: (conn, message) => told.push([conn, message.type, 'epoch' in message ? message.epoch : undefined]),
-    flush: async () => {},
-    epochOfRow: async () => undefined,
+    expect([world.of('lock')[0], unlocked()?.ops]).toEqual([{ type: 'lock', opId: 'op-1', room: ROOM, until: at + 20_000 }, 7])
   })
-  return { clock, told, sent, conns, ops }
-}
 
-describe('lock, ack and reply', () => {
-  test('a publish, or a restore naming the live version, locks D and P; a delete or restore of D locks D', async () => {
-    const locked: string[][] = []
-    for (const op of [publish(), deleteDraft(), restore(DRAFT), restore()]) {
-      const { site, heard } = await ready(drafted)
-      await runOp(site, 'a', op)
-      locked.push(Object.keys(heard.of('lock')[0]?.rooms ?? {}).sort())
+  test('an op waits until every server with windows on the text has acked (10)', async () => {
+    const { world } = ready({ servers: ['a', 'b'] })
+    world.peers.get('b')!.ackAfter = 700
+    const at = world.clock.now()
+    world.start(restore())
+    for (let waited = 0; waited < 5000 && !world.of('go').length; waited += 100) {
+      await world.advance(100)
     }
 
-    expect(locked).toEqual([[room(DRAFT, 0), room(LIVE, 0)].sort(), [room(DRAFT, 0)], [room(DRAFT, 0)], [room(DRAFT, 0), room(LIVE, 0)].sort()])
+    expect(world.clock.now() - at).toBe(700)
   })
 
-  test('a lock goes on the op channel and to the owner\'s own connections', async () => {
-    const { site, alice } = await ready()
-    site.redis.messages.hold()
-    await startOp(site, 'a', restore())
-    const waiting = site.redis.messages.waiting.filter(({ channel, message }) => channel === OP && JSON.parse(message).type === 'lock')
+  test('with no server present, an op runs at once', async () => {
+    const { world } = ready({ servers: [] })
+    world.start(restore())
+    await world.advance(0)
 
-    expect([alice.inbox.map(({ type }) => type), waiting.length > 0]).toEqual([['lock'], true])
+    expect(world.of('go').length).toBe(1)
   })
 
-  test('the owner renews a lock every 5 s until its unlock', async () => {
-    const { site, heard } = await ready()
-    const request = await startOp(site, 'b', restore())
-    await site.advance(12_000)
-    const during = heard.of('lock').map(({ until }) => until)
-    request.send({ type: 'done', opId: 'op-1', ok: true })
-    await site.advance(12_000)
+  test('a server that never acks aborts the op, unlocked with nothing changed: no save, no go, and the starter is failed (12)', async () => {
+    const { world, unlocked } = ready({ servers: ['a', 'b'] })
+    world.peers.get('b')!.silent = true
+    world.peers.get('a')!.type('<p>Start word</p>')
+    const before = Y.encodeStateVector(world.doc)
+    world.start(restore())
+    await world.advance(10_000)
 
-    expect([during.length, new Set(during).size, heard.of('lock').length]).toEqual([3, 3, 3])
+    expect([world.saves.length, world.of('go').length, world.of('fail'), world.writes.length, world.retargets.length, unlocked()?.notice, Y.encodeStateVector(world.doc)]).toEqual([0, 0, [{ type: 'fail', opId: 'op-1', reason: 'unanswered' }], 0, 0, undefined, before])
   })
 
-  test('a join during a lock is held until the unlock', async () => {
-    const { site } = await ready()
-    const request = await startOp(site, 'b', restore())
-    await site.advance(2000)
-    const bob = await site.open('b', 'bob')
-    let joined = false
-    bob.joined.then(() => joined = true)
-    await site.advance(3000)
-    const held = joined
-    request.send({ type: 'done', opId: 'op-1', ok: true })
-    await site.advance(1000)
+  test('a server present when the acks are counted must ack, even one that came after the lock was sent', async () => {
+    const { world } = ready({ servers: ['a'] })
+    world.start(restore())
+    world.state.present = ['a', 'c']
+    await world.advance(10_000)
 
-    expect([held, joined, site.server('b').owning.relay.holds(bob.id)]).toEqual([false, true, true])
+    expect([world.of('go').length, world.of('fail').map(({ reason }) => reason)]).toEqual([0, ['unanswered']])
   })
 
-  test('a window whose join is held, as its room was already synced to it, is told the lock at once and gets the unlock with everyone, so it holds its keys and never stays read-only', async () => {
-    const { site } = await ready()
-    const request = await startOp(site, 'b', restore())
-    await site.advance(2000)
-    const bob = await site.open('b', 'bob')
-    await site.advance(500)
-    const during = bob.inbox.map(({ type }) => type)
-    request.send({ type: 'done', opId: 'op-1', ok: true })
-    await site.advance(1000)
-
-    expect([during, bob.inbox.filter(({ type }) => type === 'unlock').map(message => 'opId' in message && message.opId)]).toEqual([['lock'], ['op-1']])
-  })
-
-  test('a server whose last window on a locked text leaves still knows the lock, so a window joining it next is held and told the lock', async () => {
-    const { site } = await ready()
-    const bob = answersLocks(await site.open('b', 'bob'))
-    await site.advance(1000)
-    const request = await startOp(site, 'a', restore())
-    await site.advance(500)
-    bob.close()
-    await site.advance(100)
-    const carol = await site.open('b', 'carol')
-    await site.advance(500)
-    const during = carol.inbox.map(({ type }) => type)
-    request.send({ type: 'done', opId: 'op-1', ok: true })
-    await site.advance(1000)
-
-    expect([during, carol.inbox.filter(({ type }) => type === 'unlock').map(message => 'opId' in message && message.opId)]).toEqual([['lock'], ['op-1']])
-  })
-
-  test('a window that closes while its join is held is never connected, and its cookie is never used', async () => {
-    const { site } = await ready()
-    const request = await startOp(site, 'b', restore())
-    await site.advance(2000)
-    const bob = await site.open('b', 'bob')
-    await site.advance(1000)
-    bob.close()
-    request.send({ type: 'done', opId: 'op-1', ok: true })
-    await site.advance(1000)
-    site.api.conflicts++
-    await site.advance(10_000)
-
-    expect([site.server('b').owning.relay.holds(bob.id), site.calls.filter(({ request }) => request.headers.cookie === 'bob').length]).toEqual([false, 0])
-  })
-
-  test('a window that closes at any moment of its held join, even while its relay enters the text again, is never connected', async () => {
-    const connected: number[] = []
-    for (let waits = 0; waits < 300; waits += 3) {
-      const { site } = await ready()
-      const carl = answersLocks(await site.open('b', 'carl'))
-      await site.advance(1000)
-      const request = await startOp(site, 'a', restore())
-      await site.advance(2000)
-      const bob = await site.open('b', 'bob')
-      carl.close()
-      for (let at = 0; at < waits; at++) {
-        await Promise.resolve()
-      }
-      bob.close()
-      request.send({ type: 'done', opId: 'op-1', ok: false })
-      await site.advance(5000)
-      site.server('b').owning.relay.holds(bob.id) && connected.push(waits)
+  test('an op waits for every server whose presence key names windows on the text, though the owner has not heard its presence yet', async () => {
+    const { world } = ready({ servers: ['a', 'c'] })
+    world.state.present = ['a']
+    world.state.keyed = ['a', 'c']
+    world.peers.get('c')!.ackAfter = 700
+    const at = world.clock.now()
+    world.start(restore())
+    for (let waited = 0; waited < 5000 && !world.of('go').length; waited += 100) {
+      await world.advance(100)
     }
 
-    expect(connected).toEqual([])
+    expect(world.clock.now() - at).toBe(700)
   })
 
-  test('a relay takes a lock naming a newer epoch as an unlock of the old room', async () => {
-    const { ops, told, conns } = relayOps()
-    conns.push({ id: 'w', room: room(LIVE, 1), open: true, person: 'p', doc: new Y.Doc() })
-    ops.heard({ type: 'lock', term: 1, opId: 'one', rooms: { [room(LIVE, 1)]: new Uint8Array([0]) }, until: 20_000 })
-    let freed: number | undefined | 'waiting' = 'waiting'
-    ops.hold(room(LIVE, 1)).then(next => freed = next && 'epoch' in next ? next.epoch : undefined)
-    ops.heard({ type: 'lock', term: 1, opId: 'two', rooms: { [room(LIVE, 2)]: new Uint8Array([0]) }, until: 25_000 })
-    await new Promise(resolve => setImmediate(resolve))
+  test('a server whose presence key names windows on the text that never acks aborts the op', async () => {
+    const { world } = ready({ servers: ['a', 'c'] })
+    world.state.present = ['a']
+    world.state.keyed = ['c']
+    world.peers.get('c')!.silent = true
+    world.start(restore())
+    await world.advance(10_000)
 
-    expect([freed, ops.locking(room(LIVE, 1)), told]).toEqual([2, false, [['w', 'lock', undefined], ['w', 'moved', 2]]])
+    expect([world.of('go').length, world.of('fail').map(({ reason }) => reason)]).toEqual([0, ['unanswered']])
   })
 
-  test('a relay ignores any op message carrying a lower term than it has seen', async () => {
-    const { site, alice } = await ready()
-    const bob = await site.open('b', 'bob')
-    await site.redis.client('test').publish(OP, encodeMessage('op', { type: 'owner', term: 5, server: 'x' }))
-    await site.settle()
-    await site.redis.client('test').publish(OP, encodeMessage('op', { type: 'lock', term: 4, opId: 'old', rooms: { [bob.room]: new Uint8Array([0]) }, until: 1 }))
-    await site.settle()
+  test('the owner renews the lock every 5 s until its unlock, then stops (I9)', async () => {
+    const { world } = ready()
+    world.onGo = () => {}
+    world.start(restore())
+    await world.advance(12_000)
+    world.done('op-1', true)
+    await world.advance(1000)
+    const renewed = world.of('lock').length
+    await world.advance(30_000)
 
-    expect([bob.inbox, alice.inbox]).toEqual([[], []])
+    expect([renewed, world.of('lock').length, world.of('lock').map(({ until }) => until - world.of('lock')[0]!.until)]).toEqual([3, 3, [0, 5000, 10_000]])
   })
 
-  test('a relay acks at once, naming its connections on the locked rooms', async () => {
-    const { site, heard } = await ready(drafted)
-    await site.open('b', 'bob')
-    const dora = await site.open('b', 'dora', { iri: DRAFT })
-    await site.request('b', 'admin-2')
-    await startOp(site, 'a', restore(DRAFT))
+  test('an op whose done never comes still unlocks within 30 s of its go, so every lock ends (I9)', async () => {
+    const { world, unlocked } = ready()
+    world.onGo = () => {}
+    world.start(restore())
+    await world.advance(29_000)
+    const early = world.of('unlock').length
+    await world.advance(2000)
 
-    expect(heard.of('ack').map(({ server, conns }) => [server, conns])).toEqual([['a', []], ['b', [dora.id]]])
+    expect([early, unlocked()?.opId]).toEqual([0, 'op-1'])
   })
 
-  test('a relay replies for each window as its `locked` arrives, with the update since `sv`', async () => {
-    const { site, heard } = await ready()
-    const bob = await site.open('b', 'bob')
-    bob.type('before')
-    await site.advance(3000)
-    const request = await startOp(site, 'a', restore())
-    const sv = heard.of('lock')[0]!.rooms[bob.room]!
-    const replied = heard.of('reply').map(({ conn }) => conn)
-    bob.send({ type: 'locked', opId: request.opId })
-    await site.settle()
-    const reply = heard.of('reply').find(({ conn }) => conn === bob.id)!
-    const doc = new Y.Doc()
-    Y.applyUpdate(doc, Y.encodeStateAsUpdate(site.server('b').rooms.doc(bob.room), sv))
+  test('an owner that stands down mid-op stops renewing and sends nothing more, so its lock ends by its until (I9, I8)', async () => {
+    const { world } = ready()
+    world.onGo = () => {}
+    world.start(restore())
+    await world.advance(1000)
+    world.state.acting = false
+    const sent = world.sent.length
+    await world.advance(60_000)
 
-    expect([replied.includes(bob.id), reply.room, Y.encodeStateVector(doc).length > 0, Buffer.from(reply.update).equals(Buffer.from(Y.encodeStateAsUpdate(site.server('b').rooms.doc(bob.room), sv)))]).toEqual([false, bob.room, true, true])
+    expect(world.sent.slice(sent)).toEqual([])
   })
 
-  test('no server ever sets `connection.readOnly`', () => {
-    const server = join(__dirname, '..')
-    const files = ['owning', 'operations', 'saving'].flatMap(folder => readdirSync(join(server, folder)).filter(name => name.endsWith('.ts') && !name.endsWith('.spec.ts')).map(name => readFileSync(join(server, folder, name), 'utf8')))
+  test('an owner that isn\'t acting never locks for a start, nor asks anything of the API', async () => {
+    const { world } = ready()
+    world.state.acting = false
+    world.start(restore())
+    await world.advance(1000)
 
-    expect(files.filter(source => source.includes('readOnly'))).toEqual([])
+    expect([world.sent, world.saves.length]).toEqual([[], 0])
   })
 
-  test('a window back online during a lock has its offline typing in its reply', async () => {
-    const { site, heard } = await ready()
-    const bob = await site.open('b', 'bob')
-    bob.offline()
-    bob.type('offline')
-    const request = await startOp(site, 'a', restore())
-    await site.advance(500)
-    bob.online()
-    bob.send({ type: 'locked', opId: request.opId })
-    await site.settle()
-    const reply = heard.of('reply').find(({ conn }) => conn === bob.id)!
-    const doc = new Y.Doc()
-    Y.applyUpdate(doc, site.storedState()!.y)
-    Y.applyUpdate(doc, reply.update)
+  test('the owner\'s own saves are held from the lock to the unlock', async () => {
+    const { world } = ready()
+    world.start(restore())
+    await world.advance(1000)
 
-    expect(site.texts.toHtml(doc)).toBe('<p>Start offline</p>')
+    expect(world.holds).toEqual([true, false])
+  })
+})
+
+describe('an outside op that takes nothing in', () => {
+  const theirs = { gone: false as const, iri: LIVE, draft: false, version: 2, html: '<p>Theirs</p>', row: undefined, item: {} }
+  const kinds = (world: ReturnType<typeof ready>['world']) => [...new Set(world.of('lock').map(({ opId }) => opId))].map(opId => opId.split(' ')[0])
+
+  test('a server never answered is tried again, the text read afresh, until it takes the change in, with saves held until then while the room\'s target is already its version, as after a load', async () => {
+    const { world, pipeline } = ready({ servers: ['a', 'b'] })
+    world.peers.get('b')!.silent = true
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>Theirs</p>' })
+    world.room.target = { ...world.room.target, version: 2, html: '<p>Theirs</p>' }
+    pipeline.outside(theirs)
+    await world.advance(3000)
+    const waiting = [world.html(), world.holds.at(-1)]
+    world.peers.get('b')!.silent = false
+    world.api.set(LIVE, { draft: false, version: 3, html: '<p>Newer</p>' })
+    await world.advance(5000)
+
+    expect([waiting, world.html(), world.room.target.version, world.holds.at(-1), kinds(world)]).toEqual([['<p>Start</p>', true], '<p>Newer</p>', 3, false, ['outside', 'outside']])
   })
 
-  test('a relay passes a lock only to its own connections on that room, once', async () => {
-    const { site, alice } = await ready(drafted)
-    const bob = await site.open('b', 'bob')
-    const dora = await site.open('b', 'dora', { iri: DRAFT })
-    await startOp(site, 'b', restore(DRAFT))
+  test('a server never answered goes again before an op started while it ran', async () => {
+    const { world, pipeline } = ready({ servers: ['a', 'b'] })
+    world.peers.get('b')!.silent = true
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>Theirs</p>' })
+    pipeline.outside(theirs)
+    await world.advance(1000)
+    world.peers.get('b')!.silent = false
+    world.start(publish())
+    await world.advance(10_000)
 
-    expect([dora.inbox.map(({ type }) => type), alice.inbox, bob.inbox]).toEqual([['lock'], [], []])
+    expect(kinds(world)).toEqual(['outside', 'outside', 'op-1'])
   })
 
-  test('an unreadable lock, ack, reply, cut, unlock or done is ignored', async () => {
-    const { site, alice, heard } = await ready()
-    const bob = await site.open('b', 'bob')
-    const client = site.redis.client('test')
-    for (const type of ['lock', 'ack', 'reply', 'cut', 'unlock', 'done', 'start']) {
-      await client.publish(OP, JSON.stringify({ type, term: 9, opId: 'x', rooms: 'nope', conns: 3 }))
-      await client.publish(OP, '{not json')
+  test('a server never answered is tried at most 5 more times, 2 s after the first and each wait twice the last, and then its owner stands down with saves still held', async () => {
+    const { world, pipeline } = ready({ servers: ['a', 'b'] })
+    world.peers.get('b')!.silent = true
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>Theirs</p>' })
+    world.room.target = { ...world.room.target, version: 2, html: '<p>Theirs</p>' }
+    pipeline.outside(theirs)
+    await world.advance(76_900)
+    const before = [kinds(world).length, world.state.stoodDown]
+    await world.advance(200)
+    const after = [kinds(world).length, world.state.stoodDown, world.holds.at(-1), world.html()]
+    await world.advance(120_000)
+
+    expect([before, after, kinds(world).length]).toEqual([[6, false], [6, true, true, '<p>Start</p>'], 6])
+  })
+
+  test('its read the API failed is tried again', async () => {
+    const { world, pipeline } = ready()
+    const read = world.core.fresh
+    world.core.fresh = async iri => Promise.reject(new ReadFailed(iri, 503))
+    world.api.set(LIVE, { draft: false, version: 1, html: '<p>Start</p>', draftResource: DRAFT })
+    world.api.set(DRAFT, { draft: true, version: 1, html: '<p>Theirs</p>' })
+    pipeline.outside({ ...theirs, iri: DRAFT, draft: true, version: 1 })
+    await world.advance(1000)
+    const failed = [world.html(), world.holds.at(-1)]
+    world.core.fresh = read
+    await world.advance(5000)
+
+    expect([failed, world.html(), world.room.target.iri]).toEqual([['<p>Start</p>', false], '<p>Theirs</p>', DRAFT])
+  })
+
+  test.each([
+    ['refused is tried again, the text read once', 'refused', 1],
+    ['whose outcome is unknown still takes the text in at once, never read again', 'unknown', 0],
+  ] as const)('its edit\'s row write %s', async (_, written, read) => {
+    const { world, pipeline } = ready()
+    const write = world.core.writeRow
+    const fresh = world.core.fresh
+    let reads = 0
+    world.core.writeRow = async () => written
+    world.core.fresh = (iri) => {
+      reads++
+      return fresh(iri)
     }
-    await site.advance(3000)
-    bob.type('still')
-    await site.advance(3000)
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>Theirs</p>' })
+    pipeline.outside(theirs)
+    await world.advance(1000)
+    world.core.writeRow = write
+    reads = 0
+    await world.advance(5000)
 
-    expect([alice.inbox, bob.inbox, heard.of('ack'), site.stored()]).toEqual([[], [], [], '<p>Start still</p>'])
+    expect([world.html(), world.room.target.version, reads]).toEqual(['<p>Theirs</p>', 2, read])
+  })
+
+  test('a server never answered, tried again once the API holds the room\'s text once more, only moves the target and lets saves go', async () => {
+    const { world, pipeline } = ready({ servers: ['a', 'b'] })
+    world.peers.get('b')!.silent = true
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>Theirs</p>' })
+    world.room.target = { ...world.room.target, version: 2, html: '<p>Theirs</p>' }
+    pipeline.outside(theirs)
+    await world.advance(3000)
+    world.api.set(LIVE, { draft: false, version: 3, html: '<p>Start</p>' })
+    await world.advance(5000)
+
+    expect([world.html(), world.room.target.version, world.holds.at(-1), kinds(world)]).toEqual(['<p>Start</p>', 3, false, ['outside']])
+  })
+
+  test('a server never answered, while the room\'s target is an older version than its write, holds no saves while it waits, since they meet that write', async () => {
+    const { world, pipeline } = ready({ servers: ['a', 'b'] })
+    world.peers.get('b')!.silent = true
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>Theirs</p>' })
+    pipeline.outside(theirs)
+    await world.advance(3000)
+    const waiting = [world.html(), world.holds.at(-1)]
+    world.peers.get('b')!.silent = false
+    await world.advance(5000)
+
+    expect([waiting, world.html(), kinds(world)]).toEqual([['<p>Start</p>', false], '<p>Theirs</p>', ['outside', 'outside']])
+  })
+
+  test('a refusal heard while a server never answers goes before its next try, with saves held until the refusal ends', async () => {
+    const { world, pipeline } = ready({ servers: ['a', 'b'] })
+    world.peers.get('b')!.silent = true
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>Theirs</p>' })
+    pipeline.outside(theirs)
+    await world.advance(100)
+    world.peers.get('b')!.silent = false
+    pipeline.refuse('a1', [1], new Uint8Array(), new Uint8Array())
+    await world.advance(3400)
+    const refused = [kinds(world), world.holds.indexOf(false), world.holds.length - 1]
+    await world.advance(5000)
+
+    expect([refused, kinds(world), world.html()]).toEqual([[['outside', 'refuse'], refused[2], refused[2]], ['outside', 'refuse', 'outside'], '<p>Theirs</p>'])
+  })
+
+  test('a refusal heard while a server never answers, with the room\'s target already its version, leaves saves held after the refusal until its next try takes the change in', async () => {
+    const { world, pipeline } = ready({ servers: ['a', 'b'] })
+    world.peers.get('b')!.silent = true
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>Theirs</p>' })
+    world.room.target = { ...world.room.target, version: 2, html: '<p>Theirs</p>' }
+    pipeline.outside(theirs)
+    await world.advance(100)
+    world.peers.get('b')!.silent = false
+    pipeline.refuse('a1', [1], new Uint8Array(), new Uint8Array())
+    await world.advance(3400)
+    const refused = [kinds(world), world.holds.at(-1)]
+    await world.advance(5000)
+
+    expect([refused, kinds(world), world.html(), world.holds.at(-1)]).toEqual([[['outside', 'refuse'], true], ['outside', 'refuse', 'outside'], '<p>Theirs</p>', false])
+  })
+
+  test('a server never answered, whose owner stands down meanwhile, is not tried again', async () => {
+    const { world, pipeline } = ready({ servers: ['a', 'b'] })
+    world.peers.get('b')!.silent = true
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>Theirs</p>' })
+    world.room.target = { ...world.room.target, version: 2, html: '<p>Theirs</p>' }
+    pipeline.outside(theirs)
+    await world.advance(1000)
+    world.state.acting = false
+    await world.advance(10_000)
+
+    expect([world.holds, kinds(world)]).toEqual([[true, false], ['outside']])
   })
 })

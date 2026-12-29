@@ -1,606 +1,351 @@
-// Runs each operation on a text through its steps on the owner: lock the rooms it affects, wait for every window's typing or 1.5 s, cut and save the cut, do the work, seed each version that moved from its stored state, and unlock with each window's base and a notice. A refused typist's unsaved changes are taken out here too, on a copy of the cut, an outside write is read first: one that left the HTML as stored only moves forVersion, with no lock, and the live version's first edit is handed to a new draft, whose arrival moves the live version's windows onto it.
+// Runs a text's operations one at a time on its owner, each through the same steps: lock every window and server, cover their typing, save the cut, run the op's action, make its edit and save it, put it into the room only once saved unless it only takes typing out, and unlock with the edit itself, or with none and the target as it was when its save fails; an outside write of another version than the room's target is read again from the target first, one that is the room's own saved past is no change, the target moving on to it when it is newer, a Keep mine decided before the last op's edit reached its window fails at once, and one whose first save meets a change from outside fails as that change goes in, a refusal goes ahead of every op still waiting, with saves held while it waits, and one heard while an op is locked but before its save is taken into that op, its unlock sending what it took out apart from the base, which fails if its starter was refused, and an op its starter gave up on while queued is dropped; an outside op that takes nothing in goes first again after a wait, with saves held meanwhile while the room's target is already that write's version, and its owner stands down after the last try; an op whose owner's term ends stops at its next step, taking no answer that comes after.
 import * as Y from 'yjs'
-import type { Messages, Operation } from '../../co-editing/protocol'
-import { parseRoom } from '../../co-editing/room-name'
-import { encodeStateBlob } from '../text/state-blob'
-import { readRow } from '../text/state-row'
-import type { Row } from '../text/state-row'
-import { snapshotOf } from '../saving/save'
-import type { Answer, OwnerRequest } from '../linking/relay-write'
+import { MISSED_AN_OP } from '../../co-editing/protocol'
+import { lackedBy } from '../../co-editing/delete-sets'
+import type { Fresh, OwnerCore, Pipeline, Target } from '../owner/core'
+import { latest, ReadFailed, settledRead } from '../owner/reads'
 import type { Holder } from '../saving/proxy'
-import type { Clock } from '../owning/ports'
-import type { Text } from '../owning/names'
+import type { Kind, OpContext, OpDescription, Started } from './op'
 import { createQueue } from './queue'
-import { seedFrom } from './seed'
-import type { SeedTexts } from './seed'
-import { nameIn, noticeOf } from './notice'
-import type { NoticeKind } from './notice'
+import { acked, sendLock, waitUntil } from './lock'
+import { cover } from './cover'
+import { applyEdit, forkEdit, putEdit, saveEdit, since } from './edit'
+import { Aborted, cutSave } from './cut'
+import type { Change, Edited } from './edit'
+import { unlock } from './unlock'
+import { outsideWait, readAgain } from './again'
+import { noticeOf } from './notice'
+import { publishOp } from './ops/publish'
+import { deleteDraftOp } from './ops/delete-draft'
+import { restoreOp } from './ops/restore'
+import { pastOfRoom } from '../saving/adopt'
+import { movedOnly, outsideOp } from './ops/outside'
+import { keepOp, missed } from './ops/keep'
+import { refuseOp, withoutStalePutBacks, takeOut } from './ops/refuse'
+import { goneOp } from './ops/gone'
+import { Stopped } from '../owner/term'
 
-export const WAIT_MS = 1500
-export const LOCK_RENEW_MS = 5000
-export const LOCK_UNTIL_MS = 20_000
-export const WORK_MS = 30_000
-export const CUT_SAVE_MS = 10_000
-export const RETRY_MS = 2000
-const SEED_TRIES = 3
+const WORK_MS = 30_000
 
-type Html = string | null
-type Op = Messages['op']
-export type OpBody = Op extends infer M ? M extends Op ? Omit<M, 'term'> : never : never
+type Outside = Extract<Fresh, { gone: false }>
 
-export type Kind = Operation['kind'] | 'outside' | 'refuse'
-export type Started = { opId: string, kind: Kind, op?: Operation, iri?: string, server?: string, conn?: string, person?: string, refused?: { room: string, clientIds: number[], undo: Uint8Array } }
+const joined = (first: Edited | undefined, then: Edited): Edited => first?.changed ? { ...then, changed: true, prior: first.prior } : then
 
-export interface OpVersion {
-  iri: string
-  room: string
-  epoch: number
-  live: boolean
-  published: boolean
-  publishable: boolean
-  beside?: string
-  doc: Y.Doc
-  component: { version: number, html: Html }
-  row: Row | undefined
-  saved: { y: Uint8Array, snapshot: Y.Snapshot }
-}
+const takeOutOf = (taken: Edited | undefined) => Y.encodeSnapshot(Y.createSnapshot(taken?.changed ? lackedBy(taken.state.snapshot.ds, Y.decodeSnapshot(taken.prior).ds) : Y.createDeleteSet(), new Map()))
 
-export type Fresh = { gone: true } | { gone?: false, row: Row | undefined, version: number, html: Html, draft?: string, item?: unknown }
+const namesDraft = (fresh: Outside) => typeof (fresh.item as { draftResource?: unknown } | undefined)?.draftResource === 'string'
 
-export type CutOutcome = 'saved' | 'nothing' | 'unsaved' | 'outside' | 'moved' | 'stopped' | 'failed' | 'drafts' | 'drafted'
-
-export interface PipelineCore {
-  text: Text
-  server: string
-  clock: Clock
-  texts: SeedTexts & { hash: (html: Html) => string }
-  origin: unknown
-  acting: () => boolean
-  term: () => number
-  send: (message: OpBody) => void
-  versions: () => OpVersion[]
-  present: () => string[]
-  hold: (version: OpVersion, on: boolean) => void
-  save: (version: OpVersion, source: Y.Doc, holder?: Holder) => Promise<CutOutcome>
-  draft: (version: OpVersion, source: Y.Doc, holder?: Holder) => Promise<{ outcome: CutOutcome, made?: { iri: string, y: Uint8Array } }>
-  adoptDraft: (iri: string) => Promise<OpVersion | undefined>
-  reportSaved: (rooms: string[], item: unknown) => void
-  typed: (version: OpVersion) => boolean
-  fresh: (version: OpVersion) => Promise<Fresh | undefined>
-  request: (build: OwnerRequest, iri: string) => Promise<Answer>
-  advance: (version: OpVersion, next: { epoch: number, y: Uint8Array, row: Row, component: { version: number, html: Html }, beside?: string }) => Promise<void>
-  retire: (version: OpVersion, to?: string) => void
-  outside: (iri: string) => void
-  adopt: (version: OpVersion, row: Row, component: { version: number, html: Html }) => void
-  spend: (version: OpVersion, fresh: Extract<Fresh, { version: number }> | undefined, moved: boolean) => void
-  unspend: (version: OpVersion) => void
-  log?: (event: string, fields?: Record<string, string | number | boolean | undefined>) => void
-}
-
-interface Running {
+export interface Run {
   started: Started
-  rooms: Map<string, OpVersion>
-  acks: Map<string, Set<string>>
-  replies: Map<string, { room: string, update: Uint8Array }>
-  cut: boolean
-  priors?: Record<string, Uint8Array>
-  drafted?: boolean
-  moved?: boolean
-  movedTo?: string
-  reads?: Map<OpVersion, Fresh | undefined>
+  acks: Map<string, { conns: Set<string>, sv: Map<number, number>, seen: Y.Snapshot[] }>
   done?: boolean
+  edited: boolean
+  folded?: { fresh: Outside, target: Target }
   poke: () => void
 }
 
-class Aborted extends Error {}
+const OPS: Record<Kind, () => OpDescription> = { publish: publishOp, delete: deleteDraftOp, restore: restoreOp, outside: outsideOp, keep: keepOp, refuse: refuseOp, gone: goneOp }
 
-const ok = (answer: Answer) => answer.status >= 200 && answer.status < 300
-const OUTSIDE = 'outside '
-const refuseOf = (iri: string) => `refuse ${iri} `
-const movedOf = (iri: string) => `moved ${iri} `
-const handoffOf = (iri: string) => `handoff ${iri} `
-
-function descends(y: Uint8Array, from: Y.Snapshot) {
-  const sv = Y.decodeStateVector(Y.encodeStateVectorFromUpdate(y))
-  return [...from.sv].every(([client, clock]) => (sv.get(client) ?? 0) >= clock)
-}
-
-export function createPipeline(core: PipelineCore) {
+export function createPipeline(core: OwnerCore): Pipeline {
   const queue = createQueue(core.clock)
   const seen = new Set<string>()
-  const early = new Map<string, boolean>()
-  let outsides = 0
-  const refusing = new Map<string, Started>()
-  const handoffs = new Map<string, { made: Promise<boolean>, settle: (made: boolean) => void }>()
-  const backoff = new Map<Kind, { at: number, timer?: () => void }>()
-  let running: Running | undefined
+  const waiting = new Map<string, Started>()
+  let running: Run | undefined
+  let last: Edited | undefined
+  let loaded: Uint8Array = new Uint8Array()
+  let notice: string | undefined
+  let made = 0
 
-  function waitFor(ms: number, ready: () => boolean) {
-    return new Promise<boolean>((resolve) => {
-      if (ready()) {
-        resolve(true)
-        return
-      }
-      const cancel = core.clock.after(ms, () => finish(false))
-      function finish(value: boolean) {
-        cancel()
-        running && (running.poke = () => {})
-        resolve(value)
-      }
-      running!.poke = () => ready() && finish(true)
-    })
-  }
-
-  function affected(started: Started) {
-    const all = core.versions()
-    const byIri = (iri?: string) => all.filter(version => version.iri === iri)
-    switch (started.kind) {
-      case 'publish':
-        return all
-      case 'delete':
-      case 'restore':
-        return started.op && 'targetIri' in started.op && started.op.targetIri === core.text.iri ? all : byIri(started.op && 'targetIri' in started.op ? started.op.targetIri : undefined)
-      case 'refuse':
-        return all.filter(version => version.room === started.refused?.room)
-      case 'keep':
-        return byIri(started.op && 'room' in started.op ? parseRoom(started.op.room)?.iri : undefined)
-      case 'handoff':
-        return byIri(core.text.iri).filter(version => version.publishable && !version.published && !all.some(other => !other.live))
-      case 'moved':
-        return byIri(started.op && 'room' in started.op ? parseRoom(started.op.room)?.iri : core.text.iri).filter(version => version.live && (started.op || !version.published))
-      default:
-        return []
-    }
-  }
-
-  function failStarter(started: Started, reason: string) {
+  const refusing = () => queue.waiting(job => !!job.urgent)
+  const onTarget = (outside?: Outside) => !!outside && outside.iri === core.room().target.iri && outside.version <= core.room().target.version
+  const holding = () => refusing() || onTarget(waiting.get('outside')?.outside)
+  const fail = (started: Started, reason: string) => {
     started.conn && core.send({ type: 'fail', opId: started.opId, reason })
   }
+  const holderFor = (started: Started): Holder | undefined => started.kind === 'keep' && started.server && started.conn ? { server: started.server, conn: started.conn } : core.typist()
 
-  function lockMessage(run: Running) {
-    return { type: 'lock' as const, opId: run.started.opId, rooms: Object.fromEntries([...run.rooms].map(([room, version]) => [room, Y.encodeStateVector(version.doc)])), until: core.clock.now() + LOCK_UNTIL_MS }
+  function held(fresh: Outside) {
+    const { target, saved } = core.room()
+    return fresh.iri === target.iri && fresh.version <= target.version && fresh.html === saved.html && target.row?.forVersion === fresh.version && target.row.htmlHash === core.texts.hash(fresh.html)
   }
 
-  function complete(run: Running) {
-    const servers = core.present()
-    return servers.every(server => run.acks.has(server)) && [...run.acks.values()].every(conns => [...conns].every(conn => run.replies.has(conn)))
+  function pastOf(fresh: Outside) {
+    const past = pastOfRoom(fresh, core.room(), core.texts.hash)
+    past?.moved && core.retarget(past.target, past.saved)
+    return !!past
   }
 
-  function acting() {
-    if (!core.acting()) {
-      throw new Aborted('stood down')
-    }
-  }
-
-  function unlockSame(run: Running) {
-    core.send({ type: 'unlock', opId: run.started.opId, epochs: Object.fromEntries([...run.rooms].map(([room, version]) => [room, version.epoch])), bases: Object.fromEntries([...run.rooms].map(([room, version]) => [room, Y.encodeSnapshot(version.saved.snapshot)])) })
-    core.log?.('unlock', { op: run.started.opId, same: true })
-  }
-
-  async function cutAndSave(run: Running) {
-    const unreplied = [...run.acks.values()].flatMap(conns => [...conns]).filter(conn => !run.replies.has(conn))
-    run.cut = true
-    run.rooms.forEach(version => core.unspend(version))
-    unreplied.length && core.send({ type: 'cut', opId: run.started.opId, conns: unreplied })
-    run.replies.forEach(({ room, update }) => {
-      const version = run.rooms.get(room)
-      version && Y.applyUpdate(version.doc, update, core.origin)
+  function takeIn(started: Started, from: Uint8Array) {
+    let taken: Edited | undefined
+    let starter = false
+    waiting.forEach((queued, key) => {
+      if (!queued.refused) {
+        return
+      }
+      waiting.delete(key)
+      queue.drop(job => job.id === queued.opId)
+      withoutStalePutBacks(queued.refused, last, loaded)
+      starter ||= queued.refused.conn === started.conn
+      const change = takeOut(core, queued.refused)
+      change && (taken = joined(taken, applyEdit(core, change, from)))
     })
-    core.log?.('cut', { op: run.started.opId, cut: unreplied.length })
-    if (['outside', 'refuse', 'handoff', 'moved'].includes(run.started.kind)) {
-      return false
-    }
-    let folded = false
-    for (const version of run.rooms.values()) {
-      const cut = new Y.Doc({ gc: false })
-      Y.applyUpdate(cut, Y.encodeStateAsUpdate(version.doc))
-      const outcome = await Promise.race([core.save(version, cut), new Promise<CutOutcome>(resolve => core.clock.after(CUT_SAVE_MS, () => resolve('failed')))])
-      cut.destroy()
-      if (outcome === 'outside') {
-        if (run.started.kind === 'keep') {
-          core.outside(version.iri)
-          throw new Aborted('outside')
-        }
-        folded = true
-        continue
-      }
-      if (outcome !== 'saved' && outcome !== 'nothing') {
-        throw new Aborted(outcome)
-      }
-    }
-    return folded
+    taken?.changed && (last = taken)
+    return { taken, starter }
   }
 
-  async function refuse(run: Running, refused: NonNullable<Started['refused']>) {
-    const version = [...run.rooms.values()][0]!
-    if (!refused.undo.length) {
-      return false
-    }
-    const doc = new Y.Doc({ gc: false })
-    Y.applyUpdate(doc, Y.encodeStateAsUpdate(version.doc))
-    Y.applyUpdate(doc, refused.undo, core.origin)
-    acting()
-    const outcome = core.typed(version) ? await core.save(version, doc) : 'nothing'
-    doc.destroy()
-    if (outcome === 'stopped') {
-      throw new Aborted(outcome)
-    }
-    return true
-  }
-
-  async function draft(run: Running, version: OpVersion, doc: Y.Doc, holder?: Holder) {
-    acting()
-    const { outcome, made } = await core.draft(version, doc, holder)
-    run.drafted = !!made
-    if (!['saved', 'nothing', 'drafted', 'moved'].includes(outcome)) {
-      throw new Aborted(outcome)
-    }
-  }
-
-  async function work(run: Running) {
-    const { started } = run
-    if (started.kind === 'refuse' && started.refused) {
-      return refuse(run, started.refused)
-    }
-    if (started.kind === 'handoff') {
-      const version = [...run.rooms.values()][0]!
-      const cut = new Y.Doc({ gc: false })
-      Y.applyUpdate(cut, Y.encodeStateAsUpdate(version.doc))
-      await draft(run, version, cut).finally(() => cut.destroy())
-      return false
-    }
-    if (started.kind === 'publish' || started.kind === 'delete' || started.kind === 'restore') {
-      acting()
-      if (run.done === undefined) {
-        core.send({ type: 'go', opId: started.opId })
-        await waitFor(WORK_MS, () => run.done !== undefined)
-      }
-      return false
-    }
-    if (started.kind === 'keep' && started.op?.kind === 'keep' && started.server && started.conn) {
-      const version = [...run.rooms.values()][0]!
-      const kept = new Y.Doc({ gc: false })
-      Y.applyUpdate(kept, started.op.update)
-      const html = core.texts.toHtml(kept)
-      kept.destroy()
-      const doc = new Y.Doc({ gc: false })
-      Y.applyUpdate(doc, version.saved.y)
-      core.texts.toHtml(doc) === html || doc.transact(() => core.texts.replace(doc, html))
-      acting()
-      const holder = { server: started.server, conn: started.conn }
-      const outcome = await core.save(version, doc, holder)
-      outcome === 'drafts' && await draft(run, version, doc, holder)
-      doc.destroy()
-      if (outcome !== 'saved' && outcome !== 'nothing' && outcome !== 'drafts') {
-        throw new Aborted(outcome)
-      }
-    }
-    return false
-  }
-
-  async function writeSeed(version: OpVersion, fresh: Extract<Fresh, { version: number }>, y: Uint8Array, epoch: number, beside?: string) {
-    const state = encodeStateBlob({ y, epoch, term: core.term(), beside })
-    const body = { state, htmlHash: core.texts.hash(fresh.html), forVersion: fresh.version }
-    let row = fresh.row
-    for (let tries = 0; tries < SEED_TRIES; tries++) {
-      acting()
-      if (row && row.term > core.term()) {
-        throw new Aborted('stood down')
-      }
-      const answer = row
-        ? await core.request({ kind: 'writeRow', iri: version.iri, row: row.iri, ifMatch: `"${row.version}"`, background: true, body }, version.iri)
-        : await core.request({ kind: 'createRow', iri: version.iri, background: true, body }, version.iri)
-      const written = ok(answer) ? readRow(answer.body) : undefined
-      if (written) {
-        return written
-      }
-      const again = await core.fresh(version)
-      if (!again || again.gone) {
-        return undefined
-      }
-      if (again.row?.state === state) {
-        return again.row
-      }
-      row = again.row
-    }
-    return undefined
-  }
-
-  async function nameFor(iri: string) {
-    const answer: Answer = await core.request({ kind: 'history', iri, background: true }, iri).catch(() => ({ status: 0 }))
-    return ok(answer) ? nameIn(answer.body) : undefined
-  }
-
-  async function moveToDraft(run: Running, room: string, live: OpVersion, fresh: Extract<Fresh, { version: number }>, iri: string) {
-    const { started } = run
-    const before = live.saved
-    const draft = await core.adoptDraft(iri)
-    if (!draft) {
-      throw new Aborted('gone')
-    }
-    acting()
-    const epoch = Math.max(fresh.row?.epoch ?? 0, live.epoch) + 1
-    const y = seedFrom(fresh.row?.y ?? live.saved.y, fresh.html, core.texts)
-    const row = await writeSeed(live, fresh, y, epoch, iri)
-    if (row) {
-      await core.advance(live, { epoch, y, row, component: { version: fresh.version, html: fresh.html }, beside: iri })
-      run.movedTo = iri
-    }
-    run.moved = true
-    const base = Y.encodeSnapshot(descends(draft.saved.y, before.snapshot) ? draft.saved.snapshot : before.snapshot)
-    const notice = started.kind === 'keep' ? noticeOf('keep', await nameFor(iri)) : undefined
-    core.send({ type: 'unlock', opId: started.opId, epochs: { [room]: draft.epoch }, bases: { [room]: base }, ...(run.priors && { priors: run.priors }), name: iri, ...(notice && { notice }), ...(started.person && { actor: started.person }), ...(row && { advanced: { [live.iri]: epoch } }) })
-    core.log?.('unlock', { op: started.opId })
-    return undefined
-  }
-
-  async function after(run: Running, cutVersions: Map<OpVersion, number>, folded: boolean) {
-    const { started } = run
-    const reads = new Map<OpVersion, Fresh | undefined>()
-    for (const version of run.rooms.values()) {
-      reads.set(version, await core.fresh(version))
-    }
-    run.reads = reads
-    const moving = [...run.rooms].find(([, version]) => version.live)
-    const movingFresh = moving && reads.get(moving[1])
-    if ((started.kind === 'handoff' || started.kind === 'moved' || run.drafted) && moving && movingFresh && !movingFresh.gone && movingFresh.draft && movingFresh.draft !== moving[1].beside && ![...reads].some(([version, fresh]) => version.iri === movingFresh.draft && fresh?.gone)) {
-      return moveToDraft(run, moving[0], moving[1], movingFresh, movingFresh.draft)
-    }
-    const changed = (version: OpVersion) => {
-      const fresh = reads.get(version)
-      return !!fresh && (fresh.gone || folded || fresh.version !== cutVersions.get(version))
-    }
-    if (!folded && ![...run.rooms.values()].some(changed)) {
-      unlockSame(run)
-      return started.kind === 'keep' ? 'kept nothing' : undefined
-    }
-    acting()
-    const epochs: Record<string, number> = {}
-    const bases: Record<string, Uint8Array> = {}
-    const live = [...run.rooms.values()].find(version => version.iri === core.text.iri)
-    const liveFresh = live && reads.get(live)
-    const liveGone = !!liveFresh?.gone
-    const surviving = [...run.rooms.values()].filter(version => !reads.get(version)?.gone)
-    for (const version of surviving) {
-      const fresh = reads.get(version) as Extract<Fresh, { version: number }> | undefined
-      if (!fresh || !changed(version)) {
-        epochs[version.room] = version.epoch
-        bases[version.room] = Y.encodeSnapshot(version.saved.snapshot)
-        continue
-      }
-      const stored = fresh.row?.y ?? version.saved.y
-      const epoch = Math.max(fresh.row?.epoch ?? 0, version.epoch) + 1
-      const y = seedFrom(stored, fresh.html, core.texts)
-      const beside = version.live && fresh.draft && fresh.draft === version.beside ? version.beside : undefined
-      const row = await writeSeed(version, fresh, y, epoch, beside)
-      if (!row) {
-        epochs[version.room] = version.epoch
-        bases[version.room] = Y.encodeSnapshot(version.saved.snapshot)
-        core.outside(version.iri)
-        continue
-      }
-      epochs[version.room] = epoch
-      bases[version.room] = Y.encodeSnapshot(snapshotOf(stored))
-      core.log?.('seed', { op: started.opId, epoch })
-      await core.advance(version, { epoch, y, row, component: { version: fresh.version, html: fresh.html }, beside })
-    }
-    const gone = [...run.rooms.values()].filter(version => reads.get(version)?.gone)
-    const name = gone.length && !liveGone ? core.text.iri : undefined
-    const kind: NoticeKind = started.kind === 'publish' || started.kind === 'delete' || started.kind === 'restore' || started.kind === 'keep' || started.kind === 'refuse' ? started.kind : 'outside'
-    const notice = noticeOf(kind, kind === 'refuse' ? undefined : await nameFor(core.text.iri))
-    if (liveGone) {
-      run.rooms.forEach((version, room) => core.send({ type: 'ended', room, name: core.text.iri }))
-      gone.forEach(version => core.retire(version))
-      return undefined
-    }
-    const liveEpoch = core.versions().find(version => version.iri === core.text.iri)?.epoch
-    const holding = [...run.rooms].filter(([, version]) => !gone.includes(version) || !core.typed(version)).map(([room]) => room)
-    for (const version of gone) {
-      epochs[version.room] = liveEpoch ?? 0
-      bases[version.room] = Y.encodeSnapshot(version.saved.snapshot)
-      core.retire(version, core.text.iri)
-    }
-    core.send({ type: 'unlock', opId: started.opId, epochs, bases, ...(run.priors && { priors: run.priors }), ...(name && { name }), notice, ...(started.person && { actor: started.person }) })
-    core.log?.('unlock', { op: started.opId })
-    const item = liveFresh && !liveFresh.gone ? liveFresh.item : undefined
-    name && item && core.reportSaved(holding, item)
-    return undefined
-  }
-
-  async function movedOutside(version: OpVersion, fresh: Extract<Fresh, { version: number }>) {
-    const held = version.row
-    if (!held || fresh.row?.version !== held.version || held.htmlHash !== core.texts.hash(fresh.html)) {
-      return false
-    }
-    const answer = await core.request({ kind: 'writeRow', iri: version.iri, row: held.iri, ifMatch: `"${held.version}"`, background: true, body: { forVersion: fresh.version } }, version.iri)
-    const row = ok(answer) ? readRow(answer.body) : undefined
-    row && core.adopt(version, row, { version: fresh.version, html: fresh.html })
-    return !!row
-  }
-
-  async function changedOutside() {
-    const all = core.versions()
-    const changed: OpVersion[] = []
-    all.forEach(version => core.hold(version, true))
-    try {
-      for (const version of all) {
-        const fresh = core.acting() ? await core.fresh(version) : undefined
-        if (fresh && (fresh.gone || fresh.version > version.component.version) && (fresh.gone || !await movedOutside(version, fresh))) {
-          changed.push(version)
-        }
-      }
-    }
-    finally {
-      all.forEach(version => core.hold(version, false))
-    }
-    return changed
-  }
-
-  function besideDraft(versions: OpVersion[]) {
-    const [version] = versions
-    return version?.live && version.published ? core.versions().find(other => other.iri === version.beside) : undefined
+  function goOnce(run: Run) {
+    let going: Promise<boolean> | undefined
+    return () => going ??= (async () => {
+      core.term.check()
+      core.send({ type: 'go', opId: run.started.opId })
+      await waitUntil(core.clock, run, WORK_MS, () => run.done !== undefined)
+      return run.done === true
+    })()
   }
 
   async function run(started: Started) {
-    const versions = started.kind === 'outside' ? await changedOutside() : affected(started)
-    const draft = started.kind === 'keep' ? besideDraft(versions) : undefined
-    if (draft) {
-      started.conn && core.send({ type: 'fail', opId: started.opId, reason: 'moved', movedTo: draft.iri, epoch: draft.epoch })
-      return
+    const desc = OPS[started.kind]()
+    core.term.check()
+    if ((started.kind === 'publish' || started.kind === 'delete') && !core.room().target.publishable) {
+      return fail(started, 'not publishable')
     }
-    if (!versions.length || !core.acting()) {
-      failStarter(started, versions.length ? 'stood down' : 'gone')
-      settleHandoff(started, false)
-      return
+    if (started.op?.kind === 'keep' && missed(started.op.seen, last)) {
+      return fail(started, MISSED_AN_OP)
     }
-    const run: Running = { started, rooms: new Map(versions.map(version => [version.room, version])), acks: new Map(), replies: new Map(), cut: false, done: early.get(started.opId), poke: () => {} }
-    early.delete(started.opId)
-    running = run
-    const live = versions.find(version => version.live)
-    const cutRoom = live?.room
-    versions.forEach(version => core.hold(version, true))
-    let renew = () => {}
-    const relock = () => {
-      renew = core.clock.after(LOCK_RENEW_MS, () => {
-        if (running === run && core.acting()) {
-          core.send(lockMessage(run))
-          relock()
-        }
-      })
+    started.refused && withoutStalePutBacks(started.refused, last, loaded)
+    if (started.outside) {
+      const settled = await settle(started, started.outside)
+      if (settled !== 'run') {
+        return settled === 'again' ? again(started) : core.hold(refusing())
+      }
     }
+    const edited = await locked(started, desc)
+    started.kind === 'outside' && !edited && again(started)
+  }
+
+  async function settle(started: Started, outside: Outside): Promise<'run' | 'none' | 'again'> {
     try {
-      acting()
-      core.send(lockMessage(run))
-      core.log?.('lock', { op: started.opId, kind: started.kind, rooms: run.rooms.size })
-      relock()
-      await waitFor(WAIT_MS, () => complete(run))
-      acting()
-      const folded = await cutAndSave(run)
-      run.priors = Object.fromEntries([...run.rooms].map(([room, version]) => [room, Y.encodeSnapshot(version.saved.snapshot)]))
-      const cutVersions = new Map([...run.rooms.values()].map(version => [version, version.row?.forVersion ?? version.component.version]))
-      const refused = await work(run)
-      const failed = await after(run, cutVersions, folded || refused)
-      failed && failStarter(started, failed)
+      started.tries && await new Promise(resolve => core.clock.after(outsideWait(started.tries!)!, () => resolve(undefined)))
+      if (started.tries || outside.iri !== core.room().target.iri || namesDraft(outside)) {
+        const fresh = await settledRead(core.room, iri => latest(core.fresh, iri, core.text.iri).then(read => read.fresh))
+        if (!fresh || fresh.gone) {
+          fresh && addGone()
+          return 'none'
+        }
+        started.outside = outside = fresh
+      }
+      return held(outside) || pastOf(outside) || await movedOnly(core, outside) ? 'none' : 'run'
+    }
+    catch {
+      return 'again'
+    }
+  }
+
+  function again(started: Started) {
+    core.term.check()
+    core.hold(onTarget(started.outside) || refusing())
+    const tries = (started.tries ?? 0) + 1
+    if (outsideWait(tries) === undefined) {
+      core.log('given up', { op: started.opId, kind: started.kind })
+      core.standDown()
+      return
+    }
+    add({ opId: nextId('outside'), kind: 'outside', outside: started.outside, tries }, 'outside', true)
+  }
+
+  async function locked(started: Started, desc: OpDescription): Promise<boolean> {
+    const current: Run = { started, acks: new Map(), edited: false, poke: () => {} }
+    running = current
+    core.hold(true)
+    let stopLock: (() => void) | undefined
+    let from: Uint8Array | undefined
+    let edited: Edited | undefined
+    let ops = 0
+    let base = Y.encodeSnapshot(core.room().saved.snapshot)
+    let said: string | undefined
+    let reason: string | undefined
+    let landed = true
+    let taken: Edited | undefined
+    try {
+      ops = await core.nextOps()
+      core.term.check()
+      const atLock = Y.decodeStateVector(Y.encodeStateVector(core.room().doc))
+      from = Y.encodeStateVector(atLock)
+      stopLock = sendLock(core, current)
+      core.log('lock', { op: started.opId, kind: started.kind })
+      if (!await acked(core, current)) {
+        throw new Aborted('unanswered')
+      }
+      await cover(core, current)
+      from = since(atLock, ...[...current.acks.values()].map(ack => ack.sv))
+      const takenIn = takeIn(started, from)
+      taken = takenIn.taken
+      if (takenIn.starter) {
+        throw new Aborted('refused')
+      }
+      const ctx: OpContext = { core, started, cut: await cutSave(core, current, desc, addGone), go: goOnce(current) }
+      const settled = core.room().target
+      base = Y.encodeSnapshot(core.room().saved.snapshot)
+      await desc.before?.(ctx)
+      const ok = desc.action === 'go' ? await ctx.go() : true
+      core.term.check()
+      ok || await desc.failed?.(ctx)
+      if (!ok && current.done === undefined) {
+        throw new Aborted('undone')
+      }
+      const untouched = core.room().target
+      const own: Change = ok ? await desc.edit(ctx) : undefined
+      const moved = core.room().target
+      const folded = !own && current.folded && core.room().target === current.folded.target ? current.folded.fresh : undefined
+      core.term.check()
+      current.edited = true
+      const planned = (desc.takesOutTyping ? applyEdit : forkEdit)(core, own ?? (folded && { html: folded.html }), from, started.kind === 'keep' && own ? started.user : undefined)
+      const forked = planned.changed && !desc.takesOutTyping
+      if (planned.changed || taken?.changed || core.room().target !== settled || current.folded) {
+        landed = ['saved', 'nothing'].includes(await saveEdit(core, planned, holderFor(started), forked))
+      }
+      core.term.check()
+      if (forked) {
+        if (!landed) {
+          core.room().target === moved && core.retarget(untouched)
+          throw new Aborted('unsaved')
+        }
+        putEdit(core, planned)
+      }
+      edited = joined(taken, planned)
+      edited.changed && (last = edited)
+      await desc.after?.(ctx)
+      said = desc.notice(ctx) ?? (folded && edited.changed ? noticeOf('outside') : undefined)
     }
     catch (error) {
-      if (!(error instanceof Aborted)) {
-        throw error
-      }
-      core.log?.('abort', { op: started.opId, reason: error.message })
-      if (core.acting()) {
-        unlockSame(run)
-        failStarter(started, error.message)
-      }
+      reason = error instanceof Stopped ? 'stood down' : error instanceof Aborted ? error.message : error instanceof ReadFailed ? 'unreadable' : 'failed'
     }
     finally {
-      renew()
+      stopLock?.()
+      core.hold(holding())
       running = undefined
-      if ((run.drafted || run.moved) && live && live.room === cutRoom && core.acting()) {
-        const fresh = run.reads?.get(live)
-        core.spend(live, fresh && !fresh.gone ? fresh : undefined, !!run.moved)
-      }
-      versions.forEach(version => core.hold(version, false))
-      settleHandoff(started, run.movedTo !== undefined)
-      if (started.kind === 'handoff' || started.kind === 'moved') {
-        run.movedTo === undefined ? backoff.set(started.kind, { at: core.clock.now() }) : backoff.delete(started.kind)
-      }
     }
+    reason && core.log('abort', { op: started.opId, kind: started.kind, reason })
+    core.term.check()
+    reason === 'unsaved' && started.kind !== 'outside' && readAgain(core, addOutside, addGone)
+    if (!stopLock || !from) {
+      fail(started, reason ?? 'failed')
+      return false
+    }
+    if (!edited) {
+      fail(started, reason ?? 'failed')
+    }
+    else {
+      notice = said
+      started.kind === 'keep' && (!landed || current.folded) && fail(started, 'unsaved')
+    }
+    unlock(core, { opId: started.opId, ops, edited: edited ?? joined(taken, applyEdit(core, undefined, from)), base, takeOut: takeOutOf(taken), notice: edited && said, actor: started.person })
+    core.log('unlock', { op: started.opId, kind: started.kind })
+    edited && desc.readOnly && core.send({ type: 'gone' })
+    return !!edited
   }
 
-  function settleHandoff(started: Started, made: boolean) {
-    const waiting = handoffs.get(started.opId)
-    handoffs.delete(started.opId)
-    waiting?.settle(made)
-  }
-
-  function add(started: Started) {
+  function add(started: Started, key?: string, first = false) {
     if (seen.has(started.opId)) {
       return
     }
     seen.add(started.opId)
-    if (started.kind === 'handoff') {
-      let settle = (_made: boolean) => {}
-      const made = new Promise<boolean>(resolve => settle = resolve)
-      handoffs.set(started.opId, { made, settle })
-    }
-    queue.add({ id: started.opId, run: () => {
-      started.refused && refusing.delete(started.refused.room)
-      return run(started)
-    }, fail: (reason) => {
-      failStarter(started, reason)
-      settleHandoff(started, false)
-    } })
+    key && waiting.set(key, started)
+    const leave = () => key && waiting.get(key) === started && waiting.delete(key)
+    queue.add({
+      id: started.opId,
+      patient: !started.conn,
+      urgent: started.kind === 'refuse',
+      run: () => {
+        leave()
+        return run(started)
+      },
+      fail: (reason) => {
+        leave()
+        fail(started, reason)
+      },
+    }, first)
   }
 
-  function queueOnce(prefix: string, kind: Kind) {
-    const last = backoff.get(kind)
-    if (queue.waiting(job => job.id.startsWith(prefix)) || last?.timer) {
-      return
-    }
-    const go = () => {
-      last && (last.timer = undefined)
-      add({ opId: `${prefix}${core.clock.now()} ${++outsides}`, kind, iri: core.text.iri })
-    }
-    const wait = (last?.at ?? -Infinity) + RETRY_MS - core.clock.now()
-    wait > 0 ? (last!.timer = core.clock.after(wait, go)) : go()
+  const nextId = (kind: Kind) => `${kind} ${core.clock.now()} ${++made}`
+
+  function addOutside(fresh: Outside, first = false) {
+    const queued = waiting.get('outside')
+    queued ? queued.outside = fresh : add({ opId: nextId('outside'), kind: 'outside', outside: fresh }, 'outside', first)
+  }
+
+  function addGone() {
+    waiting.has('gone') || running?.started.kind === 'gone' || add({ opId: nextId('gone'), kind: 'gone' }, 'gone')
   }
 
   return {
-    start(message: Extract<Op, { type: 'start' }>) {
-      add({ opId: message.opId, kind: message.op.kind, op: message.op, server: message.server, conn: message.conn, person: message.person })
+    start(message) {
+      add({ opId: message.opId, kind: message.op.kind, op: message.op, server: message.server, conn: message.conn, person: message.person, user: message.user }, `start ${message.opId}`)
     },
-    refuse(room: string, clientIds: number[], undo: Uint8Array) {
-      const iri = parseRoom(room)?.iri
-      if (!iri) {
-        return
+    heard(message) {
+      const queued = waiting.get(`start ${message.opId}`)
+      if (message.type === 'done' && !message.ok && queued?.person === message.person) {
+        waiting.delete(`start ${message.opId}`)
+        queue.drop(job => job.id === message.opId)
+        return fail(queued, 'done')
       }
-      const waiting = refusing.get(room)
-      if (waiting?.refused) {
-        waiting.refused.clientIds = [...new Set([...waiting.refused.clientIds, ...clientIds])]
-        waiting.refused.undo = undo.length ? waiting.refused.undo.length ? Y.mergeUpdates([waiting.refused.undo, undo]) : undo : waiting.refused.undo
-        return
-      }
-      const started: Started = { opId: `${refuseOf(iri)}${core.clock.now()} ${++outsides}`, kind: 'refuse', iri, refused: { room, clientIds, undo } }
-      refusing.set(room, started)
-      add(started)
-    },
-    outside(iri: string) {
-      if (queue.waiting(job => job.id.startsWith(OUTSIDE))) {
-        return
-      }
-      add({ opId: `${OUTSIDE}${core.clock.now()} ${++outsides}`, kind: 'outside', iri })
-    },
-    handoff() {
-      handoffs.size || queueOnce(handoffOf(core.text.iri), 'handoff')
-      return [...handoffs.values()][0]?.made ?? Promise.resolve(false)
-    },
-    moved: () => queueOnce(movedOf(core.text.iri), 'moved'),
-    heard(message: Op) {
       const run = running
-      if (message.type === 'done' && run?.started.opId !== message.opId && seen.has(message.opId)) {
-        early.has(message.opId) || early.set(message.opId, message.ok)
-        return
-      }
-      if (!run || !('opId' in message) || message.opId !== run.started.opId) {
+      if (!run || message.opId !== run.started.opId) {
         return
       }
       if (message.type === 'ack') {
-        run.acks.set(message.server, new Set([...run.acks.get(message.server) ?? [], ...message.conns]))
+        let sv: Map<number, number>
+        let seen: Y.Snapshot
+        try {
+          sv = Y.decodeStateVector(message.sv)
+          seen = Y.decodeSnapshot(message.seen)
+        }
+        catch {
+          return
+        }
+        const known = run.acks.get(message.server)
+        const merged = new Map(known?.sv)
+        sv.forEach((clock, client) => merged.set(client, Math.max(clock, merged.get(client) ?? 0)))
+        run.acks.set(message.server, { conns: new Set([...known?.conns ?? [], ...message.conns]), sv: merged, seen: [...known?.seen ?? [], seen] })
       }
-      else if (message.type === 'reply' && !run.cut && run.rooms.has(message.room)) {
-        run.replies.set(message.conn, { room: message.room, update: message.update })
-      }
-      else if (message.type === 'done' && message.person === run.started.person && run.done === undefined) {
+      else if (message.person === run.started.person && run.done === undefined) {
         run.done = message.ok
       }
       run.poke()
     },
-    open: () => queue.open(),
-    stop: (reason: string) => queue.stop(reason),
+    outside(fresh) {
+      const now = running
+      if (now?.started.kind === 'outside' && !now.edited) {
+        now.started.outside = fresh
+      }
+      else {
+        addOutside(fresh)
+      }
+    },
+    gone: addGone,
+    refuse(conn, clientIds, undo, seen, copies = []) {
+      const queued = waiting.get(`refuse ${conn}`)?.refused
+      if (!queued) {
+        add({ opId: nextId('refuse'), kind: 'refuse', refused: { conn, clientIds, undo, seen: [seen], copies } }, `refuse ${conn}`)
+        refusing() && core.hold(true)
+        return
+      }
+      queued.seen.push(seen)
+      queued.copies = [...queued.copies, ...copies]
+      queued.clientIds = [...new Set([...queued.clientIds, ...clientIds])]
+      queued.undo = [queued.undo, undo].filter(update => update.length).reduce((all, update) => all.length ? Y.mergeUpdates([all, update]) : update, new Uint8Array())
+    },
+    open(outside) {
+      loaded = core.room().saved.y
+      outside && addOutside(outside, true)
+      queue.open()
+    },
+    stop: reason => queue.stop(reason),
     get running() {
-      return running?.started
+      return !!running
+    },
+    get notice() {
+      return notice
     },
   }
 }
-
-export type Pipeline = ReturnType<typeof createPipeline>

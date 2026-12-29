@@ -1,0 +1,495 @@
+import { describe, expect, test } from 'vitest'
+import * as Y from 'yjs'
+import { applyUnlock, deleteDraft, docOf, DRAFT, LIVE, restore, ROOM, texts } from '../../../../../test/utils/ops-core'
+import type { OpsWorld } from '../../../../../test/utils/ops-core'
+import { ready } from '../../../../../test/utils/ops-run'
+
+function onDraft() {
+  const made = ready({ draft: DRAFT, html: '<p>Draft words</p>', servers: ['a', 'b'] })
+  made.world.api.set(LIVE, { draft: false, version: 4, html: '<p>Live</p>' })
+  return made
+}
+
+function madeElsewhere(world: OpsWorld, html: string) {
+  world.api.set(LIVE, { ...world.api.get(LIVE)!, draftResource: DRAFT })
+  world.api.set(DRAFT, { draft: true, version: 1, html })
+}
+
+const theirs = (draft: boolean, version: number, html: string) => ({ gone: false as const, iri: draft ? DRAFT : LIVE, draft, version, html, row: undefined, item: {} })
+
+describe('delete draft', () => {
+  function deleting() {
+    const made = onDraft()
+    const atGo: number[] = []
+    made.world.onGo = (opId, person) => {
+      atGo.push(made.world.writes.length)
+      made.world.api.delete(DRAFT)
+      made.world.done(opId, true, person)
+    }
+    return { ...made, atGo }
+  }
+
+  test('writes the live version\'s row from the room before it asks for the delete', async () => {
+    const { world, atGo } = deleting()
+    world.peers.get('a')!.type('<p>Draft words typed</p>')
+    world.saving = async () => 'nothing'
+    world.start(deleteDraft())
+    await world.advance(2000)
+
+    expect([atGo, world.writes.map(({ iri, forVersion, html }) => [iri, forVersion, html]), texts.toHtml(docOf(world.writes[0]!.y))]).toEqual([
+      [1],
+      [[LIVE, 4, '<p>Draft words typed</p>'], [LIVE, 4, '<p>Live</p>']],
+      '<p>Draft words typed</p>',
+    ])
+  })
+
+  test.each(['refused', 'unknown'] as const)('whose live row write is %s never asks for the delete, and leaves the room and its target as they were', async (written) => {
+    const { world, atGo } = deleting()
+    world.core.writeRow = async () => written
+    world.start(deleteDraft())
+    await world.advance(2000)
+
+    expect([atGo, world.of('go'), world.html(), world.room.target.iri, world.of('fail').length]).toEqual([[], [], '<p>Draft words</p>', DRAFT, 1])
+  })
+
+  test('of a component that is gone never writes a row or asks for the delete', async () => {
+    const { world, atGo } = deleting()
+    world.api.delete(LIVE)
+    world.start(deleteDraft())
+    await world.advance(2000)
+
+    expect([atGo, world.of('go'), world.writes, world.html(), world.of('fail').length]).toEqual([[], [], [], '<p>Draft words</p>', 1])
+  })
+
+  test('puts the live version\'s text into the room as an edit, for everyone, with its notice (4)', async () => {
+    const { world, unlocked } = onDraft()
+    world.onGo = (opId, person) => {
+      world.api.delete(DRAFT)
+      world.done(opId, true, person)
+    }
+    world.start(deleteDraft())
+    await world.advance(2000)
+
+    expect([world.html(), applyUnlock(world.peers.get('b')!.doc, unlocked()!), world.room.target, unlocked()?.notice, world.writes.map(({ iri, forVersion, hash }) => [iri, forVersion, hash])]).toMatchObject([
+      '<p>Live</p>',
+      '<p>Live</p>',
+      { iri: LIVE, draft: false, version: 4 },
+      'Deleted by Ann',
+      [[LIVE, 4, texts.hash('<p>Draft words</p>')], [LIVE, 4, texts.hash('<p>Live</p>')]],
+    ])
+  })
+
+  test('then the next first edit never brings back the deleted draft\'s text (54, the server\'s side)', async () => {
+    const { world, unlocked } = onDraft()
+    world.onGo = (opId, person) => {
+      world.api.delete(DRAFT)
+      world.done(opId, true, person)
+    }
+    world.start(deleteDraft())
+    await world.advance(2000)
+    const b = world.peers.get('b')!
+    applyUnlock(b.doc, unlocked()!)
+    b.type('<p>Live again</p>')
+
+    expect([world.html(), texts.toHtml(docOf(world.writes.at(-1)!.y)), world.room.target.iri]).toEqual(['<p>Live again</p>', '<p>Live</p>', LIVE])
+  })
+})
+
+describe('restore', () => {
+  const restoring = (world: ReturnType<typeof ready>['world'], iri: string) => {
+    world.onGo = (opId, person) => {
+      world.api.set(iri, { ...world.api.get(iri)!, version: world.api.get(iri)!.version + 1, html: '<p>Earlier</p>' })
+      world.done(opId, true, person)
+    }
+  }
+
+  test('puts the restored text into the room as an edit, for everyone, with its notice (5)', async () => {
+    const { world, unlocked } = ready({ servers: ['a', 'b'] })
+    restoring(world, LIVE)
+    world.start(restore())
+    await world.advance(2000)
+
+    expect([world.html(), applyUnlock(world.peers.get('b')!.doc, unlocked()!), world.room.target.version, unlocked()?.notice]).toEqual(['<p>Earlier</p>', '<p>Earlier</p>', 2, 'Restored by Ann'])
+  })
+
+  test('its edit is credited to nobody, though an admin started it', async () => {
+    const { world } = ready({ servers: ['a', 'b'] })
+    restoring(world, LIVE)
+    world.start(restore(), { user: '/_api/users/ann' })
+    await world.advance(2000)
+
+    expect([world.credits.length > 0, world.credits.map(({ user }) => user)]).toEqual([true, world.credits.map(() => undefined)])
+  })
+
+  test('a restore naming the published IRI restores the draft that is being edited', async () => {
+    const { world } = onDraft()
+    restoring(world, DRAFT)
+    world.start(restore(LIVE))
+    await world.advance(2000)
+
+    expect([world.html(), world.room.target]).toMatchObject(['<p>Earlier</p>', { iri: DRAFT, version: 2 }])
+  })
+
+  test('a restore whose draft is deleted outside the editor before its edit puts the live text into the room, with the notice of a change from outside', async () => {
+    const { world, unlocked } = onDraft()
+    world.onGo = (opId, person) => {
+      world.api.delete(DRAFT)
+      world.done(opId, true, person)
+    }
+    world.start(restore(LIVE))
+    await world.advance(2000)
+
+    expect([world.html(), world.room.target, unlocked()?.notice]).toMatchObject(['<p>Live</p>', { iri: LIVE, draft: false, version: 4 }, 'Changed outside the editor (by Ann)'])
+  })
+
+  test('a restore of the published version being edited restores it even when a draft of it was made elsewhere meanwhile', async () => {
+    const { world, unlocked } = ready({ servers: ['a', 'b'] })
+    madeElsewhere(world, '<p>Theirs</p>')
+    restoring(world, LIVE)
+    world.start(restore())
+    await world.advance(2000)
+
+    expect([world.html(), world.room.target, unlocked()?.notice]).toMatchObject(['<p>Earlier</p>', { iri: LIVE, version: 2 }, 'Restored by Ann'])
+  })
+
+  test('a restore whose draft is deleted outside the editor and made again elsewhere before its edit puts the new draft into the room', async () => {
+    const { world } = onDraft()
+    world.onGo = (opId, person) => {
+      world.api.delete(DRAFT)
+      world.api.set(LIVE, { ...world.api.get(LIVE)!, draftResource: `${DRAFT}-again` })
+      world.api.set(`${DRAFT}-again`, { draft: true, version: 1, html: '<p>Again</p>' })
+      world.done(opId, true, person)
+    }
+    world.start(restore(LIVE))
+    await world.advance(2000)
+
+    expect([world.html(), world.room.target]).toMatchObject(['<p>Again</p>', { iri: `${DRAFT}-again`, draft: true, version: 1 }])
+  })
+
+  test('a restore whose draft and component are both deleted outside the editor before its edit changes nothing in the room', async () => {
+    const { world, unlocked } = onDraft()
+    const before = Y.encodeStateVector(world.doc)
+    world.onGo = (opId, person) => {
+      world.api.delete(DRAFT)
+      world.api.delete(LIVE)
+      world.done(opId, true, person)
+    }
+    world.start(restore(LIVE))
+    await world.advance(2000)
+
+    expect([Y.encodeStateVector(world.doc), world.retargets, unlocked()?.notice]).toEqual([before, [], undefined])
+  })
+
+  test('a restore of the version that isn\'t being edited changes nothing in the room (6)', async () => {
+    const { world, unlocked } = onDraft()
+    restoring(world, LIVE)
+    const before = Y.encodeStateVector(world.doc)
+    world.start({ kind: 'restore', iri: DRAFT, targetIri: '/_/components/text-published' })
+    await world.advance(2000)
+
+    expect([Y.encodeStateVector(world.doc), world.retargets, world.writes, unlocked()?.notice]).toEqual([before, [], [], undefined])
+  })
+})
+
+describe('outside', () => {
+  test('a draft made elsewhere becomes the room\'s text as an edit, with "changed outside", and later saves go to the draft (7)', async () => {
+    const { world, pipeline, unlocked } = ready()
+    madeElsewhere(world, '<p>Theirs</p>')
+    pipeline.outside(theirs(true, 1, '<p>Theirs</p>'))
+    await world.advance(2000)
+
+    expect([world.html(), unlocked()?.notice, world.room.target, world.writes.map(({ iri, forVersion }) => [iri, forVersion])]).toMatchObject([
+      '<p>Theirs</p>',
+      'Changed outside the editor (by Ann)',
+      { iri: DRAFT, draft: true, publishable: true, version: 1 },
+      [[DRAFT, 1]],
+    ])
+  })
+
+  test('a connector write landing while windows are open replaces what they see (55, the server\'s side)', async () => {
+    const { world, pipeline, unlocked } = ready({ servers: ['a', 'b'] })
+    world.state.history = undefined
+    pipeline.outside(theirs(false, 2, '<p>From the assistant</p>'))
+    await world.advance(2000)
+
+    expect([applyUnlock(world.peers.get('a')!.doc, unlocked()!), applyUnlock(world.peers.get('b')!.doc, unlocked()!), unlocked()?.notice]).toEqual(['<p>From the assistant</p>', '<p>From the assistant</p>', 'Changed outside the editor'])
+  })
+
+  test('a window whose unsaved words an outside write removed is sent what it needs to show them: they are past the base, in the prior, and gone after the edit (20, the server\'s side)', async () => {
+    const { world, pipeline, unlocked } = ready()
+    const a = world.peers.get('a')!
+    a.type('<p>Start unsaved</p>')
+    pipeline.outside(theirs(false, 2, '<p>Theirs</p>'))
+    await world.advance(2000)
+    const { base, prior } = unlocked()!
+    const own = Y.decodeStateVector(Y.encodeStateVector(a.doc)).get(a.doc.clientID)!
+
+    expect([
+      (Y.decodeSnapshot(base).sv.get(a.doc.clientID) ?? 0) < own,
+      texts.toHtml(Y.createDocFromSnapshot(world.doc, Y.decodeSnapshot(prior))),
+      applyUnlock(a.doc, unlocked()!),
+    ]).toEqual([true, '<p>Start unsaved</p>', '<p>Theirs</p>'])
+  })
+})
+
+describe('an outside write leaving the text as the room holds it', () => {
+  test('only moves the target and writes its row for the new version: no lock, no cut, no notice', async () => {
+    const { world, pipeline } = ready()
+    madeElsewhere(world, '<p>Start</p>')
+    pipeline.outside(theirs(true, 1, '<p>Start</p>'))
+    await world.advance(2000)
+
+    expect([world.sent, world.room.target, world.writes.map(({ iri, forVersion, hash }) => [iri, forVersion, hash]), world.html(), pipeline.notice]).toMatchObject([
+      [],
+      { iri: DRAFT, draft: true, version: 1, html: '<p>Start</p>', row: { forVersion: 1 } },
+      [[DRAFT, 1, texts.hash('<p>Start</p>')]],
+      '<p>Start</p>',
+      undefined,
+    ])
+  })
+
+  test('at a load whose row is stale only by version, moves the row on, quietly', async () => {
+    const { world, pipeline } = ready()
+    world.room.target = { ...world.room.target, version: 3, row: { iri: `${LIVE}/row`, version: 1, forVersion: 2, htmlHash: texts.hash('<p>Start</p>'), state: '', y: world.room.saved.y, gen: 0, lineage: 'lineage-1', term: 1, server: 'a', ops: 0 } }
+    pipeline.outside(theirs(false, 3, '<p>Start</p>'))
+    await world.advance(2000)
+
+    expect([world.of('lock').length, world.writes.map(({ forVersion }) => forVersion), world.room.target.row?.forVersion]).toEqual([0, [3], 3])
+  })
+
+  test('leaves unsaved typing alone when the write kept the HTML of the room\'s last save', async () => {
+    const { world, pipeline } = ready()
+    world.peers.get('a')!.type('<p>Start unsaved</p>')
+    pipeline.outside(theirs(false, 2, '<p>Start</p>'))
+    await world.advance(2000)
+
+    expect([world.of('lock').length, world.html(), world.room.target.version, texts.toHtml(docOf(world.writes[0]!.y))]).toEqual([0, '<p>Start unsaved</p>', 2, '<p>Start</p>'])
+  })
+})
+
+describe('a read of the room\'s own save whose answer hasn\'t come back', () => {
+  const ownRow = (world: OpsWorld, y: Uint8Array, html: string, version: number) => ({ iri: `${LIVE}/row`, version, forVersion: version, htmlHash: texts.hash(html), state: '', y, gen: 0, lineage: world.room.lineage, term: 1, server: 'a', ops: 0 })
+
+  test('is no change from outside: no lock, the words typed since stay, and the next save goes over that version', async () => {
+    const { world, pipeline } = ready()
+    const a = world.peers.get('a')!
+    a.type('<p>Start saved</p>')
+    const saved = ownRow(world, Y.encodeStateAsUpdate(world.doc), '<p>Start saved</p>', 2)
+    a.type('<p>Start saved since</p>')
+    pipeline.outside({ ...theirs(false, 2, '<p>Start saved</p>'), row: saved })
+    await world.advance(2000)
+
+    expect([world.of('lock').length, world.html(), world.room.target.version, world.room.saved.html, world.room.saved.y]).toEqual([0, '<p>Start saved since</p>', 2, '<p>Start saved</p>', saved.y])
+  })
+
+  test('read for a version the room already moved past changes nothing', async () => {
+    const { world, pipeline } = ready()
+    const a = world.peers.get('a')!
+    a.type('<p>Start saved</p>')
+    const saved = ownRow(world, Y.encodeStateAsUpdate(world.doc), '<p>Start saved</p>', 1)
+    world.room.target = { ...world.room.target, version: 3 }
+    pipeline.outside({ ...theirs(false, 1, '<p>Start saved</p>'), row: saved })
+    await world.advance(2000)
+
+    expect([world.of('lock').length, world.room.target.version, world.room.saved.html]).toEqual([0, 3, '<p>Start</p>'])
+  })
+
+  test('holding what the room doesn\'t is a change from outside', async () => {
+    const { world, pipeline } = ready()
+    const a = world.peers.get('a')!
+    const elsewhere = docOf(Y.encodeStateAsUpdate(world.doc))
+    elsewhere.transact(() => texts.replace(elsewhere, '<p>Start elsewhere</p>'))
+    a.type('<p>Start since</p>')
+    pipeline.outside({ ...theirs(false, 2, '<p>Start elsewhere</p>'), row: ownRow(world, Y.encodeStateAsUpdate(elsewhere), '<p>Start elsewhere</p>', 2) })
+    await world.advance(2000)
+
+    expect([world.of('lock').length, world.html()]).toEqual([1, '<p>Start elsewhere</p>'])
+  })
+
+  test('a draft discarded from outside becomes an outside op with its notice, never a moved target', async () => {
+    const { world, pipeline, unlocked } = ready()
+    const before = ownRow(world, world.room.saved.y, '<p>Start</p>', 1)
+    world.api.set(LIVE, { ...world.api.get(LIVE)!, row: before })
+    world.peers.get('a')!.type('<p>Start drafted</p>')
+    world.room.target = { iri: DRAFT, draft: true, publishable: true, version: 1, html: '<p>Start drafted</p>', row: undefined }
+    world.room.saved = { y: Y.encodeStateAsUpdate(world.doc), snapshot: Y.snapshot(world.doc), html: '<p>Start drafted</p>' }
+    pipeline.outside({ ...theirs(false, 1, '<p>Start</p>'), row: before })
+    await world.advance(2000)
+
+    expect([world.of('lock').length, world.html(), unlocked()?.notice, world.room.target.iri]).toEqual([1, '<p>Start</p>', 'Changed outside the editor (by Ann)', LIVE])
+  })
+
+  test('a write given up as unknown that lands after an outside read moved only the target is still the room\'s past', async () => {
+    const { world, pipeline } = ready()
+    const rowWrites: number[] = []
+    world.core.writeRow = async (target) => {
+      rowWrites.push(target.version)
+      return 'unknown' as const
+    }
+    const initial = world.room.saved
+    world.peers.get('a')!.type('<p>Start more</p>')
+    const given = Y.encodeStateAsUpdate(world.doc)
+    pipeline.outside(theirs(false, 2, '<p>Start more</p>'))
+    await world.advance(2000)
+    const afterMove = world.room.saved
+    world.peers.get('a')!.type('<p>Start more typed</p>')
+    pipeline.outside({ ...theirs(false, 3, '<p>Start more</p>'), row: ownRow(world, given, '<p>Start more</p>', 3) })
+    await world.advance(2000)
+
+    expect([afterMove === initial, world.of('lock').length, world.html(), world.room.target.version, world.room.saved.y === given, Y.equalSnapshots(world.room.saved.snapshot, Y.snapshot(docOf(given))), rowWrites]).toEqual([true, 0, '<p>Start more typed</p>', 3, true, true, [2]])
+  })
+
+  test.each([
+    ['on another lineage', { lineage: 'lineage-2' }],
+    ['with the hash of other HTML', { htmlHash: texts.hash('<p>Start other</p>') }],
+  ])('%s, even one the room holds all of, is a change from outside', async (_, other) => {
+    const { world, pipeline } = ready()
+    const a = world.peers.get('a')!
+    a.type('<p>Start saved</p>')
+    const saved = { ...ownRow(world, Y.encodeStateAsUpdate(world.doc), '<p>Start saved</p>', 2), ...other }
+    a.type('<p>Start saved since</p>')
+    pipeline.outside({ ...theirs(false, 2, '<p>Start saved</p>'), row: saved })
+    await world.advance(2000)
+
+    expect([world.of('lock').length, world.html(), world.room.saved.y === saved.y]).toEqual([1, '<p>Start saved</p>', false])
+  })
+
+  test('written for an earlier version than the one read is left to the rules for a change from outside', async () => {
+    const { world, pipeline } = ready()
+    const a = world.peers.get('a')!
+    a.type('<p>Start saved</p>')
+    const saved = ownRow(world, Y.encodeStateAsUpdate(world.doc), '<p>Start saved</p>', 2)
+    a.type('<p>Start saved since</p>')
+    pipeline.outside({ ...theirs(false, 3, '<p>Start saved</p>'), row: saved })
+    await world.advance(2000)
+
+    expect([world.of('lock').length, world.html()]).toEqual([1, '<p>Start saved</p>'])
+  })
+})
+
+describe('an outside write back to the room\'s last save, after an op whose row write was refused', () => {
+  test('only moves the target: that op never put its text into the room, and nothing saves it', async () => {
+    const { world, pipeline } = ready()
+    world.core.writeRow = (write => async (target, y, html) => target.version === 2 ? 'refused' as const : write(target, y, html))(world.core.writeRow)
+    pipeline.outside(theirs(false, 2, '<p>Start added</p>'))
+    await world.advance(2000)
+    pipeline.outside(theirs(false, 3, '<p>Start</p>'))
+    await world.advance(2000)
+
+    expect([world.of('lock').length, world.html(), world.room.target.version, world.saves.map(({ html }) => html)]).toEqual([1, '<p>Start</p>', 3, []])
+  })
+})
+
+describe('an outside write of the text an op put in, after that op\'s row write\'s outcome was unknown', () => {
+  test('only moves the target and writes the row it left behind for the new version: one lock, and nothing saves it', async () => {
+    const { world, pipeline } = ready()
+    world.core.writeRow = (write => async (target, y, html) => target.version === 2 ? 'unknown' as const : write(target, y, html))(world.core.writeRow)
+    pipeline.outside(theirs(false, 2, '<p>Start added</p>'))
+    await world.advance(2000)
+    pipeline.outside(theirs(false, 3, '<p>Start added</p>'))
+    await world.advance(2000)
+
+    expect([world.of('lock').length, world.html(), world.room.target.version, world.room.target.row?.forVersion, world.saves.map(({ html }) => html)]).toEqual([1, '<p>Start added</p>', 3, 3, []])
+  })
+})
+
+describe('an outside write that only moves the target', () => {
+  test.each(['refused', 'unknown'] as const)('whose row write is %s moves the target with no row', async (written) => {
+    const { world, pipeline } = ready()
+    world.core.writeRow = async () => written
+    pipeline.outside(theirs(false, 2, '<p>Start</p>'))
+    await world.advance(2000)
+
+    expect([world.of('lock').length, world.room.target.version, world.room.target.row]).toEqual([0, 2, undefined])
+  })
+})
+
+describe('an op\'s edit goes into the room only once it is saved', () => {
+  test('an owner standing down while the edit\'s row is written leaves the room without it', async () => {
+    const { world, pipeline } = ready()
+    let land: (row: 'unknown') => void = () => {}
+    world.core.writeRow = () => new Promise(resolve => land = resolve)
+    pipeline.outside(theirs(false, 2, '<p>Start added</p>'))
+    await world.advance(2000)
+    world.state.acting = false
+    land('unknown')
+    await world.advance(1000)
+
+    expect([world.html(), world.of('unlock')]).toEqual(['<p>Start</p>', []])
+  })
+
+  test('an edit whose row write is refused leaves the room and its target as they were, and the text is read again so the change still comes in', async () => {
+    const { world, pipeline, unlocked } = ready()
+    const write = world.core.writeRow
+    world.core.writeRow = async () => 'refused'
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>Start added</p>' })
+    pipeline.outside(theirs(false, 2, '<p>Start added</p>'))
+    await world.advance(1000)
+    const failed = [world.html(), world.room.target.version, unlocked()?.notice, world.logs.filter(({ event }) => event === 'abort').map(({ fields }) => fields?.reason)]
+    world.core.writeRow = write
+    await world.advance(5000)
+
+    expect([failed, world.html(), world.room.target.version]).toEqual([['<p>Start</p>', 1, undefined, ['unsaved']], '<p>Start added</p>', 2])
+  })
+
+  test('a save of the edit carries it, for the saver to put into the room with the API\'s cleaning in one change', async () => {
+    const { world } = ready()
+    const mine = docOf(world.room.saved.y)
+    mine.transact(() => texts.replace(mine, '<p>Mine</p>'))
+    world.start({ kind: 'keep', room: ROOM, update: Y.encodeStateAsUpdate(mine), seen: Y.encodeSnapshot(Y.snapshot(world.doc)) }, { server: 'a', conn: 'a1' })
+    await world.advance(2000)
+    const edit = world.saves.at(-1)?.input.edit
+    const room = docOf(Y.encodeStateAsUpdate(world.doc))
+
+    expect([world.html(), edit && (Y.applyUpdate(room, edit), texts.toHtml(room))]).toEqual(['<p>Mine</p>', '<p>Mine</p>'])
+  })
+
+  test('an edit whose save fails keeps a target the save itself moved to', async () => {
+    const { world } = ready()
+    world.saving = async (input) => {
+      if (input.html === world.room.saved.html) {
+        return 'nothing'
+      }
+      world.room.target = { ...world.room.target, iri: DRAFT, draft: true }
+      return 'failed'
+    }
+    const mine = docOf(world.room.saved.y)
+    mine.transact(() => texts.replace(mine, '<p>Mine</p>'))
+    world.start({ kind: 'keep', room: ROOM, update: Y.encodeStateAsUpdate(mine), seen: Y.encodeSnapshot(Y.snapshot(world.doc)) }, { server: 'a', conn: 'a1' })
+    await world.advance(2000)
+
+    expect([world.html(), world.room.target.iri]).toEqual(['<p>Start</p>', DRAFT])
+  })
+})
+
+describe('gone', () => {
+  test('locks, saves nothing, leaves the text, and notices everyone', async () => {
+    const { world, pipeline, unlocked } = ready()
+    const before = Y.encodeStateVector(world.doc)
+    pipeline.gone()
+    await world.advance(2000)
+
+    expect([world.of('lock').length, world.saves, world.writes, Y.encodeStateVector(world.doc), unlocked()?.notice]).toEqual([1, [], [], before, 'Deleted'])
+  })
+
+  test('after its unlock, tells every server to close the text\'s windows as gone, so none stays editable', async () => {
+    const { world, pipeline } = ready()
+    pipeline.gone()
+    await world.advance(2000)
+    const sent = world.sent.map(({ type }) => type)
+
+    expect([sent.slice(sent.indexOf('unlock')), world.of('gone')]).toEqual([['unlock', 'gone'], [{ type: 'gone' }]])
+  })
+
+  test('no other op closes the windows as gone', async () => {
+    const { world } = onDraft()
+    world.onGo = (opId, person) => {
+      world.api.delete(DRAFT)
+      world.done(opId, true, person)
+    }
+    world.start(deleteDraft())
+    await world.advance(2000)
+
+    expect([world.of('unlock').length, world.of('gone')]).toEqual([1, []])
+  })
+})

@@ -1,13 +1,16 @@
-// The site's own Hocuspocus over real sockets, with windows that sign in by cookie, over the one fake API through the module's server fetch.
+// The site's own Hocuspocus over real sockets, with windows that sign in by cookie, each asking the server for its editor ID first and naming it and any pairs it kept as the browser does, over the one fake API through the module's server fetch.
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { WebSocket, WebSocketServer } from 'ws'
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider'
-import type * as Y from 'yjs'
+import * as Y from 'yjs'
 import type { Collaboration } from '../../src/runtime/server/collaboration'
 import { decodeMessage } from '../../src/runtime/co-editing/protocol'
 import type { Messages } from '../../src/runtime/co-editing/protocol'
 import { createTexts } from '../../src/runtime/server/text/text'
+import { parseRoom } from '../../src/runtime/co-editing/room-name'
+import { pairOf } from '../../src/runtime/co-editing/shared-text'
+import type { Issued } from '../../src/runtime/co-editing/shared-text'
 import { createFakeCwaApi } from './fake-cwa-api'
 import type { FakeCwaApi } from './fake-cwa-api'
 
@@ -15,7 +18,7 @@ const realTimeout = globalThis.setTimeout
 
 export const HOST = 'site.test'
 export const LIVE = '/_api/component/html_contents/1'
-export const roomOf = (iri = LIVE, epoch = 0) => `${HOST}${iri}#html@${epoch}`
+export const roomOf = (iri = LIVE, gen = 0) => `${HOST}${iri}#html@${gen}`
 export const texts = createTexts([])
 
 export function fakeApi(html = '<p>Start</p>') {
@@ -54,21 +57,29 @@ export async function serve(collaboration: Collaboration) {
   const url = `ws://127.0.0.1:${(http.address() as AddressInfo).port}`
   const windows: HocuspocusProvider[] = []
 
-  function open(cookie: string, { name = roomOf(), host = HOST, document }: { name?: string, host?: string, document?: Y.Doc } = {}) {
+  async function open(cookie: string, { name = roomOf(), host = HOST, document = new Y.Doc(), socket: shared, pairs = [] }: { name?: string, host?: string, document?: Y.Doc, socket?: HocuspocusProvider, pairs?: string[] } = {}) {
+    const room = parseRoom(name)!
+    const issued = await collaboration.issue({ site: host, cookie, iri: room.iri, field: room.field, gen: room.gen, address: '127.0.0.1' })
+    const pair = typeof issued === 'object' ? pairOf(issued) : undefined
+    pair && (document.clientID = (issued as Issued).clientId)
     const Signed = class extends WebSocket {
       constructor(address: string) {
         super(address, { headers: { 'cookie': cookie, 'x-forwarded-host': host } })
       }
     }
-    const socket = new HocuspocusProviderWebsocket({ url, WebSocketPolyfill: Signed, maxAttempts: 1 })
-    const provider = new HocuspocusProvider({ websocketProvider: socket, name, ...document && { document } })
+    const socket = shared?.configuration.websocketProvider ?? new HocuspocusProviderWebsocket({ url, WebSocketPolyfill: Signed, maxAttempts: 1 })
+    const provider: HocuspocusProvider = new HocuspocusProvider({ websocketProvider: socket, name, sessionAwareness: true, token: [...pair ? [pair] : [], ...pairs].join(','), document })
     provider.attach()
-    const window = Object.assign(provider, { heard: [] as string[], told: [] as Messages['toWindow'][], refused: false })
+    const window = Object.assign(provider, { pair, heard: [] as string[], told: [] as Messages['toWindow'][], refused: false, refusedWith: undefined as string | undefined, closedWith: undefined as string | undefined })
+    provider.on('close', ({ event }: { event?: { reason?: string } }) => window.closedWith ??= event?.reason)
     provider.on('stateless', ({ payload }: { payload: string }) => {
       const message = decodeMessage('toWindow', payload)
       message ? window.told.push(message) : window.heard.push(payload)
     })
-    provider.on('authenticationFailed', () => window.refused = true)
+    provider.on('authenticationFailed', ({ reason }: { reason: string }) => {
+      window.refused = true
+      window.refusedWith ??= reason
+    })
     windows.push(provider)
     return window
   }

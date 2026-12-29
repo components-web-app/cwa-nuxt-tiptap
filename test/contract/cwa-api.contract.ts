@@ -16,6 +16,7 @@ export interface ContractApi {
   components: string
   plainComponents?: string
   pageData?: () => Promise<string>
+  me?: string
   missing: () => Promise<string>
   racesNextState?: () => void
 }
@@ -47,6 +48,19 @@ export function cwaApiContract(name: string, subject: () => Promise<ContractApi>
       const state = (owner: Record<string, string>, field = 'html', body: Record<string, unknown> = {}) => admin(STATES, { method: 'POST', headers: JSON_LD, body: { ...owner, field, state: 'AQID', htmlHash: 'abc', forVersion: 1, ...body } })
       return { api, admin, fields, published, withDraft, state }
     }
+
+    describe('the signed-in user, at /me', () => {
+      test('names the person a cookie signs in by an @id, the same on each request and another for another person, and is 401 with no cookie', async () => {
+        const { api } = await arrange()
+        if (!api.me || !api.user) {
+          return
+        }
+        const [first, again, other] = [await api.fetchFor(api.admin)(api.me), await api.fetchFor(api.admin)(api.me), await api.fetchFor(api.user)(api.me)]
+        const { status } = await refusal(api.fetchFor('')(api.me))
+
+        expect([typeof first['@id'], first['@id'] === again['@id'], first['@id'] === other['@id'], status]).toEqual(['string', true, false, 401])
+      })
+    })
 
     describe('IfMatchTest, on a component that is not publishable', () => {
       async function plain() {

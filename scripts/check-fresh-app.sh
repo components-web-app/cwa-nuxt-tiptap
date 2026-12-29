@@ -40,7 +40,7 @@ providers="$(grep -lr HocuspocusProvider .output/public/_nuxt | xargs -n1 basena
 
 node -e "require('node:http').createServer((_, res) => res.setHeader('content-type', 'application/ld+json').end('{\"member\":[]}')).listen(3312, '127.0.0.1')" &
 servers="$!"
-PORT="$port" node .output/server/index.mjs > "$work/server.log" 2>&1 &
+NUXT_CWA_COLLABORATION_SECRET="the secret of the fresh app's one server" PORT="$port" node .output/server/index.mjs > "$work/server.log" 2>&1 &
 servers="$servers $!"
 tries=0
 until curl -sf "http://127.0.0.1:$port/field" > "$work/page.html"; do

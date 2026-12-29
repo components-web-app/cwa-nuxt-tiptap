@@ -1,12 +1,15 @@
-import { describe, expect, test, vi } from 'vitest'
+import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
 import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
-import { createTypists } from './typists'
+import { acceptedIfWhole } from '../text/update-guard'
+import { createTypists } from './unsaved'
 import { connectionOf, connectionOrigin } from '../../../../test/utils/fake-rooms'
 import { createOwnerSite, LIVE, SITE, typeInto } from '../../../../test/utils/owner-site'
 import type { OwnerSite } from '../../../../test/utils/owner-site'
 import type { HeldMessage } from '../../../../test/utils/fake-redis'
-import { decodeStateBlob, encodeStateBlob } from '../text/state-blob'
+import { decodeBlob } from '../../../../test/utils/signed-blobs'
+import { userOf } from '../../../../test/utils/fake-cwa-api'
+import { sizeOf } from '../../co-editing/delete-sets'
 
 const OP = `${SITE}:op:${LIVE}#html`
 
@@ -42,29 +45,40 @@ function typist() {
   const doc = new Y.Doc()
   const claims: string[] = []
   const typists = createTypists({ connectionOf, claim: conn => claims.push(conn) })
-  typists.watch('c', 'room', doc)
+  typists.watch('c', { room: 'room', doc, ids: new Set() })
   const type = (word: string, clientID = doc.clientID) => {
     const window = new Y.Doc()
     window.clientID = clientID
     Y.applyUpdate(window, Y.encodeStateAsUpdate(doc))
     typeInto(window, word)
-    Y.applyUpdate(doc, Y.encodeStateAsUpdate(window, Y.encodeStateVector(doc)), connectionOrigin('c'))
+    const update = Y.encodeStateAsUpdate(window, Y.encodeStateVector(doc))
+    Y.applyUpdate(doc, update, connectionOrigin('c', acceptedIfWhole(doc, update)))
   }
   return { doc, claims, typists, type, snapshot: () => Y.encodeSnapshot(Y.snapshot(doc)) }
 }
 
 describe('claims and saved', () => {
-  test('a relay sends `typed` once per connection and room after its last covering `saved`', async () => {
+  test('every change a window makes sends the owner its credit, with its user, a higher count, and what it changed since the last save that held it', async () => {
     const { site, bob, heard } = await ready()
-    bob.type('one')
-    bob.type('two')
-    await site.advance(100)
-    bob.type('three')
+    const credits = () => heard.filter(({ type, conn }) => type === 'typed' && conn === bob.id)
+    const seen: Record<string, any>[] = []
+    const after = async (change: () => void) => {
+      change()
+      await site.settle()
+      seen.push(credits().at(-1)!)
+    }
+    await after(() => bob.type('one'))
+    await after(() => bob.erase(2))
     await site.advance(3000)
-    bob.type('four')
-    await site.advance(3000)
+    await after(() => bob.type('three'))
+    const typed = (message: Record<string, any>) => Y.decodeSnapshot(message.credit).sv.has(bob.doc.clientID)
+    const erased = (message: Record<string, any>) => sizeOf(Y.decodeSnapshot(message.credit).ds)
 
-    expect(heard.filter(({ type }) => type === 'typed').map(({ conn, room }) => [conn, room])).toEqual([[bob.id, bob.room], [bob.id, bob.room]])
+    expect(seen.map(message => [message.user, message.room, message.seq > (seen[seen.indexOf(message) - 1]?.seq ?? 0), typed(message), erased(message)])).toEqual([
+      [userOf('bob'), bob.room, true, true, 0],
+      [userOf('bob'), bob.room, true, true, 2],
+      [userOf('bob'), bob.room, true, true, 0],
+    ])
   })
 
   test('`saved` carries the snapshot of the state that was written', async () => {
@@ -81,7 +95,7 @@ describe('claims and saved', () => {
 
     expect([Y.equalSnapshots(Y.decodeSnapshot(saved.snapshot), Y.snapshot(stored)), saved.version, saved.room]).toEqual([false, version + 1, alice.room])
     const written = new Y.Doc()
-    Y.applyUpdate(written, decodeStateBlob((site.writes().at(-2)!.request.body as { collaborationStates: { html: { state: string } } }).collaborationStates.html.state)!.y)
+    Y.applyUpdate(written, decodeBlob(...(({ state, htmlHash }) => [state, htmlHash] as const)((site.writes().at(-2)!.request.body as { collaborationStates: { html: { state: string, htmlHash: string } } }).collaborationStates.html))!.y)
     expect(Y.equalSnapshots(Y.decodeSnapshot(saved.snapshot), Y.snapshot(written))).toBe(true)
   })
 
@@ -115,7 +129,8 @@ describe('claims and saved', () => {
     const before = snapshot()
     const line = (window.getXmlFragment('default').get(0) as Y.XmlElement).get(0) as Y.XmlText
     line.delete(0, 2)
-    Y.applyUpdate(doc, Y.encodeStateAsUpdate(window, Y.encodeStateVector(doc)), connectionOrigin('c'))
+    const update = Y.encodeStateAsUpdate(window, Y.encodeStateVector(doc))
+    Y.applyUpdate(doc, update, connectionOrigin('c', acceptedIfWhole(doc, update)))
 
     expect([typists.claimed('c'), typists.saved('room', before), typists.claimed('c'), typists.saved('room', snapshot()), typists.claimed('c')]).toEqual([true, ['c'], true, [], false])
   })
@@ -131,19 +146,6 @@ describe('claims and saved', () => {
     const missingFirst = Y.encodeSnapshot(Y.createSnapshot(Y.snapshot(later).ds, new Map([[12, Y.getState(later.store, 12)]])))
 
     expect([typists.saved('room', missingFirst), typists.claimed('c'), typists.saved('room', Y.encodeSnapshot(Y.snapshot(later))), typists.claimed('c')]).toEqual([['c'], true, [], false])
-  })
-
-  test('a claim naming an old room is answered `moved(epoch)` to its relay', async () => {
-    const moved = vi.fn()
-    const site = await createOwnerSite({ state: { state: encodeStateBlob({ y: Y.encodeStateAsUpdate(new Y.Doc()), epoch: 2, term: 1 }), htmlHash: 'h', version: 1 }, relayHooks: () => ({ moved }) })
-    await site.open('a', 'alice')
-    await site.advance(1000)
-    const stale = await site.open('b', 'bob', { epoch: 1 })
-    const atJoin = moved.mock.calls.length
-    stale.type('late')
-    await site.advance(100)
-
-    expect([atJoin, moved.mock.calls.slice(atJoin)]).toEqual([1, [[[stale.id], 2]]])
   })
 
   test('on `owner(term)`, each relay resends every open claim to the new owner', async () => {
@@ -164,6 +166,12 @@ describe('claims and saved', () => {
     site.redis.messages.hold()
     const toA = ({ channel, message, to }: HeldMessage) => to.startsWith('a:') ? channel === OP && decodeMessage('op', message)?.type === 'here' : channel.startsWith('hocuspocus:') && to === 'rooms:a'
     const bob = await site.open('b', 'bob')
+    const roomState = ({ channel, message, to }: HeldMessage) => channel.startsWith('hocuspocus:') && (to === 'rooms:b' || JSON.parse(message).ask === true)
+    for (let round = 0; round < 3; round++) {
+      site.redis.messages.deliver(roomState)
+      await site.settle()
+    }
+    await bob.joined
     bob.type('bob')
     alice.close()
     await passing(site, 6000, toA)
@@ -230,6 +238,30 @@ describe('claims and saved', () => {
     const next = site.writes().find(({ at }) => at >= reread.at)!
 
     expect([reread.at - askedAt! >= 9_900 && reread.at - askedAt! <= 10_200, next.request.headers.cookie, next.at - reread.at < 100, site.stored()]).toEqual([true, 'carol', true, '<p>Start carol bob</p>'])
+  })
+
+  test('a relay that dies after its write landed leaves the owner a lost answer, which it settles as its own save, told to the windows as saved, with no lock and nothing saved twice', async () => {
+    const reports: string[] = []
+    const site = await createOwnerSite({ servers: ['a', 'b', 'c'], hooks: () => ({ report: (_room, message) => reports.push(message) }) })
+    await site.open('a', 'alice')
+    await site.advance(1000)
+    const carol = await site.open('c', 'carol')
+    const bob = await site.open('b', 'bob')
+    await site.advance(1000)
+    const heard = heardOn(site)
+    site.fault(call => call.server === 'b' && call.request.method === 'PATCH' && !call.url.includes('collaboration_states'), { landsAt: 50, delay: 60_000 })
+    bob.type('bob')
+    await site.advance(600)
+    await site.crash('b')
+    reports.length = 0
+    await site.advance(15_000)
+    const told = reports.map(message => Object.keys(JSON.parse(message))[0])
+    const settled = site.writes().length
+    carol.type('carol')
+    await site.advance(3000)
+    const after = site.writes().slice(settled).filter(({ url }) => !url.includes('collaboration_states'))
+
+    expect([heard.filter(({ type }) => type === 'lock').length, told.includes('saved'), site.stored(), after.map(({ request }) => request.headers.cookie)]).toEqual([0, true, '<p>Start bob carol</p>', ['carol']])
   })
 
   test('a live relay whose two answers were lost is tried again 30 s later, and its typist\'s next words are saved with their own cookie', async () => {
@@ -332,7 +364,7 @@ describe('claims and saved', () => {
     site.fault(({ request }) => request.method === 'PATCH', 'lost')
     alice.type('lost')
     await site.advance(1000)
-    const { saved } = site.owner('a')!.version(LIVE)!
+    const { saved } = site.owner('a')!.room()!
     const doc = new Y.Doc()
     Y.applyUpdate(doc, landed)
 

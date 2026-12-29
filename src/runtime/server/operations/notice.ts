@@ -1,5 +1,7 @@
 // Words the notice an operation leaves on every window but its actor's, naming the newest change-history entry's person or agent when there is one.
-export type NoticeKind = 'publish' | 'delete' | 'restore' | 'keep' | 'outside' | 'refuse'
+import type { OwnerCore } from '../owner/core'
+
+export type NoticeKind = 'publish' | 'delete' | 'restore' | 'keep' | 'outside' | 'refuse' | 'gone'
 
 export function noticeOf(kind: NoticeKind, name?: string) {
   switch (kind) {
@@ -15,12 +17,20 @@ export function noticeOf(kind: NoticeKind, name?: string) {
       return name ? `Changed outside the editor (by ${name})` : 'Changed outside the editor'
     case 'refuse':
       return name ? `Edit access removed for ${name}` : 'Edit access removed'
+    case 'gone':
+      return 'Deleted'
   }
 }
 
 interface Entry { user?: { username?: string | null } | null, agent?: { name?: string | null } | null }
 
-export function nameIn(body: unknown) {
+function nameIn(body: unknown) {
   const newest = ((body ?? {}) as { entries?: Entry[] }).entries?.[0]
   return newest?.user?.username || newest?.agent?.name || undefined
+}
+
+export async function nameFor(core: Pick<OwnerCore, 'text' | 'request'>) {
+  const iri = core.text.iri
+  const answer = await core.request({ kind: 'history', iri, background: true }, iri).catch(() => ({ status: 0, body: undefined }))
+  return answer.status >= 200 && answer.status < 300 ? nameIn(answer.body) : undefined
 }

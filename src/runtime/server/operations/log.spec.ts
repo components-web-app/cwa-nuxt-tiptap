@@ -1,38 +1,66 @@
 import { describe, expect, test } from 'vitest'
-import { createOwnerSite } from '../../../../test/utils/owner-site'
-import { answersLocks, restore, runOp } from '../../../../test/utils/owner-ops'
+import { DRAFT, LIVE, publish, restore } from '../../../../test/utils/ops-core'
+import { ready } from '../../../../test/utils/ops-run'
+
+const SECRET = 'cookie=secret-session'
+
+function logged(world: ReturnType<typeof ready>['world']) {
+  return world.logs.map(({ event, fields }) => [event, fields?.op, fields?.kind, fields?.reason])
+}
 
 describe('the log', () => {
-  test('the lease, fence, lock, cut, save, seed, unlock, abort and stand-down are logged, never text or cookies', async () => {
-    const lines: [string, Record<string, unknown>][] = []
-    const site = await createOwnerSite({ hooks: () => ({ log: (event, fields = {}) => lines.push([event, fields]) }) })
-    const alice = answersLocks(await site.open('a', 'secret-cookie'))
-    await site.advance(1000)
-    alice.type('private')
-    await runOp(site, 'b', restore(), () => {
-      site.api.live = { html: '<p>Hidden words</p>', version: site.api.live.version + 1 }
-    })
-    const again = answersLocks(await site.open('a', 'secret-cookie'))
-    site.fault(({ request }) => request.method === 'PATCH', 422)
-    again.type('more')
-    await runOp(site, 'b', restore(), () => {}, { opId: 'op-2' })
-    site.clock.pause('a')
-    site.redis.messages.hold()
-    await site.advance(16_000)
-    await site.clock.resume('a')
-    const text = JSON.stringify(lines)
+  test('lock, cut, unlock and abort are logged with the op, its kind and the reason', async () => {
+    const { world } = ready({ servers: ['a', 'b'] })
+    world.peers.get('b')!.hold = true
+    world.peers.get('b')!.type('<p>Start late</p>')
+    world.start(restore())
+    await world.advance(5000)
+    world.peers.get('b')!.hold = false
+    world.peers.get('b')!.deliver()
+    world.saving = async () => 'failed'
+    world.peers.get('a')!.type('<p>Start more</p>')
+    world.start(restore(), { opId: 'op-2' })
+    await world.advance(5000)
 
-    expect([[...new Set(lines.map(([event]) => event))].sort(), /private|Hidden|more|secret|cookie|Start/.test(text)]).toEqual([['abort', 'cut', 'fence', 'lease', 'lock', 'saved', 'seed', 'stand-down', 'unlock'], false])
+    expect(logged(world)).toEqual([
+      ['lock', 'op-1', 'restore', undefined],
+      ['cut', 'op-1', 'restore', undefined],
+      ['unlock', 'op-1', 'restore', undefined],
+      ['lock', 'op-2', 'restore', undefined],
+      ['abort', 'op-2', 'restore', 'failed'],
+      ['unlock', 'op-2', 'restore', undefined],
+    ])
   })
 
-  test('every lock logged has its unlock logged, also one on the same epoch', async () => {
-    const lines: [string, Record<string, unknown>][] = []
-    const site = await createOwnerSite({ hooks: () => ({ log: (event, fields = {}) => lines.push([event, fields]) }) })
-    answersLocks(await site.open('a', 'alice'))
-    await site.advance(1000)
-    await runOp(site, 'b', restore())
-    const of = (event: string) => lines.filter(([name]) => name === event).map(([, fields]) => fields.op)
+  test('every lock logged has its unlock logged, an aborted one\'s too', async () => {
+    const { world } = ready({ servers: ['a', 'b'] })
+    world.peers.get('b')!.silent = true
+    world.start(restore())
+    await world.advance(5000)
+    world.peers.get('b')!.silent = false
+    world.start(restore(), { opId: 'op-2' })
+    await world.advance(5000)
+    const opsOf = (event: string) => world.logs.filter(entry => entry.event === event).map(({ fields }) => fields?.op)
 
-    expect([of('lock'), of('unlock')]).toEqual([['op-1'], ['op-1']])
+    expect([opsOf('lock'), opsOf('unlock'), opsOf('abort')]).toEqual([['op-1', 'op-2'], ['op-1', 'op-2'], ['op-1']])
+  })
+
+  test('nothing logged ever holds the text, its HTML, a Yjs update or a cookie', async () => {
+    const { world, pipeline } = ready({ draft: DRAFT, html: '<p>Private words</p>' })
+    world.state.typist = { server: 'a', conn: SECRET }
+    world.peers.get('a')!.type('<p>Private words typed</p>')
+    world.onGo = (opId, person) => {
+      world.api.set(LIVE, { draft: false, version: 2, html: '<p>Private words published</p>' })
+      world.api.delete(DRAFT)
+      world.done(opId, true, person)
+    }
+    world.start(publish(), { conn: SECRET, person: SECRET })
+    await world.advance(3000)
+    pipeline.outside({ gone: false, iri: LIVE, draft: false, version: 3, html: '<p>Private outside</p>', row: undefined, item: {} })
+    pipeline.outside({ gone: false, iri: LIVE, draft: false, version: 4, html: '<p>Private outside</p>', row: undefined, item: {} })
+    await world.advance(3000)
+    const values = world.logs.flatMap(({ event, fields }) => [event, ...Object.values(fields ?? {})])
+
+    expect([values.length > 0, values.filter(value => typeof value === 'string' && /private|secret|<p>/i.test(value)), values.filter(value => typeof value === 'object' && value !== null)]).toEqual([true, [], []])
   })
 })

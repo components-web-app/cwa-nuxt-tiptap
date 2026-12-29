@@ -1,6 +1,9 @@
+import { createHmac } from 'node:crypto'
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { decodeStateBlob, encodeStateBlob, STATE_LIMIT, StateTooLarge } from './state-blob'
+import { createStateBlobs, STATE_LIMIT, StateTooLarge } from './state-blob'
+import type { StateBlob } from './state-blob'
+import { TEST_SECRET } from '../../../../test/utils/signed-blobs'
 
 function update(text: string) {
   const doc = new Y.Doc()
@@ -8,42 +11,112 @@ function update(text: string) {
   return Y.encodeStateAsUpdate(doc)
 }
 
+const TEXT = { site: 'example.com', iri: '/_api/component/html_contents/1', field: 'html' }
+const HASH = 'hash-of-the-html'
+const blobs = createStateBlobs(TEST_SECRET).of(TEXT)
+const encode = (blob: StateBlob) => blobs.encode(blob, HASH)
+const decode = (state: string | null | undefined) => blobs.decode(state, HASH)
+
+const blobOf = (y: Uint8Array, more: Partial<StateBlob> = {}): StateBlob => ({ y, gen: 0, lineage: 'l-1', term: 9, server: 'server-a', ops: 4, ...more })
+
+const FIELDS = { y: 'AAA=', gen: 0, lineage: 'l', term: 1, server: 's', ops: 0 }
+
+function signed(fields: Record<string, unknown>, secret = TEST_SECRET) {
+  return JSON.stringify({ ...fields, signature: createHmac('sha256', secret).update(JSON.stringify({ ...TEXT, htmlHash: HASH, ...fields })).digest('base64url') })
+}
+
 describe('the blob a version\'s row holds in its state', () => {
-  test('holds the Yjs state, the epoch and the term, and reads back as them', () => {
-    const blob = { y: update('Hello'), epoch: 4, term: 9 }
+  test('holds the Yjs state, its generation and lineage, the term and the server that wrote it and the op count, and reads back as them', () => {
+    const blob = blobOf(update('Hello'), { gen: 2 })
 
-    expect(decodeStateBlob(encodeStateBlob(blob))).toEqual(blob)
+    expect(decode(encode(blob))).toEqual(blob)
   })
 
-  test('a live version\'s blob names the draft its room is edited beside, and reads back with it', () => {
-    const blob = { y: update('Hello'), epoch: 2, term: 3, beside: '/_api/component/html_contents/1-draft-1' }
-
-    expect([decodeStateBlob(encodeStateBlob(blob)), decodeStateBlob(JSON.stringify({ y: 'AAA=', epoch: 0, term: 1, beside: 4 }))]).toEqual([blob, undefined])
+  test('holds nothing else beside its signature, so nothing in it can lock a text', () => {
+    expect(Object.keys(JSON.parse(encode(blobOf(update('A'))))).sort()).toEqual(['gen', 'lineage', 'ops', 'server', 'signature', 'term', 'y'])
   })
 
-  test('holds nothing else, so nothing in it can lock a text', () => {
-    expect(Object.keys(JSON.parse(encodeStateBlob({ y: update('A'), epoch: 0, term: 1 }))).sort()).toEqual(['epoch', 'term', 'y'])
+  test('is signed with an HMAC-SHA256 of everything else in it, its text\'s site, published IRI and field, and the hash of the HTML its row names, under the site\'s secret', () => {
+    const state = encode(blobOf(update('A')))
+    const { signature, ...rest } = JSON.parse(state)
+
+    expect(state).toBe(signed(rest))
+  })
+
+  test('signed under the same secret by another server, reads back', () => {
+    const blob = blobOf(update('Hello'))
+
+    expect(createStateBlobs(TEST_SECRET).of({ ...TEXT }).decode(encode(blob), HASH)).toEqual(blob)
+  })
+
+  test('signed under another secret, reads as no blob', () => {
+    const blob = blobOf(update('Hello'))
+
+    expect(createStateBlobs('another secret, of at least 32 characters').of(TEXT).decode(encode(blob), HASH)).toBeUndefined()
+  })
+
+  test.each([
+    ['site', { ...TEXT, site: 'other.example.com' }],
+    ['published IRI', { ...TEXT, iri: '/_api/component/html_contents/2' }],
+    ['field', { ...TEXT, field: 'summary' }],
+  ])('signed for a text of another %s, reads as no blob', (_name, text) => {
+    expect(createStateBlobs(TEST_SECRET).of(text).decode(encode(blobOf(update('Hello'))), HASH)).toBeUndefined()
+  })
+
+  test('signed beside the hash of other HTML, reads as no blob', () => {
+    expect(blobs.decode(encode(blobOf(update('Hello'))), 'hash-of-other-html')).toBeUndefined()
+  })
+
+  test.each([
+    ['y', update('Changed')],
+    ['gen', 1],
+    ['lineage', 'l-2'],
+    ['term', 10],
+    ['server', 'server-b'],
+    ['ops', 5],
+  ])('with its %s changed after it was signed, reads as no blob', (field, value) => {
+    const state = JSON.parse(encode(blobOf(update('Hello'))))
+    const changed = JSON.parse(encode(blobOf(update('Hello'), { [field]: value })))
+
+    expect(decode(JSON.stringify({ ...state, [field]: changed[field] }))).toBeUndefined()
+  })
+
+  test.each([
+    ['no signature', JSON.stringify(FIELDS)],
+    ['a signature that is not text', JSON.stringify({ ...FIELDS, signature: 1 })],
+    ['a signature cut short', signed(FIELDS).replace(/.{2}"\}$/, '"}')],
+    ['a signature with more after it', signed(FIELDS).replace(/"\}$/, 'AA"}')],
+  ])('a blob with %s reads as no blob', (_reason, state) => {
+    expect(decode(state)).toBeUndefined()
+  })
+
+  test('a signed blob of the form these tests build reads back, so each refusal below is for its one fault', () => {
+    expect(decode(signed(FIELDS))).toEqual({ ...FIELDS, y: new Uint8Array([0, 0]) })
   })
 
   test.each([
     ['no state', undefined],
     ['an empty state', ''],
-    ['the alpha form of a row', JSON.stringify({ cwa: 3, versions: { '/_api/component/html_contents/1': { doc: 'AAA=', ledger: { claims: [] } } } })],
     ['text that is not JSON', 'AQID'],
-    ['a state that is not base64', JSON.stringify({ y: 'not base64!', epoch: 0, term: 1 })],
-    ['an epoch that is text', JSON.stringify({ y: 'AAA=', epoch: '0', term: 1 })],
-    ['a negative term', JSON.stringify({ y: 'AAA=', epoch: 0, term: -1 })],
-    ['no term', JSON.stringify({ y: 'AAA=', epoch: 0 })],
+    ['a blob of a version\'s room, with an epoch and no lineage', signed({ y: 'AAA=', epoch: 0, term: 1 })],
+    ['a state that is not base64', signed({ ...FIELDS, y: 'not base64!' })],
+    ['a generation that is text', signed({ ...FIELDS, gen: '0' })],
+    ['an empty lineage', signed({ ...FIELDS, lineage: '' })],
+    ['no server', signed({ ...FIELDS, server: undefined })],
+    ['a negative term', signed({ ...FIELDS, term: -1 })],
+    ['an op count that is not whole', signed({ ...FIELDS, ops: 1.5 })],
   ])('%s reads as no blob', (_reason, state) => {
-    expect(decodeStateBlob(state)).toBeUndefined()
+    expect(decode(state)).toBeUndefined()
   })
 
   test('a blob of exactly 8 MB is written, and one a character longer is refused before the API sees it, naming its size', () => {
-    const y = new Uint8Array(6_291_435)
-    const whole = encodeStateBlob({ y, epoch: 10, term: 0 })
+    const y = new Uint8Array(6_291_000)
+    const short = encode(blobOf(y, { lineage: 'x', ops: 10 })).length
+    const lineage = 'x'.repeat(1 + STATE_LIMIT - short)
+    const whole = encode(blobOf(y, { lineage, ops: 10 }))
     const refused = (() => {
       try {
-        return encodeStateBlob({ y, epoch: 100, term: 0 })
+        return encode(blobOf(y, { lineage, ops: 100 }))
       }
       catch (error) {
         return error

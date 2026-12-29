@@ -1,4 +1,7 @@
-// An in-memory Redis for the owner's lease, its term and its channels: keys with expiry on a fake clock, pub/sub whose messages can be held, dropped or reordered, and the two lease scripts.
+// An in-memory Redis for the owner's lease, its term and its channels: keys with expiry on a fake clock and a scan of them by pattern, pub/sub with its subscribers counted, whose messages can be held, dropped or reordered, clients that lose their connection and get it back with their channels, a restart that loses every key and connection, the two lease scripts and the term raise.
+import { matchOf } from '../../src/runtime/server/linking/lone-redis'
+import { RAISE } from '../../src/runtime/server/owner/term'
+
 type Handler = (channel: string, message: string) => void
 
 export interface HeldMessage { channel: string, message: string, to: string }
@@ -10,7 +13,7 @@ const SCRIPT = /^if redis\.call\(\s*['"]get['"]\s*,\s*keys\[1\]\s*\)\s*==\s*argv
 export function createFakeRedis() {
   let clock = 0
   let keys = new Map<string, Key>()
-  const clients = new Map<string, { channels: Set<string>, handlers: Set<Handler>, open: boolean }>()
+  const clients = new Map<string, { channels: Set<string>, handlers: Set<Handler>, ready: Set<() => void>, open: boolean, connected: boolean }>()
   const held = { on: false, waiting: [] as HeldMessage[] }
 
   const live = (name: string) => {
@@ -24,7 +27,7 @@ export function createFakeRedis() {
 
   const hand = ({ channel, message, to }: HeldMessage) => {
     const client = clients.get(to)
-    client?.open && client.channels.has(channel) && client.handlers.forEach(handler => handler(channel, message))
+    client?.open && client.connected && client.channels.has(channel) && client.handlers.forEach(handler => handler(channel, message))
   }
 
   const take = (which: (message: HeldMessage) => boolean) => {
@@ -69,14 +72,27 @@ export function createFakeRedis() {
         redis.messages.deliver()
       },
     },
+    disconnect(which: (name: string) => boolean) {
+      const names = [...clients.keys()].filter(which)
+      names.forEach(name => clients.get(name)!.connected = false)
+      take(({ to }) => names.includes(to))
+    },
+    reconnect(which: (name: string) => boolean) {
+      ;[...clients].filter(([name, client]) => which(name) && !client.connected).forEach(([, client]) => {
+        client.connected = true
+        client.ready.forEach(handler => handler())
+      })
+    },
     restart() {
       keys = new Map()
-      held.waiting = []
+      const up = new Set([...clients].filter(([, client]) => client.open && client.connected).map(([name]) => name))
+      redis.disconnect(name => up.has(name))
+      redis.reconnect(name => up.has(name))
     },
     client(name: string) {
-      const self = { channels: new Set<string>(), handlers: new Set<Handler>(), open: true }
+      const self = { channels: new Set<string>(), handlers: new Set<Handler>(), ready: new Set<() => void>(), open: true, connected: true }
       clients.set(name, self)
-      const command = <T>(run: () => T) => (redis.down || !self.open) ? Promise.reject(new Error('Connection is closed.')) : Promise.resolve().then(run)
+      const command = <T>(run: () => T) => (redis.down || !self.open || !self.connected) ? Promise.reject(new Error('Connection is closed.')) : Promise.resolve().then(run)
       return {
         get: (key: string) => command(() => live(key)?.value ?? null),
         set: (key: string, value: string, ...options: (string | number)[]) => command(() => {
@@ -105,6 +121,14 @@ export function createFakeRedis() {
           return !found ? -2 : found.expires === undefined ? -1 : found.expires - clock
         }),
         eval: (script: string, count: number, ...rest: (string | number)[]) => command(() => {
+          if (script === RAISE && count === 1) {
+            const [key, floor] = [String(rest[0]), Number(rest[1])]
+            if (Number(live(key)?.value ?? 0) >= floor) {
+              return 0
+            }
+            keys.set(key, { value: String(floor) })
+            return 'OK'
+          }
           const match = SCRIPT.exec(script.replace(/\s+/g, ' ').trim().toLowerCase())
           if (!match || count !== 1) {
             throw new Error(`The fake Redis runs only the two lease scripts, not: ${script}`)
@@ -116,14 +140,19 @@ export function createFakeRedis() {
           return match[1] === 'pexpire' ? pexpire(key, Number(ms)) : del(key)
         }),
         publish: (channel: string, message: string) => command(() => {
-          const to = [...clients].filter(([, client]) => client.open && client.channels.has(channel)).map(([target]) => ({ channel, message, to: target }))
+          const to = [...clients].filter(([, client]) => client.open && client.connected && client.channels.has(channel)).map(([target]) => ({ channel, message, to: target }))
           held.on ? held.waiting.push(...to) : to.forEach(one => queueMicrotask(() => hand(one)))
           return to.length
         }),
+        scan: (_cursor: string, ...args: (string | number)[]) => command((): [string, string[]] => {
+          const matches = matchOf(args)
+          return ['0', [...keys.keys()].filter(name => live(name) && matches(name))]
+        }),
+        pubsub: (_numsub: 'NUMSUB', channel: string) => command((): [string, number] => [channel, [...clients.values()].filter(client => client.open && client.connected && client.channels.has(channel)).length]),
         subscribe: (...channels: string[]) => command(() => void channels.forEach(channel => self.channels.add(channel))),
         unsubscribe: (...channels: string[]) => command(() => void channels.forEach(channel => self.channels.delete(channel))),
-        on(_event: 'message', handler: Handler) {
-          self.handlers.add(handler)
+        on(event: 'message' | 'ready', handler: Handler) {
+          event === 'message' ? self.handlers.add(handler) : self.ready.add(handler as () => void)
         },
         off(_event: 'message', handler: Handler) {
           self.handlers.delete(handler)

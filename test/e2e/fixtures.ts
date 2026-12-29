@@ -5,7 +5,7 @@ import { gunzipSync } from 'node:zlib'
 import type { ChildProcess } from 'node:child_process'
 import { test as base, chromium, expect } from '@playwright/test'
 import type { Browser, Page, TestInfo } from '@playwright/test'
-import type * as Y from 'yjs'
+import * as Y from 'yjs'
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider'
 
 export { expect }
@@ -38,7 +38,7 @@ export class SiteServer {
 
   async start(env: Record<string, string> = {}) {
     this.log.push(`--- server starting ${new Date().toISOString()}`)
-    const child = spawn('node', ['.output/server/index.mjs'], { cwd: APP, env: { ...process.env, PORT: String(this.port), HOST: '127.0.0.1', NUXT_CWA_COLLABORATION_LOG: 'true', ...this.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn('node', ['.output/server/index.mjs'], { cwd: APP, env: { ...process.env, PORT: String(this.port), HOST: '127.0.0.1', NUXT_CWA_COLLABORATION_LOG: 'true', NUXT_CWA_COLLABORATION_SECRET: 'the secret every server of the e2e site shares', ...this.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
     const keep = (chunk: Buffer) => String(chunk).split('\n').filter(Boolean).forEach((line) => {
       this.times[this.log.push(line) - 1] = Date.now()
     })
@@ -230,6 +230,7 @@ async function routeSockets(page: Page) {
     mute: () => muted = true,
     on() {
       off = false
+      muted = false
       held.splice(0).forEach(send => send())
     },
   })
@@ -252,8 +253,10 @@ interface WorkerFixtures {
   linkedBrowsers: [Browser, Browser]
 }
 
-function clientOf(port: number, site: string, named: string, iri = '/_api/component/html_contents/1') {
+async function clientOf(port: number, site: string, named: string, iri = '/_api/component/html_contents/1') {
   const headers = { 'origin': `http://${site}`, 'x-forwarded-host': site, 'cookie': 'user=admin' }
+  const answer = await fetch(`http://127.0.0.1:${port}/_cwa/collaboration/id`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ text: `${iri}#html`, gen: 0 }) })
+  const issued = answer.ok ? await answer.json() as { clientId: number, grant: string } : undefined
   const Socket = class extends WebSocket {
     constructor(url: string) {
       super(url, { headers } as never)
@@ -261,7 +264,9 @@ function clientOf(port: number, site: string, named: string, iri = '/_api/compon
   }
   const websocketProvider = new HocuspocusProviderWebsocket({ url: `ws://127.0.0.1:${port}/_cwa/collaboration`, WebSocketPolyfill: Socket })
   let refused = false
-  const provider = new HocuspocusProvider({ websocketProvider, name: `${named}${iri}#html@0`, onAuthenticationFailed: () => refused = true })
+  const document = new Y.Doc()
+  issued && (document.clientID = issued.clientId)
+  const provider = new HocuspocusProvider({ websocketProvider, name: `${named}${iri}#html@0`, document, sessionAwareness: true, token: issued ? `${issued.clientId}.${issued.grant}` : '', onAuthenticationFailed: () => refused = true })
   provider.attach()
   const fragment = provider.document.getXmlFragment('default')
   return {
@@ -382,7 +387,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
       clients.push(client)
       return client
     })
-    clients.forEach(client => client.close())
+    await Promise.all(clients.map(async client => (await client).close()))
   },
 })
 /* eslint-enable no-empty-pattern */

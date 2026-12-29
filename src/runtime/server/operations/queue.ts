@@ -1,9 +1,9 @@
-// Runs a text's operations one at a time, first in, first out, from the owner's memory, failing any that waits more than 12 s.
-import type { Clock } from '../owning/ports'
+// Runs a text's operations one at a time, first in, first out but for urgent ones, which go ahead of all others waiting in the order they came, and then one put first, from the owner's memory, failing any a window waits on that waits more than 12 s.
+import type { Clock } from '../owner/ports'
 
-export const QUEUE_MS = 12_000
+const QUEUE_MS = 12_000
 
-export interface Job { id: string, run: () => Promise<void>, fail: (reason: string) => void }
+export interface Job { id: string, run: () => Promise<void>, fail: (reason: string) => void, patient?: boolean, urgent?: boolean }
 
 export function createQueue(clock: Clock) {
   const waiting: { job: Job, cancel: () => void }[] = []
@@ -27,18 +27,21 @@ export function createQueue(clock: Clock) {
   }
 
   return {
-    add(job: Job) {
+    add(job: Job, first = false) {
       const entry = {
         job,
-        cancel: clock.after(QUEUE_MS, () => {
-          const at = waiting.indexOf(entry)
-          if (at >= 0) {
-            waiting.splice(at, 1)
-            job.fail('busy')
-          }
-        }),
+        cancel: job.patient
+          ? () => {}
+          : clock.after(QUEUE_MS, () => {
+              const at = waiting.indexOf(entry)
+              if (at >= 0) {
+                waiting.splice(at, 1)
+                job.fail('busy')
+              }
+            }),
       }
-      waiting.push(entry)
+      const at = first || job.urgent ? waiting.findIndex(waits => !waits.job.urgent) : -1
+      waiting.splice(at < 0 ? waiting.length : at, 0, entry)
       next()
     },
     waiting: (which: (job: Job) => boolean) => waiting.some(({ job }) => which(job)),

@@ -1,0 +1,370 @@
+// A stand-in for the site's server as a text's session sees it: the editor IDs it issues, 53 bits wide, to the person the page's cookie names, or refuses or fails to, Hocuspocus 4's tab socket and session-aware providers, emitting their events in the real order, and rooms with real Yjs documents, keeping what is deleted as the site's rooms do, that refuse a join with a reason when told, relay typing, drop a gone session's messages, answer `hello` and flushes, and speak the window messages.
+import * as Y from 'yjs'
+import { Awareness } from 'y-protocols/awareness'
+import { decodeMessage, encodeMessage } from '../../src/runtime/co-editing/protocol'
+import type { Messages } from '../../src/runtime/co-editing/protocol'
+import { D, P, peer, saveOf } from './y-peers'
+import type { Peer } from './y-peers'
+
+const EMPTY_SNAPSHOT = Y.encodeSnapshot(Y.emptySnapshot)
+
+type Listener = (...args: any[]) => void
+type ToWindow = Messages['toWindow']
+type FromWindow = Messages['fromWindow']
+type Hello = Extract<ToWindow, { type: 'hello' }>
+
+export const ANN = '/_/users/ann'
+export const BOB = '/_/users/bob'
+
+class Emitter {
+  listeners = new Map<string, Listener[]>()
+  on(event: string, listener: Listener) {
+    this.listeners.set(event, [...this.listeners.get(event) ?? [], listener])
+    return this
+  }
+
+  off(event: string, listener?: Listener) {
+    this.listeners.set(event, listener ? (this.listeners.get(event) ?? []).filter(one => one !== listener) : [])
+    return this
+  }
+
+  emit(event: string, ...args: unknown[]) {
+    ;[...this.listeners.get(event) ?? []].forEach(listener => listener(...args))
+  }
+}
+
+export interface Room { name: string, owner: Peer, sessions: Set<FakeProvider> }
+
+export interface FakeProvider extends Emitter {
+  name: string
+  sessionId: string
+  document: Y.Doc
+  awareness: Awareness
+  sessionAwareness: boolean
+  synced: boolean
+  isAuthenticated: boolean
+  destroyed: boolean
+  attached: boolean
+  stateless: string[]
+  joins: number
+  joining: boolean
+  socket: FakeSocket
+  configuration: { websocketProvider: FakeSocket }
+  tokens: string[]
+  sendStateless: (payload: string) => void
+  forceSync: () => void
+  authenticate: () => void
+  attach: () => void
+  destroy: () => void
+}
+
+export interface FakeSocket extends Emitter {
+  status: 'connected' | 'disconnected'
+  url: string
+  queue: (() => void)[]
+  destroyed: boolean
+  configuration: { providerMap: Map<string, FakeProvider> }
+  drop: () => void
+  back: () => void
+  destroy: () => void
+}
+
+interface ProviderConfiguration { websocketProvider: FakeSocket, name: string, document: Y.Doc, sessionAwareness?: boolean, token?: () => string }
+
+export function createSessionServer() {
+  const rooms = new Map<string, Room>()
+  const sockets: FakeSocket[] = []
+  const providers: FakeProvider[] = []
+  const heard: { room: string, provider: FakeProvider, message: FromWindow }[] = []
+  const held = new Map<FakeProvider, (() => void)[]>()
+  const state = { term: 1, ops: 0, gen: 0, notice: undefined as string | undefined, lost: 0, base: undefined as Uint8Array | undefined }
+  const answer: { hello: (room: Room) => Hello | undefined, flush: (provider: FakeProvider, id: string) => object | undefined, holdJoins: boolean, dropJoins: number, deny: string[] } = {
+    hello: room => ({ type: 'hello', gen: state.gen, ops: state.ops, base: state.base ?? saveOf(room.owner.doc), ...(state.notice && { notice: state.notice }) }),
+    flush: (_, id) => ({ flushed: id, saved: { '@id': '/component/1', '_metadata': { version: 2 } } }),
+    holdJoins: false,
+    dropJoins: 0,
+    deny: [],
+  }
+  const waitingJoins: (() => void)[] = []
+  let clients = 7000
+  const asks: { text?: string, gen?: number, credentials?: string }[] = []
+  const issuing = { answers: [] as (number | 'unreachable')[], next: 2 ** 53 - 10_000, hold: false, held: [] as (() => void)[], user: ANN }
+
+  async function fetch(_url: string, init?: { body?: string, credentials?: string }) {
+    const { text, gen } = JSON.parse(init?.body ?? '{}') as { text?: string, gen?: number }
+    asks.push({ text, gen, credentials: init?.credentials })
+    issuing.hold && await new Promise<void>(resolve => issuing.held.push(resolve))
+    const status = issuing.answers.shift() ?? 200
+    if (status === 'unreachable') {
+      throw new TypeError('Failed to fetch')
+    }
+    const clientId = issuing.next++
+    return { ok: status === 200, status, json: async () => status === 200 ? { clientId, grant: `1800000000000.g${clientId}`, user: issuing.user } : {} }
+  }
+
+  function room(name: string) {
+    let found = rooms.get(name)
+    if (!found) {
+      const owner = peer(1, undefined, new Y.Doc({ gc: false }))
+      owner.set(D(P('Hello')), 'seed')
+      found = { name, owner, sessions: new Set() }
+      const made = found
+      owner.doc.on('update', (update: Uint8Array, origin: unknown) => made.sessions.forEach(session => session !== origin && session.synced && toWindow(session, () => Y.applyUpdate(session.document, update, session))))
+      rooms.set(name, found)
+    }
+    return found
+  }
+
+  function toWindow(session: FakeProvider, job: () => void) {
+    const waiting = held.get(session)
+    waiting ? waiting.push(job) : job()
+  }
+
+  function arrive(provider: FakeProvider, job: () => void) {
+    const send = () => {
+      if (provider.destroyed || !room(provider.name).sessions.has(provider)) {
+        state.lost++
+        return
+      }
+      job()
+    }
+    provider.socket.status === 'connected' ? queueMicrotask(send) : provider.socket.queue.push(send)
+  }
+
+  function makeSocket(url: string): FakeSocket {
+    const socket = Object.assign(new Emitter(), {
+      status: 'connected' as const,
+      url,
+      queue: [] as (() => void)[],
+      destroyed: false,
+      configuration: { providerMap: new Map<string, FakeProvider>() },
+      drop() {
+        socket.status = 'disconnected'
+        socket.emit('status', { status: 'disconnected' })
+        socket.emit('disconnect', { event: { code: 1006, reason: '' } })
+        socket.emit('close', { event: { code: 1006, reason: '' } })
+      },
+      back() {
+        socket.status = 'connected'
+        socket.emit('status', { status: 'connected' })
+        socket.emit('connect')
+        socket.queue.splice(0).forEach(job => queueMicrotask(job))
+        ;[...socket.configuration.providerMap.values()].forEach(provider => provider.authenticate())
+      },
+      destroy() {
+        socket.destroyed = true
+      },
+    }) as FakeSocket
+    sockets.push(socket)
+    return socket
+  }
+
+  function makeProvider({ websocketProvider, name, document, sessionAwareness, token = () => '' }: ProviderConfiguration): FakeProvider {
+    const provider = Object.assign(new Emitter(), {
+      name,
+      sessionId: Math.random().toString(36).slice(2),
+      document,
+      awareness: new Awareness(document),
+      sessionAwareness: !!sessionAwareness,
+      synced: false,
+      isAuthenticated: false,
+      destroyed: false,
+      attached: false,
+      stateless: [] as string[],
+      joins: 0,
+      joining: false,
+      socket: websocketProvider,
+      configuration: { websocketProvider },
+      tokens: [] as string[],
+      sendStateless(payload: string) {
+        if (!provider.attached) {
+          return
+        }
+        provider.stateless.push(payload)
+        arrive(provider, () => fromWindow(provider, payload))
+      },
+      forceSync() {},
+      authenticate() {
+        if (provider.destroyed || provider.socket.status !== 'connected' || provider.isAuthenticated || provider.joining) {
+          return
+        }
+        provider.joins++
+        provider.joining = true
+        provider.tokens.push(token())
+        const denied = answer.deny.shift()
+        if (denied) {
+          queueMicrotask(() => {
+            provider.joining = false
+            provider.emit('authenticationFailed', { reason: denied })
+          })
+          return
+        }
+        if (answer.dropJoins > 0) {
+          answer.dropJoins--
+          provider.joining = false
+          return
+        }
+        queueMicrotask(() => answer.holdJoins ? waitingJoins.push(join) : join())
+      },
+      attach() {
+        provider.attached = true
+        websocketProvider.configuration.providerMap.set(`${name}\0${provider.sessionId}`, provider)
+        websocketProvider.on('status', forwardStatus)
+        websocketProvider.on('disconnect', forwardDisconnect)
+        websocketProvider.on('close', forwardClose)
+        room(name).sessions.add(provider)
+        provider.authenticate()
+      },
+      destroy() {
+        provider.emit('destroy')
+        provider.destroyed = true
+        provider.attached = false
+        document.off('update', onUpdate)
+        websocketProvider.off('status', forwardStatus)
+        websocketProvider.off('disconnect', forwardDisconnect)
+        websocketProvider.off('close', forwardClose)
+        websocketProvider.configuration.providerMap.delete(`${name}\0${provider.sessionId}`)
+        room(name).sessions.delete(provider)
+        provider.listeners.clear()
+        provider.awareness.destroy()
+      },
+    }) as FakeProvider
+    providers.push(provider)
+    const forwardStatus = (event: unknown) => provider.emit('status', event)
+    const forwardDisconnect = (event: unknown) => provider.emit('disconnect', event)
+    const forwardClose = (event: unknown) => {
+      provider.synced = false
+      provider.isAuthenticated = false
+      provider.joining = false
+      provider.emit('close', event)
+    }
+    const onUpdate = (update: Uint8Array, origin: unknown) => origin !== provider && provider.attached && arrive(provider, () => Y.applyUpdate(room(name).owner.doc, update, provider))
+    document.on('update', onUpdate)
+    const join = () => {
+      provider.joining = false
+      const shared = room(name)
+      if (provider.destroyed || !shared.sessions.has(provider)) {
+        return
+      }
+      Y.applyUpdate(document, Y.encodeStateAsUpdate(shared.owner.doc), provider)
+      Y.applyUpdate(shared.owner.doc, Y.encodeStateAsUpdate(document), provider)
+      provider.isAuthenticated = true
+      provider.synced = true
+      provider.emit('synced', { state: true })
+    }
+    return provider
+  }
+
+  function fromWindow(provider: FakeProvider, payload: string) {
+    const message = decodeMessage('fromWindow', payload)
+    if (!message) {
+      const id = (JSON.parse(payload) as { flush?: string }).flush
+      const reply = id && answer.flush(provider, id)
+      reply && provider.emit('stateless', { payload: JSON.stringify(reply) })
+      return
+    }
+    heard.push({ room: provider.name, provider, message })
+    if (message.type === 'hello') {
+      const hello = answer.hello(room(provider.name))
+      hello && tell(provider.name, hello, provider)
+    }
+  }
+
+  function tell(name: string, message: ToWindow, only?: FakeProvider) {
+    const payload = encodeMessage('toWindow', message)
+    ;[...room(name).sessions].filter(session => !only || session === only).forEach(session => session.emit('stateless', { payload }))
+  }
+
+  return {
+    fetch,
+    asks,
+    issuing,
+    hocuspocus: {
+      WebSocketStatus: { Connected: 'connected', Disconnected: 'disconnected', Connecting: 'connecting' },
+      HocuspocusProviderWebsocket: function ({ url }: { url: string }) {
+        return makeSocket(url)
+      },
+      HocuspocusProvider: function (configuration: ProviderConfiguration) {
+        return makeProvider(configuration)
+      },
+    },
+    state,
+    answer,
+    sockets,
+    providers,
+    socket: () => sockets.at(-1)!,
+    room,
+    rooms: () => [...rooms.keys()],
+    open: () => [...rooms.values()].flatMap(({ name, sessions }) => [...sessions].map(() => name)),
+    sessions: (name: string) => [...room(name).sessions],
+    text: (name: string) => room(name).owner.text(),
+    save: (name: string) => saveOf(room(name).owner.doc),
+    set: (name: string, ...paragraphs: string[]) => room(name).owner.set(D(...paragraphs.map(words => words ? P(words) : P())), 'owner'),
+    typeElsewhere(name: string, words: string, at = 0) {
+      const other = peer(++clients, Y.encodeStateAsUpdate(room(name).owner.doc))
+      ;((other.doc.getXmlFragment('default').get(0) as Y.XmlElement).get(0) as Y.XmlText).insert(at, words)
+      Y.applyUpdate(room(name).owner.doc, Y.encodeStateAsUpdate(other.doc, Y.encodeStateVector(room(name).owner.doc)), 'elsewhere')
+      return other
+    },
+    heard: (name?: string) => heard.filter(entry => !name || entry.room === name).map(entry => entry.message),
+    heardFrom: (provider: FakeProvider) => heard.filter(entry => entry.provider === provider).map(entry => entry.message),
+    tell,
+    lock(name: string, opId = 'op-1') {
+      state.ops++
+      tell(name, { type: 'lock', opId, until: Date.now() + 5000 })
+    },
+    unlock(name: string, { opId = 'op-1', saved, notice, changed = true, takeOut = EMPTY_SNAPSHOT, prior }: { opId?: string, saved: Uint8Array, notice?: string, changed?: boolean, takeOut?: Uint8Array, prior?: Uint8Array }, only?: FakeProvider) {
+      const doc = room(name).owner.doc
+      tell(name, { type: 'unlock', opId, ops: state.ops, changed, sv: Y.encodeStateVector(doc), edit: Y.encodeStateAsUpdate(doc), base: saved, takeOut, prior: prior ?? saveOf(doc), ...(notice && { notice }) }, only)
+    },
+    hold(session: FakeProvider) {
+      held.set(session, [])
+    },
+    release(session: FakeProvider) {
+      const waiting = held.get(session) ?? []
+      held.delete(session)
+      waiting.forEach(job => job())
+    },
+    close(session: FakeProvider, reason = 'closed') {
+      room(session.name).sessions.delete(session)
+      session.synced = false
+      session.emit('close', { event: { code: 1000, reason } })
+    },
+    refuse(session: FakeProvider) {
+      room(session.name).sessions.delete(session)
+      session.emit('authenticationFailed', { reason: 'permission-denied' })
+      session.emit('close', { event: { code: 1000, reason: 'Forbidden' } })
+    },
+    releaseJoins: () => waitingJoins.splice(0).forEach(join => join()),
+    releaseIds() {
+      issuing.hold = false
+      issuing.held.splice(0).forEach(release => release())
+    },
+    raw: (session: FakeProvider, payload: string) => session.emit('stateless', { payload }),
+  }
+}
+
+export type SessionServer = ReturnType<typeof createSessionServer>
+
+let current = createSessionServer()
+
+export function freshServer() {
+  current = createSessionServer()
+  return current
+}
+
+export const issuingFetch = (url: string, init?: { credentials?: string }) => current.fetch(url, init)
+
+export function signIn(user: string) {
+  current.issuing.user = user
+}
+
+export const hocuspocusDouble = {
+  WebSocketStatus: { Connected: 'connected', Disconnected: 'disconnected', Connecting: 'connecting' },
+  HocuspocusProviderWebsocket: function (configuration: { url: string }) {
+    return current.hocuspocus.HocuspocusProviderWebsocket(configuration)
+  },
+  HocuspocusProvider: function (configuration: ProviderConfiguration) {
+    return current.hocuspocus.HocuspocusProvider(configuration)
+  },
+}

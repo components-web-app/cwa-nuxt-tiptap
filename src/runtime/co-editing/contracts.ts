@@ -1,0 +1,75 @@
+// The contracts between a field's editor and its text's session: the join it builds on, the lock it obeys, the conflict it shows, and the ports the editor lends so this folder never imports TipTap.
+import type { Ref, ShallowRef } from 'vue'
+import type * as Y from 'yjs'
+import type { Awareness } from 'y-protocols/awareness'
+import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
+
+export type CwaResource = NonNullable<Parameters<CwaFieldSaver['saved']>[0]>
+
+export interface Seen {
+  gen: number
+  ops: number
+}
+
+export interface Hello extends Seen {
+  base: Uint8Array
+  notice?: string
+}
+
+export type JoinEnd = 'drop' | 'closed' | 'cut' | 'expired' | 'lineage' | 'alone' | 'unmount' | 'refused' | 'unapplied'
+
+export interface Join {
+  name: string
+  sessionId: string
+  doc: Y.Doc
+  provider: { sendStateless: (payload: string) => void, awareness: Awareness | null }
+  ended: boolean
+  end: (reason: JoinEnd) => void
+}
+
+export type Rejoined
+  = | { kind: 'build' }
+    | { kind: 'merge', update: Uint8Array }
+    | { kind: 'conflict', text: string, notice?: string }
+
+export interface Conflict {
+  text: string
+  notice?: string
+  copyOnly?: boolean
+}
+
+export interface LockPorts {
+  lockInput: () => void
+  heldText: (copy: Y.Doc) => string
+  unlockInput: (replay: boolean) => void
+  clearUndo: () => void
+  focused: () => boolean
+}
+
+export interface TextSessionDeps {
+  name: () => string
+  alone: () => boolean
+  baseURL: string
+  saver: () => CwaFieldSaver
+  ports: LockPorts
+  build: (join: Join, focus: boolean) => void
+  textOf: (doc: Y.Doc) => string
+  copy?: (text: string) => Promise<void> | void
+}
+
+export interface TextSession {
+  joined: ShallowRef<Join | undefined>
+  locked: Ref<boolean>
+  conflict: ShallowRef<Conflict | undefined>
+  notice: Ref<string | undefined>
+  refused: Ref<boolean>
+  gone: Ref<boolean>
+  unreachable: Ref<boolean>
+  ladder: Ref<'loading' | 'waiting' | undefined>
+  connect: () => void
+  disconnect: () => void
+  flush: () => Promise<CwaResource | false>
+  keepMine: () => Promise<void>
+  useTheirs: () => void
+  copy: () => Promise<void>
+}

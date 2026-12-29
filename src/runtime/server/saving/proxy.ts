@@ -1,12 +1,13 @@
-// Sends the owner's API requests out as a connection's person: run here for a connection on this server, or on that server's own relay channel, gzip-compressed, and answered as lost when no answer comes in time.
+// Sends the owner's API requests out as a connection's person: run here for a connection on this server, or on that server's own relay channel, gzip-compressed and with the time that server has to answer, and answered as lost when no answer comes in time.
 import { randomUUID } from 'node:crypto'
-import type { Bus } from '../owning/bus'
-import type { Clock } from '../owning/ports'
-import { relayChannel } from '../owning/names'
+import type { Bus } from '../owner/bus'
+import type { Clock } from '../owner/ports'
+import { relayChannel } from '../owner/names'
 import { compressRelay, decompressRelay } from '../linking/relay-write'
 import type { Answer, OwnerRequest } from '../linking/relay-write'
 
 export const ANSWER_MS = 10_000
+const WITHIN_MS = ANSWER_MS - 2_000
 export const LOST: Answer = { status: 0 }
 
 export interface Holder { server: string, conn: string }
@@ -32,7 +33,7 @@ export async function createProxy({ bus, clock, site, server, local }: { bus: Bu
         }
         const cancel = clock.after(ANSWER_MS, () => done(LOST))
         waiting.set(id, done)
-        bus.publish(relayChannel(site, holder.server), compressRelay({ type: 'write', term, id, server, conn: holder.conn, ...request })).then(sent => sent || done(LOST))
+        bus.publish(relayChannel(site, holder.server), compressRelay({ type: 'write', term, id, server, conn: holder.conn, ...request, within: WITHIN_MS })).then(sent => sent || done(LOST))
       })
     },
     stop,

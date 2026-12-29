@@ -1,0 +1,25 @@
+// Lets a window's session go: its inbox closed, its fresh editor ID free, out of the relay, with typing it left unsaved handed to the owner to save as them, its person's access forgotten once none of their sessions is left, and its cookie dropped.
+import type { onDisconnectPayload } from '@hocuspocus/server'
+import type { Relay } from '../relay/relay'
+import type { CollaborationLog } from '../collaboration-log'
+import { isPerson } from './sessions'
+import type { Sessions } from './sessions'
+
+export function createLeave({ sessions, siteOf, forget, log }: { sessions: Sessions, siteOf: (site: string) => Promise<{ relay: Relay }>, forget: (key: string) => void, log: CollaborationLog }) {
+  return async function onDisconnect({ context, documentName }: Pick<onDisconnectPayload, 'context' | 'documentName'>) {
+    if (!isPerson(context)) {
+      return
+    }
+    context.inbox?.close()
+    context.fresh === undefined || sessions.release(context.fresh)
+    const { relay } = await siteOf(context.site)
+    context.loader && relay.leave(context.loader)
+    if (context.id) {
+      log('closed', { document: documentName })
+      sessions.remove(context.id)
+      relay.leave(context.id)
+    }
+    sessions.people().some(person => person.key === context.key) || forget(context.key)
+    context.cookie = ''
+  }
+}
