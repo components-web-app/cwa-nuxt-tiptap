@@ -1,9 +1,9 @@
-// A seeded world of three servers, their windows, the fake API and the fake Redis co-editing one text in its one room through its owner: a chooser picks typing, erasing, splits, closes, refusals, restores, publishes, deletes of the draft, deletes of the component, Keep mine, Use theirs, outside writes that add, remove or change nothing, mid-op and at a takeover, refresh hints, message delivery and gaps in which a connection to Redis loses what was on its way to it, time, pauses, crashes, Redis restarts and API faults; windows lock, unlock, end their joins and rejoin through the fence as the browser does, naming the IDs of their unsaved words, and the invariants are checked after every step.
+// A seeded world of three servers, their windows, the fake API and the fake Redis co-editing one text in its one room through its owner: a chooser picks typing, erasing, splits, closes, refusals, restores, publishes, deletes of the draft, deletes of the component, Keep mine, Use theirs, outside writes that add, remove or change nothing, mid-op and at a takeover, refresh hints, message delivery and gaps in which a connection to Redis loses what was on its way to it, time, pauses, crashes, Redis restarts and API faults; windows lock, unlock, end their joins and rejoin through the fence as the browser does, naming the IDs of their unsaved words, and the invariants are checked after every step, a window's writes after it closes allowed once for each of its connections that ended with typing past its base.
 import { appendFileSync } from 'node:fs'
 import * as Y from 'yjs'
 import { decodeBlob } from './signed-blobs'
 import { afterOp, afterUnheld } from '../../src/runtime/co-editing/after-op'
-import { HELLO_MS } from '../../src/runtime/co-editing/fence'
+import { EMPTY, HELLO_MS } from '../../src/runtime/co-editing/fence'
 import { COVER_MS, holds, LOCK_EXPIRES_MS } from '../../src/runtime/co-editing/lock'
 import { LEASE_MS } from '../../src/runtime/server/owner/lease'
 import { deletedIn, opChangeOf } from '../../src/runtime/co-editing/delete-sets'
@@ -48,6 +48,7 @@ interface Seen {
   gone?: boolean
   admin?: boolean
   writesAfterClose: number
+  typedEnds: number[]
   gen: number
   built?: { window: Window, own: OwnChanges }
   owner?: OwnerSeen
@@ -156,6 +157,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   const paused = new Map<string, number>()
   const terms = new Set<number>()
   const owns = new WeakMap<Window, OwnChanges>()
+  const named = new WeakMap<Window, number[]>()
   const admins: AdminOp[] = []
   const adminsOk = new Set<string>()
   const storedHistory: string[] = []
@@ -206,6 +208,12 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   const unsavedOf = (one: Seen, html: string | null | undefined) => wordsOf(html).filter(word => typed.get(word) === one.cookie && !everStored.has(word) && !erased.has(word))
   const connected = (one: Seen) => !!one.built && one.built.window === one.window && !one.pending && !one.window.closed
 
+  function typedPastBase(one: Seen, window: Window) {
+    const base = Y.decodeSnapshot(one.base ?? EMPTY)
+    const past = (doc: Y.Doc | undefined, client: number) => !!doc && Y.getState(doc.store, client) > (base.sv.get(client) ?? 0)
+    return !!owns.get(window)?.pastBase(one.base ?? EMPTY) || (named.get(window) ?? []).some(client => past(window.doc, client) || past(docOf(one), client))
+  }
+
   function wordsNotShownSavedGoWhenTheyLeave(one: Seen) {
     ;[...typed].forEach(([word, cookie]) => cookie === one.cookie && !everStored.has(word) && excused.add(word))
   }
@@ -228,6 +236,13 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       },
     })
     owns.set(window, ownChanges(window.doc, () => false))
+    const close = window.close
+    let closed = false
+    window.close = () => {
+      closed || (typedPastBase(one, window) && one.typedEnds.push(site.clock.now()))
+      closed = true
+      close()
+    }
     window.heard = message => heard(one, window, message)
     one.window = window
     one.joining = site.clock.now()
@@ -237,10 +252,12 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   async function join(one: Seen, wasLocked = false) {
     const held = wasLocked || one.pending?.held === true
     one.pending = undefined
+    const ids = one.built?.own.unsaved(one.base) ?? []
     const window = await site.open(one.server, one.cookie, {
       gen: one.gen,
-      ids: one.built?.own.unsaved(one.base) ?? [],
+      ids,
       prepare: (made) => {
+        named.set(made, ids)
         wire(one, made)
         one.pending = one.built ? { window: made, synced: false, timedOut: false, changed: false, held } : undefined
       },
@@ -605,7 +622,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
 
   async function openWindow(at: string) {
     const cookie = `cookie-${seen.size + 1}`
-    const one: Seen = { label: '', cookie, server: at, window: undefined as unknown as Window, opened: site.clock.now(), writesAfterClose: 0, gen: site.gen(), inputLocked: false, held: [], keeping: new Map(), again: [], unchecked: new Map(), checked: new Set(), missed: [] }
+    const one: Seen = { label: '', cookie, server: at, window: undefined as unknown as Window, opened: site.clock.now(), writesAfterClose: 0, typedEnds: [], gen: site.gen(), inputLocked: false, held: [], keeping: new Map(), again: [], unchecked: new Map(), checked: new Set(), missed: [] }
     seen.set(cookie, one)
     await join(one)
     one.label = one.window.id
@@ -821,7 +838,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     const kind = target ? choose.pick(['restore', 'publish', 'publish', 'delete'] as const) : 'restore'
     const opId = `${kind}-${++opCount}`
     const request = await site.request(at, `admin-${opCount}`)
-    seen.set(request.cookie, { label: request.id, cookie: request.cookie, server: at, window: { server: at, cookie: request.cookie } as Window, opened: site.clock.now(), writesAfterClose: 0, gen: 0, inputLocked: false, held: [], keeping: new Map(), again: [], unchecked: new Map(), checked: new Set(), missed: [], admin: true })
+    seen.set(request.cookie, { label: request.id, cookie: request.cookie, server: at, window: { server: at, cookie: request.cookie } as Window, opened: site.clock.now(), writesAfterClose: 0, typedEnds: [], gen: 0, inputLocked: false, held: [], keeping: new Map(), again: [], unchecked: new Map(), checked: new Set(), missed: [], admin: true })
     request.send({ type: 'start', opId, op: { kind, iri: LIVE, targetIri: kind === 'restore' ? LIVE : target! } })
     admins.push({ request, opId, server: at, kind, acted: false, finished: false })
     lastAct += ` ${kind.toUpperCase()} ${opId}@${at}`
@@ -1299,7 +1316,8 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       }
       else if (who.closed !== undefined && (who.closedCall ?? 0) <= index) {
         who.writesAfterClose++
-        ;(who.refused || who.lost || call.at - who.closed > LEAVING_MS || who.writesAfterClose > 1) && fail('I11', `a write went out as ${who.label} at ${call.at} after it closed at ${who.closed}`)
+        const leaveSaves = Math.max(1, who.typedEnds.filter(at => at <= who.closed! && who.closed! - at <= LEAVING_MS).length)
+        ;(who.refused || who.lost || call.at - who.closed > LEAVING_MS || who.writesAfterClose > leaveSaves) && fail('I11', `a write went out as ${who.label} at ${call.at} after it closed at ${who.closed}`)
       }
     }
     checkedCalls = site.calls.length
