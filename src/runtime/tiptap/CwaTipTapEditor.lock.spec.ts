@@ -300,6 +300,22 @@ describe('CwaTipTapEditor rebuilt on a new join', () => {
     expect([editor().getText(), editor().state.selection.from]).toEqual(['Oh Hello mine! there', 15])
   })
 
+  test('a key typed as the editor rebuilt on a new join takes the focus, before it is ready, stays before the caret, so the next key goes after it', async () => {
+    const { editor, fake } = await locked('<p>Hello there</p>', 6)
+    const before = editor()
+    const typeOnFocus = (event: FocusEvent) => {
+      if (editor() !== before && editor().view.dom.contains(event.target as Node)) {
+        document.removeEventListener('focusin', typeOnFocus)
+        editor().commands.insertContent('a')
+      }
+    }
+
+    await rejoined(editor, fake, () => document.addEventListener('focusin', typeOnFocus))
+    editor().commands.insertContent('b')
+
+    expect([editor().getText(), editor().state.selection.from]).toEqual(['Helloab there', 8])
+  })
+
   test('keys held through a lock across a rejoin go in, in order, after the letter the caret was after', async () => {
     const { editor, fake, lock, press } = await locked('<p>Hello there</p>', 6)
     await lock()

@@ -4,6 +4,10 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
+### Fixed
+
+- Keys typed while a window rejoins its text, such as just after a server restart, stay where they were typed instead of jumping to the end of the line, and keys pressed before the editor is ready go in first and show in the conflict message [#35](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/35)
+
 ## [0.1.0-alpha.17] - 2026-12-29
 
 ### Fixed

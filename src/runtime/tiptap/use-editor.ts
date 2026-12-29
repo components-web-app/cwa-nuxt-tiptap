@@ -1,4 +1,4 @@
-// Builds the field's TipTap editor, on a join's copy of the text or alone on the field's model, keeping the focus, and the caret after the same characters, when it is built again.
+// Builds the field's TipTap editor, on a join's copy of the text or alone on the field's model, keeping the focus, and the caret after the same characters, put there once, when it is built again, so keys typed before it is ready stay where they went.
 import { Placeholder } from '@tiptap/extensions'
 import { Collaboration } from '@tiptap/extension-collaboration'
 import { CollaborationCaret } from '@tiptap/extension-collaboration-caret'
@@ -68,10 +68,11 @@ export function useEditorBuild({ html, site, classes, editable, locked, shownLoc
 
   function settle(made: Editor, caret: Caret, focus: boolean) {
     if (made.isDestroyed || (focus && focusTaken(made.view.dom))) {
-      return
+      return false
     }
     place(made, caret)
     focus && made.view.focus()
+    return !focus || made.view.hasFocus()
   }
 
   function build(join?: Join, wantsFocus = false, keys?: HeldKeys) {
@@ -79,6 +80,8 @@ export function useEditorBuild({ html, site, classes, editable, locked, shownLoc
     const focus = (wantsFocus || !!previous?.view.hasFocus()) && !focusTaken(element()) && !besideClicked(element())
     const caret = caretKept(previous, focus)
     let rendered = !join
+    let settled = false
+    const settleOnce = (on: Editor) => settled ||= settle(on, caret, focus)
     builtOn.value = join
     const made = new Editor({
       ...(join ? {} : { content: html.value }),
@@ -88,7 +91,7 @@ export function useEditorBuild({ html, site, classes, editable, locked, shownLoc
       editable: editable(),
       onCreate: ({ editor: created }) => {
         rendered = true
-        settle(created as Editor, caret, focus)
+        settleOnce(created as Editor)
         created.view.hasFocus() ? keys?.typeInto(created.view) : keys?.stop()
       },
       onDestroy: () => keys?.stop(),
@@ -103,7 +106,7 @@ export function useEditorBuild({ html, site, classes, editable, locked, shownLoc
     editorKey.value++
     previous && nextTick(() => nextTick(() => {
       previous.destroy()
-      editor.value === made && settle(made, caret, focus)
+      editor.value === made && settleOnce(made)
     }))
   }
 

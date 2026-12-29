@@ -55,7 +55,7 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
       inputLocked = true
       const current = editor.live()
       lockCaret = current?.isInitialized ? caretOf(current) : undefined
-      starting?.stop()
+      takeStarting()
       lockKeys?.stop()
       lockKeys = holdKeys(ports.focused, { limitMs: null, throughShortcuts: true })
       current && showLock(current)
@@ -63,7 +63,7 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
     heldText: copy => heldText(copy, lockCaret ?? caretNow(), lockedKeys(), editor.aloneExtensions),
     unlockInput(replay) {
       inputLocked = false
-      const keys = lockedKeys()
+      const keys = [...ports.focused() ? startKeys : [], ...lockKeys?.held() ?? []]
       lockKeys?.stop()
       lockKeys = lockCaret = undefined
       startKeys = []
@@ -106,13 +106,21 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
     textOf: editor.textOf,
   })
 
+  function takeStarting() {
+    starting?.stop()
+    startKeys = [...startKeys, ...starting?.held() ?? []]
+    starting = undefined
+  }
+
   function typeOrHold(keys: HeldKeys, view: EditorView) {
-    starting === keys && (starting = undefined)
-    if (!inputLocked) {
-      return keys.typeInto(view)
+    if (starting !== keys) {
+      return
     }
-    keys.stop()
-    startKeys = keys.held()
+    if (inputLocked) {
+      return takeStarting()
+    }
+    starting = undefined
+    keys.typeInto(view)
   }
 
   function caretNow() {
