@@ -47,6 +47,18 @@ describe('a window\'s hello', () => {
     expect([alice.told('hello'), bob.told('hello')]).toEqual([[{ type: 'hello', gen: 0, ops: 4, base: BASE, notice: 'Published by Ann' }], []])
   })
 
+  test('the owner\'s answer passes on at which op the last Delete deleted the draft', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    alice.send({ type: 'hello' })
+    await world.advance(0)
+    const [ask] = world.of('ask')
+
+    await world.say({ type: 'hello', id: ask!.id, gen: 0, ops: 4, base: BASE, holds: HOLDS, notice: 'Published by Ann', deleted: 3 }, 7)
+
+    expect(alice.told('hello')).toEqual([{ type: 'hello', gen: 0, ops: 4, base: BASE, notice: 'Published by Ann', deleted: 3 }])
+  })
+
   test('an answer to an ask from another server, or one already answered, is told to nobody', async () => {
     const world = await createRelayWorld()
     const alice = await world.open()

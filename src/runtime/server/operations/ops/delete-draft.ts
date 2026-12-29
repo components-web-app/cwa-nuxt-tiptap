@@ -34,5 +34,6 @@ export function deleteDraftOp(): OpDescription {
       name = deleted ? await nameFor(core) : undefined
     },
     notice: () => deleted ? noticeOf('delete', name) : undefined,
+    deletedDraft: () => deleted,
   }
 }

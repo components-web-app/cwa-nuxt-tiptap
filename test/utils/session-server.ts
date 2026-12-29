@@ -77,9 +77,9 @@ export function createSessionServer() {
   const providers: FakeProvider[] = []
   const heard: { room: string, provider: FakeProvider, message: FromWindow }[] = []
   const held = new Map<FakeProvider, (() => void)[]>()
-  const state = { term: 1, ops: 0, gen: 0, notice: undefined as string | undefined, lost: 0, base: undefined as Uint8Array | undefined }
+  const state = { term: 1, ops: 0, gen: 0, notice: undefined as string | undefined, deleted: undefined as number | undefined, lost: 0, base: undefined as Uint8Array | undefined }
   const answer: { hello: (room: Room) => Hello | undefined, flush: (provider: FakeProvider, id: string) => object | undefined, holdJoins: boolean, dropJoins: number, deny: string[] } = {
-    hello: room => ({ type: 'hello', gen: state.gen, ops: state.ops, base: state.base ?? saveOf(room.owner.doc), ...(state.notice && { notice: state.notice }) }),
+    hello: room => ({ type: 'hello', gen: state.gen, ops: state.ops, base: state.base ?? saveOf(room.owner.doc), ...(state.notice && { notice: state.notice }), ...(state.deleted !== undefined && { deleted: state.deleted }) }),
     flush: (_, id) => ({ flushed: id, saved: { '@id': '/component/1', '_metadata': { version: 2 } } }),
     holdJoins: false,
     dropJoins: 0,
@@ -313,9 +313,9 @@ export function createSessionServer() {
       state.ops++
       tell(name, { type: 'lock', opId, until: Date.now() + 5000 })
     },
-    unlock(name: string, { opId = 'op-1', saved, notice, changed = true, takeOut = EMPTY_SNAPSHOT, prior }: { opId?: string, saved: Uint8Array, notice?: string, changed?: boolean, takeOut?: Uint8Array, prior?: Uint8Array }, only?: FakeProvider) {
+    unlock(name: string, { opId = 'op-1', saved, notice, changed = true, takeOut = EMPTY_SNAPSHOT, prior, deleted }: { opId?: string, saved: Uint8Array, notice?: string, changed?: boolean, takeOut?: Uint8Array, prior?: Uint8Array, deleted?: boolean }, only?: FakeProvider) {
       const doc = room(name).owner.doc
-      tell(name, { type: 'unlock', opId, ops: state.ops, changed, sv: Y.encodeStateVector(doc), edit: Y.encodeStateAsUpdate(doc), base: saved, takeOut, prior: prior ?? saveOf(doc), ...(notice && { notice }) }, only)
+      tell(name, { type: 'unlock', opId, ops: state.ops, changed, sv: Y.encodeStateVector(doc), edit: Y.encodeStateAsUpdate(doc), base: saved, takeOut, prior: prior ?? saveOf(doc), ...(notice && { notice }), ...(deleted && { deleted }) }, only)
     },
     hold(session: FakeProvider) {
       held.set(session, [])

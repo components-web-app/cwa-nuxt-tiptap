@@ -68,7 +68,7 @@ export function createHeard(deps: HeardDeps) {
   }
 
   function answer(ask: Ask, room: TextRoom) {
-    stale(room, ask.room) || deps.send({ type: 'hello', id: ask.id, gen: room.gen, ops: deps.ops(), base: Y.encodeSnapshot(room.saved.snapshot), holds: Y.encodeSnapshot(Y.snapshot(room.doc)), ...(pipeline.notice && { notice: pipeline.notice }) })
+    stale(room, ask.room) || deps.send({ type: 'hello', id: ask.id, gen: room.gen, ops: deps.ops(), base: Y.encodeSnapshot(room.saved.snapshot), holds: Y.encodeSnapshot(Y.snapshot(room.doc)), ...(pipeline.notice && { notice: pipeline.notice }), ...(pipeline.deleted !== undefined && { deleted: pipeline.deleted }) })
   }
 
   function heard(message: Op) {

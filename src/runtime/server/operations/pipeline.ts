@@ -54,6 +54,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
   let last: Edited | undefined
   let loaded: Uint8Array = new Uint8Array()
   let notice: string | undefined
+  let deleted: number | undefined
   let made = 0
 
   const refusing = () => queue.waiting(job => !!job.urgent)
@@ -232,14 +233,16 @@ export function createPipeline(core: OwnerCore): Pipeline {
       fail(started, reason ?? 'failed')
       return false
     }
+    const deletedDraft = !!edited && !!desc.deletedDraft?.()
     if (!edited) {
       fail(started, reason ?? 'failed')
     }
     else {
       notice = said
+      deletedDraft && (deleted = ops)
       started.kind === 'keep' && (!landed || current.folded) && fail(started, 'unsaved')
     }
-    unlock(core, { opId: started.opId, ops, edited: edited ?? joined(taken, applyEdit(core, undefined, from)), base, takeOut: takeOutOf(taken), notice: edited && said, actor: started.conn })
+    unlock(core, { opId: started.opId, ops, edited: edited ?? joined(taken, applyEdit(core, undefined, from)), base, takeOut: takeOutOf(taken), notice: edited && said, deleted: deletedDraft, actor: started.conn })
     core.log('unlock', { op: started.opId, kind: started.kind })
     edited && desc.readOnly && core.send({ type: 'gone' })
     return !!edited
@@ -346,6 +349,9 @@ export function createPipeline(core: OwnerCore): Pipeline {
     },
     get notice() {
       return notice
+    },
+    get deleted() {
+      return deleted
     },
   }
 }

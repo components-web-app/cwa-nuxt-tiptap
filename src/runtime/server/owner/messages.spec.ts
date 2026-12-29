@@ -23,7 +23,7 @@ function roomOf(): TextRoom {
 function world({ loaded = true, fresh = { gone: false, iri: '/c/2', draft: true, version: 2, html: '<p>Saved</p>', row: undefined, item: {} } as Fresh } = {}) {
   let room: TextRoom | undefined = loaded ? roomOf() : undefined
   const sent: OpBody[] = []
-  const pipeline = { start: vi.fn(), heard: vi.fn(), outside: vi.fn(), gone: vi.fn(), refuse: vi.fn(), open: vi.fn(), stop: vi.fn(), running: false, notice: 'Published' } satisfies Pipeline
+  const pipeline = { start: vi.fn(), heard: vi.fn(), outside: vi.fn(), gone: vi.fn(), refuse: vi.fn(), open: vi.fn(), stop: vi.fn(), running: false, notice: 'Published', deleted: undefined as number | undefined } satisfies Pipeline
   let now = 0
   const clock = { now: () => now, after: () => () => {} }
   const people = createPeople({ server: 'a', clock, here: () => [] })
@@ -67,6 +67,14 @@ describe('what a text\'s owner hears', () => {
     heard.heard(op({ type: 'ask', id: 'w1', server: 'b', conn: 'c1', room: NAME }))
 
     expect(sent).toEqual([{ type: 'hello', id: 'w1', gen: 2, ops: 7, base: Y.encodeSnapshot(room()!.saved.snapshot), holds: Y.encodeSnapshot(Y.snapshot(room()!.doc)), notice: 'Published' }])
+  })
+
+  test('an ask is answered with the op at which the last Delete deleted the draft, once there was one', () => {
+    const { heard, sent, pipeline } = world()
+    pipeline.deleted = 6
+    heard.heard(op({ type: 'ask', id: 'w1', server: 'b', conn: 'c1', room: NAME }))
+
+    expect(sent).toMatchObject([{ type: 'hello', ops: 7, notice: 'Published', deleted: 6 }])
   })
 
   test('an ask, a claim or a presence for an older room is told the current generation, and the claim isn\'t counted', () => {
