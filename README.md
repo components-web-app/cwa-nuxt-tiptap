@@ -193,7 +193,7 @@ Each save goes to the API as one admin: one who typed since the save before. Wit
 
 While the server taking over a text can't reach the API, windows opened meanwhile stay read-only, saying the server can't be reached, until it can.
 
-**Publish, Delete and Restore.** While one runs, the text is read-only in every window for a moment and says why, such as *Publishing…*. Each window's latest typing is saved first, so History has everyone's work, and what you type meanwhile goes in once it is done. Deleting a draft takes every window to the live version's text; what you type while it runs is shown to you in the conflict message instead, so the draft comes back only if you choose **Keep mine**. Deleting the component leaves every window on it read-only, with the notice. Moving a component to Trash closes its editor, which saves at once; restoring it from Trash and Add don't lock the text.
+**Publish, Delete and Restore.** While one runs, the text is read-only in every window for a moment and says why, such as *Publishing…*. Each window's latest typing is saved first, so History has everyone's work, and what you type meanwhile goes in once it is done. Deleting a draft takes every window to the live version's text; what you type while someone else deletes it is shown to you in the conflict message instead, so the draft comes back only if you choose **Keep mine**. Deleting the component leaves every window on it read-only, with the notice. Moving a component to Trash closes its editor, which saves at once; restoring it from Trash and Add don't lock the text.
 
 **What other admins see.**
 
@@ -241,7 +241,7 @@ The text stays read-only in your window until you choose. Anyone who had nothing
 - When two people erase the same words at once and the one whose erase took them out is then refused, the other isn't named for it.
 - During a rolling deploy that adds `NUXT_CWA_CONTRIBUTORS_KEY`, saves sent through a server that doesn't have it yet name only who saved.
 - Closing the page, or moving away, before you answer **Keep mine** or **Use theirs** loses your unsaved words.
-- Typing pauses while a Publish, Delete, Restore or Keep mine runs: about 2 seconds, and longer on a slow API. Keys you press meanwhile are kept and go in once it is done, except during a Delete, when they are shown in the conflict message.
+- Typing pauses while a Publish, Delete, Restore or Keep mine runs: about 2 seconds, and longer on a slow API. Keys you press meanwhile are kept and go in once it is done, except during a Delete started elsewhere, when they are shown in the conflict message.
 - Keys pressed while a Publish or Restore is starting go in at the nearest place in the new text, which can be inside a word.
 - A Restore from a page that hasn't opened the text in an editor since you signed in reaches the others as a change from outside: anyone with unsaved words is shown them in the conflict message instead of having them saved first.
 - A text you leave while a Publish, Delete or Restore holds it stays connected until that is done and you've answered any conflict message. If the connection drops meanwhile, it keeps trying to reconnect, and says so, until it can put your keys in, or, after a Delete, show them in the conflict message.

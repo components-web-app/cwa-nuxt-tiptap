@@ -246,15 +246,17 @@ describe('a relay\'s part in an unlock', () => {
     expect([actor.told('unlock')[0]?.notice, sibling.told('unlock')[0]?.notice]).toEqual([undefined, 'Deleted by Ann'])
   })
 
-  test('says a Delete deleted the draft to every window, the one that started it too, so keys held in any go to the conflict message', async () => {
+  test('says a Delete deleted the draft to every window but the one that started it, its person\'s other windows too, so keys held there go to the conflict message and the deleter\'s own go in', async () => {
     const world = await createRelayWorld()
     const actor = await world.open({ cookie: 'session=actor' })
+    const sibling = await world.open({ cookie: 'session=actor' })
     const other = await world.open({ cookie: 'session=other' })
 
     await world.say(unlockOf('op-1', editOf(world.roomDoc(), 'Live'), { notice: 'Deleted by Ann', actor: actor.id, deleted: true }))
     await world.say(unlockOf('op-2', editOf(world.roomDoc(), 'Restored'), { notice: 'Restored by Ann' }))
 
-    expect([actor.told('unlock').map(unlock => unlock.deleted), other.told('unlock').map(unlock => unlock.deleted)]).toEqual([[true, undefined], [true, undefined]])
+    const deletedIn = (window: typeof actor) => window.told('unlock').map(unlock => unlock.deleted)
+    expect([deletedIn(actor), deletedIn(sibling), deletedIn(other)]).toEqual([[undefined, undefined], [true, undefined], [true, undefined]])
   })
 
   test('passes the unlock\'s take-out on to every window', async () => {
