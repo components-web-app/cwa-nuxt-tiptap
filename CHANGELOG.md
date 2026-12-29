@@ -10,6 +10,11 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
+- Someone who never heard the end of a Publish, Restore or other change because Redis restarted is shown the unsaved words it removed [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- Someone whose connection dropped and came back is saved as themselves for the words they typed before the drop [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- A window whose sign-in becomes someone else's starts from the text, never keeping the first person's unsaved words [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- A window that comes back after Redis dropped the end of a Publish or other change is no longer kept read-only by it for up to 20 seconds [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+- A server that takes over a text hears a refusal before the changes sent with it [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A save with no answer is never sent again as someone else [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A server that loses a text mid-save stops at once, never failing with an error or writing after the next owner [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - A server that loses a text during a Publish or a load changes nothing after the next owner takes it [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
