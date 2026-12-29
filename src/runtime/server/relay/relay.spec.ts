@@ -629,7 +629,7 @@ describe('seed regressions', () => {
     await world.say({ type: 'lock', opId: 'delete-1', room: alice.room, until: 60_000 }, 4)
     await world.say({ type: 'unlock', opId: 'delete-1', room: alice.room, ops: 2, changed: true, sv: Y.encodeStateVector(room), edit: Y.encodeStateAsUpdate(room, from), base: Y.encodeSnapshot(Y.emptySnapshot), takeOut: Y.encodeSnapshot(Y.emptySnapshot), prior }, 4)
     const shown: (string | undefined)[] = []
-    const ports = { lockInput: vi.fn(), heldText: textIn, unlockInput: vi.fn(), clearUndo: vi.fn(), focused: () => false }
+    const ports = { lockInput: vi.fn(), held: (words: Y.Doc) => ({ text: textIn(words), words }), unlockInput: vi.fn(), clearUndo: vi.fn(), focused: () => false }
     const lock = windowLock({ doc: alice.doc, ports, send: alice.send, expired: vi.fn(), uncovered: vi.fn(), unlocked: vi.fn(), unheld: (unlock, copy) => shown.push(afterUnheld({ copy, own, changed: unlock.changed, edit: unlock.edit, base: unlock.base, prior: unlock.prior, ports })?.conflict.text) })
     alice.inbox.forEach(message => message.type === 'lock' ? lock.heard(message.opId) : message.type === 'unlock' && lock.unlock(message))
 

@@ -461,7 +461,7 @@ describe('CwaTipTapEditor rebuilt on a new join', () => {
 })
 
 describe('CwaTipTapEditor: the conflict message', () => {
-  const conflictOf = (copyOnly = false) => (_: unknown, copy: Y.Doc) => ({ text: sessions.last().deps.ports.heldText(copy), notice: 'Restored by Ann', copyOnly })
+  const conflictOf = (copyOnly = false) => (_: unknown, copy: Y.Doc) => ({ text: sessions.last().deps.ports.held(copy).text, notice: 'Restored by Ann', copyOnly })
 
   test('keys held during the lock are in the conflict message\'s text, at the caret', async () => {
     const { editor, fake, lock, press } = await locked('<p>Hello</p>', 6)
@@ -472,10 +472,37 @@ describe('CwaTipTapEditor: the conflict message', () => {
     press('y')
 
     let text: string | undefined
-    fake.unlock({ edit: sessions.replace('<p>Theirs</p>'), conflict: (join, copy) => ({ text: text = fake.deps.ports.heldText(copy) }) })
+    fake.unlock({ edit: sessions.replace('<p>Theirs</p>'), conflict: (join, copy) => ({ text: text = fake.deps.ports.held(copy).text }) })
 
     expect(text).toBe('Oh Hello minexy')
     expect(editor().getText()).toBe('Theirs')
+  })
+
+  test('the conflict message\'s words hold the keys held during the lock, so Keep mine puts them back, and its text is read from those words', async () => {
+    const { fake, lock, press } = await locked('<p>Hello</p>', 6)
+    await lock()
+    press('x')
+    press('y')
+    const copy = new Y.Doc()
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(fake.current()!.doc))
+
+    const { text, words } = fake.deps.ports.held(copy)
+
+    expect([text, sessions.textOf(words), sessions.textOf(copy)]).toEqual(['Helloxy', 'Helloxy', 'Hello'])
+  })
+
+  test('keys the conflict message took are never typed in later, also once the message is closed before the window\'s hello', async () => {
+    const { editor, fake, lock, press } = await locked('<p>Hello</p>', 6)
+    await lock()
+    press('x')
+    const copy = new Y.Doc()
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(fake.current()!.doc))
+    fake.deps.ports.held(copy)
+
+    fake.deps.ports.unlockInput(true)
+    await nextTick()
+
+    expect(editor().getText()).toBe('Hello')
   })
 
   test('with no keys held, the conflict message\'s text is the copy\'s own', async () => {
@@ -484,7 +511,7 @@ describe('CwaTipTapEditor: the conflict message', () => {
     const copy = new Y.Doc()
     Y.applyUpdate(copy, Y.encodeStateAsUpdate(fake.current()!.doc))
 
-    expect(fake.deps.ports.heldText(copy)).toBe('Hello')
+    expect(fake.deps.ports.held(copy)).toEqual({ text: 'Hello', words: copy })
   })
 
   test('shows with the module\'s buttons, read-only, and holds no keys typed after', async () => {

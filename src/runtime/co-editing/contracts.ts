@@ -40,7 +40,7 @@ export interface Conflict {
 
 export interface LockPorts {
   lockInput: () => void
-  heldText: (copy: Y.Doc) => string
+  held: (copy: Y.Doc) => { text: string, words: Y.Doc }
   unlockInput: (replay: boolean) => void
   clearUndo: () => void
   focused: () => boolean

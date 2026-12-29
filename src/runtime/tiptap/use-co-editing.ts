@@ -9,7 +9,7 @@ import { useTextSession } from '../co-editing/text-session'
 import { focusTaken } from './focus-keep'
 import { holdKeys, pressAll } from './held-keys'
 import type { HeldKeys } from './held-keys'
-import { caretOf, heldText } from './held-text'
+import { caretOf, heldWords } from './held-text'
 import type { HeldCaret } from './held-text'
 import { showLock } from './input-lock'
 import type { useEditorBuild } from './use-editor'
@@ -62,7 +62,13 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
       lockKeys = holdKeys(ports.focused, { limitMs: null, throughShortcuts: true })
       current && showLock(current)
     },
-    heldText: copy => heldText(copy, lockCaret ?? caretNow(), lockedKeys(), editor.aloneExtensions),
+    held(copy) {
+      const words = heldWords(copy, lockCaret ?? caretNow(), lockedKeys(), editor.aloneExtensions)
+      startKeys = []
+      lockKeys?.stop()
+      lockKeys = undefined
+      return { text: editor.textOf(words), words }
+    },
     unlockInput(replay) {
       inputLocked = false
       const keys = [...ports.focused() ? startKeys : [], ...lockKeys?.held() ?? []]

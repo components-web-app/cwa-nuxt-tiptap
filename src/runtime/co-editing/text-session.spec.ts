@@ -1741,6 +1741,49 @@ describe('the conflict message', () => {
     expect([again, window.session.conflict.value]).toEqual(['mine Hello', undefined])
   })
 
+  async function keptWords(window: Awaited<ReturnType<typeof sessionWindow>>) {
+    await window.session.keepMine()
+    await window.settle()
+    const start = sent(window, 'start').at(-1) as Extract<ReturnType<typeof server.heard>[number], { type: 'start' }>
+    const kept = new Y.Doc()
+    start.op.kind === 'keep' && Y.applyUpdate(kept, start.op.update)
+    return { opId: start.opId, text: (await import('../../../test/utils/session-window')).textOf(kept) }
+  }
+
+  test('Keep mine after keys typed during the lock sends them in its words, and its unlock holding them closes the message for good', async () => {
+    const window = await sessionWindow()
+    const prior = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    server.lock(room())
+    await window.settle()
+    window.type('held ')
+    server.set(room(), 'Restored')
+    server.unlock(room(), { saved: prior, notice: 'Restored by Ann' })
+    await window.settle()
+    const shown = window.session.conflict.value?.text
+    const { opId, text } = await keptWords(window)
+    server.lock(room(), opId)
+    await window.settle()
+    server.set(room(), text)
+    server.unlock(room(), { opId, saved: server.save(room()) })
+    await window.settle()
+
+    expect([shown, text, window.session.conflict.value, window.session.keeping.value]).toEqual(['held mine Hello', 'held mine Hello', undefined, false])
+  })
+
+  test('Keep mine on the message a rejoin shows after a lock expired sends the keys held in its words', async () => {
+    const window = await sessionWindow()
+    server.state.base = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    server.lock(room())
+    window.type('held ')
+    await window.settle(LOCK_EXPIRES_MS)
+
+    expect((await keptWords(window)).text).toBe('held mine Hello')
+  })
+
   test('says a Keep mine runs from its start until its unlock', async () => {
     const window = await conflicted()
     const before = window.session.keeping.value

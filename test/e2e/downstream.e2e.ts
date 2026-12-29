@@ -689,3 +689,28 @@ test('sbp restore: a restore from a window whose editor on the text has closed, 
   const before = words.slice(0, lockedAt - 1)
   expect([before.filter(word => !saved.includes(word)), plain(await stored()).includes('Restored text'), await conflict(b).count(), errors]).toEqual([[], true, 0, []])
 })
+
+test('sbp keep mine: keys held while a change from outside runs are in the conflict message, and Keep mine stores them after the words before, once each, and closes the message for good', async ({ site, open }) => {
+  const b = await open(site, { path: STATES })
+  const errors = problems(b)
+  await draftWith(b, 'warm')
+  await typeAtEnd(b, ' go')
+  const words = tokens('k')
+  const typed = { count: 0 }
+  const typing = typeEach(b, words, typed)
+  await expect(editor(b)).toContainText('k03z')
+  await control({ set: { delay: 600 } })
+  await control({ outside: '<p>Written by the API</p>' })
+  await expect(held(b)).toBeVisible({ timeout: 10_000 })
+  const lockedAt = typed.count
+  await expect(conflict(b)).toBeVisible({ timeout: 20_000 })
+  const shownAt = typed.count
+  await control({ set: { delay: 0 } })
+  await typing
+  await b.getByRole('button', { name: 'Keep mine' }).click()
+
+  const kept = words.slice(0, shownAt)
+  await expect.poll(() => once(kept), { timeout: 20_000 }).toEqual(kept.map(() => 1))
+  await b.waitForTimeout(3_000)
+  expect([shownAt > lockedAt, inOrder(plain(await stored()), kept.map(word => ` ${word}`)), await conflict(b).count(), errors]).toEqual([true, [], 0, []])
+})
