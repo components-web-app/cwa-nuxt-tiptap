@@ -232,6 +232,8 @@ The text stays read-only in your window until you choose. Anyone who had nothing
 - Closing the page, or moving away, before you answer **Keep mine** or **Use theirs** loses your unsaved words.
 - Typing pauses while a Publish, Delete, Restore or Keep mine runs: about 2 seconds, and longer on a slow API. Keys you press meanwhile are kept and go in once it is done.
 - Keys pressed while a Publish or Restore is starting go in at the nearest place in the new text, which can be inside a word.
+- A Restore from a page that hasn't opened the text in an editor since you signed in reaches the others as a change from outside: anyone with unsaved words is shown them in the conflict message instead of having them saved first.
+- A text you leave while a Publish, Delete or Restore holds it stays connected until that is done and you've answered any conflict message. If the connection drops meanwhile, it keeps trying to reconnect, and says so, until it can put your keys in.
 - Undo can't reach back past a Publish, Delete, Restore, Keep mine or a change made outside the editor.
 - The live version shown beside a draft (*Edit live*) isn't co-edited: it's saved by the module like any other field, and nothing there shows who is editing the draft.
 - A server that stops while the API is down can't save what was typed since the last save. It warns, naming each text; on a site run on several servers, another server where someone is still editing saves it.
