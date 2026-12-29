@@ -6,6 +6,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
+- A Keep mine whose save meets a change from outside shows the keeper their words again, instead of ending without them [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - Typing that Redis drops while it reconnects is no longer lost: every window rejoins with its words [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - After Redis restarts, a server that no longer holds a text stops acting for it at once [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
 - Unsaved words an op removed while a window was away are shown when it rejoins, even if a save arrived first [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)

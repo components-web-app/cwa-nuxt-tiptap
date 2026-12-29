@@ -148,6 +148,15 @@ describe('writes through another server', () => {
     expect([answer.status, fetch.mock.calls.map(([, request]) => request.method)]).toEqual([404, ['GET']])
   })
 
+  test('a relay that can\'t read the text\'s published version, to vouch for an address it has not seen, writes nothing and says it was refused', async () => {
+    const fetch = vi.fn(async (_url: string, _request: { method: string }) => ({ status: 503, headers: {}, body: {} }))
+    const writes = createRelayWrites({ apiUrl: API_URL, fetch, connection: () => held(), highestTerm: () => true })
+
+    const answer = await writes.run('conn-1', { kind: 'write', iri: DRAFT, background: false, body: { html: '<p>A</p>' } }, 1)
+
+    expect([answer.status, fetch.mock.calls.map(([, request]) => request.method)]).toEqual([MISDIRECTED, ['GET']])
+  })
+
   test('a relay writes a state row it has not seen only once the API, read with that connection\'s cookie, lists it for the text', async () => {
     const ROW = '/_/collaboration_states/7'
     const fetch = vi.fn(async (_url: string, request: { method: string }) => ({ status: 200, headers: {}, body: request.method === 'GET' ? { member: [{ '@id': ROW }] } : { '@id': ROW } }))

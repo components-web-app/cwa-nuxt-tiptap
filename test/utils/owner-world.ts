@@ -115,6 +115,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     saved: (html) => {
       wordsOf(html).forEach(word => everStored.add(word))
       ownerWrites.push(html)
+      landedAfterGivenUp(html)
     },
     hooks: server => ({
       log: (event, fields) => {
@@ -173,6 +174,8 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   let goneStored: string | null = null
   const unshown: { iri: string, words: string[], server: string, term: number, folding?: Set<string> }[] = []
   const discardBack = new Set<string>()
+  const lateBack = new Set<string>()
+  const late = new Map<Call, { landsAt: number, removed: Set<string> }>()
   const gapCut = new Map<string, number>()
   const gapBack = new Set<string>()
   const histories = new Map<number, Y.Doc>()
@@ -661,7 +664,8 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       site.fault(writes, 'lost')
     }
     else {
-      site.fault(writes, { delay: 20_000, landsAt: choose.between(1, 30) * 1000 })
+      const landsAt = choose.between(1, 30) * 1000
+      site.fault(call => writes(call) && !!late.set(call, { landsAt, removed: new Set(removedByOp) }), { delay: 20_000, landsAt })
     }
   }
 
@@ -780,7 +784,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
 
   function removes(before: string | null | undefined, after: string | null | undefined, beside?: string | null) {
     const kept = new Set([...wordsOf(after), ...wordsOf(beside)])
-    wordsOf(before).filter(word => !kept.has(word)).forEach(word => (removedByOp.add(word), discardBack.delete(word)))
+    wordsOf(before).filter(word => !kept.has(word)).forEach(word => (removedByOp.add(word), discardBack.delete(word), lateBack.delete(word)))
     kept.forEach(word => (removedByOp.delete(word), deletedFromDraft.delete(word)))
   }
 
@@ -908,6 +912,11 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     const roomHeld = server ? wordsOf(htmlOf(site.owner(server)!.room()?.doc)) : []
     const words = [...new Set([...wordsOf(draft.html), ...roomHeld])].filter(word => removedByOp.has(word) && !wordsOf(now).includes(word))
     server ? unshown.push({ iri: draft.iri, words, server, term: site.owner(server)!.term }) : excuseDiscard(words)
+  }
+
+  function landedAfterGivenUp(html: string) {
+    const [, landing] = [...late].find(([call, { landsAt }]) => landsAt > 20_000 && !call.response && call.at + landsAt === site.clock.now()) ?? []
+    landing && wordsOf(html).filter(word => removedByOp.has(word) && !landing.removed.has(word)).forEach(word => lateBack.add(word))
   }
 
   function excuseDiscard(words: string[]) {
@@ -1144,7 +1153,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     site.api.claimsRefused > claimsReported && fail('C5', `the API refused ${site.api.claimsRefused - claimsReported} signed claims`)
     claimsReported = site.api.claimsRefused
     for (const html of ownerWrites.slice(checkedWrites)) {
-      const back = wordsOf(html).filter(word => removedByOp.has(word) && !discardBack.has(word) && !gapBack.has(word))
+      const back = wordsOf(html).filter(word => removedByOp.has(word) && !discardBack.has(word) && !gapBack.has(word) && !lateBack.has(word))
       back.length && fail('I7', `${back.join(', ')} came back after an op removed them: ${html}`)
     }
     checkedWrites = ownerWrites.length
@@ -1180,7 +1189,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     if (admins.every(({ finished }) => finished) && !open().some(one => one.keeping.size)) {
       for (const name of live().filter(at => site.owner(at)?.acting())) {
         const room = site.owner(name)!.room()
-        const back = wordsOf(htmlOf(room?.doc)).filter(word => deletedFromDraft.has(word) && removedByOp.has(word) && !discardBack.has(word) && !gapBack.has(word))
+        const back = wordsOf(htmlOf(room?.doc)).filter(word => deletedFromDraft.has(word) && removedByOp.has(word) && !discardBack.has(word) && !gapBack.has(word) && !lateBack.has(word))
         back.length && fail('I7', `${back.join(', ')} came back into ${name}'s room ${room!.name} after the draft holding them was deleted`)
       }
     }

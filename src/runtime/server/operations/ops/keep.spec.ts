@@ -63,6 +63,23 @@ describe('keep mine', () => {
     expect([world.html(), world.sent.flatMap(message => message.type === 'fail' || message.type === 'unlock' ? [[message.type, message.opId]] : [])]).toEqual(['<p>Start</p>', [['fail', 'op-1'], ['unlock', 'op-1']]])
   })
 
+  test.each([['already holds the keeper\'s text', '<p>Mine</p>'], ['holds other text', undefined]] as const)('a keep whose first save meets a change from outside, while the room %s, fails before its unlock and that change goes in, since the keeper decided before seeing it', async (_, typed) => {
+    const { world } = ready({ servers: ['a', 'b'] })
+    typed && world.peers.get('a')!.type(typed)
+    let saves = 0
+    world.saving = async () => {
+      if (saves++ > 0) {
+        return 'saved'
+      }
+      world.api.set(LIVE, { draft: false, version: 2, html: '<p>Outside</p>' })
+      return 'outside'
+    }
+    world.start(keepOf('<p>Mine</p>', world.room.saved.y), { server: 'b', conn: 'b-keeper' })
+    await world.advance(2000)
+
+    expect([world.html(), world.sent.flatMap(message => message.type === 'fail' || message.type === 'unlock' ? [[message.type, message.opId]] : [])]).toEqual(['<p>Outside</p>', [['fail', 'op-1'], ['unlock', 'op-1']]])
+  })
+
   test.each(['saved', 'nothing'] as const)('a keep whose own save ends %s only unlocks', async (outcome) => {
     const { world } = ready({ servers: ['a', 'b'] })
     world.saving = async input => input.html === world.room.saved.html ? 'nothing' : outcome
