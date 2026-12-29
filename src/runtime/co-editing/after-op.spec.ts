@@ -18,7 +18,8 @@ function locked(typed?: string, { reached = true } = {}) {
   Y.applyUpdate(copy, Y.encodeStateAsUpdate(window.doc))
   const atLock = Y.encodeStateVector(room.doc)
   const ports = { lockInput: vi.fn(), heldText: vi.fn((doc: Y.Doc) => `${peer(0, Y.encodeStateAsUpdate(doc)).text()} +held`), unlockInput: vi.fn(), clearUndo: vi.fn(), focused: () => false }
-  const unlocked = (base = saved, notice?: string, changed = true) => afterOp({ copy, own, changed, sv: Y.encodeStateVector(room.doc), edit: Y.encodeStateAsUpdate(room.doc, atLock), base, ports, ...(notice && { notice }) })
+  const prior = saveOf(room.doc)
+  const unlocked = (base = saved, notice?: string, changed = true) => afterOp({ copy, own, changed, sv: Y.encodeStateVector(room.doc), edit: Y.encodeStateAsUpdate(room.doc, atLock), base, prior, ports, ...(notice && { notice }) })?.conflict
   return { room, saved, window, copy, ports, unlocked }
 }
 
@@ -111,5 +112,77 @@ describe('the base rule at an unlock', () => {
     room.set(D(P('outside')), 'outside')
 
     expect(unlocked()).toBeUndefined()
+  })
+})
+
+function landedFirst(typed: string) {
+  const room = peer(1)
+  room.set(D(P('alpha beta')), 'owner')
+  const saved = saveOf(room.doc)
+  const window = peer(11, Y.encodeStateAsUpdate(room.doc), new Y.Doc({ gc: false }))
+  const own = ownChanges(window.doc, fromRoom)
+  window.set(D(P(typed)))
+  sync(window, room)
+  const ports = { lockInput: vi.fn(), heldText: vi.fn((doc: Y.Doc) => peer(0, Y.encodeStateAsUpdate(doc)).text()), unlockInput: vi.fn(), clearUndo: vi.fn(), focused: () => false }
+  let prior = saveOf(room.doc)
+  let atLock = Y.encodeStateVector(room.doc)
+  return {
+    room,
+    window,
+    ports,
+    before() {
+      prior = saveOf(room.doc)
+      atLock = Y.encodeStateVector(room.doc)
+    },
+    op(text: string) {
+      room.set(D(P(text)), 'restore')
+      Y.applyUpdate(window.doc, Y.encodeStateAsUpdate(room.doc, Y.encodeStateVector(window.doc)), 'sync')
+    },
+    unlocked() {
+      const copy = new Y.Doc({ gc: false })
+      Y.applyUpdate(copy, Y.encodeStateAsUpdate(window.doc))
+      return afterOp({ copy, own, changed: true, sv: Y.encodeStateVector(room.doc), edit: Y.encodeStateAsUpdate(room.doc, atLock), base: saved, prior, ports })
+    },
+  }
+}
+
+describe('the base rule when the op\'s edit reached the window before its lock', () => {
+  test('unsaved words the edit removed still show the message, with those words, and the words to keep are the window\'s from before the edit', () => {
+    const { op, unlocked } = landedFirst('alpha beta mine')
+    op('restored')
+
+    const shown = unlocked()
+
+    expect([shown?.conflict.text, shown && peer(0, Y.encodeStateAsUpdate(shown.words)).text()]).toEqual(['alpha beta mine', 'alpha beta mine'])
+  })
+
+  test('a word the window erased itself, though the edit removed it too, never shows the message', () => {
+    const { window, op, before, unlocked } = landedFirst('alpha beta mine')
+    window.set(D(P('alpha beta')))
+    before()
+    op('restored')
+
+    expect([window.text(), unlocked()]).toEqual(['restored', undefined])
+  })
+
+  test('the words to keep leave out a word the window erased itself, though the edit removed it too', () => {
+    const { window, op, before, unlocked } = landedFirst('alpha beta mine gone')
+    window.set(D(P('alpha beta mine')))
+    before()
+    op('restored')
+
+    expect(unlocked()?.conflict.text).toBe('alpha beta mine')
+  })
+
+  test('a word someone else erased before the op never shows the message', () => {
+    const { room, window, op, before, unlocked } = landedFirst('alpha beta mine')
+    const other = peer(21, Y.encodeStateAsUpdate(room.doc))
+    other.set(D(P('alpha beta')))
+    sync(other, room)
+    sync(room, window)
+    before()
+    op('restored')
+
+    expect([window.text(), unlocked()]).toEqual(['restored', undefined])
   })
 })

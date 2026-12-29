@@ -1,5 +1,6 @@
-// Reads and combines Yjs delete sets: their ranges, overlaps, coverage, and the parts another delete set holds or lacks.
+// Reads and combines Yjs delete sets: their ranges, overlaps, coverage, the parts another delete set holds or lacks, an op's own deletes and inserts beside the room it changed, and a doc as it was without some deletes and inserts.
 import * as Y from 'yjs'
+import { copyOf } from './copy'
 
 export type DeleteSet = Y.Snapshot['ds']
 
@@ -49,14 +50,14 @@ export function anyDeleted(set: DeleteSet, found: (id: Y.ID) => boolean) {
   }))
 }
 
-function partOf(set: DeleteSet, ds: DeleteSet, held: boolean) {
+export function where(set: DeleteSet, keep: (id: Y.ID) => boolean) {
   const kept = Y.createDeleteSet()
   rangesOf(set).forEach((ranges, client) => {
     const runs: DeleteItem[] = []
     ranges.forEach(({ clock, len }) => {
       for (let at = clock; at < clock + len; at++) {
         const last = runs.at(-1)
-        Y.isDeleted(ds, Y.createID(client, at)) === held && (last && last.clock + last.len === at ? last.len++ : runs.push({ clock: at, len: 1 }))
+        keep(Y.createID(client, at)) && (last && last.clock + last.len === at ? last.len++ : runs.push({ clock: at, len: 1 }))
       }
     })
     runs.length && rangesOf(kept).set(client, runs)
@@ -64,9 +65,41 @@ function partOf(set: DeleteSet, ds: DeleteSet, held: boolean) {
   return kept
 }
 
-export const heldIn = (set: DeleteSet, ds: DeleteSet) => partOf(set, ds, true)
+export const heldIn = (set: DeleteSet, ds: DeleteSet) => where(set, id => Y.isDeleted(ds, id))
 
-export const lackedBy = (set: DeleteSet, ds: DeleteSet) => partOf(set, ds, false)
+export const lackedBy = (set: DeleteSet, ds: DeleteSet) => where(set, id => !Y.isDeleted(ds, id))
+
+export interface OpChange { ds: DeleteSet, upTo: Map<number, number> }
+
+export function opChangeOf(edit: Uint8Array, prior: Uint8Array): OpChange {
+  try {
+    const before = Y.decodeSnapshot(prior)
+    const inserted = [...Y.parseUpdateMeta(edit).to].filter(([client, clock]) => clock > (before.sv.get(client) ?? 0))
+    return { ds: lackedBy(Y.decodeUpdate(edit).ds, before.ds), upTo: new Map(inserted.map(([client]) => [client, before.sv.get(client) ?? 0])) }
+  }
+  catch {
+    return { ds: Y.createDeleteSet(), upTo: new Map() }
+  }
+}
+
+export function bothOps(one: OpChange | undefined, other: OpChange | undefined): OpChange | undefined {
+  if (!one || !other) {
+    return one ?? other
+  }
+  const upTo = new Map(one.upTo)
+  other.upTo.forEach((clock, client) => upTo.set(client, Math.min(clock, upTo.get(client) ?? clock)))
+  return { ds: Y.mergeDeleteSets([one.ds, other.ds]), upTo }
+}
+
+export function stateBefore(doc: Y.Doc, undone: DeleteSet, upTo: ReadonlyMap<number, number>) {
+  const origin = copyOf(doc)
+  const now = Y.snapshot(origin)
+  const sv = new Map([...now.sv].map(([client, clock]) => [client, Math.min(clock, upTo.get(client) ?? clock)]))
+  const ds = where(now.ds, id => id.clock < (sv.get(id.client) ?? 0) && !Y.isDeleted(undone, id))
+  const before = Y.createDocFromSnapshot(origin, Y.createSnapshot(ds, sv), new Y.Doc({ gc: false }))
+  origin.destroy()
+  return before
+}
 
 export function deletedIn(item: Y.Item, ds: DeleteSet) {
   for (let clock = item.id.clock; clock < item.id.clock + item.length; clock++) {
