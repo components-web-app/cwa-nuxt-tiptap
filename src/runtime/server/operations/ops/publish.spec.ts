@@ -60,6 +60,20 @@ describe('publish', () => {
     expect([world.html(), world.writes.at(-1)?.hash, unlocked()?.notice]).toEqual(['<p>Draft words cleaned</p>', texts.hash('<p>Draft words cleaned</p>'), 'Published by Ann'])
   })
 
+  test('a publish whose HTML the API only stored in its own form writes the live version\'s row and never its text, so no draft is made', async () => {
+    const { world, unlocked } = publishing('<p>Draft words<br />here</p>')
+    world.peers.get('a')!.type('<p>Draft words<br>here</p>')
+    world.start(publish())
+    await world.advance(2000)
+
+    expect([world.saves.map(({ html }) => html), world.writes.map(({ iri, forVersion, html }) => [iri, forVersion, html]), world.room.target, unlocked()?.notice]).toMatchObject([
+      ['<p>Draft words<br>here</p>'],
+      [[LIVE, 4, '<p>Draft words<br>here</p>'], [LIVE, 5, '<p>Draft words<br />here</p>']],
+      { iri: LIVE, draft: false, version: 5, html: '<p>Draft words<br />here</p>' },
+      'Published by Ann',
+    ])
+  })
+
   test('a crash between the publish and its row write leaves one copy of the text, through an outside op in the same room (39)', async () => {
     const { world } = publishing()
     world.core.writeRow = (write => async (target, y, html) => target.version === 5 ? 'refused' as const : write(target, y, html))(world.core.writeRow)

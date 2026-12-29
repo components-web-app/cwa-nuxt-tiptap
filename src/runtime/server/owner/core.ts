@@ -65,6 +65,7 @@ export type SaveOutcome = 'saved' | 'nothing' | 'unsaved' | 'outside' | 'gone' |
 export interface OwnerTexts {
   toHtml: (doc: Y.Doc) => Html
   hash: (html: Html) => string
+  same: (one: Html, other: Html) => boolean
   replace: (doc: Y.Doc, html: Html) => void
   seed: (html: Html) => Uint8Array
 }
