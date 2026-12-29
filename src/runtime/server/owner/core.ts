@@ -111,7 +111,6 @@ export interface OwnerCore {
   text: Text
   server: string
   clock: Clock
-  origin: unknown
   texts: OwnerTexts
   term: Pick<Term, 'check' | 'act'>
   ops: () => number

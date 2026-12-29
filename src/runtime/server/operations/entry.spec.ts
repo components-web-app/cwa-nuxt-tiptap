@@ -93,6 +93,48 @@ describe('the entry route', () => {
 
     expect([started(), log.map(entry => (entry as unknown[])[0])]).toEqual([{ go: true }, ['join', 'in', 'heard', 'leave']])
   })
+
+  test.each([
+    ['closed', 200, (close: () => void) => close()],
+    ['timed out', 15_100, () => {}],
+  ])('an admin\'s start whose request is answered %s before its join is in never runs, though the join comes in', async (_, wait, end) => {
+    const joined = deferred()
+    const { clock, log, send } = entryOn(() => joined.promise)
+    let close = () => {}
+    const started = send({ type: 'start', opId: 'op-1', op: restore() }, new Promise<void>(resolve => close = resolve))
+    await clock.advance(100)
+    end(close)
+    await clock.advance(wait)
+    joined.resolve()
+    await clock.advance(0)
+
+    expect([started(), log.map(entry => (entry as unknown[])[0])]).toEqual([{ fail: wait > 15_000 ? 'timeout' : 'closed' }, ['join', 'leave']])
+  })
+
+  test('an admin\'s done whose request closes before its join is in still goes through once it has joined', async () => {
+    const joined = deferred()
+    const { clock, log, send } = entryOn(() => joined.promise)
+    let close = () => {}
+    const done = send({ type: 'done', opId: 'op-1', ok: true }, new Promise<void>(resolve => close = resolve))
+    await clock.advance(100)
+    close()
+    await clock.advance(100)
+    joined.resolve()
+    await clock.advance(0)
+
+    expect([done(), (log as unknown[][]).filter(([kind]) => kind === 'heard').map(([, , message]) => message), log.length]).toEqual([{ fail: 'closed' }, [{ type: 'done', opId: 'op-1', ok: true }], 3])
+  })
+
+  test('an admin\'s start heard before its request closes stays with the relay, and its connection leaves', async () => {
+    const { clock, log, send } = entryOn()
+    let close = () => {}
+    const started = send({ type: 'start', opId: 'op-1', op: restore() }, new Promise<void>(resolve => close = resolve))
+    await clock.advance(0)
+    close()
+    await clock.advance(0)
+
+    expect([started(), log.map(entry => (entry as unknown[])[0])]).toEqual([{ fail: 'closed' }, ['join', 'heard', 'leave']])
+  })
 })
 
 describe('a plain request to start or finish an action', () => {

@@ -97,8 +97,7 @@ export function ownChanges(doc: Y.Doc, fromRoom: (origin: unknown) => boolean): 
         return true
       }
       const saved = readSnapshot(base).sv
-      const after = copyOf(on)
-      Y.applyUpdate(after, edit)
+      const after = copyOf(on, edit)
       const removed = minus(Y.snapshot(after).ds, judgedSet)
       after.destroy()
       const removedByTakeOut = takeOutRemoves(takeOut)

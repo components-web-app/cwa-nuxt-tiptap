@@ -489,4 +489,84 @@ describe('a connection that dropped and came back', () => {
 
     expect([site.stored(), site.writes().slice(failed + 1).filter(({ url }) => !url.includes('/_/collaboration_states')).map(({ request }) => request.headers.cookie)]).toEqual(['<p>alpha beta gamma first mine</p>', ['bob']])
   })
+
+  test('a refusal after a rejoin takes out the words the window typed before it rejoined, too', async () => {
+    const { site, back } = await droppedUnsaved()
+    back.type('again')
+    await site.advance(100)
+
+    back.refuse()
+    await site.advance(10_000)
+
+    expect([site.stored(), site.projected()]).toEqual(['<p>alpha beta gamma first</p>', '<p>alpha beta gamma first</p>'])
+  })
+
+  test('a refusal after a rejoin never puts back the window\'s words from before it that it erased since', async () => {
+    const { site, back } = await droppedUnsaved()
+    back.erase(2)
+    await site.advance(100)
+
+    back.refuse()
+    await site.advance(10_000)
+
+    expect([site.stored(), site.projected()]).toEqual(['<p>alpha beta gamma first</p>', '<p>alpha beta gamma first</p>'])
+  })
+
+  test('a refusal after a rejoin keeps the words the window typed before it rejoined once a save holds them', async () => {
+    const { site, back } = await droppedUnsaved()
+    await site.advance(5000)
+    const saved = site.stored()
+
+    back.refuse()
+    await site.advance(10_000)
+
+    expect([saved, site.stored(), site.projected()]).toEqual(['<p>alpha beta gamma first mine</p>', '<p>alpha beta gamma first mine</p>', '<p>alpha beta gamma first mine</p>'])
+  })
+
+  test.each([
+    ['past the last save its relay knew of', false, 'a'],
+    ['past a save its relay heard of since', true, 'ab'],
+  ])('a refusal after a rejoin takes out the window\'s words from before it %s, and no others', (_, heardSince, kept) => {
+    const room = new Y.Doc({ gc: false })
+    const window = new Y.Doc({ gc: false })
+    window.clientID = 21
+    const typed = (words: string) => {
+      window.getText('t').insert(window.getText('t').length, words)
+      return Y.encodeSnapshot(Y.snapshot(window))
+    }
+    const base = typed('a')
+    const later = typed('b')
+    typed('c')
+    Y.applyUpdate(room, Y.encodeStateAsUpdate(window), REDIS)
+    const typists = createTypists({ connectionOf, claim: () => {} })
+    typists.watch('back', { room: 'room', doc: room, ids: new Set([21]) }, base)
+    heardSince && typists.saved('room', later)
+    const copy = new Y.Doc({ gc: false })
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(room))
+    Y.applyUpdate(copy, typists.refuse('back').undo)
+
+    expect(copy.getText('t').toString()).toBe(kept)
+  })
+
+  test('a refusal after a rejoin takes out the window\'s words from before it, though the window sent words under the same ID before the last save was heard', () => {
+    const room = new Y.Doc({ gc: false })
+    const window = new Y.Doc({ gc: false })
+    window.clientID = 21
+    window.getText('t').insert(0, 'a')
+    const base = Y.encodeSnapshot(Y.snapshot(window))
+    window.getText('t').insert(1, 'b')
+    Y.applyUpdate(room, Y.encodeStateAsUpdate(window), REDIS)
+    const typists = createTypists({ connectionOf, claim: () => {} })
+    typists.watch('back', { room: 'room', doc: room, ids: new Set([21]) })
+    const from = Y.encodeStateVector(window)
+    window.getText('t').insert(2, 'c')
+    const merged = Y.encodeStateAsUpdate(window, from)
+    Y.applyUpdate(room, merged, connectionOrigin('back', acceptedIfWhole(room, merged)))
+    typists.based('room', base)
+    const copy = new Y.Doc({ gc: false })
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(room))
+    Y.applyUpdate(copy, typists.refuse('back').undo)
+
+    expect(copy.getText('t').toString()).toBe('a')
+  })
 })

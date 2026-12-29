@@ -2,12 +2,11 @@
 import * as Y from 'yjs'
 import type { Messages, Operation } from '../../co-editing/protocol'
 import type { Clock } from '../owner/ports'
+import { EMPTY_SV, unlockInto } from '../text/room-entry'
 import { createAnswers } from './answers'
 
 export { ANSWER_MS } from './answers'
 export const RELAY_LOCK_MS = 20_000
-const UNLOCK_ORIGIN = { source: 'unlock' }
-const EMPTY_SV = Y.encodeStateVector(new Map())
 
 type Op = Messages['op']
 type OpOf<T extends Op['type']> = Extract<Op, { type: T }>
@@ -97,7 +96,7 @@ export function createRelayOps({ server, clock, conns, docOf, send, tell, close,
       return
     }
     const doc = docOf(message.room)
-    doc && Y.applyUpdate(doc, message.edit, UNLOCK_ORIGIN)
+    doc && unlockInto(doc, message.edit)
     await flush(message.room).catch(() => {})
     const { opId, ops, changed, sv, edit, base, takeOut, prior, notice, actor } = message
     conns().filter(conn => conn.open && (!conn.doc || conn.room === message.room)).forEach(conn => tell(conn.id, { type: 'unlock', opId, ops, changed, sv, edit, base, takeOut, prior, ...(notice && conn.person !== actor && { notice }) }))

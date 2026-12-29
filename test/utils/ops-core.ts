@@ -181,7 +181,6 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
     text: room.text,
     server: 'a',
     clock,
-    origin,
     texts,
     term,
     ops: () => state.ops,

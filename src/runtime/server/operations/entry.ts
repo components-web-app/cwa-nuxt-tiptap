@@ -1,4 +1,4 @@
-// Answers the plain request a socketless admin sends to start or finish an operation: only a publish, delete or restore is read from it, the open request is a connection of its own on the relay, as the user the API names them, whose start or done is heard once it has joined, a start is answered at go or fail, and a done once the operation unlocks.
+// Answers the plain request a socketless admin sends to start or finish an operation: only a publish, delete or restore is read from it, the open request is a connection of its own on the relay, as the user the API names them, whose start or done is heard once it has joined, a start never once its request is answered closed or timed out, a start is answered at go or fail, and a done once the operation unlocks.
 import { roomName } from '../../co-editing/room-name'
 import { decodeMessage, isCount } from '../../co-editing/protocol'
 import type { Messages, Operation } from '../../co-editing/protocol'
@@ -51,10 +51,12 @@ export function createOpEntry({ relay, clock, newId }: { relay: EntryRelay, cloc
     async handle({ text, iri, cookie, user, body, closed }: EntryRequest): Promise<EntryAnswer> {
       const id = newId()
       const room = roomName({ site: text.site, iri, field: text.field, gen: body.gen ?? 0 })
+      const inbox = createInbox<Messages['fromWindow']>()
       const answer = new Promise<EntryAnswer>((resolve) => {
         const finish = (result: EntryAnswer) => {
           cancel()
           listening.delete(id)
+          body.type === 'start' && inbox.close()
           resolve(result)
         }
         const cancel = clock.after(body.type === 'start' ? START_MS : DONE_MS, () => finish({ fail: 'timeout' }))
@@ -68,7 +70,6 @@ export function createOpEntry({ relay, clock, newId }: { relay: EntryRelay, cloc
         })
         closed.then(() => finish({ fail: 'closed' }), () => finish({ fail: 'closed' }))
       })
-      const inbox = createInbox<Messages['fromWindow']>()
       inbox.put(body.type === 'start' ? { type: 'start', opId: body.opId, op: body.op } : { type: 'done', opId: body.opId, ok: body.ok })
       await relay.join({ id, text, iri, room, cookie, user, canWrite: true })
       inbox.open(message => relay.heard(id, message))

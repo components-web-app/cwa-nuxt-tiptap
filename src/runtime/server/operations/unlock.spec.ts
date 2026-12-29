@@ -29,7 +29,7 @@ describe('the edit and the unlock', () => {
     world.start(restore())
     await world.advance(1000)
 
-    expect(origins).toEqual([world.core.origin])
+    expect(origins).toEqual([{ source: 'owner' }])
   })
 
   test('the unlock\'s edit brings a server holding only its acked state to the new text, and its sv is the room\'s right after the edit', async () => {

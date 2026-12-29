@@ -1,4 +1,4 @@
-// Relays on their own for their specs: the fake Redis on a fake clock, an owner that only hears and speaks on the text's op channel, and windows that sync with their server's room doc, whose messages wait until their join is in as a session's inbox holds them, each closed session left as Hocuspocus would.
+// Relays on their own for their specs: the fake Redis on a fake clock, each relay's rooms watched for changes outside room entry, an owner that only hears and speaks on the text's op channel, and windows that sync with their server's room doc, whose messages wait until their join is in as a session's inbox holds them, each closed session left as Hocuspocus would.
 import * as Y from 'yjs'
 import { vi } from 'vitest'
 import { decodeMessage, encodeMessage } from '../../src/runtime/co-editing/protocol'
@@ -81,7 +81,7 @@ export async function createRelayWorld({ servers: names = ['a'], fetch = vi.fn<A
   let term = 1
 
   for (const name of names) {
-    const rooms = createFakeRooms(redis, name, () => undefined, clock.for(name))
+    const rooms = createFakeRooms(redis, name, () => undefined, clock.for(name), { watched: true })
     const relay = await createRelay({
       site: SITE,
       server: name,
