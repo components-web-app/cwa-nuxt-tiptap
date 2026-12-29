@@ -1,4 +1,4 @@
-// A site of servers that co-edit one text through its owner: the fake Redis on a fake clock, the fake API, each server's rooms, relay and owner, and windows that type into the text's one room.
+// A site of servers that co-edit one text through its owner: the fake Redis on a fake clock, the fake API, each server's rooms, relay and owner, and windows that type into the text's one room, keeping what is deleted from their docs as the browser's do.
 import { personKey } from '../../src/runtime/server/access/access'
 import * as Y from 'yjs'
 import { roomName, parseRoom } from '../../src/runtime/co-editing/room-name'
@@ -217,7 +217,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
       await settled()
       return { id, cookie, room, inbox, send: (message: Messages['fromWindow']) => server(at).owning.relay.heard(id, message), close: () => server(at).owning.relay.leave(id) }
     },
-    async open(at: string, cookie = `user-${made + 1}`, { iri = LIVE, canWrite = true, gen, doc = new Y.Doc(), prepare, id = `${at}-window-${++made}` }: { iri?: string, canWrite?: boolean, gen?: number, doc?: Y.Doc, prepare?: (window: Window) => void, id?: string } = {}) {
+    async open(at: string, cookie = `user-${made + 1}`, { iri = LIVE, canWrite = true, gen, doc = new Y.Doc({ gc: false }), prepare, id = `${at}-window-${++made}` }: { iri?: string, canWrite?: boolean, gen?: number, doc?: Y.Doc, prepare?: (window: Window) => void, id?: string } = {}) {
       const room = roomName({ site: SITE, iri: LIVE, field: 'html', gen: gen ?? genOf() })
       const hosted = server(at)
       const seat = hosted.rooms.seat(room)

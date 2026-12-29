@@ -1,9 +1,10 @@
-// A join's part in an operation: at `lock` it locks input at once, keeps a lock-time copy, the first lock's while a lock for another op follows one whose unlock never came, and that copy past the lock's end until an unlock is applied, and answers `locked` with its state vector after its typing; at `unlock` it waits until its doc holds the edit, for up to 2 s; a lock 20 s without a renewal expires; a lock for another op while an unlock waits for its edit ends the join, as that edit never arriving would.
+// A join's part in an operation: at `lock` it locks input at once, keeps a lock-time copy, the first lock's while a lock for another op follows one whose unlock never came, and that copy past the lock's end until an unlock is applied, and answers `locked` with its state vector after its typing; at `unlock` it waits until its doc holds the edit, for up to 2 s; a lock 20 s without a renewal expires; a lock for another op while an unlock waits for its edit ends the join, as that edit never arriving would; an unlock whose lock it never had is checked once its doc holds the edit, ending the join if that takes over 2 s, or, while it holds another op's lock or once a lock comes, counted with that lock's op; and it gives the ops whose deletes a join that ended never checked its words against.
 import { shallowRef } from 'vue'
 import * as Y from 'yjs'
 import type { LockPorts } from './contracts'
 import { copyOf } from './copy'
-import { anyDeleted } from './delete-sets'
+import { anyDeleted, opChangeOf } from './delete-sets'
+import type { OpChange } from './delete-sets'
 import type { Messages } from './protocol'
 
 export const LOCK_EXPIRES_MS = 20_000
@@ -17,7 +18,8 @@ export interface WindowLockDeps {
   send: (message: Messages['fromWindow']) => void
   expired: () => void
   uncovered: (unlock: Unlock) => void
-  unlocked: (unlock: Unlock, copy: Y.Doc) => void
+  unlocked: (unlock: Unlock, copy: Y.Doc, also: readonly OpChange[]) => void
+  unheld: (unlock: Unlock, copy: Y.Doc) => void
 }
 
 export function holds(doc: Y.Doc, sv: Uint8Array, edit: Uint8Array) {
@@ -36,12 +38,28 @@ export function holds(doc: Y.Doc, sv: Uint8Array, edit: Uint8Array) {
   return !anyDeleted(deletes, id => !Y.isDeleted(ds, id))
 }
 
-export function windowLock({ doc, ports, send, expired, uncovered, unlocked }: WindowLockDeps) {
-  const current = shallowRef<{ opId: string, copy: Y.Doc }>()
+function waitFor(doc: Y.Doc, unlock: Unlock, done: () => void, gaveUp: () => void) {
+  const check = () => holds(doc, unlock.sv, unlock.edit) && (stop(), done())
+  const giveUp = setTimeout(() => {
+    stop()
+    gaveUp()
+  }, COVER_MS)
+  const stop = () => {
+    clearTimeout(giveUp)
+    doc.off('update', check)
+  }
+  doc.on('update', check)
+  return stop
+}
+
+export function windowLock({ doc, ports, send, expired, uncovered, unlocked, unheld }: WindowLockDeps) {
+  const current = shallowRef<{ opId: string, copy: Y.Doc, also: OpChange[] }>()
   let expiry: ReturnType<typeof setTimeout> | undefined
   let waiting: Unlock | undefined
   let stopWaiting = () => {}
-  let unfinished: Y.Doc | undefined
+  let unfinished: { copy: Y.Doc, also: OpChange[] } | undefined
+  const unchecked = new Map<string, { op: OpChange, stop: () => void }>()
+  const done = new Set<string>()
 
   function renew() {
     clearTimeout(expiry)
@@ -51,17 +69,43 @@ export function windowLock({ doc, ports, send, expired, uncovered, unlocked }: W
     }, LOCK_EXPIRES_MS)
   }
 
-  function end() {
+  function release() {
     clearTimeout(expiry)
     stopWaiting()
     current.value = undefined
   }
 
+  function end() {
+    release()
+    unchecked.forEach(one => one.stop())
+  }
+
   function finish(unlock: Unlock) {
-    const copy = current.value!.copy
+    const { copy, also } = current.value!
     unfinished = undefined
-    end()
-    unlocked(unlock, copy)
+    done.add(unlock.opId)
+    release()
+    unlocked(unlock, copy, also)
+  }
+
+  function unheard(unlock: Unlock) {
+    if (done.has(unlock.opId) || unchecked.has(unlock.opId)) {
+      return
+    }
+    const op = opChangeOf(unlock)
+    done.add(unlock.opId)
+    if (current.value) {
+      current.value.also.push(op)
+      return
+    }
+    const check = () => {
+      unchecked.delete(unlock.opId)
+      unheld(unlock, copyOf(doc))
+    }
+    if (holds(doc, unlock.sv, unlock.edit)) {
+      return check()
+    }
+    unchecked.set(unlock.opId, { op, stop: waitFor(doc, unlock, check, expired) })
   }
 
   return {
@@ -78,34 +122,35 @@ export function windowLock({ doc, ports, send, expired, uncovered, unlocked }: W
       }
       stopWaiting()
       ports.lockInput()
-      current.value = { opId, copy: current.value?.copy ?? copyOf(doc) }
-      unfinished = current.value.copy
+      unchecked.forEach(one => one.stop())
+      const also = [...current.value?.also ?? [], ...[...unchecked.values()].map(one => one.op)]
+      unchecked.clear()
+      current.value = { opId, copy: current.value?.copy ?? copyOf(doc), also }
+      unfinished = current.value
       send({ type: 'locked', opId, sv: Y.encodeStateVector(doc), seen: Y.encodeSnapshot(Y.snapshot(doc)) })
     },
     unlock(unlock: Unlock) {
       if (current.value?.opId !== unlock.opId) {
-        return
+        return unheard(unlock)
       }
       clearTimeout(expiry)
       stopWaiting()
       if (holds(doc, unlock.sv, unlock.edit)) {
         return finish(unlock)
       }
-      const check = () => holds(doc, unlock.sv, unlock.edit) && finish(unlock)
-      const giveUp = setTimeout(() => {
+      waiting = unlock
+      const stop = waitFor(doc, unlock, () => finish(unlock), () => {
         end()
         uncovered(unlock)
-      }, COVER_MS)
-      doc.on('update', check)
-      waiting = unlock
+      })
       stopWaiting = () => {
-        clearTimeout(giveUp)
-        doc.off('update', check)
+        stop()
         waiting = undefined
         stopWaiting = () => {}
       }
     },
     end,
-    unfinished: () => unfinished,
+    unfinished: () => unfinished?.copy,
+    missed: () => [...unfinished?.also ?? [], ...[...unchecked.values()].map(one => one.op)],
   }
 }

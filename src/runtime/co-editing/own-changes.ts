@@ -1,8 +1,8 @@
-// Records what a window's own transactions did to a text's document, every clientID it typed under and every delete it made, takes on another join's as its own, keeping only the deletes its document holds, and tells which of those IDs hold words a save lacks, whether a save's snapshot lacks any of it, deletes words it had not saved before the op, or holds words an op's take-out removed, in that document or a copy of it.
+// Records what a window's own transactions did to a text's document, every clientID it typed under and every delete it made, takes on another join's as its own, keeping only the deletes its document holds, and tells which of those IDs hold words a save lacks, whether a save's snapshot lacks any of it, deletes words it had not saved before the op, holds words an op's take-out removed, or holds words that ops removed, by their own deletes or inside what those deleted, that the window hadn't erased itself and that each op's save lacked or its take-out removed, in that document or a copy of it, and gives that document as it was before those ops.
 import * as Y from 'yjs'
 import { copyOf } from './copy'
-import { anyDeleted, deletedIn, heldIn } from './delete-sets'
-import type { DeleteSet } from './delete-sets'
+import { anyDeleted, deletedIn, deletedUnder, heldIn, minus, overlap, rangesOf, stateBefore, union } from './delete-sets'
+import type { DeleteSet, OpChange } from './delete-sets'
 
 function readSnapshot(base: Uint8Array) {
   try {
@@ -19,7 +19,9 @@ export interface OwnChanges {
   any: () => boolean
   unsaved: (base?: Uint8Array) => number[]
   pastBase: (base: Uint8Array, prior?: Uint8Array, on?: Y.Doc, takeOut?: Uint8Array) => boolean
-  lostAt: (sv: Uint8Array, base: Uint8Array, edit: Uint8Array, on?: Y.Doc, takeOut?: Uint8Array) => boolean
+  lostAt: (sv: Uint8Array, base: Uint8Array, edit: Uint8Array, on?: Y.Doc, takeOut?: Uint8Array, ops?: readonly OpChange[]) => boolean
+  removedBy: (ops: readonly OpChange[], on?: Y.Doc) => boolean
+  beforeOp: (ops: readonly OpChange[], on: Y.Doc) => Y.Doc
   isOwnDelete: (id: Y.ID) => boolean
   removedIn: (fresh: Y.Doc, on?: Y.Doc) => boolean
   adopt: (from: OwnChanges) => void
@@ -38,11 +40,31 @@ export function ownChanges(doc: Y.Doc, fromRoom: (origin: unknown) => boolean): 
   }
   doc.on('afterTransaction', after)
 
-  const ownItems = (on: Y.Doc) => [...clients].flatMap(client => (on.store.clients.get(client) ?? []).filter((struct): struct is Y.Item => struct instanceof Y.Item && !struct.deleted))
+  const everyItem = (on: Y.Doc) => [...clients].flatMap(client => (on.store.clients.get(client) ?? []).filter((struct): struct is Y.Item => struct instanceof Y.Item))
+  const ownItems = (on: Y.Doc) => everyItem(on).filter(item => !item.deleted)
 
   function takeOutRemoves(takeOut: Uint8Array | undefined) {
     const ds = takeOut && readSnapshot(takeOut).ds
     return (item: Y.Item) => !!ds && deletedIn(item, ds)
+  }
+
+  let erasedSet = Y.createDeleteSet()
+  let erasedCount = 0
+  const erased = () => {
+    if (erasedCount !== deletes.length) {
+      erasedSet = union(deletes)
+      erasedCount = deletes.length
+    }
+    return erasedSet
+  }
+  const isOwnDelete = (id: Y.ID) => Y.isDeleted(erased(), id)
+  const removedOn = (op: OpChange, on: Y.Doc) => minus(union([op.ds, minus(deletedUnder(on, op.ds), op.before)]), erased())
+
+  function removedBy(ops: readonly OpChange[], on = doc) {
+    return ops.some((op) => {
+      const removed = removedOn(op, on)
+      return everyItem(on).some(item => deletedIn(item, removed) && (item.id.clock + item.length > (op.saved.get(item.id.client) ?? 0) || deletedIn(item, op.takeOut)))
+    })
   }
 
   function removedUnsaved(on: Y.Doc, base: Y.Snapshot, prior: Y.Snapshot) {
@@ -64,7 +86,7 @@ export function ownChanges(doc: Y.Doc, fromRoom: (origin: unknown) => boolean): 
         || (!!prior && removedUnsaved(on, snapshot, readSnapshot(prior)))
         || ownItems(on).some(takeOutRemoves(takeOut))
     },
-    lostAt(sv, base, edit, on = doc, takeOut) {
+    lostAt(sv, base, edit, on = doc, takeOut, ops) {
       const room = Y.decodeStateVector(sv)
       if ([...clients].some(client => Y.getState(on.store, client) > (room.get(client) ?? 0))) {
         return true
@@ -76,8 +98,18 @@ export function ownChanges(doc: Y.Doc, fromRoom: (origin: unknown) => boolean): 
       after.destroy()
       const removedByTakeOut = takeOutRemoves(takeOut)
       return ownItems(on).some(item => deletedIn(item, removed) && (item.id.clock + item.length > (saved.get(item.id.client) ?? 0) || removedByTakeOut(item)))
+        || (!!ops && removedBy(ops, on))
     },
-    isOwnDelete: id => deletes.some(set => Y.isDeleted(set, id)),
+    removedBy,
+    beforeOp(ops, on) {
+      const undone = union(ops.map(op => removedOn(op, on)))
+      const upTo = new Map<number, number>()
+      ops.forEach(op => op.upTo.forEach((clock, client) => {
+        !clients.has(client) && Y.getState(on.store, client) > clock && upTo.set(client, Math.min(clock, upTo.get(client) ?? clock))
+      }))
+      return upTo.size || rangesOf(overlap(undone, Y.snapshot(on).ds)).size ? stateBefore(on, undone, upTo) : on
+    },
+    isOwnDelete,
     removedIn(fresh, on = doc) {
       const ds = Y.snapshot(fresh).ds
       return ownItems(on).some(item => deletedIn(item, ds))

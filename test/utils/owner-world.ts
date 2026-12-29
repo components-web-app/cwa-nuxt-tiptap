@@ -2,11 +2,12 @@
 import { appendFileSync } from 'node:fs'
 import * as Y from 'yjs'
 import { decodeBlob } from './signed-blobs'
-import { afterOp } from '../../src/runtime/co-editing/after-op'
+import { afterOp, afterUnheld } from '../../src/runtime/co-editing/after-op'
 import { HELLO_MS } from '../../src/runtime/co-editing/fence'
 import { COVER_MS, holds, LOCK_EXPIRES_MS } from '../../src/runtime/co-editing/lock'
 import { LEASE_MS } from '../../src/runtime/server/owner/lease'
-import { deletedIn } from '../../src/runtime/co-editing/delete-sets'
+import { deletedIn, opChangeOf } from '../../src/runtime/co-editing/delete-sets'
+import type { OpChange } from '../../src/runtime/co-editing/delete-sets'
 import { ownChanges } from '../../src/runtime/co-editing/own-changes'
 import type { OwnChanges } from '../../src/runtime/co-editing/own-changes'
 import { rejoin } from '../../src/runtime/co-editing/rejoin'
@@ -53,7 +54,10 @@ interface Seen {
   takeOut?: Uint8Array
   inputLocked: boolean
   lockedAt?: number
-  lock?: { opId: string, at: number, copy: Y.Doc, window: Window, waiting?: { unlock: Unlock, since: number } }
+  lock?: { opId: string, at: number, copy: Y.Doc, window: Window, also: OpChange[], waiting?: { unlock: Unlock, since: number } }
+  unchecked: Map<string, { unlock: Unlock, since: number, window: Window }>
+  checked: Set<string>
+  missed: OpChange[]
   held: string[]
   pending?: { window: Window, hello?: Hello, synced: boolean, deadline?: number, timedOut: boolean, changed: boolean, held: boolean }
   joining?: number
@@ -74,7 +78,7 @@ const wordsOf = (html: string | null | undefined): string[] => (html ?? '').matc
 const keptOf = (one: Seen) => [...one.keeping.values(), ...one.again].flatMap(({ words }) => words)
 
 function copyOf(doc: Y.Doc) {
-  const copy = new Y.Doc()
+  const copy = new Y.Doc({ gc: false })
   Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc))
   return copy
 }
@@ -249,7 +253,16 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     join(one, one.inputLocked).catch(error => fail('model', `${one.label} could not rejoin: ${error}`))
   }
 
+  function missedOn(one: Seen, window: Window) {
+    one.lock?.window === window && one.missed.push(...one.lock.also)
+    ;[...one.unchecked].filter(([, waiting]) => waiting.window === window).forEach(([opId, waiting]) => {
+      one.missed.push(opChangeOf(waiting.unlock))
+      one.unchecked.delete(opId)
+    })
+  }
+
   function endJoin(one: Seen, window: Window, why: string) {
+    missedOn(one, window)
     one.lock?.window === window && window === one.built?.window && (one.lockCopy = one.lock.copy)
     one.lock?.window === window && (one.lock = undefined)
     lastAct += ` END ${window.id} ${why}`
@@ -267,6 +280,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
 
   function ended(one: Seen, window: Window, why: CloseWhy) {
     trace?.(`CLOSED ${window.id} ${why}${window === one.window ? '' : ' old'}`)
+    missedOn(one, window)
     one.lock?.window === window && window === one.built?.window && (one.lockCopy = one.lock.copy)
     one.lock?.window === window && (one.lock = undefined)
     why === 'redis' && wordsOf(htmlOf(window.doc)).filter(word => ownWord(one, word)).forEach(word => gapCut.set(word, site.clock.now()))
@@ -348,6 +362,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   function saw(one: Seen, unlock: Unlock, checked = false) {
     one.owner &&= { ...one.owner, ops: unlock.ops }
     one.takeOut = unlock.takeOut
+    one.missed.push(opChangeOf(unlock))
     checked && (one.base = unlock.base)
   }
 
@@ -417,8 +432,10 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     one.pending = undefined
     const { window, hello, held } = pending
     const own = one.built.own
-    const old = held ? copyOf(one.lockCopy ?? one.built.window.doc) : one.built.window.doc
-    const decided = rejoin({ old, own, seen: one.owner, base: one.base, fresh: window.doc, hello, changed: pending.changed, takeOut: one.takeOut, textOf: doc => site.texts.toHtml(doc) ?? '' })
+    const last = held ? copyOf(one.lockCopy ?? one.built.window.doc) : one.built.window.doc
+    const old = one.missed.length ? own.beforeOp(one.missed, last) : last
+    const decided = rejoin({ old, own, seen: one.owner, base: one.base, fresh: window.doc, hello, changed: pending.changed, takeOut: one.takeOut, ops: one.missed, textOf: doc => site.texts.toHtml(doc) ?? '' })
+    one.missed = []
     decided.kind === 'merge' && Y.applyUpdate(window.doc, decided.update, MERGED)
     lastAct += ` DECIDED ${one.label} ${decided.kind}`
     decided.kind === 'conflict' || (one.splitWhileRejoining = undefined)
@@ -471,23 +488,66 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       endJoin(one, window, 'uncovered')
       return
     }
-    one.lock = { opId, at: site.clock.now(), copy: lock?.window === window ? lock.copy : copyOf(window.doc), window }
+    const folded = [...one.unchecked].filter(([, waiting]) => waiting.window === window).reduce<OpChange[]>((all, [key, waiting]) => {
+      one.unchecked.delete(key)
+      return [...all, opChangeOf(waiting.unlock)]
+    }, lock?.window === window ? lock.also : [])
+    one.lock = { opId, at: site.clock.now(), copy: lock?.window === window ? lock.copy : copyOf(window.doc), window, also: folded }
     queueMicrotask(() => window.closed || window.send({ type: 'locked', opId, sv: Y.encodeStateVector(window.doc), seen: Y.encodeSnapshot(Y.snapshot(window.doc)) }))
   }
 
   function unlocked(one: Seen, window: Window, unlock: Unlock) {
     const lock = one.lock
     if (lock?.window !== window || lock.opId !== unlock.opId) {
-      return
+      return unheld(one, window, unlock)
     }
     holds(window.doc, unlock.sv, unlock.edit) ? finish(one, window, unlock) : lock.waiting = { unlock, since: site.clock.now() }
   }
 
+  function unheld(one: Seen, window: Window, unlock: Unlock) {
+    if (one.checked.has(unlock.opId) || one.unchecked.has(unlock.opId)) {
+      return
+    }
+    one.checked.add(unlock.opId)
+    if (one.lock?.window === window) {
+      one.lock.also.push(opChangeOf(unlock))
+      return
+    }
+    holds(window.doc, unlock.sv, unlock.edit) ? checkUnheld(one, window, unlock) : one.unchecked.set(unlock.opId, { unlock, since: site.clock.now(), window })
+  }
+
+  function checkUnheld(one: Seen, window: Window, unlock: Unlock) {
+    one.unchecked.delete(unlock.opId)
+    lastAct += ` UNHELD ${one.label} ${unlock.opId}`
+    if (one.pending?.window === window) {
+      one.pending.changed ||= unlock.changed
+      one.missed.push(opChangeOf(unlock))
+      decide(one)
+      return
+    }
+    if (one.built?.window !== window) {
+      return
+    }
+    const copy = copyOf(window.doc)
+    const own = owns.get(window)!
+    const shown = afterUnheld({ copy, own, changed: unlock.changed, edit: unlock.edit, base: unlock.base, prior: unlock.prior, takeOut: unlock.takeOut, ports: PORTS })
+    if (shown) {
+      shownForNothing(one, shown.words, window, unlock)
+      showConflict(one, shown.words, [])
+    }
+    else {
+      lostSilently(one, own.beforeOp([opChangeOf(unlock)], copy), window.doc, `was unlocked from ${unlock.opId} it never locked`)
+    }
+    keptBy(one, window, unlock)
+  }
+
   function finish(one: Seen, window: Window, unlock: Unlock) {
-    const copy = one.lock!.copy
+    const { copy, also } = one.lock!
     one.lock = undefined
+    one.checked.add(unlock.opId)
     saw(one, unlock)
     if (one.pending?.window === window) {
+      one.missed.push(...also)
       one.pending.changed = true
       one.pending.held = true
       one.pending.hello &&= { ...one.pending.hello, base: unlock.base }
@@ -497,16 +557,22 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     one.base = unlock.base
     one.inputLocked = !!one.greeting
     one.lockedAt = undefined
-    const shown = afterOp({ copy, own: owns.get(window)!, changed: unlock.changed, sv: unlock.sv, edit: unlock.edit, base: unlock.base, takeOut: unlock.takeOut, ports: PORTS })
+    const own = owns.get(window)!
+    const shown = afterOp({ copy, own, changed: unlock.changed, sv: unlock.sv, edit: unlock.edit, base: unlock.base, prior: unlock.prior, takeOut: unlock.takeOut, also, ports: PORTS })
+    one.missed = []
     const held = shown || !one.greeting ? one.held.splice(0) : []
     if (shown) {
-      shownForNothing(one, copy, window, unlock)
-      showConflict(one, copy, held)
+      shownForNothing(one, shown.words, window, unlock)
+      showConflict(one, shown.words, held)
     }
     else {
-      lostSilently(one, copy, window.doc, `was unlocked from ${unlock.opId}`)
+      lostSilently(one, own.beforeOp([...also, opChangeOf(unlock)], copy), window.doc, `was unlocked from ${unlock.opId}`)
       held.forEach(word => typeInto(docOf(one) ?? window.doc, word))
     }
+    keptBy(one, window, unlock)
+  }
+
+  function keptBy(one: Seen, window: Window, unlock: Unlock) {
     const keeping = one.keeping.get(unlock.opId)
     if (keeping && htmlOf(window.doc) !== htmlOf(keeping.doc)) {
       const now = new Set(wordsOf(htmlOf(window.doc)))
@@ -531,7 +597,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
 
   async function openWindow(at: string) {
     const cookie = `cookie-${seen.size + 1}`
-    const one: Seen = { label: '', cookie, server: at, window: undefined as unknown as Window, opened: site.clock.now(), writesAfterClose: 0, gen: site.gen(), inputLocked: false, held: [], keeping: new Map(), again: [] }
+    const one: Seen = { label: '', cookie, server: at, window: undefined as unknown as Window, opened: site.clock.now(), writesAfterClose: 0, gen: site.gen(), inputLocked: false, held: [], keeping: new Map(), again: [], unchecked: new Map(), checked: new Set(), missed: [] }
     seen.set(cookie, one)
     await join(one)
     one.label = one.window.id
@@ -734,7 +800,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     const kind = target ? choose.pick(['restore', 'publish', 'publish', 'delete'] as const) : 'restore'
     const opId = `${kind}-${++opCount}`
     const request = await site.request(at, `admin-${opCount}`)
-    seen.set(request.cookie, { label: request.id, cookie: request.cookie, server: at, window: { server: at, cookie: request.cookie } as Window, opened: site.clock.now(), writesAfterClose: 0, gen: 0, inputLocked: false, held: [], keeping: new Map(), again: [], admin: true })
+    seen.set(request.cookie, { label: request.id, cookie: request.cookie, server: at, window: { server: at, cookie: request.cookie } as Window, opened: site.clock.now(), writesAfterClose: 0, gen: 0, inputLocked: false, held: [], keeping: new Map(), again: [], unchecked: new Map(), checked: new Set(), missed: [], admin: true })
     request.send({ type: 'start', opId, op: { kind, iri: LIVE, targetIri: kind === 'restore' ? LIVE : target! } })
     admins.push({ request, opId, server: at, kind, acted: false, finished: false })
     lastAct += ` ${kind.toUpperCase()} ${opId}@${at}`
@@ -989,6 +1055,14 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       else if (lock && site.clock.now() - lock.at >= LOCK_EXPIRES_MS) {
         endJoin(one, lock.window, 'expired')
       }
+      ;[...one.unchecked.values()].forEach(({ unlock, since, window }) => {
+        if (holds(window.doc, unlock.sv, unlock.edit)) {
+          checkUnheld(one, window, unlock)
+        }
+        else if (site.clock.now() - since >= COVER_MS) {
+          endJoin(one, window, 'uncovered')
+        }
+      })
       const pending = one.pending
       if (pending?.synced && !pending.hello && !pending.timedOut && site.clock.now() >= pending.deadline!) {
         pending.timedOut = true

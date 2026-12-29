@@ -1,10 +1,11 @@
-// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, locks and unlocks with each op, and shows the conflict message when a change lost a window's own words or the room would not take them.
+// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, locks and unlocks with each op, checks its words at an unlock whose lock never came without unlocking anything, and shows the conflict message when a change lost a window's own words or the room would not take them.
 import { ref, shallowRef, watch } from 'vue'
 import { WebSocketStatus } from '@hocuspocus/provider'
 import * as Y from 'yjs'
 import type { TextSession, TextSessionDeps } from './contracts'
-import { afterOp } from './after-op'
+import { afterOp, afterUnheld } from './after-op'
 import { useConflict } from './conflict'
+import type { OpChange } from './delete-sets'
 import { EMPTY, useFence } from './fence'
 import { awaitHello } from './greeting'
 import { heldOpen } from './held-open'
@@ -110,7 +111,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
       fromRoom ? join.synced && join === fence.built() && !locked.value && saves.typedElsewhere() : saves.typed()
     },
     ended(join, reason, isGone) {
-      fence.ended(join, locks.get(join)?.unfinished())
+      fence.ended(join, locks.get(join)?.unfinished(), locks.get(join)?.missed())
       locks.get(join)?.end()
       if (join !== joined.value) {
         return
@@ -214,23 +215,35 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
         fence.saw(unlock)
         next.end('expired')
       },
-      unlocked: (unlock, copy) => afterUnlock(next, unlock, copy),
+      unlocked: (unlock, copy, also) => afterUnlock(next, unlock, copy, also),
+      unheld: (unlock, copy) => checkUnheld(next, unlock, copy),
     }))
     joined.value = next
     fence.expect(next, wasLocked, issued.user)
   }
 
-  function afterUnlock(join: OpenJoin, unlock: Unlock, copy: Y.Doc) {
+  function afterUnlock(join: OpenJoin, unlock: Unlock, copy: Y.Doc, also: readonly OpChange[]) {
     ladder.end(`start:${unlock.opId}`)
     fence.saw(unlock)
-    if (fence.unlocked(join, unlock)) {
+    if (fence.unlocked(join, unlock, also)) {
       return
     }
     fence.saved(unlock.base)
     locked.value = false
     ladder.end('locked')
-    const shown = afterOp({ copy, own: join.own, changed: unlock.changed, sv: unlock.sv, edit: unlock.edit, base: unlock.base, takeOut: unlock.takeOut, ports, ...(unlock.notice && { notice: unlock.notice }) })
-    shown ? conflicts.show(shown, copy) : notice.value = unlock.notice
+    const shown = afterOp({ copy, own: join.own, changed: unlock.changed, sv: unlock.sv, edit: unlock.edit, base: unlock.base, prior: unlock.prior, takeOut: unlock.takeOut, also, ports, ...(unlock.notice && { notice: unlock.notice }) })
+    fence.checked()
+    shown ? conflicts.show(shown.conflict, shown.words) : notice.value = unlock.notice
+    conflicts.unlocked(unlock.opId, deps.textOf(join.doc))
+  }
+
+  function checkUnheld(join: OpenJoin, unlock: Unlock, copy: Y.Doc) {
+    ladder.end(`start:${unlock.opId}`)
+    if (fence.unheld(join, unlock)) {
+      return
+    }
+    const shown = afterUnheld({ copy, own: join.own, changed: unlock.changed, edit: unlock.edit, base: unlock.base, prior: unlock.prior, takeOut: unlock.takeOut, ports, ...(unlock.notice && { notice: unlock.notice }) })
+    shown && conflicts.show(shown.conflict, shown.words)
     conflicts.unlocked(unlock.opId, deps.textOf(join.doc))
   }
 

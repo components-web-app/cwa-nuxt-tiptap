@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
-import { afterOp } from './after-op'
+import { afterOp, afterUnheld } from './after-op'
 import { ownChanges } from './own-changes'
 import { D, P, peer, saveOf, sync } from '../../../test/utils/y-peers'
 
@@ -18,7 +18,8 @@ function locked(typed?: string, { reached = true } = {}) {
   Y.applyUpdate(copy, Y.encodeStateAsUpdate(window.doc))
   const atLock = Y.encodeStateVector(room.doc)
   const ports = { lockInput: vi.fn(), heldText: vi.fn((doc: Y.Doc) => `${peer(0, Y.encodeStateAsUpdate(doc)).text()} +held`), unlockInput: vi.fn(), clearUndo: vi.fn(), focused: () => false }
-  const unlocked = (base = saved, notice?: string, changed = true) => afterOp({ copy, own, changed, sv: Y.encodeStateVector(room.doc), edit: Y.encodeStateAsUpdate(room.doc, atLock), base, ports, ...(notice && { notice }) })
+  const prior = saveOf(room.doc)
+  const unlocked = (base = saved, notice?: string, changed = true) => afterOp({ copy, own, changed, sv: Y.encodeStateVector(room.doc), edit: Y.encodeStateAsUpdate(room.doc, atLock), base, prior, ports, ...(notice && { notice }) })?.conflict
   return { room, saved, window, copy, ports, unlocked }
 }
 
@@ -111,5 +112,202 @@ describe('the base rule at an unlock', () => {
     room.set(D(P('outside')), 'outside')
 
     expect(unlocked()).toBeUndefined()
+  })
+})
+
+function landedFirst(typed: string) {
+  const room = peer(1)
+  room.set(D(P('alpha beta')), 'owner')
+  const saved = saveOf(room.doc)
+  const window = peer(11, Y.encodeStateAsUpdate(room.doc), new Y.Doc({ gc: false }))
+  const own = ownChanges(window.doc, fromRoom)
+  window.set(D(P(typed)))
+  sync(window, room)
+  const ports = { lockInput: vi.fn(), heldText: vi.fn((doc: Y.Doc) => peer(0, Y.encodeStateAsUpdate(doc)).text()), unlockInput: vi.fn(), clearUndo: vi.fn(), focused: () => false }
+  let prior = saveOf(room.doc)
+  let atLock = Y.encodeStateVector(room.doc)
+  return {
+    room,
+    window,
+    ports,
+    before() {
+      prior = saveOf(room.doc)
+      atLock = Y.encodeStateVector(room.doc)
+    },
+    op(text: string) {
+      room.set(D(P(text)), 'restore')
+      Y.applyUpdate(window.doc, Y.encodeStateAsUpdate(room.doc, Y.encodeStateVector(window.doc)), 'sync')
+    },
+    unlocked() {
+      const copy = new Y.Doc({ gc: false })
+      Y.applyUpdate(copy, Y.encodeStateAsUpdate(window.doc))
+      return afterOp({ copy, own, changed: true, sv: Y.encodeStateVector(room.doc), edit: Y.encodeStateAsUpdate(room.doc, atLock), base: saved, prior, ports })
+    },
+  }
+}
+
+describe('the base rule when the op\'s edit reached the window before its lock', () => {
+  test('unsaved words the edit removed still show the message, with those words, and the words to keep are the window\'s from before the edit', () => {
+    const { op, unlocked } = landedFirst('alpha beta mine')
+    op('restored')
+
+    const shown = unlocked()
+
+    expect([shown?.conflict.text, shown && peer(0, Y.encodeStateAsUpdate(shown.words)).text()]).toEqual(['alpha beta mine', 'alpha beta mine'])
+  })
+
+  test('a word the window erased itself, though the edit removed it too, never shows the message', () => {
+    const { window, op, before, unlocked } = landedFirst('alpha beta mine')
+    window.set(D(P('alpha beta')))
+    before()
+    op('restored')
+
+    expect([window.text(), unlocked()]).toEqual(['restored', undefined])
+  })
+
+  test('the words to keep leave out a word the window erased itself, though the edit removed it too', () => {
+    const { window, op, before, unlocked } = landedFirst('alpha beta mine gone')
+    window.set(D(P('alpha beta mine')))
+    before()
+    op('restored')
+
+    expect(unlocked()?.conflict.text).toBe('alpha beta mine')
+  })
+
+  test('a word someone else erased before the op never shows the message', () => {
+    const { room, window, op, before, unlocked } = landedFirst('alpha beta mine')
+    const other = peer(21, Y.encodeStateAsUpdate(room.doc))
+    other.set(D(P('alpha beta')))
+    sync(other, room)
+    sync(room, window)
+    before()
+    op('restored')
+
+    expect([window.text(), unlocked()]).toEqual(['restored', undefined])
+  })
+})
+
+describe('the check at an unlock whose lock never came', () => {
+  function replaced(typed: string, beforeOp?: (other: ReturnType<typeof peer>) => void) {
+    const room = peer(1)
+    room.set(D(P('alpha beta')), 'owner')
+    const first = saveOf(room.doc)
+    const window = peer(11, Y.encodeStateAsUpdate(room.doc), new Y.Doc({ gc: false }))
+    const own = ownChanges(window.doc, fromRoom)
+    window.set(D(P(typed)))
+    sync(window, room)
+    if (beforeOp) {
+      const other = peer(21, Y.encodeStateAsUpdate(room.doc))
+      beforeOp(other)
+      sync(other, room)
+      sync(room, window)
+    }
+    const prior = saveOf(room.doc)
+    const atLock = Y.encodeStateVector(room.doc)
+    const fragment = room.doc.getXmlFragment('default')
+    room.doc.transact(() => {
+      const paragraph = new Y.XmlElement('paragraph')
+      paragraph.insert(0, [new Y.XmlText('restored')])
+      fragment.delete(0, 1)
+      fragment.insert(0, [paragraph])
+    }, 'restore')
+    const edit = Y.encodeStateAsUpdate(room.doc, atLock)
+    const ports = { heldText: (doc: Y.Doc) => peer(0, Y.encodeStateAsUpdate(doc)).text() }
+    return {
+      room,
+      window,
+      first,
+      prior,
+      edit,
+      checked: (base: Uint8Array) => {
+        const copy = new Y.Doc({ gc: false })
+        Y.applyUpdate(copy, Y.encodeStateAsUpdate(window.doc))
+        return afterUnheld({ copy, own, changed: true, edit, base, prior, ports })
+      },
+    }
+  }
+
+  test('words the window typed into a paragraph the op had already deleted, before the edit reached it, still show', () => {
+    const { room, window, prior, edit, checked } = replaced('alpha beta mine')
+    window.set(D(P('alpha beta mine late')))
+    Y.applyUpdate(room.doc, Y.encodeStateAsUpdate(window.doc, Y.encodeStateVector(room.doc)), 'sync')
+    Y.applyUpdate(window.doc, edit, 'sync')
+
+    expect([window.text(), checked(prior)?.conflict.text]).toEqual(['restored', 'alpha beta mine late'])
+  })
+
+  test('the words shown keep what the window typed into the op\'s own text after its edit came, and every later word of the window\'s', () => {
+    const { window, first, edit, checked } = replaced('alpha beta mine')
+    Y.applyUpdate(window.doc, edit, 'sync')
+    const restored = (window.doc.getXmlFragment('default').get(0) as Y.XmlElement).get(0) as Y.XmlText
+    restored.insert(8, ' more')
+    restored.insert(0, 'then ')
+
+    const text = checked(first)?.conflict.text ?? ''
+
+    expect(['mine', 'more', 'then'].map(word => text.includes(word))).toEqual([true, true, true])
+  })
+
+  test('words a co-editor moved into a new paragraph after the op show once in the words to keep', () => {
+    const room = peer(1)
+    room.set(D(P('alpha beta'), P('gamma delta')), 'owner')
+    const first = saveOf(room.doc)
+    const window = peer(11, Y.encodeStateAsUpdate(room.doc), new Y.Doc({ gc: false }))
+    const own = ownChanges(window.doc, fromRoom)
+    window.set(D(P('alpha beta mine'), P('gamma delta')))
+    sync(window, room)
+    const prior = saveOf(room.doc)
+    const atLock = Y.encodeStateVector(room.doc)
+    room.set(D(P('restored'), P('gamma delta')), 'restore')
+    const edit = Y.encodeStateAsUpdate(room.doc, atLock)
+    const other = peer(21, Y.encodeStateAsUpdate(room.doc))
+    other.set(D(P('restored'), P('gamma'), P('delta')))
+    sync(other, room)
+    Y.applyUpdate(window.doc, Y.encodeStateAsUpdate(room.doc, Y.encodeStateVector(window.doc)), 'sync')
+    const copy = new Y.Doc({ gc: false })
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(window.doc))
+
+    const shown = afterUnheld({ copy, own, changed: true, edit, base: first, prior, ports: { heldText: (doc: Y.Doc) => peer(0, Y.encodeStateAsUpdate(doc)).text() } })
+
+    expect(shown?.conflict.text).toBe('alpha beta mine gamma delta')
+  })
+
+  test('a word a co-editor erased before the op, inside a paragraph the op deleted, stays out of the words to keep', () => {
+    const { room, window, first, checked } = replaced('alpha beta mine', other => other.set(D(P('alpha mine'))))
+    Y.applyUpdate(window.doc, Y.encodeStateAsUpdate(room.doc, Y.encodeStateVector(window.doc)), 'sync')
+
+    expect(checked(first)?.conflict.text).toBe('alpha mine')
+  })
+
+  test('words the window typed into a new paragraph inside a quote the op had already deleted, before the edit reached it, still show', () => {
+    const element = (name: string, children: (Y.XmlElement | Y.XmlText)[]) => {
+      const made = new Y.XmlElement(name)
+      made.insert(0, children)
+      return made
+    }
+    const room = new Y.Doc({ gc: false })
+    room.clientID = 1
+    room.transact(() => room.getXmlFragment('default').insert(0, [element('blockquote', [element('paragraph', [new Y.XmlText('alpha')])])]), 'owner')
+    const first = saveOf(room)
+    const window = new Y.Doc({ gc: false })
+    window.clientID = 11
+    Y.applyUpdate(window, Y.encodeStateAsUpdate(room), 'sync')
+    const own = ownChanges(window, fromRoom)
+    window.transact(() => (window.getXmlFragment('default').get(0) as Y.XmlElement).insert(1, [element('paragraph', [new Y.XmlText('mine')])]))
+    const prior = saveOf(room)
+    const atLock = Y.encodeStateVector(room)
+    room.transact(() => {
+      room.getXmlFragment('default').delete(0, 1)
+      room.getXmlFragment('default').insert(0, [element('paragraph', [new Y.XmlText('restored')])])
+    }, 'restore')
+    const edit = Y.encodeStateAsUpdate(room, atLock)
+    Y.applyUpdate(room, Y.encodeStateAsUpdate(window, Y.encodeStateVector(room)), 'sync')
+    Y.applyUpdate(window, edit, 'sync')
+    const copy = new Y.Doc({ gc: false })
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(window))
+
+    const shown = afterUnheld({ copy, own, changed: true, edit, base: first, prior, ports: { heldText: (doc: Y.Doc) => doc.getXmlFragment('default').toString() } })
+
+    expect(shown?.conflict.text).toBe('<blockquote><paragraph>alpha</paragraph><paragraph>mine</paragraph></blockquote>')
   })
 })

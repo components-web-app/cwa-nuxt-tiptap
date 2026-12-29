@@ -21,8 +21,8 @@ function asTheBrowser(window: Window) {
     }
     if (message.type === 'unlock' && copy) {
       const unlock = message as Unlock
-      const conflict = afterOp({ copy, own, changed: unlock.changed, sv: unlock.sv, edit: unlock.edit, base: unlock.base, ports: { heldText: () => 'held', unlockInput: () => {}, clearUndo: () => {} } as never, ...(unlock.notice && { notice: unlock.notice }) })
-      shown.push(conflict?.text)
+      const conflict = afterOp({ copy, own, changed: unlock.changed, sv: unlock.sv, edit: unlock.edit, base: unlock.base, prior: unlock.prior, ports: { heldText: () => 'held', unlockInput: () => {}, clearUndo: () => {} } as never, ...(unlock.notice && { notice: unlock.notice }) })
+      shown.push(conflict?.conflict.text)
     }
   }
   return shown
