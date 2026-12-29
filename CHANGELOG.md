@@ -4,6 +4,10 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
+### Added
+
+- Saves name who changed the text, signed, for the API's History (`NUXT_CWA_CONTRIBUTORS_KEY`); needs the API bundle's `dev` at c68750b or later, or its beta.4 [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
+
 ### Fixed
 
 - A Keep mine that has finished is no longer run again when another server takes over the text [#PR](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/PR)
