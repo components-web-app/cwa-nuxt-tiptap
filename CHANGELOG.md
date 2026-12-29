@@ -4,6 +4,8 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
+## [0.1.0-alpha.15] - 2026-12-29
+
 ### Added
 
 - Saves name who changed the text, signed, for the API's History (`NUXT_CWA_CONTRIBUTORS_KEY`); needs the API bundle's `dev` at c68750b or later, or its beta.4 [#30](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/30)
