@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest'
-import { decodeMessage } from '../../co-editing/protocol'
+import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
 import { createOwnerSite, LIVE, rowFor, SITE } from '../../../../test/utils/owner-site'
 import type { OwnerSite } from '../../../../test/utils/owner-site'
 
@@ -92,6 +92,62 @@ describe('the lease', () => {
     await site.advance(1999)
 
     expect([alice.closed, before, again.closed, again.inbox.filter(({ type }) => type === 'hello').length]).toEqual(['redis', 1, undefined, 1])
+  })
+
+  test('an owner that stands down and then fails to load the text takes it again only at the next presence renewal', async () => {
+    const takes: number[] = []
+    const site = await createOwnerSite({ hooks: () => ({ log: event => event === 'lease' && takes.push(site.clock.now()) }) })
+    await site.open('a', 'alice')
+    await site.advance(4900)
+    site.fault(({ request }) => request.method === 'GET', 500, 1000)
+    await site.redis.client('test').del(LEASE)
+    await site.advance(7000)
+
+    expect(takes).toEqual([0, 5000, 10_000])
+  })
+
+  test('an owner outranked by another server, whose lease is still in Redis, takes nothing and counts no term', async () => {
+    const stoodDown = vi.fn()
+    const site = await createOwnerSite({ hooks: () => ({ stoodDown }) })
+    await site.open('a', 'alice')
+    await site.advance(1000)
+    await site.redis.client('test').set(LEASE, 'b:99', 'PX', 60_000)
+    await site.redis.client('test').publish(`${SITE}:op:${TEXT}`, encodeMessage('op', { type: 'here', term: 99, server: 'b', conns: {} }))
+    await site.advance(100)
+
+    expect([stoodDown.mock.calls.length, await site.lease(), await site.redis.client('test').get(`${SITE}:term:${TEXT}`)]).toEqual([1, 'b:99', '99'])
+  })
+
+  test('an owner that stands down when Redis can\'t answer whether the lease is free takes nothing and closes no window', async () => {
+    const events: string[] = []
+    const site = await createOwnerSite({ hooks: () => ({ log: event => ['lease', 'stand-down'].includes(event) && events.push(event) }) })
+    const alice = await site.open('a', 'alice')
+    await site.advance(1000)
+    const commands = site.server('a').clients[0] as unknown as Record<'get' | 'eval', () => Promise<never>>
+    const unreachable = () => Promise.reject(new Error('Connection is closed.'))
+    commands.get = unreachable
+    commands.eval = unreachable
+    await site.redis.client('test').del(LEASE)
+    await site.advance(15_000)
+
+    expect([events, alice.closed]).toEqual([['lease', 'stand-down'], undefined])
+  })
+
+  test('an owner that stands down while its server has no window open on the text takes nothing', async () => {
+    const takes: string[] = []
+    const site = await createOwnerSite({ hooks: server => ({ log: event => event === 'lease' && takes.push(`${server} ${site.clock.now()}`) }) })
+    const alice = await site.open('a', 'alice')
+    await site.advance(2500)
+    await site.open('b', 'bob')
+    await site.advance(1400)
+    site.fault(({ request }) => request.method === 'PATCH', 'hang')
+    alice.type('late')
+    alice.close()
+    await site.advance(500)
+    await site.redis.client('test').del(LEASE)
+    await site.advance(700)
+
+    expect([site.server('a').owning.relay.holds(alice.id), takes, site.owners()]).toEqual([true, ['a 0'], []])
   })
 
   test('an owner whose last renewal is over 10 s old sends and writes nothing', async () => {
