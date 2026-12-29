@@ -1,4 +1,4 @@
-// Reads and combines Yjs delete sets, range by range: their ranges, overlaps, unions, coverage, the parts another delete set holds or lacks, an op's own deletes and inserts beside the room it changed with the save and take-out its unlock carried, and a doc as it was without some deletes and inserts, keeping inserts that its kept items stand on.
+// Reads and combines Yjs delete sets, range by range: their ranges, overlaps, unions, coverage, the parts another delete set holds or lacks, the deleted items of a doc that lie inside items a delete set deletes, an op's own deletes and inserts beside the room it changed with the save and take-out its unlock carried, and a doc as it was without some deletes and inserts, keeping inserts that its kept items stand on.
 import * as Y from 'yjs'
 import { copyOf } from './copy'
 
@@ -103,6 +103,24 @@ function below(set: DeleteSet, sv: ReadonlyMap<number, number>) {
   return kept
 }
 
+function under(item: Y.Item, ds: DeleteSet) {
+  for (let at = (item.parent as Y.AbstractType<unknown>)._item; at; at = (at.parent as Y.AbstractType<unknown>)._item) {
+    if (deletedIn(at, ds)) {
+      return true
+    }
+  }
+  return false
+}
+
+export function deletedUnder(doc: Y.Doc, ds: DeleteSet) {
+  const found = Y.createDeleteSet()
+  rangesOf(ds).size && doc.store.clients.forEach((structs, client) => {
+    const runs = structs.filter((struct): struct is Y.Item => struct instanceof Y.Item && struct.deleted && under(struct, ds)).map(item => ({ clock: item.id.clock, len: item.length }))
+    runs.length && rangesOf(found).set(client, runs)
+  })
+  return normal(found)
+}
+
 export const heldIn = (set: DeleteSet, ds: DeleteSet) => overlap(normal(set), normal(ds))
 
 export const lackedBy = minus
@@ -120,14 +138,14 @@ function snapshotOf(bytes: Uint8Array | undefined) {
 
 export function opChangeOf({ edit, prior, base, takeOut }: { edit: Uint8Array, prior: Uint8Array, base: Uint8Array, takeOut?: Uint8Array }): OpChange {
   const saved = snapshotOf(base).sv
-  const takenOut = snapshotOf(takeOut).ds
+  const taken = snapshotOf(takeOut).ds
   try {
     const before = Y.decodeSnapshot(prior)
     const inserted = [...Y.parseUpdateMeta(edit).to].filter(([client, clock]) => clock > (before.sv.get(client) ?? 0))
-    return { ds: minus(Y.decodeUpdate(edit).ds, before.ds), before: before.ds, upTo: new Map(inserted.map(([client]) => [client, before.sv.get(client) ?? 0])), saved, takeOut: takenOut }
+    return { ds: minus(Y.decodeUpdate(edit).ds, before.ds), before: before.ds, upTo: new Map(inserted.map(([client]) => [client, before.sv.get(client) ?? 0])), saved, takeOut: taken }
   }
   catch {
-    return { ds: Y.createDeleteSet(), before: Y.createDeleteSet(), upTo: new Map(), saved, takeOut: takenOut }
+    return { ds: Y.createDeleteSet(), before: Y.createDeleteSet(), upTo: new Map(), saved, takeOut: taken }
   }
 }
 

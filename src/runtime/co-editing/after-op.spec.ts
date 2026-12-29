@@ -188,7 +188,7 @@ describe('the base rule when the op\'s edit reached the window before its lock',
 })
 
 describe('the check at an unlock whose lock never came', () => {
-  function replaced(typed: string) {
+  function replaced(typed: string, beforeOp?: (other: ReturnType<typeof peer>) => void) {
     const room = peer(1)
     room.set(D(P('alpha beta')), 'owner')
     const first = saveOf(room.doc)
@@ -196,6 +196,12 @@ describe('the check at an unlock whose lock never came', () => {
     const own = ownChanges(window.doc, fromRoom)
     window.set(D(P(typed)))
     sync(window, room)
+    if (beforeOp) {
+      const other = peer(21, Y.encodeStateAsUpdate(room.doc))
+      beforeOp(other)
+      sync(other, room)
+      sync(room, window)
+    }
     const prior = saveOf(room.doc)
     const atLock = Y.encodeStateVector(room.doc)
     const fragment = room.doc.getXmlFragment('default')
@@ -240,5 +246,68 @@ describe('the check at an unlock whose lock never came', () => {
     const text = checked(first)?.conflict.text ?? ''
 
     expect(['mine', 'more', 'then'].map(word => text.includes(word))).toEqual([true, true, true])
+  })
+
+  test('words a co-editor moved into a new paragraph after the op show once in the words to keep', () => {
+    const room = peer(1)
+    room.set(D(P('alpha beta'), P('gamma delta')), 'owner')
+    const first = saveOf(room.doc)
+    const window = peer(11, Y.encodeStateAsUpdate(room.doc), new Y.Doc({ gc: false }))
+    const own = ownChanges(window.doc, fromRoom)
+    window.set(D(P('alpha beta mine'), P('gamma delta')))
+    sync(window, room)
+    const prior = saveOf(room.doc)
+    const atLock = Y.encodeStateVector(room.doc)
+    room.set(D(P('restored'), P('gamma delta')), 'restore')
+    const edit = Y.encodeStateAsUpdate(room.doc, atLock)
+    const other = peer(21, Y.encodeStateAsUpdate(room.doc))
+    other.set(D(P('restored'), P('gamma'), P('delta')))
+    sync(other, room)
+    Y.applyUpdate(window.doc, Y.encodeStateAsUpdate(room.doc, Y.encodeStateVector(window.doc)), 'sync')
+    const copy = new Y.Doc({ gc: false })
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(window.doc))
+
+    const shown = afterUnheld({ copy, own, changed: true, edit, base: first, prior, ports: { heldText: (doc: Y.Doc) => peer(0, Y.encodeStateAsUpdate(doc)).text() } })
+
+    expect(shown?.conflict.text).toBe('alpha beta mine gamma delta')
+  })
+
+  test('a word a co-editor erased before the op, inside a paragraph the op deleted, stays out of the words to keep', () => {
+    const { room, window, first, checked } = replaced('alpha beta mine', other => other.set(D(P('alpha mine'))))
+    Y.applyUpdate(window.doc, Y.encodeStateAsUpdate(room.doc, Y.encodeStateVector(window.doc)), 'sync')
+
+    expect(checked(first)?.conflict.text).toBe('alpha mine')
+  })
+
+  test('words the window typed into a new paragraph inside a quote the op had already deleted, before the edit reached it, still show', () => {
+    const element = (name: string, children: (Y.XmlElement | Y.XmlText)[]) => {
+      const made = new Y.XmlElement(name)
+      made.insert(0, children)
+      return made
+    }
+    const room = new Y.Doc({ gc: false })
+    room.clientID = 1
+    room.transact(() => room.getXmlFragment('default').insert(0, [element('blockquote', [element('paragraph', [new Y.XmlText('alpha')])])]), 'owner')
+    const first = saveOf(room)
+    const window = new Y.Doc({ gc: false })
+    window.clientID = 11
+    Y.applyUpdate(window, Y.encodeStateAsUpdate(room), 'sync')
+    const own = ownChanges(window, fromRoom)
+    window.transact(() => (window.getXmlFragment('default').get(0) as Y.XmlElement).insert(1, [element('paragraph', [new Y.XmlText('mine')])]))
+    const prior = saveOf(room)
+    const atLock = Y.encodeStateVector(room)
+    room.transact(() => {
+      room.getXmlFragment('default').delete(0, 1)
+      room.getXmlFragment('default').insert(0, [element('paragraph', [new Y.XmlText('restored')])])
+    }, 'restore')
+    const edit = Y.encodeStateAsUpdate(room, atLock)
+    Y.applyUpdate(room, Y.encodeStateAsUpdate(window, Y.encodeStateVector(room)), 'sync')
+    Y.applyUpdate(window, edit, 'sync')
+    const copy = new Y.Doc({ gc: false })
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(window))
+
+    const shown = afterUnheld({ copy, own, changed: true, edit, base: first, prior, ports: { heldText: (doc: Y.Doc) => doc.getXmlFragment('default').toString() } })
+
+    expect(shown?.conflict.text).toBe('<blockquote><paragraph>alpha</paragraph><paragraph>mine</paragraph></blockquote>')
   })
 })
