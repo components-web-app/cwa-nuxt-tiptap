@@ -10,11 +10,15 @@ function world(answers: Record<string, Answer>, acting = () => true) {
   people.here('b', { b1: 'room' })
   people.here('c', { c1: 'room' })
   const tried: string[] = []
-  const requests = createRequests({ server: 'a', people, term: () => 4, acting, proxy: { send: async (holder: Holder, _build, term) => {
+  const closed: string[] = []
+  const requests = createRequests({ server: 'a', people, closed: (conn) => {
+    closed.push(conn)
+    people.closed(conn)
+  }, term: () => 4, acting, proxy: { send: async (holder: Holder, _build, term) => {
     tried.push(`${holder.conn}@${term}`)
     return answers[holder.conn] ?? { status: 200 }
   } } })
-  return { requests, people, tried }
+  return { requests, people, tried, closed }
 }
 
 const read = { kind: 'read' as const, iri: '/c/1', background: true }
@@ -64,6 +68,13 @@ describe('the owner\'s requests', () => {
     await requests.as(read, { server: 'b', conn: 'b1' })
 
     expect(people.readers()).toEqual([{ server: 'c', conn: 'c1' }])
+  })
+
+  test('a request answered closed closes that connection for the whole owner, its claims as well as its people, through the owner\'s one callback', async () => {
+    const { requests, closed } = world({ a1: { status: MISDIRECTED, body: { reason: 'closed' } }, b1: { status: MISDIRECTED, body: { reason: 'refused' } } })
+    await requests.any(read)
+
+    expect(closed).toEqual(['a1'])
   })
 
   test('hearing from a server again makes its holders usable again', async () => {

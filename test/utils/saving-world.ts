@@ -1,4 +1,4 @@
-// A text's saver on the fake API through the real relay writes and the owner's row writes: a room on the text, the owner's side of the saver's deps recorded as calls, and faults a test puts on the API's answers.
+// A text's saver on the fake API through the real relay writes and the real API writes: a room on the text, the owner's side of the saver's deps recorded as calls, and faults a test puts on the API's answers.
 import { createPrivateKey } from 'node:crypto'
 import * as Y from 'yjs'
 import { createTexts } from '../../src/runtime/server/text/text'
@@ -174,7 +174,7 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
   }
 
   const readers = () => [...connections.values()].filter(({ open }) => open).map(({ id }): Holder => ({ server: 'a', conn: id }))
-  const writes = createApiWrites({ acting: () => world.acting, send: (build, holder) => request(build, build.iri, holder), readers })
+  const writes = createApiWrites({ acting: () => world.acting, send: (build, holder) => relay.run(holder.conn, build, world.term), readers })
   const reads = createReads({ field: FIELD, live: P, blobs, request: (build, iri) => request(build, iri, readers()[0]!), write: writes.write })
 
   const origin = { source: 'server' }
@@ -189,6 +189,7 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
     ops: () => world.ops,
     acting: () => world.acting,
     request,
+    write: writes.write,
     fresh,
     writeRow: (target, y, html) => reads.writeRow(target, { y, gen: room.gen, lineage: room.lineage, term: world.term, server: 'a', ops: 0 }, texts.hash(html)),
     retarget: (target, saved) => {

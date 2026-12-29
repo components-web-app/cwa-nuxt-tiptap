@@ -2,7 +2,6 @@
 import { randomUUID } from 'node:crypto'
 import * as Y from 'yjs'
 import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
-import { createApiWrites } from '../saving/api-writes'
 import type { Holder, Proxy } from '../saving/proxy'
 import { reportFailed, reportSaved, reportSaving } from '../saving/reported-save'
 import { createStopping } from '../saving/stopping'
@@ -84,8 +83,8 @@ export function createOwner(deps: OwnerDeps) {
   } })
   const windows = (conn?: string) => ({ all: (message: string) => room && hooks.report?.(room.name, message), own: (message: string) => room && hooks.report?.(room.name, message, conn) })
 
-  const requests = createRequests({ server, proxy, people: { ...people, closed }, term: () => term.term, acting })
-  const writes = createApiWrites({ acting, send: requests.as, readers: () => people.readers() })
+  const requests = createRequests({ server, proxy, people, closed, term: () => term.term, acting })
+  const { writes } = requests
   const reads = createReads({ field: text.field, live: text.iri, blobs: textBlobs, request: requests.any, write: writes.write })
   const readsAs = (holder: Holder) => createReads({ field: text.field, live: text.iri, blobs: textBlobs, request: build => requests.as(build, holder), write: writes.write })
 
@@ -138,6 +137,7 @@ export function createOwner(deps: OwnerDeps) {
     ops: counter.ops,
     acting,
     request: (build, _iri, holder) => requests.as(build, holder),
+    write: writes.write,
     fresh: (iri, holder) => (people.answering(holder) ? readsAs(holder) : reads).fresh(iri),
     writeRow,
     retarget,

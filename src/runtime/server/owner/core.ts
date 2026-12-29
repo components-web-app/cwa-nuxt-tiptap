@@ -1,7 +1,8 @@
 // The contracts between a text's owner and the parts it runs: the room it holds, the version its saves go to, one save, and what an operation may ask of it.
 import type * as Y from 'yjs'
 import type { Messages } from '../../co-editing/protocol'
-import type { Answer, OwnerRequest } from '../linking/relay-write'
+import type { Answer, ReadRequest } from '../linking/relay-write'
+import type { ApiWrites } from '../saving/api-writes'
 import type { Holder } from '../saving/proxy'
 import type { StateBlob, TextBlobs } from '../text/state-blob'
 import type { Row, Unread } from '../text/state-row'
@@ -76,7 +77,8 @@ export interface SaverDeps {
   term: () => number
   ops: () => number
   acting: () => boolean
-  request: (build: OwnerRequest, iri: string, holder: Holder) => Promise<Answer>
+  request: (build: ReadRequest, iri: string, holder: Holder) => Promise<Answer>
+  write: ApiWrites['write']
   fresh: (iri: string, holder: Holder) => Promise<Fresh>
   writeRow: (target: Target, y: Uint8Array, html: Html) => Promise<Written>
   retarget: (target: Target, saved?: Saved) => void
@@ -124,7 +126,7 @@ export interface OwnerCore {
   erasedBesides: (conn: string) => DeleteSet
   credit: (change: Change, user?: string) => void
   fresh: (iri: string) => Promise<Fresh>
-  request: (build: OwnerRequest, iri: string) => Promise<Answer>
+  request: (build: ReadRequest, iri: string) => Promise<Answer>
   writeRow: (target: Target, y: Uint8Array, html: Html, label?: Label) => Promise<Written>
   restoreRow: (target: Target, before: Row) => Promise<Written>
   apart: () => Promise<Label>
