@@ -134,8 +134,11 @@ test('themes lock: keys typed while someone publishes go into the next draft in 
 })
 
 const counted = (found: string, words: string[]) => words.map(word => count(found, word))
+const APART = '<p>First<br />line</p><p>Last</p>'
+const textWritesAfterDelete = (log: string[]) => log.slice(log.indexOf('DELETE html 204 admin') + 1).filter(line => /^PATCH html/.test(line))
 
-test('themes delete: an admin typing while their other window deletes the draft has their words saved into the draft first, is shown the keys they press meanwhile in the conflict message with "Deleted by admin", with no draft made, and Keep mine stores each once in a new draft', async ({ site, open }) => {
+test('themes delete: an admin typing while their other window deletes the draft of a live text the API stores in another form than the editor writes has their words saved into the draft first, is shown the keys they press meanwhile in the conflict message with "Deleted by admin", with no draft made and nothing written to the live text, and Keep mine stores each once in a new draft with the words the deleter typed after', async ({ site, open }) => {
+  await control({ reset: { drafts: true, live: { html: APART } }, set: { reword: 'none' } })
   const [a, b] = [await open(site, { path: STATES }), await open(site, { path: STATES })]
   const errors = [...problems(a, DELETED_DRAFT), ...problems(b, DELETED_DRAFT)]
   await typeAtEnd(b, ' warm', 60)
@@ -164,13 +167,17 @@ test('themes delete: an admin typing while their other window deletes the draft 
   const during = words.slice(lockedAt + 1, lockedAt + 4)
   await expect(conflict(b)).toContainText('Deleted by admin', { timeout: 20_000 })
   const shown = await text(b)
-  const { writes, texts } = await control()
+  await a.waitForTimeout(2_000)
+  const { writes, texts, log } = await control()
   const saved = before.filter(word => writes.some((write: { html?: string }) => write.html && count(plain(write.html), word)))
   const deleterNotices = await notice(a).count()
+  const after = ['t01z', 't02z']
+  await typeAtEnd(a, after.map(word => ` ${word}`).join(''), 40, 0)
+  await expect.poll(() => once(after), { timeout: 20_000 }).toEqual(after.map(() => 1))
   await b.getByRole('button', { name: 'Keep mine' }).click()
-  await expect.poll(() => once(during), { timeout: 20_000 }).toEqual(during.map(() => 1))
+  await expect.poll(() => once([...during, ...after]), { timeout: 20_000 }).toEqual([...during, ...after].map(() => 1))
   const seen = await states()
-  expect([saved, before.filter(word => count(shown, word)), counted(shown, during), shown.includes('warm'), texts['1'].draft, seen.some(state => state.conflict), deleterNotices, errors]).toEqual([before, [], during.map(() => 0), false, undefined, true, 0, []])
+  expect([saved, before.filter(word => count(shown, word)), counted(shown, during), shown.includes('warm'), texts['1'].draft, textWritesAfterDelete(log), seen.some(state => state.conflict), deleterNotices, errors]).toEqual([before, [], during.map(() => 0), false, undefined, [], true, 0, []])
 })
 
 for (const variant of ['at once', 'after Done then Edit']) {
@@ -636,8 +643,15 @@ test('sbp publish: keys the publisher types while their own Publish runs, which 
   expect([inOrder(plain(await stored()), kept.map(word => ` ${word}`)), await field(a).getAttribute('contenteditable'), errors]).toEqual([[], 'false', []])
 })
 
-for (const answer of ['Keep mine', 'Use theirs'] as const) {
-  test(`sbp delete, ${answer}: keys pressed in a window while another deletes its draft, which deselects it once the API has deleted it, are shown to it in the conflict message with "Deleted by admin" and make no draft, and ${answer === 'Keep mine' ? 'Keep mine stores each once in a new draft' : 'Use theirs leaves no draft and the live text'}`, async ({ site, open }) => {
+const SBP_DELETE = {
+  'Keep mine': 'Keep mine stores each once in a new draft',
+  'Use theirs': 'Use theirs leaves no draft and the live text',
+  'Keep mine after the deleter typed': 'the words the deleter types after it are saved into a new draft, and Keep mine puts the keys onto that draft, so each person\'s words are in it once',
+}
+
+for (const answer of Object.keys(SBP_DELETE) as (keyof typeof SBP_DELETE)[]) {
+  test(`sbp delete, ${answer}: keys pressed in a window while another deletes its draft of a live text the API stores in another form than the editor writes, which deselects it once the API has deleted it, are shown to it in the conflict message with "Deleted by admin", with no draft made and nothing written to the live text, and ${SBP_DELETE[answer]}`, async ({ site, open }) => {
+    await control({ reset: { drafts: true, live: { html: APART } }, set: { reword: 'none' } })
     const [a, b] = [await open(site, { path: `${STATES}&removaldeselects` }), await open(site, { path: STATES })]
     const errors = [...problems(a, DELETED_DRAFT), ...problems(b, DELETED_DRAFT)]
     await draftWith(b, 'warm')
@@ -654,18 +668,25 @@ for (const answer of ['Keep mine', 'Use theirs'] as const) {
     await expect(conflict(a)).toBeVisible({ timeout: 20_000 })
     await expect(conflict(a)).toContainText('Deleted by admin')
     await a.waitForTimeout(2_000)
-    const asked = [(await control()).texts['1'].draft, counted(await text(a), during)]
-    await a.getByRole('button', { name: answer }).click()
+    const { texts: before, log } = await control()
+    const asked = [before['1'].draft, counted(await text(a), during), textWritesAfterDelete(log)]
+    const after = answer === 'Keep mine after the deleter typed' ? ['b01z', 'b02z', 'b03z'] : []
+    if (after.length) {
+      await typeAtEnd(b, after.map(word => ` ${word}`).join(''), 40, 0)
+      await expect.poll(() => once(after), { timeout: 20_000 }).toEqual(after.map(() => 1))
+    }
+    await a.getByRole('button', { name: answer === 'Use theirs' ? 'Use theirs' : 'Keep mine' }).click()
 
-    if (answer === 'Keep mine') {
+    if (answer !== 'Use theirs') {
       await expect.poll(async () => (await control()).texts['1'].draft !== undefined, { timeout: 20_000 }).toBe(true)
-      await expect.poll(() => once(during), { timeout: 20_000 }).toEqual(during.map(() => 1))
-      expect([asked, counted(plain(await stored()), ['warm', 'go']), await conflict(a).count(), errors]).toEqual([[undefined, [0, 0, 0]], [0, 0], 0, []])
+      await expect.poll(() => once([...during, ...after]), { timeout: 20_000 }).toEqual([...during, ...after].map(() => 1))
+      await a.waitForTimeout(2_000)
+      expect([asked, counted(plain(await stored()), [...during, ...after, 'warm', 'go']), counted(await text(b), [...during, ...after]), inOrder(plain(await stored()), during), await conflict(a).count(), errors]).toEqual([[undefined, [0, 0, 0], []], [...during, ...after].map(() => 1).concat([0, 0]), [...during, ...after].map(() => 1), [], 0, []])
       return
     }
     await a.waitForTimeout(3_000)
-    const { texts, live } = await control()
-    expect([asked, texts['1'].draft, live.html, counted(await everyStored(), during), await conflict(a).count(), errors]).toEqual([[undefined, [0, 0, 0]], undefined, START, [0, 0, 0], 0, []])
+    const { texts, live, log: final } = await control()
+    expect([asked, texts['1'].draft, live.html, counted(await everyStored(), during), textWritesAfterDelete(final), await conflict(a).count(), errors]).toEqual([[undefined, [0, 0, 0], []], undefined, APART, [0, 0, 0], [], 0, []])
   })
 }
 
