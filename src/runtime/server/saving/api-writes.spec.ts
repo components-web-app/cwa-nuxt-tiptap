@@ -32,6 +32,7 @@ function world(answers: Answering[], reads: (() => Fresh | Promise<Fresh>)[] = [
       return answers.shift()!(request, holder)
     },
     readers: () => [NEAR, FAR],
+    same: (one, other) => one?.replaceAll('<br />', '<br>') === other?.replaceAll('<br />', '<br>'),
   })
   const of = (more: Partial<WriteOf> = {}): WriteOf => ({
     request: rowWrite,
@@ -101,6 +102,13 @@ describe('the API writes', () => {
     }))
 
     expect(results).toEqual([{ is: 'landed', body: undefined, fresh: moved }, { is: 'landed', body: undefined, fresh: drafted }])
+  })
+
+  test('a content write of the HTML alone with no answer has landed once a version moved on from the one it went to holds its HTML in the API\'s own form, sent once', async () => {
+    const moved = fresh({ version: 4, html: '<p>B<br />C</p>' })
+    const { writes, of, sent } = world([status(0)], [() => moved])
+
+    expect([await writes.write(of({ request: alone, htmlHash: '#<p>B<br>C</p>', html: '<p>B<br>C</p>', resend: true }), NEAR), sent.length]).toEqual([{ is: 'landed', body: undefined, fresh: moved }, 1])
   })
 
   test('a content write of the HTML alone with no answer, read at the version it went to, never landed and is sent again over it, even when it held that HTML already, and one read at a version moved on to other HTML is left for its caller to judge', async () => {

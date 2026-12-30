@@ -10,6 +10,9 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
+- Typing that ends as a text was stored, such as a word typed then erased, saves only its state, so a published text gets no draft identical to its live version when the API stores HTML in its own form ([#43](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/43)).
+- A save or a change from outside that the API only reworded (`<br />`, `&nbsp;`, encoded quotes) no longer cleans the text, writes a second row or shows "Changed outside the editor" ([#43](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/43)).
+- Right after a text loads, a refresh or a version moved on with the same text no longer takes unsaved typing out behind the conflict message when the API stores HTML in its own form ([#43](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/43)).
 - A Delete, Publish or change from outside whose HTML the API stores in its own form no longer writes that text again, so deleting a draft no longer makes a new draft identical to the live text ([#41](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/41)).
 - Keep mine on keys held through someone else's Delete puts only those keys into the text as it is by then, so words others typed since stay ([#41](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/41)).
 - Keys pressed while someone else deletes the draft are shown in the conflict message instead of going in, so the draft comes back only if you choose Keep mine ([#40](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/40)).

@@ -21,7 +21,7 @@ function api(answer: (request: OwnerRequest) => Answer) {
     sent.push(request)
     return answer(request)
   }
-  const writes = createApiWrites({ term: guardsOf(() => true), send: request, readers: () => [{ server: 's', conn: 'c' }] })
+  const writes = createApiWrites({ term: guardsOf(() => true), send: request, readers: () => [{ server: 's', conn: 'c' }], same: (one, other) => one === other })
   const reads = createReads({ field: 'html', live: LIVE, blobs, request, write: writes.write })
   return { reads, sent }
 }

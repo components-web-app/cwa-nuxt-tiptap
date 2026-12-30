@@ -318,6 +318,24 @@ describe('an outside write leaving the text as the room holds it', () => {
     ])
   })
 
+  test('in the API\'s own form, only moves the target and writes its row for the new version: no lock, no notice', async () => {
+    const { world, pipeline } = ready()
+    world.peers.get('a')!.type('<p>Start<br>more</p>')
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>Start<br />more</p>' })
+    pipeline.outside(theirs(false, 2, '<p>Start<br />more</p>'))
+    await world.advance(2000)
+
+    expect([world.of('lock').length, world.saves, world.room.target, world.writes.map(({ iri, forVersion, html }) => [iri, forVersion, html]), world.room.saved.html, world.html(), pipeline.notice]).toMatchObject([
+      0,
+      [],
+      { iri: LIVE, draft: false, version: 2, html: '<p>Start<br />more</p>', row: { forVersion: 2 } },
+      [[LIVE, 2, '<p>Start<br />more</p>']],
+      '<p>Start<br />more</p>',
+      '<p>Start<br>more</p>',
+      undefined,
+    ])
+  })
+
   test('at a load whose row is stale only by version, moves the row on, quietly', async () => {
     const { world, pipeline } = ready()
     world.room.target = { ...world.room.target, version: 3, row: { iri: `${LIVE}/row`, version: 1, forVersion: 2, htmlHash: texts.hash('<p>Start</p>'), state: '', y: world.room.saved.y, gen: 0, lineage: 'lineage-1', term: 1, server: 'a', ops: 0 } }
