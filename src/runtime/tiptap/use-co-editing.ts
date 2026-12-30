@@ -113,7 +113,7 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
         return
       }
       const keys = early
-      const wanted = focus || focusNext
+      const wanted = focus || (focusNext && carried?.focused() !== false)
       early = undefined
       focusNext = false
       starting = keys
@@ -194,13 +194,13 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
   })
 
   onMounted(() => {
-    carried = takeOver(name.value)
+    carried = takeOver(name.value, ports.focused)
     early = carried?.keys
-    focusNext = !!carried?.focused
+    focusNext = !!carried?.focused()
   })
 
   onBeforeUnmount(() => {
-    const focused = ports.focused() || !!carried?.focused
+    const focused = ports.focused() || !!carried?.focused()
     const keys = [...startKeys, ...starting?.held() ?? [], ...early?.held() ?? [], ...lockKeys?.held() ?? []]
     lockKeys?.stop()
     early?.stop()
