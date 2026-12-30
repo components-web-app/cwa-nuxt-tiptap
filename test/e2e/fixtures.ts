@@ -211,7 +211,7 @@ export async function listenRedis(url: string) {
 
 export interface OpenOptions { user?: string, path?: string, ready?: boolean, cuttable?: boolean }
 
-const cutOffs = new WeakMap<Page, { off: () => void, on: () => void, mute: () => void, dropAfter: (passed: string) => void, holdHellos: () => void, hellos: () => number, greet: () => void }>()
+const cutOffs = new WeakMap<Page, { off: () => void, on: () => void, mute: () => void, dropAfter: (passed: string, thenOff?: boolean) => void, holdHellos: () => void, hellos: () => number, greet: () => void }>()
 
 const isHello = (message: string | Buffer) => String(message).includes('"type":"hello"')
 
@@ -220,6 +220,7 @@ async function routeSockets(page: Page) {
   const hellos: (() => void)[] = []
   const open = new Set<() => void>()
   let dropAt: string | undefined
+  let offAfterDrop = false
   let off = false
   let muted = false
   let greeting = true
@@ -235,6 +236,7 @@ async function routeSockets(page: Page) {
     const dropping = (message: string | Buffer) => {
       if (dropAt && String(message).includes(dropAt)) {
         dropAt = undefined
+        off ||= offAfterDrop
         ;[...open].forEach(drop => drop())
       }
     }
@@ -252,7 +254,10 @@ async function routeSockets(page: Page) {
   cutOffs.set(page, {
     off: () => off = true,
     mute: () => muted = true,
-    dropAfter: passed => dropAt = passed,
+    dropAfter(passed, thenOff = false) {
+      dropAt = passed
+      offAfterDrop = thenOff
+    },
     holdHellos: () => greeting = false,
     hellos: () => hellos.length,
     greet() {

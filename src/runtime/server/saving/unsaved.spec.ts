@@ -281,7 +281,7 @@ describe('a typist whose update lets in words that reached the room early', () =
     early(alice, carol)
     bobSends()
 
-    expect([room.getText('t').toString(), typists.saved('room', Y.encodeSnapshot(Y.snapshot(bob))), typists.claimed('bob')]).toEqual(['bob', [], false])
+    expect([room.getText('t').toString(), typists.saved('room', Y.encodeSnapshot(Y.snapshot(bob))), typists.claimed('bob')]).toEqual(['bob', ['bob'], false])
   })
 
   test('a refused typist who sent again words the room holds has their words taken out', () => {
@@ -548,6 +548,26 @@ describe('a connection that dropped and came back', () => {
     expect(copy.getText('t').toString()).toBe(kept)
   })
 
+  test('a refusal after a rejoin keeps the window\'s words from before it that a base heard since holds, and names none of their IDs', () => {
+    const room = new Y.Doc({ gc: false })
+    const window = new Y.Doc({ gc: false })
+    window.clientID = 21
+    window.getText('t').insert(0, 'a')
+    const older = Y.encodeSnapshot(Y.snapshot(window))
+    window.getText('t').insert(1, 'b')
+    const newer = Y.encodeSnapshot(Y.snapshot(window))
+    Y.applyUpdate(room, Y.encodeStateAsUpdate(window), REDIS)
+    const typists = createTypists({ connectionOf, claim: () => {} })
+    typists.watch('back', { room: 'room', doc: room, ids: new Set([21]) }, older)
+    typists.based('room', newer)
+    const { clientIds, undo } = typists.refuse('back')
+    const copy = new Y.Doc({ gc: false })
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(room))
+    undo.length && Y.applyUpdate(copy, undo)
+
+    expect([clientIds, copy.getText('t').toString()]).toEqual([[], 'ab'])
+  })
+
   test('a refusal after a rejoin takes out the window\'s words from before it, though the window sent words under the same ID before the last save was heard', () => {
     const room = new Y.Doc({ gc: false })
     const window = new Y.Doc({ gc: false })
@@ -568,5 +588,68 @@ describe('a connection that dropped and came back', () => {
     Y.applyUpdate(copy, typists.refuse('back').undo)
 
     expect(copy.getText('t').toString()).toBe('a')
+  })
+
+  test('a rejoined window whose every word a base heard since holds is no longer claimed, leaves nothing to save, and claims again with nothing', () => {
+    const room = new Y.Doc({ gc: false })
+    const window = new Y.Doc({ gc: false })
+    window.clientID = 21
+    window.getText('t').insert(0, 'a')
+    Y.applyUpdate(room, Y.encodeStateAsUpdate(window), REDIS)
+    const claims: string[] = []
+    const typists = createTypists({ connectionOf, claim: conn => claims.push(conn) })
+    typists.watch('back', { room: 'room', doc: room, ids: new Set([21]) }, Y.encodeSnapshot(Y.emptySnapshot))
+    const before = typists.claimed('back')
+    typists.based('room', Y.encodeSnapshot(Y.snapshot(window)))
+    const { credit } = typists.creditOf('back')!
+
+    expect([before, typists.claimed('back'), typists.leaving('back'), claims, Y.decodeSnapshot(credit).sv.size]).toEqual([true, false, undefined, ['back', 'back'], 0])
+  })
+
+  test('a refusal after a rejoin takes out nothing a base heard since holds, the words typed since the rejoin included', () => {
+    const room = new Y.Doc({ gc: false })
+    const window = new Y.Doc({ gc: false })
+    window.clientID = 21
+    window.getText('t').insert(0, 'a')
+    const older = Y.encodeSnapshot(Y.emptySnapshot)
+    Y.applyUpdate(room, Y.encodeStateAsUpdate(window), REDIS)
+    const typists = createTypists({ connectionOf, claim: () => {} })
+    typists.watch('back', { room: 'room', doc: room, ids: new Set([21]) }, older)
+    const from = Y.encodeStateVector(window)
+    window.getText('t').insert(1, 'b')
+    const typed = Y.encodeStateAsUpdate(window, from)
+    Y.applyUpdate(room, typed, connectionOrigin('back', acceptedIfWhole(room, typed)))
+    typists.based('room', Y.encodeSnapshot(Y.snapshot(window)))
+    const { clientIds, undo } = typists.refuse('back')
+    const copy = new Y.Doc({ gc: false })
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(room))
+    undo.length && Y.applyUpdate(copy, undo)
+
+    expect([clientIds, copy.getText('t').toString()]).toEqual([[], 'ab'])
+  })
+
+  test('a refusal after a rejoin takes out only the words typed since the rejoin that a base heard since doesn\'t hold', () => {
+    const room = new Y.Doc({ gc: false })
+    const window = new Y.Doc({ gc: false })
+    window.clientID = 21
+    window.getText('t').insert(0, 'a')
+    Y.applyUpdate(room, Y.encodeStateAsUpdate(window), REDIS)
+    const typists = createTypists({ connectionOf, claim: () => {} })
+    typists.watch('back', { room: 'room', doc: room, ids: new Set([21]) }, Y.encodeSnapshot(Y.emptySnapshot))
+    const typed = (words: string) => {
+      const from = Y.encodeStateVector(window)
+      window.getText('t').insert(window.getText('t').length, words)
+      const update = Y.encodeStateAsUpdate(window, from)
+      Y.applyUpdate(room, update, connectionOrigin('back', acceptedIfWhole(room, update)))
+    }
+    typed('b')
+    const base = Y.encodeSnapshot(Y.snapshot(window))
+    typed('c')
+    typists.based('room', base)
+    const copy = new Y.Doc({ gc: false })
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(room))
+    Y.applyUpdate(copy, typists.refuse('back').undo)
+
+    expect(copy.getText('t').toString()).toBe('ab')
   })
 })

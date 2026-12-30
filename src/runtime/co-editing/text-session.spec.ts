@@ -4,6 +4,7 @@ import { freshServer } from '../../../test/utils/session-server'
 import type { SessionServer } from '../../../test/utils/session-server'
 import { ANN, BOB, LIVE, room, sessionWindow, stubPage, TEXT, textOf, typeInto } from '../../../test/utils/session-window'
 import type { SessionWindow } from '../../../test/utils/session-window'
+import { peer } from '../../../test/utils/y-peers'
 import { MISSED_AN_OP } from './protocol'
 import { REDIS_REASON, UNAPPLIED_REASON } from './shared-text'
 import { closeTabSocket, holdSynced } from './socket'
@@ -1010,6 +1011,27 @@ describe('a server closing one session', () => {
   })
 })
 
+describe('a join to a room holding items it can\'t place yet', () => {
+  test('keeps none of them, is let in, and has the whole text once the room places them', async () => {
+    const other = peer(9001, Y.encodeStateAsUpdate(server.room(room()).owner.doc))
+    const line = () => (other.doc.getXmlFragment('default').get(0) as Y.XmlElement).get(0) as Y.XmlText
+    const placed = Y.encodeStateVector(other.doc)
+    line().insert(0, 'one ')
+    const first = Y.encodeStateAsUpdate(other.doc, placed)
+    const later = Y.encodeStateVector(other.doc)
+    line().insert(4, 'two ')
+    line().delete(0, 1)
+    Y.applyUpdate(server.room(room()).owner.doc, Y.encodeStateAsUpdate(other.doc, later), 'elsewhere')
+
+    const window = await sessionWindow()
+    const waiting = [window.doc().store.pendingStructs, window.doc().store.pendingDs]
+    Y.applyUpdate(server.room(room()).owner.doc, first, 'elsewhere')
+    await window.settle()
+
+    expect([waiting, server.providers.length, window.text(), server.text(room())]).toEqual([[null, null], 1, 'ne two Hello', 'ne two Hello'])
+  })
+})
+
 describe('the editor IDs a join names', () => {
   const FIRST = 2 ** 53 - 10_000
   const pairFor = (id: number) => `${id}.1800000000000.g${id}`
@@ -1021,7 +1043,7 @@ describe('the editor IDs a join names', () => {
     expect([server.asks, window.doc().clientID, window.join().provider.awareness?.clientID, window.provider().tokens]).toEqual([[{ text: TEXT, gen: 0, credentials: 'same-origin' }], FIRST, FIRST, [pairFor(FIRST)]])
   })
 
-  test('a rejoin asks for a new ID, and names it and the pair of every ID its unsaved words were typed under, and merges those words', async () => {
+  test('a rejoin asks for a new ID, and names it, the pair of every ID its unsaved words were typed under and the one its editor types under, and merges those words', async () => {
     const window = await sessionWindow()
     const first = window.doc().clientID
     server.socket().drop()
@@ -1033,10 +1055,10 @@ describe('the editor IDs a join names', () => {
     server.socket().back()
     await window.settle()
 
-    expect([[first, second], window.provider().tokens.at(-1), window.text(), server.asks.length]).toEqual([[FIRST, FIRST + 1], [pairFor(FIRST + 2), pairFor(FIRST)].join(','), 'one Hello', 3])
+    expect([[first, second], window.provider().tokens.at(-1), window.text(), server.asks.length]).toEqual([[FIRST, FIRST + 1], [pairFor(FIRST + 2), pairFor(FIRST), pairFor(FIRST + 1)].join(','), 'one Hello', 3])
   })
 
-  test('a rejoin names no ID whose words a save already holds', async () => {
+  test('a rejoin names no ID whose words a save already holds but the one its editor types under', async () => {
     const window = await sessionWindow()
     window.type('mine ')
     await window.settle()
@@ -1045,8 +1067,31 @@ describe('the editor IDs a join names', () => {
     server.socket().drop()
     server.socket().back()
     await window.settle()
+    const typing = window.doc().clientID
+    server.socket().drop()
+    server.socket().back()
+    await window.settle()
 
-    expect([named(window), window.text()]).toEqual([[window.doc().clientID], 'mine Hello'])
+    expect([named(window), window.text()]).toEqual([[typing, window.doc().clientID].sort(), 'mine Hello'])
+  })
+
+  test('a rejoin with every word saved names the ID its editor still types under, so what is typed there after the join is asked for is the window\'s own once it syncs, with no conflict message', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    server.tell(room(), { type: 'saved', base: server.save(room()) })
+    await window.settle()
+    const typing = window.doc().clientID
+    server.socket().drop()
+    server.answer.holdJoins = true
+    server.socket().back()
+    await window.settle()
+    window.type('late ')
+    server.answer.holdJoins = false
+    server.releaseJoins()
+    await window.settle()
+
+    expect([named(window), window.text(), server.text(room()), window.session.conflict.value]).toEqual([[typing, window.doc().clientID].sort(), 'late mine Hello', 'late mine Hello', undefined])
   })
 
   test('a window that rejoins 70 times, typing and saving between each, never names more than 64 IDs and is never refused', async () => {
@@ -1079,6 +1124,52 @@ describe('the editor IDs a join names', () => {
     }
 
     expect(window.provider().tokens.at(-1)).toBe([window.doc().clientID, ...ids.slice(-63)].map(pairFor).join(','))
+  })
+
+  test('a window with unsaved words under 63 IDs whose last join typed nothing names those 63 after its fresh doc\'s, and rejoins with no conflict message', async () => {
+    server.state.base = server.save(room())
+    const window = await sessionWindow()
+    const ids: number[] = []
+    for (let at = 0; at < 63; at++) {
+      window.type(`w${at} `)
+      ids.push(window.doc().clientID)
+      await window.settle()
+      server.socket().drop()
+      server.socket().back()
+      await window.settle()
+    }
+    server.socket().drop()
+    server.socket().back()
+    await window.settle()
+
+    expect([window.provider().tokens.at(-1), window.session.conflict.value]).toEqual([[window.doc().clientID, ...ids].map(pairFor).join(','), undefined])
+  })
+
+  test('a rejoin after the cookie becomes another person\'s names only the ID issued to them, though the window has words unsaved, and joins at once', async () => {
+    const window = await sessionWindow()
+    server.socket().drop()
+    window.type('offline ')
+    server.issuing.user = BOB
+    const before = server.providers.length
+
+    server.socket().back()
+    await window.settle()
+
+    expect([server.providers.slice(before).map(provider => provider.tokens), window.text()]).toEqual([[[pairFor(server.issuing.next - 1)]], 'Hello'])
+  })
+
+  test('a field remounted while the socket is connected names, in its first token, the IDs of its record\'s words the room lacks', async () => {
+    const first = await sessionWindow()
+    server.socket().drop()
+    first.type('offline ')
+    const typedUnder = first.doc().clientID
+    first.session.disconnect()
+    server.socket().back()
+    await first.settle()
+
+    const again = await sessionWindow()
+
+    expect([again.provider().tokens, again.text(), server.text(room())]).toEqual([[[pairFor(server.issuing.next - 1), pairFor(typedUnder)].join(',')], 'offline Hello', 'offline Hello'])
   })
 
   test('a join the server issues no editor ID for, as the API refuses it, goes read-only with the refused message and its unsaved words to copy, and opens nothing', async () => {

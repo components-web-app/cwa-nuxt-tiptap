@@ -112,13 +112,52 @@ describe('claims and saved', () => {
     expect([early, ['bob', 'alice'].every(word => site.stored()?.includes(word)), site.server('b').owning.relay.claimed(bob.id)]).toEqual([['<p>Start alice</p>', true, 2], true, false])
   })
 
+  test('a save that took its state before a window\'s credit was heard ends that window\'s claim, so a later save of someone else\'s words never goes with their cookie', async () => {
+    const site = await createOwnerSite({ servers: ['a', 'b', 'c'] })
+    const alice = await site.open('a', 'alice')
+    await site.advance(1000)
+    const bob = await site.open('b', 'bob')
+    const carol = await site.open('c', 'carol')
+    await site.advance(1000)
+    const typedFrom = (server: string) => ({ channel, message }: HeldMessage) => {
+      const op = channel === OP ? decodeMessage('op', message) : undefined
+      return op?.type === 'typed' && op.server === server
+    }
+    site.redis.messages.hold()
+    bob.type('bob')
+    await passing(site, 200, typedFrom('b'))
+    alice.type('alice')
+    await passing(site, 5000, typedFrom('b'))
+    const saved = site.stored()
+    site.redis.messages.release()
+    await site.advance(1000)
+    const from = site.writes().length
+    site.redis.messages.hold()
+    carol.type('carol')
+    await passing(site, 5000, typedFrom('c'))
+    site.redis.messages.release()
+    await site.advance(1000)
+
+    expect([saved, site.stored(), site.writes().slice(from).some(({ request }) => request.headers.cookie === 'bob')]).toEqual(['<p>Start bob alice</p>', '<p>Start bob alice carol</p>', false])
+  })
+
+  test('a save that holds all of a claimed window\'s typing claims it once more, with nothing', () => {
+    const { typists, type, snapshot } = typist()
+    type('one')
+
+    const told = typists.saved('room', snapshot())
+    const { credit } = typists.creditOf('c')!
+
+    expect([told, typists.claimed('c'), Y.decodeSnapshot(credit).sv.size, typists.saved('room', snapshot())]).toEqual([['c'], false, 0, []])
+  })
+
   test('a claim clears only when all its connection\'s changes are in the snapshot', () => {
     const { typists, type, snapshot } = typist()
     type('one')
     const first = snapshot()
     type('two')
 
-    expect([typists.saved('room', first), typists.claimed('c'), typists.saved('room', snapshot()), typists.claimed('c')]).toEqual([['c'], true, [], false])
+    expect([typists.saved('room', first), typists.claimed('c'), typists.saved('room', snapshot()), typists.claimed('c')]).toEqual([['c'], true, ['c'], false])
   })
 
   test('a connection that only deleted keeps its claim until a save holds the deletes', () => {
@@ -132,7 +171,7 @@ describe('claims and saved', () => {
     const update = Y.encodeStateAsUpdate(window, Y.encodeStateVector(doc))
     Y.applyUpdate(doc, update, connectionOrigin('c', acceptedIfWhole(doc, update)))
 
-    expect([typists.claimed('c'), typists.saved('room', before), typists.claimed('c'), typists.saved('room', snapshot()), typists.claimed('c')]).toEqual([true, ['c'], true, [], false])
+    expect([typists.claimed('c'), typists.saved('room', before), typists.claimed('c'), typists.saved('room', snapshot()), typists.claimed('c')]).toEqual([true, ['c'], true, ['c'], false])
   })
 
   test('a connection whose clientID Yjs changed keeps the claim for every id it used', () => {
@@ -145,7 +184,7 @@ describe('claims and saved', () => {
     Y.applyUpdate(later, Y.encodeStateAsUpdate(doc))
     const missingFirst = Y.encodeSnapshot(Y.createSnapshot(Y.snapshot(later).ds, new Map([[12, Y.getState(later.store, 12)]])))
 
-    expect([typists.saved('room', missingFirst), typists.claimed('c'), typists.saved('room', Y.encodeSnapshot(Y.snapshot(later))), typists.claimed('c')]).toEqual([['c'], true, [], false])
+    expect([typists.saved('room', missingFirst), typists.claimed('c'), typists.saved('room', Y.encodeSnapshot(Y.snapshot(later))), typists.claimed('c')]).toEqual([['c'], true, ['c'], false])
   })
 
   test('on `owner(term)`, each relay resends every open claim to the new owner', async () => {
@@ -189,7 +228,7 @@ describe('claims and saved', () => {
     type('two')
     const newer = snapshot()
 
-    expect([typists.saved('room', newer), typists.claimed('c'), typists.saved('room', older), typists.claimed('c')]).toEqual([[], false, [], false])
+    expect([typists.saved('room', newer), typists.claimed('c'), typists.saved('room', older), typists.claimed('c')]).toEqual([['c'], false, [], false])
 
     const again = typist()
     again.type('one')

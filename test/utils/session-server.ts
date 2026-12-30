@@ -1,8 +1,10 @@
-// A stand-in for the site's server as a text's session sees it: the editor IDs it issues, 53 bits wide, to the person the page's cookie names, or refuses or fails to, Hocuspocus 4's tab socket and session-aware providers, emitting their events in the real order, and rooms with real Yjs documents, keeping what is deleted as the site's rooms do, that refuse a join with a reason when told, relay typing, drop a gone session's messages, answer `hello` and flushes, and speak the window messages.
+// A stand-in for the site's server as a text's session sees it: the editor IDs it issues, 53 bits wide, to the person the page's cookie names, or refuses or fails to, Hocuspocus 4's tab socket and session-aware providers, emitting their events in the real order, and rooms with real Yjs documents, keeping what is deleted as the site's rooms do, that refuse a join with a reason when told, relay typing to every synced session, the one it came from included, as Hocuspocus does, close a join as unapplied when its sync or an update brings items under an editor ID its last token doesn't name with a grant issued to the person its cookie named at that join, for that text and gen, drop a gone session's messages, answer `hello` and flushes, and speak the window messages.
 import * as Y from 'yjs'
 import { Awareness } from 'y-protocols/awareness'
 import { decodeMessage, encodeMessage } from '../../src/runtime/co-editing/protocol'
 import type { Messages } from '../../src/runtime/co-editing/protocol'
+import { parseRoom } from '../../src/runtime/co-editing/room-name'
+import { UNAPPLIED_REASON } from '../../src/runtime/co-editing/shared-text'
 import { D, P, peer, saveOf } from './y-peers'
 import type { Peer } from './y-peers'
 
@@ -51,6 +53,7 @@ export interface FakeProvider extends Emitter {
   socket: FakeSocket
   configuration: { websocketProvider: FakeSocket }
   tokens: string[]
+  users: string[]
   sendStateless: (payload: string) => void
   forceSync: () => void
   authenticate: () => void
@@ -88,6 +91,7 @@ export function createSessionServer() {
   const waitingJoins: (() => void)[] = []
   let clients = 7000
   const asks: { text?: string, gen?: number, credentials?: string }[] = []
+  const granted = new Map<string, string>()
   const issuing = { answers: [] as (number | 'unreachable')[], next: 2 ** 53 - 10_000, hold: false, held: [] as (() => void)[], user: ANN }
 
   async function fetch(_url: string, init?: { body?: string, credentials?: string }) {
@@ -99,7 +103,9 @@ export function createSessionServer() {
       throw new TypeError('Failed to fetch')
     }
     const clientId = issuing.next++
-    return { ok: status === 200, status, json: async () => status === 200 ? { clientId, grant: `1800000000000.g${clientId}`, user: issuing.user } : {} }
+    const grant = `1800000000000.g${clientId}`
+    status === 200 && granted.set(`${clientId}.${grant}`, `${issuing.user} ${text}@${gen}`)
+    return { ok: status === 200, status, json: async () => status === 200 ? { clientId, grant, user: issuing.user } : {} }
   }
 
   function room(name: string) {
@@ -109,10 +115,33 @@ export function createSessionServer() {
       owner.set(D(P('Hello')), 'seed')
       found = { name, owner, sessions: new Set() }
       const made = found
-      owner.doc.on('update', (update: Uint8Array, origin: unknown) => made.sessions.forEach(session => session !== origin && session.synced && toWindow(session, () => Y.applyUpdate(session.document, update, session))))
+      owner.doc.on('update', (update: Uint8Array) => made.sessions.forEach(session => session.synced && toWindow(session, () => Y.applyUpdate(session.document, update, session))))
       rooms.set(name, found)
     }
     return found
+  }
+
+  function closeSession(session: FakeProvider, reason: string) {
+    room(session.name).sessions.delete(session)
+    session.synced = false
+    session.emit('close', { event: { code: 1000, reason } })
+  }
+
+  function namedBy(provider: FakeProvider) {
+    const parsed = parseRoom(provider.name)
+    const scope = parsed && `${provider.users.at(-1)} ${parsed.iri}#${parsed.field}@${parsed.gen}`
+    const verified = (provider.tokens.at(-1) ?? '').split(',').filter(pair => granted.get(pair) === scope)
+    return new Set(verified.map(pair => Number(pair.split('.')[0])))
+  }
+
+  function unnamedIn(provider: FakeProvider, update: Uint8Array) {
+    const named = namedBy(provider)
+    const reach = room(provider.name).owner.doc.store
+    return Y.decodeUpdate(update).structs.some(struct => !(struct instanceof Y.Skip) && struct.id.clock + struct.length > Y.getState(reach, struct.id.client) && !named.has(struct.id.client))
+  }
+
+  function fromProvider(provider: FakeProvider, update: Uint8Array) {
+    unnamedIn(provider, update) ? closeSession(provider, UNAPPLIED_REASON) : Y.applyUpdate(room(provider.name).owner.doc, update, provider)
   }
 
   function toWindow(session: FakeProvider, job: () => void) {
@@ -176,6 +205,7 @@ export function createSessionServer() {
       socket: websocketProvider,
       configuration: { websocketProvider },
       tokens: [] as string[],
+      users: [] as string[],
       sendStateless(payload: string) {
         if (!provider.attached) {
           return
@@ -191,6 +221,7 @@ export function createSessionServer() {
         provider.joins++
         provider.joining = true
         provider.tokens.push(token())
+        provider.users.push(issuing.user)
         const denied = answer.deny.shift()
         if (denied) {
           queueMicrotask(() => {
@@ -238,7 +269,7 @@ export function createSessionServer() {
       provider.joining = false
       provider.emit('close', event)
     }
-    const onUpdate = (update: Uint8Array, origin: unknown) => origin !== provider && provider.attached && arrive(provider, () => Y.applyUpdate(room(name).owner.doc, update, provider))
+    const onUpdate = (update: Uint8Array, origin: unknown) => origin !== provider && provider.attached && arrive(provider, () => fromProvider(provider, update))
     document.on('update', onUpdate)
     const join = () => {
       provider.joining = false
@@ -247,7 +278,12 @@ export function createSessionServer() {
         return
       }
       Y.applyUpdate(document, Y.encodeStateAsUpdate(shared.owner.doc), provider)
-      Y.applyUpdate(shared.owner.doc, Y.encodeStateAsUpdate(document), provider)
+      const mine = Y.encodeStateAsUpdate(document)
+      if (unnamedIn(provider, mine)) {
+        closeSession(provider, UNAPPLIED_REASON)
+        return
+      }
+      Y.applyUpdate(shared.owner.doc, mine, provider)
       provider.isAuthenticated = true
       provider.synced = true
       provider.emit('synced', { state: true })
@@ -325,11 +361,7 @@ export function createSessionServer() {
       held.delete(session)
       waiting.forEach(job => job())
     },
-    close(session: FakeProvider, reason = 'closed') {
-      room(session.name).sessions.delete(session)
-      session.synced = false
-      session.emit('close', { event: { code: 1000, reason } })
-    },
+    close: (session: FakeProvider, reason = 'closed') => closeSession(session, reason),
     refuse(session: FakeProvider) {
       room(session.name).sessions.delete(session)
       session.emit('authenticationFailed', { reason: 'permission-denied' })

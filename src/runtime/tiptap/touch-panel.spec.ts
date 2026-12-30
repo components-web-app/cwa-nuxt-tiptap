@@ -16,6 +16,7 @@ import { axe } from '../../../test/utils/axe'
 import CwaTipTapEditor from './CwaTipTapEditor.vue'
 import TextPanel from './TextPanel.vue'
 import { editorSessions as sessions } from '../../../test/utils/editor-session'
+import { unmountAll } from '../../../test/utils/editor-field'
 
 vi.mock('../co-editing/text-session', async original => ({ ...await original<typeof import('../co-editing/text-session')>(), useTextSession: (await import('../../../test/utils/editor-session')).editorSessions.useTextSession }))
 
@@ -86,7 +87,7 @@ beforeEach(() => {
   document.body.innerHTML = ''
 })
 afterEach(() => {
-  mounted.splice(0).reverse().forEach(wrapper => wrapper.unmount())
+  unmountAll(mounted.reverse())
   sessions.reset()
 })
 

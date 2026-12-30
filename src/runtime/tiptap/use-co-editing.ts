@@ -57,7 +57,7 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
   let carried: ReturnType<typeof takeOver>
   let focusNext = false
   function carriedCaret() {
-    if (!ports.focused()) {
+    if (!editor.live()?.view.hasFocus()) {
       return carried?.caret ?? (keysToJoin.value ? caretKept(editor.live(), false) : undefined)
     }
     return usable.value || !keysToJoin.value ? undefined : caretKept(editor.live(), true)
@@ -107,7 +107,7 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
       starting || (keysToJoin.value = false)
     },
     clearUndo: editor.clearUndo,
-    focused: () => !!editor.live()?.view.hasFocus(),
+    focused: editor.focused,
   }
 
   const saver = useCwaFieldSaver(() => aloneByDesign.value || signedOut.value ? undefined : iri(), field, { flush: () => session.flush(), label })

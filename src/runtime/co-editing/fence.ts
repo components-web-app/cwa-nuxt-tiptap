@@ -129,15 +129,17 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps, deleted
       waiting && clearTimeout(waiting.timer)
       waiting = undefined
     },
-    expect(join: OpenJoin, held: boolean, person: string) {
-      waiting && clearTimeout(waiting.timer)
+    meet(text: string, person: string) {
       if (user !== undefined && user !== person) {
         ;(built ?? carried)?.own.stop()
         drop()
       }
       user = person
       keepRecordsOf(person)
-      built || carried || restore(join.text, person)
+      built || carried || restore(text, person)
+    },
+    expect(join: OpenJoin, held: boolean) {
+      waiting && clearTimeout(waiting.timer)
       waiting = built && built.text === join.text ? { join, timedOut: false, changed: false, held: held || waiting?.held === true } : undefined
     },
     synced(join: OpenJoin) {

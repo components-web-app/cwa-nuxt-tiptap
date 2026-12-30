@@ -21,7 +21,7 @@ import CwaTipTapEditor from './CwaTipTapEditor.vue'
 import { closeTabSocket } from '../co-editing/socket'
 import { axe } from '../../../test/utils/axe'
 import { FRAGMENT, editorSessions as sessions } from '../../../test/utils/editor-session'
-import { LIVE, TEXT, editorOf, endOf, isShared, pageOf, pressKey as press, resourceModel, wait } from '../../../test/utils/editor-field'
+import { LIVE, TEXT, editorOf, endOf, isShared, pageOf, pressKey as press, resourceModel, unmountAll, wait } from '../../../test/utils/editor-field'
 
 const siteConfigs = vi.hoisted(() => [] as CwaTipTapConfig[])
 vi.mock('#build/cwa-tiptap-config', () => ({ default: siteConfigs }))
@@ -72,7 +72,7 @@ afterEach(() => {
   saver.calls = []
   siteConfigs.length = 0
   presence.value = []
-  mounted.splice(0).forEach(wrapper => wrapper.unmount())
+  unmountAll(mounted)
   sessions.reset()
   document.body.innerHTML = ''
 })
@@ -502,6 +502,37 @@ describe('CwaTipTapEditor: keys pressed before the shared text arrives', () => {
     fake.unlock({ conflict: (_, copy) => ({ text: text = fake.deps.ports.held(copy).text }) })
 
     expect([text, editor().getHTML()]).toEqual(['Hellomy! there', '<p>Hello there</p>'])
+  })
+
+  test('keys pressed before the shared text arrives go in once, where the text was clicked, when its join drops before the owner\'s hello and the rejoin\'s hello comes as the editor is rebuilt', async () => {
+    sessions.timing.helloMs = 60_000
+    const { editor, ready, session: fake } = await selecting()
+    press('m')
+    await ready()
+    sessions.timing.afterBuild = () => fake.deps.ports.unlockInput(true)
+
+    fake.drop()
+
+    await vi.waitFor(() => expect([fake.builds.length, editor().isFocused]).toEqual([2, true]))
+    expect([editor().getHTML(), sessions.text(TEXT), editor().state.selection.from]).toEqual(['<p>Hellom there</p>', 'Hellom there', 7])
+  })
+
+  test('keys pressed before the shared text arrives are never typed here when the focus has moved to another field as the rejoin\'s hello comes with the editor rebuilt', async () => {
+    sessions.timing.helloMs = 60_000
+    const { editor, ready, session: fake } = await selecting()
+    const other = document.body.appendChild(document.createElement('input'))
+    press('m')
+    await ready()
+    sessions.timing.afterBuild = () => {
+      other.focus()
+      fake.deps.ports.unlockInput(true)
+    }
+
+    fake.drop()
+
+    await vi.waitFor(() => expect(fake.builds.length).toBe(2))
+    await wait(20)
+    expect([document.activeElement, editor().getHTML(), sessions.text(TEXT)]).toEqual([other, '<p>Hello there</p>', 'Hello there'])
   })
 
   test('keys pressed before the shared text arrives are never typed here at the owner\'s hello once the focus has moved to another field', async () => {

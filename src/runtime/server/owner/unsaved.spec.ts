@@ -199,6 +199,32 @@ describe('the credits an owner names a save\'s people from', () => {
     expect([await claims.contributors(base, now, false), logs]).toEqual([conns.slice(0, 50).map(userOf), [['contributors-capped', { count: 51 }]]])
   })
 
+  test('a newer credit that names nothing changed ends the connection\'s claim, so the next save goes with another\'s cookie', async () => {
+    const { claims, inserted, advance } = creditsOn()
+    inserted('a1', 1, 100, 1)
+    await advance(10)
+    inserted('a2', 1, 200, 1)
+    claims.typed(typedBy('a', 'a2', { user: userOf('a2'), seq: 2, sv: new Map() }))
+
+    expect([claims.claimed('a2'), claims.typist()]).toEqual([false, { server: 'a', conn: 'a1' }])
+  })
+
+  test('an older credit that names nothing, heard after a newer one, leaves the claim', () => {
+    const { claims, inserted } = creditsOn()
+    inserted('a1', 2, 100, 1)
+    claims.typed(typedBy('a', 'a1', { user: userOf('a1'), seq: 1, sv: new Map() }))
+
+    expect(claims.claimed('a1')).toBe(true)
+  })
+
+  test('an older credit that names something, heard after a newer one that names nothing, leaves no claim', () => {
+    const { claims, inserted } = creditsOn()
+    claims.typed(typedBy('a', 'a1', { user: userOf('a1'), seq: 2, sv: new Map() }))
+    inserted('a1', 1, 100, 1)
+
+    expect([claims.claimed('a1'), claims.typist()]).toEqual([false, undefined])
+  })
+
   test('a credit that names nothing changed is no claim of typing', () => {
     const { claims } = creditsOn()
     claims.typed(typedBy('a', 'a1', { sv: new Map(), erased: deletes([0, 3]) }))
