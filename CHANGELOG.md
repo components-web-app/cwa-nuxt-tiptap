@@ -15,6 +15,9 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 - A window whose connection drops during its own Delete puts the keys it held into the text, with no conflict message, and no window shows a notice for its own tab's Publish, Delete, Restore or Keep mine, across a rejoin too ([#47](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/47)).
 - A window that missed another tab's Delete while it was away shows its held keys with that Delete's notice, even when later ops ran ([#47](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/47)).
 - A Publish, Delete or Restore whose window drops after the server says go still finishes, without everyone waiting 30 s ([#47](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/47)).
+- A text just put on the page, by a page load or its own Publish, takes a click and the focus before it has joined its shared text, read-only, and types the keys pressed then at the click once it has ([#58](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/58)).
+- The arrows and Escape pressed while a text off the page holds the keys for it no longer reach the page control holding the focus meanwhile, such as the module's bar ([#58](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/58)).
+- A text deselected before it has joined keeps the keys typed into it until they are in, and shows no formatting menus or text panel until it can apply them ([#58](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/58)).
 
 ## [0.1.0-beta.1] - 2026-12-30
 

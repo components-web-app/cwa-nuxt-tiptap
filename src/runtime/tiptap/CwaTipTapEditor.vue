@@ -5,7 +5,7 @@
     v-bind="focusListeners"
   >
     <div
-      v-if="!noMenu && !touch"
+      v-if="!noMenu && !touch && !joining"
       :key="editorKey"
       class="cwa-tiptap-menus"
     >
@@ -240,7 +240,7 @@ const built = useEditorBuild({
 })
 const { editor, editorKey, element: editorElement } = built
 const coEditing = useCoEditing({ iri: () => props.iri, field: props.field, label: props.label ?? 'Content', disabled: () => !!props.disabled, readOnly: () => readOnly.value, editor: built })
-const { session, disabled } = coEditing
+const { session, disabled, joining } = coEditing
 const { conflict, notice, gone, unreachable, ladder } = session
 const locked = session.locked
 const conflictText = computed(() => conflictMessage(conflict.value?.notice))
@@ -268,7 +268,7 @@ function reloadPage() {
 
 const { touch, open: openPanel } = useTouchPanel(editor, {
   text: editorElement,
-  enabled: () => !props.noMenu && STYLES.some(style => shows(style, props.config)),
+  enabled: () => !props.noMenu && !joining.value && STYLES.some(style => shows(style, props.config)),
   editable: () => coEditing.editable.value,
   config: () => props.config,
 })
