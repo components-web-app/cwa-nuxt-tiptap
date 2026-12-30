@@ -85,7 +85,7 @@ export function createOwner(deps: OwnerDeps) {
   } })
   const windows = (conn?: string) => ({ all: (message: string) => term.act(() => room && hooks.report?.(room.name, message)), own: (message: string) => term.act(() => room && hooks.report?.(room.name, message, conn)) })
 
-  const requests = createRequests({ server, proxy, people, closed, term })
+  const requests = createRequests({ server, proxy, people, closed, term, same: texts.same })
   const { writes } = requests
   const reads = createReads({ field: text.field, live: text.iri, blobs: textBlobs, request: requests.any, write: writes.write })
   const readsAs = (holder: Holder) => createReads({ field: text.field, live: text.iri, blobs: textBlobs, request: build => requests.as(build, holder), write: writes.write })

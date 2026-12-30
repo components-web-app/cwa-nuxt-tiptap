@@ -19,7 +19,7 @@ function world(answers: Record<string, Answer>, acting = () => true) {
   }, term, proxy: { send: async (holder: Holder, _build, term) => {
     tried.push(`${holder.conn}@${term}`)
     return answers[holder.conn] ?? { status: 200 }
-  } } })
+  } }, same: (one, other) => one === other })
   return { requests, people, tried, closed }
 }
 
