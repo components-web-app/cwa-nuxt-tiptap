@@ -1,4 +1,4 @@
-// Counts a text's operations: one more for each, from Redis, starting at what Redis or its rows record, whichever is higher, and never twice from this owner, and keeps the latest eight Deletes among them that its rows record or its owner runs, each once, oldest first, one undone winning over its other copies, naming only those not undone as run.
+// Counts a text's operations: one more for each, from Redis, starting at what Redis or its rows record, whichever is higher, and never twice from this owner, and keeps the latest eight Deletes among them that its rows record or its owner runs, and up to eight undone ones, since the oldest of those when there are eight, each once, oldest first, one undone winning over its other copies, naming only those not undone as run.
 import type { DeletedAt } from '../../co-editing/protocol'
 import type { Redis } from './ports'
 
@@ -9,7 +9,11 @@ function newest(known: readonly DeletedAt[], more: readonly DeletedAt[]) {
   for (const one of [...known, ...more]) {
     byOp.get(one.opId)?.undone || byOp.set(one.opId, one)
   }
-  return [...byOp.values()].sort((one, other) => one.ops - other.ops).slice(-DELETES_KEPT)
+  const all = [...byOp.values()].sort((one, other) => one.ops - other.ops)
+  const ran = all.filter(one => !one.undone).slice(-DELETES_KEPT)
+  const from = ran.length === DELETES_KEPT ? ran[0]!.ops : -Infinity
+  const undone = all.filter(one => one.undone && one.ops > from).slice(-DELETES_KEPT)
+  return all.filter(one => ran.includes(one) || undone.includes(one))
 }
 
 export function createOpsCounter({ redis, key }: { redis: Pick<Redis, 'get' | 'incr'>, key: string }) {

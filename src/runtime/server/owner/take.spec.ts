@@ -82,6 +82,24 @@ describe('taking a text', () => {
     expect([site.api.draft, again.inbox.filter(({ type }) => type === 'hello').map(hello => 'deletes' in hello && hello.deletes)]).toEqual([undefined, [[{ ops: 1, opId: 'op-del', notice: 'Deleted', saved: expect.any(Uint8Array), removed: expect.any(Uint8Array) }]]])
   })
 
+  test('a Delete the module refused, with nobody typing after, is never named in the hello of the owner that takes the text after a restart', async () => {
+    const site = await createOwnerSite({ publishable: true })
+    const alice = await site.open('a', 'alice', { prepare: answersLocks })
+    await site.advance(1000)
+    alice.type('drafted')
+    await site.advance(3000)
+    await runOp(site, 'a', deleteDraft(), () => {}, { opId: 'op-del', ok: false })
+    await site.advance(3000)
+    site.redis.restart()
+    await site.advance(30_000)
+    const again = await site.open('a', 'alice', { doc: alice.doc, prepare: answersLocks })
+    await site.advance(1000)
+    again.send({ type: 'hello' })
+    await site.advance(1000)
+
+    expect([!!site.api.draft, again.inbox.filter(({ type }) => type === 'hello').map(hello => 'deletes' in hello ? hello.deletes : 'none')]).toEqual([true, ['none']])
+  })
+
   test.each([
     ['the live row', 'the draft row'],
     ['the draft row', 'the live row'],

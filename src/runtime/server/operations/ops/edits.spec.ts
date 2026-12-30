@@ -175,6 +175,52 @@ describe('delete draft', () => {
     expect([world.of('unlock').length, unlocked()?.deleted, world.core.deletes().map(({ opId }) => opId)]).toEqual([1, undefined, named])
   })
 
+  test.each([
+    ['the module refused', (world: OpsWorld) => {
+      world.onGo = (opId, person) => world.done(opId, false, person)
+    }],
+    ['its live row write came back unknown', (world: OpsWorld) => {
+      const write = world.core.writeRow
+      world.core.writeRow = async () => {
+        world.core.writeRow = write
+        return 'unknown'
+      }
+    }],
+  ])('a Delete %s writes the live version\'s row again, naming it undone', async (_case, arrange) => {
+    const { world } = onDraft()
+    arrange(world)
+    world.start(deleteDraft())
+    await world.advance(40_000)
+
+    expect([world.writes.at(-1)?.iri, world.writes.at(-1)?.deletes?.map(({ opId, undone }) => [opId, !!undone]), world.core.deletes()]).toEqual([LIVE, [['op-1', true]], []])
+  })
+
+  test('a Delete whose window says it failed after the API deleted the draft is still named', async () => {
+    const { world } = onDraft()
+    world.onGo = (opId, person) => {
+      world.api.delete(DRAFT)
+      world.done(opId, false, person)
+    }
+    world.start(deleteDraft())
+    await world.advance(40_000)
+
+    expect(world.core.deletes().map(({ opId }) => opId)).toEqual(['op-1'])
+  })
+
+  test('eight Deletes the module refused after one that ran still leave the one that ran named', async () => {
+    const { world } = deleting()
+    world.start(deleteDraft(), { opId: 'ran' })
+    await world.advance(2000)
+    world.onGo = (opId, person) => world.done(opId, false, person)
+    for (const at of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      madeElsewhere(world, '<p>Draft again</p>')
+      world.start(deleteDraft(), { opId: `refused-${at}` })
+      await world.advance(40_000)
+    }
+
+    expect(world.core.deletes().map(({ opId }) => opId)).toEqual(['ran'])
+  })
+
   test('a Publish or Restore after it keeps the op the draft was deleted at', async () => {
     const { world, unlocked } = deleting()
     world.start(deleteDraft())

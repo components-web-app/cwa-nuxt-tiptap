@@ -88,4 +88,24 @@ describe('the count of a text\'s operations', () => {
 
     expect([counter.kept(), counter.deletes()]).toEqual([[{ ...ran, undone: true }], []])
   })
+
+  test('keeps up to eight undone Deletes beside the eight that ran, dropping those older than the oldest that ran once eight have', () => {
+    const counter = createOpsCounter({ redis: redisCounting(), key: 'k' })
+    const undone = (at: number) => ({ ops: at, opId: `undone-${at}`, undone: true as const })
+    counter.seen(1, [undone(1)])
+    ;[2, 3, 4, 5, 6, 7, 8, 9, 10].forEach(at => counter.deleted({ ops: at, opId: `ran-${at}` }))
+    ;[11, 12, 13, 14, 15, 16, 17, 18, 19].forEach(at => counter.deleted(undone(at)))
+
+    expect([counter.deletes().map(({ opId }) => opId), counter.kept().filter(one => one.undone).map(({ ops }) => ops)]).toEqual([[3, 4, 5, 6, 7, 8, 9, 10].map(at => `ran-${at}`), [12, 13, 14, 15, 16, 17, 18, 19]])
+  })
+
+  test('keeps a Delete undone though eight that ran came after it, until eight have', () => {
+    const counter = createOpsCounter({ redis: redisCounting(), key: 'k' })
+    counter.deleted({ ops: 1, opId: 'op-1', undone: true })
+    ;[2, 3, 4, 5, 6, 7, 8].forEach(at => counter.deleted({ ops: at, opId: `ran-${at}` }))
+    const before = counter.kept().length
+    counter.deleted({ ops: 9, opId: 'ran-9' })
+
+    expect([before, counter.kept().some(one => one.undone)]).toEqual([8, false])
+  })
 })

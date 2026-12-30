@@ -1,9 +1,17 @@
-// Delete draft: keeps the Delete and the state its cut save held for the text's rows, kept undone if the module refuses it or the live version's row goes unwritten, then writes the live version's row from the room before the module deletes the draft, then settles the target on the live version and puts the live version's text into the room, the Delete's notice naming whoever the history names by then.
+// Delete draft: keeps the Delete and the state its cut save held for the text's rows, kept undone, and the live version's row written again to say so, if the module refuses it while the draft is still there or the live version's row goes unwritten or may not have, then writes the live version's row from the room before the module deletes the draft, then settles the target on the live version and puts the live version's text into the room, the Delete's notice naming whoever the history names by then.
 import * as Y from 'yjs'
 import type { DeletedAt } from '../../../co-editing/protocol'
-import type { OpDescription } from '../op'
+import type { OpContext, OpDescription } from '../op'
 import { stateOf, targetOf } from '../edit'
 import { nameFor, noticeOf } from '../notice'
+
+async function writeLive(core: OpContext['core']) {
+  const live = await core.fresh(core.text.iri)
+  if (!live.gone) {
+    const state = stateOf(core)
+    await core.writeRow(targetOf(core, live), state.y, state.html)
+  }
+}
 
 export function deleteDraftOp(): OpDescription {
   let deleted = false
@@ -24,11 +32,16 @@ export function deleteDraftOp(): OpDescription {
       const written = await core.writeRow(targetOf(core, live), state.y, state.html)
       if (typeof written === 'string') {
         core.deleted({ ...kept, notice: noticeOf('delete'), undone: true })
+        written === 'unknown' && await writeLive(core).catch(() => undefined)
         throw new Error('unwritten')
       }
     },
     async failed({ core }, answered) {
-      answered && kept && core.deleted({ ...kept, notice: noticeOf('delete'), undone: true })
+      const draft = answered && kept ? await core.fresh(core.room().target.iri).catch(() => undefined) : undefined
+      if (kept && draft?.gone === false) {
+        core.deleted({ ...kept, notice: noticeOf('delete'), undone: true })
+        await writeLive(core).catch(() => undefined)
+      }
     },
     async edit({ core }) {
       const fresh = await core.fresh(core.text.iri)
