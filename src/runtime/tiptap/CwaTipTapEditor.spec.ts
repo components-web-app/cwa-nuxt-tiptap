@@ -21,7 +21,7 @@ import CwaTipTapEditor from './CwaTipTapEditor.vue'
 import { closeTabSocket } from '../co-editing/socket'
 import { axe } from '../../../test/utils/axe'
 import { FRAGMENT, editorSessions as sessions } from '../../../test/utils/editor-session'
-import { LIVE, TEXT, editorOf, endOf, isShared, pageOf, pressKey as press, resourceModel, wait } from '../../../test/utils/editor-field'
+import { LIVE, TEXT, editorOf, endOf, isShared, pageOf, pressKey as press, resourceModel, unmountAll, wait } from '../../../test/utils/editor-field'
 
 const siteConfigs = vi.hoisted(() => [] as CwaTipTapConfig[])
 vi.mock('#build/cwa-tiptap-config', () => ({ default: siteConfigs }))
@@ -72,7 +72,7 @@ afterEach(() => {
   saver.calls = []
   siteConfigs.length = 0
   presence.value = []
-  mounted.splice(0).forEach(wrapper => wrapper.unmount())
+  unmountAll(mounted)
   sessions.reset()
   document.body.innerHTML = ''
 })

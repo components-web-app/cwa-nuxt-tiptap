@@ -14,7 +14,7 @@ import * as Y from 'yjs'
 import CwaTipTapEditor from './CwaTipTapEditor.vue'
 import { editorSessions as sessions } from '../../../test/utils/editor-session'
 import { axe } from '../../../test/utils/axe'
-import { LIVE, TEXT, editorOf, isShared, pageOf, pressKey, readOnly, resourceModel, wait } from '../../../test/utils/editor-field'
+import { LIVE, TEXT, editorOf, isShared, pageOf, pressKey, readOnly, resourceModel, unmountAll, wait } from '../../../test/utils/editor-field'
 
 vi.mock('#build/cwa-tiptap-config', () => ({ default: [] }))
 vi.mock('../co-editing/text-session', async original => ({ ...await original<typeof import('../co-editing/text-session')>(), useTextSession: (await import('../../../test/utils/editor-session')).editorSessions.useTextSession }))
@@ -72,7 +72,7 @@ async function onAndOff(html = '<p>Hello</p>', at = 4) {
 
 afterEach(() => {
   vi.useRealTimers()
-  mounted.splice(0).forEach(wrapper => wrapper.unmount())
+  unmountAll(mounted)
   sessions.reset()
   document.body.innerHTML = ''
 })
@@ -331,6 +331,7 @@ describe('CwaTipTapEditor taken off the page and put back on the same text', () 
   const MOVES = {
     'a click': (other: HTMLElement) => other.dispatchEvent(new Event('pointerdown', { bubbles: true })),
     'Tab': () => pressKey('Tab', {}, document.body),
+    'F6': () => pressKey('F6', {}, document.body),
   }
 
   for (const [moved, move] of Object.entries(MOVES)) for (const relocked of [false, true]) {
