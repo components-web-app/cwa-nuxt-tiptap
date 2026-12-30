@@ -39,7 +39,7 @@ function landedIn(fresh: Fresh | undefined, { request, state, htmlHash, html }: 
     return false
   }
   if (request.kind === 'write' && !request.body?.collaborationStates) {
-    return same(fresh.html, html) && (fresh.iri !== request.iri || `"${fresh.version}"` !== request.ifMatch)
+    return html !== undefined && same(fresh.html, html) && (fresh.iri !== request.iri || `"${fresh.version}"` !== request.ifMatch)
   }
   const forVersion = request.kind === 'write' ? fresh.version : request.body?.forVersion
   return fresh.row?.state === state && fresh.row.htmlHash === htmlHash && (forVersion === undefined || (fresh.row.forVersion === forVersion && fresh.version === forVersion))
