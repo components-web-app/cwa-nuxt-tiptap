@@ -1,10 +1,11 @@
-// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, locks and unlocks with each op, takes no notice or Delete from an op its tab started, checks its words at an unlock whose lock never came without unlocking anything, and shows the conflict message when a change lost a window's own words or the room would not take them, or, in place of putting them in, when keys held through a Delete type something, with the text they were typed onto, and, after a Delete, at its unlock or one learned of only at a rejoin, only its own changes go in by Keep mine, so a deleted draft never comes back.
+// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, locks and unlocks with each op, takes no notice or Delete from an op its tab started, checks its words at an unlock whose lock never came without unlocking anything, and shows the conflict message when a change lost a window's own words or the room would not take them, or, in place of putting them in, when keys held through a Delete type something, with the text they were typed onto, and, after a Delete, at its unlock or one learned of only at a rejoin, only its own changes go in by Keep mine, so a deleted draft never comes back, and leaves the field saying it was refused or can't reach the server when a message closes.
 import { ref, shallowRef, watch } from 'vue'
 import { WebSocketStatus } from '@hocuspocus/provider'
 import * as Y from 'yjs'
 import type { TextSession, TextSessionDeps } from './contracts'
 import { afterOp, afterUnheld } from './after-op'
 import { useConflict } from './conflict'
+import type { Offer } from './conflict'
 import { copyAt, copyOf } from './copy'
 import { opChangeOf } from './delete-sets'
 import type { OpChange } from './delete-sets'
@@ -63,11 +64,12 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     saver: deps.saver,
     room: () => joined.value && { name: joined.value.name, seen: () => Y.encodeSnapshot(Y.snapshot(joined.value!.doc)), send: message => send(joined.value!, message) },
     copy: deps.copy ?? (text => navigator.clipboard?.writeText(text)),
-    tookTheirs: saves.tookTheirs,
+    tookTheirs,
     started: opId => ladder.begin(`start:${opId}`),
     ops: () => fence.ops(),
     bare: deps.ports.bare,
     rework: words => fence.rework(words, lastDeleted),
+    settled,
   })
   const fence = useFence({ deps: { textOf: deps.textOf, ports, build: (join, focus) => {
     deps.build(join, focus)
@@ -183,6 +185,20 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     },
   }
 
+  function settled() {
+    if (refused.value || unreachable.value) {
+      return deps.saver().failed(refused.value ? REFUSED_MESSAGE : UNREACHABLE_MESSAGE)
+    }
+    deps.saver().saved()
+  }
+
+  function tookTheirs() {
+    saves.tookTheirs()
+    if (refused.value || unreachable.value) {
+      settled()
+    }
+  }
+
   function refuse() {
     const built = fence.built()
     greeting.drop()
@@ -280,14 +296,18 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     fence.saved(unlock.base)
     locked.value = false
     ladder.end('locked')
-    const offer = unlock.deleted ? fence.offer({ last: copy, fresh: roomAt(join.doc, unlock), own: join.own, ops: [...also, opChangeOf(unlock)], held: true, notice: unlock.notice }) : undefined
-    const shown = afterOp({ copy, own: join.own, changed: unlock.changed, sv: unlock.sv, edit: unlock.edit, base: unlock.base, prior: unlock.prior, takeOut: unlock.takeOut, also, ports, ...(unlock.notice && { notice: unlock.notice }) })
+    let offer: Offer | undefined
+    const ownOnly = () => {
+      offer = fence.offer({ last: copy, fresh: roomAt(join.doc, unlock), own: join.own, ops: [...also, opChangeOf(unlock)], held: true, notice: unlock.notice })
+      return offer && { conflict: offer.shown, words: offer.words }
+    }
+    const shown = afterOp({ copy, own: join.own, changed: unlock.changed, sv: unlock.sv, edit: unlock.edit, base: unlock.base, prior: unlock.prior, takeOut: unlock.takeOut, also, ports, ...(unlock.notice && { notice: unlock.notice }), ...(unlock.deleted && { instead: ownOnly }) })
     fence.checked()
-    if (offer && shown) {
+    if (offer) {
       conflicts.show(offer.shown, offer.words, offer)
     }
     else {
-      shown ? conflicts.show(shown.conflict, shown.words) : notice.value = unlock.notice
+      shown ? conflicts.show(unlock.deleted ? { ...shown.conflict, keepless: true } : shown.conflict, shown.words) : notice.value = unlock.notice
     }
     conflicts.unlocked(unlock.opId, deps.textOf(join.doc))
   }

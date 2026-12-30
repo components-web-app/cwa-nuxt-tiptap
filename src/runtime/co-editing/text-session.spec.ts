@@ -2172,6 +2172,69 @@ describe('Keep mine after a Delete seen on rejoining', () => {
     expect([window.session.conflict.value, sent(window, 'start')]).toEqual([{ text: 'Hello mine Second more', notice: 'Deleted by Bob', keepless: true }, []])
   })
 
+  test('for a window that stayed connected through the Delete, own typing it erased again before any of it reached the room is shown with Use theirs and Copy only, and Keep mine sends nothing', async () => {
+    const window = await deletedWhileConnected((typing) => {
+      typing.type(' mine', 5)
+      lineIn(typing.doc()).delete(5, 5)
+    })
+
+    await window.session.keepMine()
+
+    expect([window.session.conflict.value?.keepless, sent(window, 'start')]).toEqual([true, []])
+  })
+
+  test('keys held through a Delete that changed nothing are shown with the text they were typed onto, and Keep mine sends only that text, though the window has own typing the room never got', async () => {
+    const window = await sessionWindow()
+    unsent(window, ' mine', 5)
+    const prior = await savedAndLocked(window)
+    window.type('held ')
+    server.unlock(room(), { saved: prior, notice: 'Deleted by Bob', deleted: true, changed: false })
+    await window.settle()
+
+    const shown = window.session.conflict.value
+    await window.session.keepMine()
+    const { op } = keepSent(window)
+
+    expect([shown, !!op.own, !!op.onto]).toEqual([{ text: 'held Hello mine', notice: 'Deleted by Bob' }, false, true])
+  })
+
+  test('after a Delete its own tab ran, a window whose own typing never reached the room is shown its whole text with no notice, and Keep mine sends that whole text, so it makes the draft again', async () => {
+    const window = await sessionWindow()
+    const opId = await startedHere(window, 'delete')
+    unsent(window, ' mine', 5)
+    const prior = await savedAndLocked(window, opId)
+    server.set(room(), 'Live')
+    server.unlock(room(), { opId, saved: prior, notice: 'Deleted by Ann', deleted: true })
+    await window.settle()
+    const shown = window.session.conflict.value
+
+    await window.session.keepMine()
+    const { op } = keepSent(window)
+
+    expect([shown, op.own, textOf(docOf(op.update))]).toEqual([{ text: 'Hello mine' }, undefined, 'Hello mine'])
+  })
+
+  test.each([
+    ['is refused', (window: SessionWindow) => server.refuse(window.provider()), REFUSED_MESSAGE],
+    ['can no longer reach the server', () => {
+      server.answer.dropJoins = 2
+      server.socket().drop()
+      server.socket().back()
+    }, UNREACHABLE_MESSAGE],
+  ])('closing a message with Use theirs and Copy only after the window %s leaves the field saying so', async (_, cut, message) => {
+    server.room(room()).owner.set(D(P('Hello')), 'seed')
+    const window = await away({ live: D(H('Live')) })
+    const before = window.session.conflict.value?.keepless
+    cut(window)
+    await window.settle(2 * JOIN_MS)
+    const cutOff = [window.session.refused.value || window.session.unreachable.value, window.session.conflict.value?.keepless]
+
+    window.session.useTheirs()
+    await window.settle()
+
+    expect([before, cutOff, window.calls.at(-1)]).toEqual([true, [true, true], ['failed', message]])
+  })
+
   test('with some own typing in a paragraph the Delete removed, shows the window\'s own version with Use theirs and Copy only, and Keep mine sends nothing', async () => {
     server.room(room()).owner.set(D(P('Hello'), P('Second')), 'seed')
     const window = await away({

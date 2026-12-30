@@ -1,4 +1,4 @@
-// The base rule at an unlock: the conflict message, its text read from the window's words from before the op with the held keys typed in, when the op's edit changed the room and the lock-time copy has own typing the room never got or own words that edit, or the op since it ran, removed that the op's save lacked, or own words its take-out removed; otherwise undo ends and the held keys go in; the same check, touching neither input nor undo, for an unlock whose lock the window never had, and for a hello whose op count says an op ran that the window never heard the end of, judging what that hello's save deleted past the window's own last save; each check's ranges judged once only.
+// The base rule at an unlock: the conflict message, its text read from the window's words from before the op with the held keys typed in, or the caller's own message in its place, when the op's edit changed the room and the lock-time copy has own typing the room never got or own words that edit, or the op since it ran, removed that the op's save lacked, or own words its take-out removed; otherwise undo ends and the held keys go in; the same check, touching neither input nor undo, for an unlock whose lock the window never had, and for a hello whose op count says an op ran that the window never heard the end of, judging what that hello's save deleted past the window's own last save; each check's ranges judged once only.
 import type * as Y from 'yjs'
 import type { Conflict, Hello, LockPorts, Seen } from './contracts'
 import { opBetween, opChangeOf } from './delete-sets'
@@ -17,6 +17,7 @@ export interface AfterOpInput {
   also?: readonly OpChange[]
   ports: LockPorts
   notice?: string
+  instead?: () => Lost | undefined
 }
 
 export interface Lost { conflict: Conflict, words: Y.Doc }
@@ -26,10 +27,10 @@ function lost(copy: Y.Doc, own: OwnChanges, ops: readonly OpChange[], held: Lock
   return { conflict: { text, ...(notice && { notice }) }, words }
 }
 
-export function afterOp({ copy, own, changed, sv, edit, base, prior, takeOut, also, ports, notice }: AfterOpInput): Lost | undefined {
+export function afterOp({ copy, own, changed, sv, edit, base, prior, takeOut, also, ports, notice, instead }: AfterOpInput): Lost | undefined {
   const ops = [...also ?? [], opChangeOf({ edit, prior, base, takeOut })]
   const removed = changed && own.lostAt(sv, base, edit, copy, takeOut, ops)
-  const shown = removed ? lost(copy, own, ops, ports.held, notice) : undefined
+  const shown = removed ? instead?.() ?? lost(copy, own, ops, ports.held, notice) : undefined
   changed && own.judged(ops, copy)
   if (shown) {
     ports.unlockInput(false)
