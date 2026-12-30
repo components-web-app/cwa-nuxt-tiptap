@@ -836,3 +836,53 @@ test('sbp keep mine: keys held while a change from outside runs are in the confl
   await b.waitForTimeout(3_000)
   expect([shownAt > lockedAt, inOrder(plain(await stored()), kept.map(word => ` ${word}`)), await conflict(b).count(), errors]).toEqual([true, [], 0, []])
 })
+
+test('themes publish with Edit live left on: the publisher typing after its own Publish, its first save making the draft, keeps one editor with the focus and every word once each and in order in the editor and the store', async ({ site, open }) => {
+  const a = await open(site, { path: `${STATES}&site` })
+  const errors = problems(a)
+  await draftWith(a, 'warm')
+  await publishNow(a)
+  await expect(outcome(a)).toHaveText('publish done', { timeout: 20_000 })
+  await expect(version(a)).toHaveText('Live', { timeout: 20_000 })
+  await a.evaluate(() => (window as unknown as { editLive: (on: boolean) => void }).editLive(true))
+  await a.locator('.ProseMirror p').last().click()
+  await a.keyboard.press('End')
+  const built = await field(a).evaluateHandle(dom => dom)
+  const words = Array.from({ length: 10 }, (_, index) => `e${index}z`)
+
+  for (const word of words) {
+    await a.keyboard.type(` ${word}`, { delay: 30 })
+    await a.waitForTimeout(150)
+  }
+
+  await expect(version(a)).toHaveText('Draft', { timeout: 20_000 })
+  await expect.poll(async () => counted(plain(await stored()), words), { timeout: 20_000 }).toEqual(words.map(() => 1))
+  const shown = await text(a)
+  await expect(fieldState(a)).not.toContainText('error')
+  expect([counted(shown, words), inOrder(shown, words), await built.evaluate(dom => dom.isConnected && dom.contains(document.activeElement)), errors]).toEqual([words.map(() => 1), [], true, []])
+})
+
+test('themes publish remount: a site remounting the field as its own Publish moves it from the draft to the live version, the publisher clicking back into the text and typing across it, keeps every word once each and in order in both windows and the store, with the focus back in it', async ({ site, open }) => {
+  const [a, b] = [await open(site, { path: `${STATES}&site&remountonlive` }), await open(site, { path: `${STATES}&site` })]
+  const errors = [...problems(a), ...problems(b)]
+  await draftWith(a, 'warm')
+  const words = Array.from({ length: 15 }, (_, index) => `r${String(index).padStart(2, '0')}z`)
+  await control({ set: { delay: 1500 } })
+
+  await publishNow(a)
+  await a.locator('.ProseMirror p').last().click()
+  await a.keyboard.press('End')
+  const before = await field(a).evaluateHandle(dom => dom)
+  for (const word of words) {
+    await a.keyboard.type(` ${word}`, { delay: 30 })
+    await a.waitForTimeout(150)
+  }
+  await control({ set: { delay: 0 } })
+
+  await expect(outcome(a)).toHaveText('publish done', { timeout: 20_000 })
+  await expect.poll(async () => counted(plain(await stored()), words), { timeout: 20_000 }).toEqual(words.map(() => 1))
+  await expect.poll(async () => counted(await text(b), words), { timeout: 10_000 }).toEqual(words.map(() => 1))
+  const shown = await text(a)
+  await expect(fieldState(a)).not.toContainText('error')
+  expect([await before.evaluate(dom => dom.isConnected), counted(shown, words), inOrder(shown, words), inOrder(plain(await stored()), words), await field(a).evaluate(dom => dom.contains(document.activeElement)), errors]).toEqual([false, words.map(() => 1), [], [], true, []])
+})

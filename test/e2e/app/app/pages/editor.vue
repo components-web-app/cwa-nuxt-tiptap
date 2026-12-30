@@ -1,8 +1,15 @@
 <template>
   <ClientOnly>
     <div @click="clickSelect">
+      <CwaHtmlField
+        v-if="asSite && !trashed"
+        :key="fieldKey"
+        :iri="current"
+        field="html"
+        prose-class="prose"
+      />
       <LazyCwaTipTapEditor
-        v-if="!trashed"
+        v-else-if="!asSite && !trashed"
         :model="resourceModel"
         :iri="current"
         field="html"
@@ -76,6 +83,9 @@ const deselected = ref(false)
 const trashed = ref(false)
 const outcome = ref('')
 const states = route.query.states !== undefined
+const asSite = route.query.site !== undefined
+const fieldKey = ref(0)
+watch(current, (now, was) => route.query.remountonlive !== undefined && was !== iri && now === iri && fieldKey.value++, { flush: 'sync' })
 const fieldState = computed(() => {
   const state = ($cwa.resources.getResource(current.value).value as { fieldStates?: Record<string, { status?: string, error?: { message?: string } }> } | undefined)?.fieldStates?.html
   return [state?.status, state?.error?.message].filter(Boolean).join(': ')
@@ -113,12 +123,19 @@ async function run(action: Parameters<typeof $cwa.events.run>[0], change: () => 
   await read()
 }
 
-const publish = () => run({ name: 'publish', iri, targetIri: current.value }, async () => {
-  const draft = await latest(iri)
-  const published = await $fetch(`/fake${draft['@id']}`, { method: 'PATCH', body: { publishedAt: 'now' }, headers: versioned(draft) })
-  route.query.publishdeselects === undefined || (deselected.value = true)
-  return published
-})
+const publishAsSite = async () => {
+  outcome.value = 'publish running'
+  const published = await $cwa.resourcesManager.updateResource({ endpoint: current.value, data: { publishedAt: 'now' } })
+  outcome.value = published ? 'publish done' : 'publish failed'
+}
+const publish = () => asSite
+  ? publishAsSite()
+  : run({ name: 'publish', iri, targetIri: current.value }, async () => {
+      const draft = await latest(iri)
+      const published = await $fetch(`/fake${draft['@id']}`, { method: 'PATCH', body: { publishedAt: 'now' }, headers: versioned(draft) })
+      route.query.publishdeselects === undefined || (deselected.value = true)
+      return published
+    })
 const deleteDraft = () => run({ name: 'delete', iri, targetIri: current.value, recoverable: false }, async () => {
   const draft = await latest(iri)
   return $fetch(`/fake${draft['@id']}`, { method: 'DELETE', headers: versioned(draft) })
@@ -139,7 +156,8 @@ function selectText() {
 
 onMounted(() => {
   read()
-  route.query.panel === undefined || selectText()
+  asSite && $cwa.admin.toggleEdit(true)
+  ;(asSite || route.query.panel !== undefined) && selectText()
   const events = new EventSource(route.query.static === undefined ? '/fake/events' : 'data:text/event-stream,')
   events.onmessage = (event) => {
     const { resource: changed, text: of } = JSON.parse(event.data)
@@ -150,6 +168,7 @@ onMounted(() => {
     restore,
     publish,
     holdActions: () => gate = new Promise(resolve => open = resolve),
+    editLive: (on: boolean) => $cwa.admin.resourceStackManager.forcePublishedVersion.value = on,
     releaseActions: () => {
       gate = undefined
       open()

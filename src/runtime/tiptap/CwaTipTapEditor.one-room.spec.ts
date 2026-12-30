@@ -129,6 +129,21 @@ describe('CwaTipTapEditor: one room per text', () => {
 
     expect([isShared(editor()), sessions.open()]).toEqual([true, [TEXT]])
   })
+
+  test('the first save into the live version shown with Edit live on, storing its draft and turning Edit live off at once, never takes the field off the text', async () => {
+    store(live())
+    const { editor, fake } = await editing(LIVE)
+    const built = editor()
+    const force = useCwa().admin.resourceStackManager.forcePublishedVersion
+    force.value = true
+    await wait(20)
+
+    store(draft())
+    force.value = false
+    await wait(20)
+
+    expect([editor() === built, fake.builds.length, fake.joins.map(join => join.ended), sessions.open()]).toEqual([true, 1, [false], [TEXT]])
+  })
 })
 
 describe('CwaTipTapEditor: the page\'s stored HTML', () => {
