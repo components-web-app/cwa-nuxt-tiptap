@@ -10,6 +10,10 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
+- Keep mine after a Delete seen on rejoining puts in only your own typing, so the deleted draft never comes back and words others typed since stay; when some of it can't go in as typed, the message offers Use theirs and Copy only ([#TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
+- Words typed just before a Delete whose end the window missed are shown in the conflict message, rather than going into the live text or being lost without one ([#TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
+- A deploy or a takeover between a Delete and a rejoin no longer lets Keep mine bring the deleted draft back: the next server still knows of the Delete ([#TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
+- Keep mine sends its words without their history, so a long-edited text is no longer refused as over 1 MB ([#TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
 - A window whose connection drops during its own Delete puts the keys it held into the text, with no conflict message, and no window shows a notice for its own tab's Publish, Delete, Restore or Keep mine, across a rejoin too ([#47](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/47)).
 - A window that missed another tab's Delete while it was away shows its held keys with that Delete's notice, even when later ops ran ([#47](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/47)).
 - A Publish, Delete or Restore whose window drops after the server says go still finishes, without everyone waiting 30 s ([#47](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/47)).
