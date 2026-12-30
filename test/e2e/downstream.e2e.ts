@@ -740,6 +740,47 @@ test('sbp delete, Keep mine after the deleter typed at the held caret: keys held
   expect([plain(await stored()), counted(await text(a), words), counted(await text(b), words), await conflict(a).count(), errors]).toEqual(['First line L d01z d02z d03zqa01zast', onceEach, onceEach, 0, []])
 })
 
+for (const answer of ['Keep mine', 'Use theirs'] as const) {
+  test(`sbp delete while selected, ${answer}: a window whose text stays selected through another's Delete of its draft, its editor moving to the live text, is not editable and not focused while the conflict message shows, so no key pressed then seems taken, still shows the other's typing with no caret of its own there, and after ${answer} the words it types land in the text and the store once each`, async ({ site, open }) => {
+    await control({ reset: { drafts: true, live: { html: APART } }, set: { reword: 'none' } })
+    const [a, b] = [await open(site, { path: STATES }), await open(site, { path: STATES })]
+    const errors = [...problems(a, DELETED_DRAFT), ...problems(b, DELETED_DRAFT)]
+    await draftWith(b, 'warm')
+    await expect(version(a)).toHaveText('Draft', { timeout: 20_000 })
+    await typeAtEnd(a, ' go')
+    await expect.poll(stored, { timeout: 20_000 }).toContain(' go')
+    await holdActions(b)
+    await deleteDraft(b)
+    await expect(held(a)).toBeVisible({ timeout: 10_000 })
+    const during = ['d01z', 'd02z', 'd03z']
+    await a.keyboard.type(during.map(word => ` ${word}`).join(''), { delay: 40 })
+    await releaseActions(b)
+    await expect(conflict(a)).toBeVisible({ timeout: 20_000 })
+    await expect(conflict(a)).toContainText('Deleted by admin')
+
+    const whileShown = [await field(a).getAttribute('contenteditable'), await field(a).evaluate(text => text.contains(document.activeElement))]
+    const meanwhile = ['m01z', 'm02z', 'm03z']
+    await a.keyboard.type(meanwhile.map(word => ` ${word}`).join(''), { delay: 40 })
+    const theirs = ['b01z', 'b02z', 'b03z']
+    await typeAtEnd(b, theirs.map(word => ` ${word}`).join(''), 40, 0)
+    await expect.poll(async () => counted(await text(a), theirs), { timeout: 20_000 }).toEqual([1, 1, 1])
+    await expect(b.locator('.cwa-tiptap-caret')).toHaveCount(0, { timeout: 10_000 })
+    await a.waitForTimeout(2_000)
+    const typedMeanwhile = [counted(await text(a), meanwhile), counted(await everyStored(), meanwhile)]
+    await a.getByRole('button', { name: answer }).click()
+    await expect(conflict(a)).toHaveCount(0, { timeout: 20_000 })
+    const after = ['a01z', 'a02z', 'a03z']
+    await typeAtEnd(a, after.map(word => ` ${word}`).join(''))
+
+    const landed = [...(answer === 'Keep mine' ? during : []), ...theirs, ...after]
+    await expect.poll(() => once(landed), { timeout: 20_000 }).toEqual(landed.map(() => 1))
+    await a.waitForTimeout(2_000)
+    const words = [...during, ...meanwhile, ...theirs, ...after]
+    const onceEach = words.map(word => landed.includes(word) ? 1 : 0)
+    expect([whileShown, typedMeanwhile, counted(plain(await stored()), words), counted(await text(a), words), counted(await text(b), words), await conflict(a).count(), errors]).toEqual([['false', false], [[0, 0, 0], [0, 0, 0]], onceEach, onceEach, onceEach, 0, []])
+  })
+}
+
 test('sbp restore: a restore from a window whose editor on the text has closed, while the same admin types in another window, saves the typist\'s words first, says "Restored by admin", asks nothing, and every key pressed during and after it is stored once', async ({ site, open }) => {
   const [a, b] = [await open(site, { path: STATES }), await open(site, { path: STATES })]
   const errors = [...problems(a), ...problems(b)]
