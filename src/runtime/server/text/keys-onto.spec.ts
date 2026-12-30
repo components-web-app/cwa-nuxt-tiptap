@@ -4,6 +4,7 @@ import { texts } from '../../../../test/utils/ops-core'
 import { seedRandom } from '../../../../test/utils/seeded-random'
 import { copyOf } from '../../co-editing/copy'
 import { newClientId } from '../access/grants'
+import { KEYS_FROM } from './fork'
 import { keysOnto } from './keys-onto'
 import { seedClientId } from './y-document'
 
@@ -86,7 +87,7 @@ describe('keysOnto', () => {
     expect(new Set(placed)).toEqual(new Set([`White, downy rinds are there to b${seed}${HELD} deuekx0 deuekx1e eaten.`]))
   })
 
-  test('the copy the keys are typed in writes under an editor ID below every one a window is issued, the same for the same text and keys', () => {
+  test('the copy the keys are typed in writes under an editor ID below every one a window is issued and above every one an op\'s edit draws, the same for the same text and keys', () => {
     const room = seeded(LIVE)
     const onto = Y.encodeSnapshot(Y.snapshot(room))
     const helds = Array.from({ length: 40 }, (_, index) => `${LIVE.slice(0, CARET)}${index}${HELD}${LIVE.slice(CARET)}`)
@@ -95,7 +96,7 @@ describe('keysOnto', () => {
     const lowestIssued = Math.min(...Array.from({ length: 200 }, () => newClientId()))
     const written = firsts.flat()
 
-    expect([Math.max(...written) < lowestIssued, Math.min(...written) > room.clientID, agains]).toEqual([true, true, firsts])
+    expect([Math.max(...written) < lowestIssued, Math.min(...written) >= KEYS_FROM, agains]).toEqual([true, true, firsts])
   })
 
   test.each(Array.from({ length: 16 }, (_, index) => index + 1))('keys held at a caret, put onto a text two others typed into before, while and after it was taken, one key at a time and with letters that repeat the next one, leave every copy the same and each person\'s words whole once every copy has every change, in any order (seed %i)', (seed) => {

@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { ISSUED_FROM } from '../access/grants'
-import { ABOVE_SEEDS, belowIssued, forkOf } from './fork'
+import { ABOVE_SEEDS, belowIssued, forkOf, KEYS_FROM } from './fork'
 
 vi.mock('../access/grants', async importOriginal => ({ ...await importOriginal<typeof import('../access/grants')>(), newClientId: () => 4_000_000_001 }))
 
@@ -34,10 +34,10 @@ const drawing = (...values: bigint[]) => () => {
 }
 
 describe('the editor ID an operation\'s edit is written under', () => {
-  test('is below every issued one and above every seed\'s', () => {
-    const ids = [0n, 2n ** 64n - 1n, 123_456_789n].map(value => belowIssued(new Y.Doc(), drawing(value)))
+  test('is above every seed\'s and below every one keys or windows are typed under', () => {
+    const ids = [0n, 2n ** 64n - 1n, 2n ** 51n - 2n ** 32n - 1n, 2n ** 51n - 2n ** 32n, 123_456_789n].map(value => belowIssued(new Y.Doc(), drawing(value)))
 
-    expect(ids.every(id => id >= ABOVE_SEEDS && id < ISSUED_FROM)).toBe(true)
+    expect(ids.every(id => id >= ABOVE_SEEDS && id < KEYS_FROM && KEYS_FROM < ISSUED_FROM)).toBe(true)
   })
 
   test('is never one the text already holds', () => {

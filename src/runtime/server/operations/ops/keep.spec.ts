@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { applyUnlock, createOpsWorld, deleteDraft, docOf, DRAFT, LIVE, publish, restore, ROOM, texts } from '../../../../../test/utils/ops-core'
 import type { OpsWorld } from '../../../../../test/utils/ops-core'
@@ -26,6 +26,22 @@ function ownOf(world: OpsWorld, html: string, from = Y.encodeStateAsUpdate(world
   typed.transact(() => texts.replace(typed, html))
   return { typed, own: Y.encodeStateAsUpdate(typed, Y.encodeStateVector(docOf(from))) }
 }
+
+const drawn = vi.hoisted(() => ({ value: undefined as bigint | undefined }))
+
+vi.mock('../../text/fork', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../text/fork')>()
+  const bytes = (value: bigint) => {
+    let next = value
+    return () => {
+      const made = new Uint8Array(8)
+      new DataView(made.buffer).setBigUint64(0, next)
+      next = next === 0n ? 2n ** 64n - 1n : next - 1n
+      return made
+    }
+  }
+  return { ...actual, belowIssued: (doc: Y.Doc) => actual.belowIssued(doc, drawn.value === undefined ? undefined : bytes(drawn.value)) }
+})
 
 const seenIn = (world: OpsWorld) => Y.encodeSnapshot(Y.snapshot(world.doc))
 
@@ -398,6 +414,19 @@ describe('keep mine', () => {
       await world.advance(2000)
 
       expect([world.html(), world.of('fail')]).toEqual(['<p>Hello bold new world</p>', []])
+    })
+
+    test.each([0n, 2n ** 51n - 2n ** 32n - 1n, 2n ** 52n - 2n ** 32n - 1n, 2n ** 64n - 1n])('keys held through the Delete at the place its edit put live words go in after those words, whatever ID its edit drew (draw %s)', async (draw) => {
+      drawn.value = draw
+      const { world } = deleted('<p>Hello world</p>', '<p>Hello big world</p>')
+      const onto = Y.encodeSnapshot(Y.snapshot(world.doc))
+      world.start(deleteDraft(), { opId: 'delete-1' })
+      await world.advance(2000)
+      world.start({ ...keepOf('<p>Hello new world</p>', world.room.saved.y), seen: seenIn(world), onto }, { opId: 'keep-1', server: 'b', conn: 'b-keeper' })
+      await world.advance(2000)
+      drawn.value = undefined
+
+      expect([world.html(), world.of('fail')]).toEqual(['<p>Hello big new world</p>', []])
     })
 
     test('a keep of the whole text that names no op count is taken as decided before every Delete, so it fails with no lock', async () => {
