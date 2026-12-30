@@ -180,6 +180,72 @@ test('themes delete: an admin typing while their other window deletes the draft 
   expect([saved, before.filter(word => count(shown, word)), counted(shown, during), shown.includes('warm'), texts['1'].draft, textWritesAfterDelete(log), seen.some(state => state.conflict), deleterNotices, errors]).toEqual([before, [], during.map(() => 0), false, undefined, [], true, 0, []])
 })
 
+const RESTARTED = /404|ERR_CONNECTION_REFUSED|NUXT_E1005|Hydration completed but contains mismatches/
+
+async function deletedWhileAway(a: Page, b: Page, offline: () => Promise<void>, restart?: () => Promise<void>) {
+  await b.context().setOffline(true)
+  await offline()
+  await deleteDraft(a)
+  await expect(version(a)).toHaveText('Live', { timeout: 20_000 })
+  await expect.poll(() => text(a), { timeout: 20_000 }).toBe('FirstLast')
+  await restart?.()
+  await b.context().setOffline(false)
+}
+
+for (const [who, user] of [['another person', 'other'], ['the same person in another tab', 'admin']] as const) {
+  test(`keep mine after a Delete by ${who} seen on rejoining puts in only your own typing: the deleted draft's words never come back, and the words typed while away go in once`, async ({ site, open }) => {
+    const [a, b] = [await open(site, { path: STATES, user }), await open(site, { path: STATES })]
+    const errors = [...problems(a, DELETED_DRAFT), ...problems(b, DELETED_DRAFT)]
+    await draftWith(b, 'DR4567')
+    await expect(editor(a)).toContainText('DR4567')
+    await deletedWhileAway(a, b, () => typeAtEnd(b, ' mine4567', 40, 0))
+
+    await expect(conflict(b)).toContainText(`Deleted by ${user}`, { timeout: 40_000 })
+    const shown = [await text(b), (await conflict(b).getByRole('button').allTextContents()).map(name => name.trim())]
+    await b.getByRole('button', { name: 'Keep mine' }).click()
+    await expect.poll(() => Promise.all([text(a), text(b)]), { timeout: 20_000 }).toEqual(['First mine4567Last', 'First mine4567Last'])
+    await expect.poll(stored, { timeout: 20_000 }).toContain('mine4567')
+    expect([shown, count(await stored(), 'mine4567'), (await everyStored()).includes('DR4567'), errors]).toEqual([['FirstLast', ['Keep mine', 'Use theirs', 'Copy']], 1, false, []])
+  })
+}
+
+test('keep mine after a Delete seen on rejoining, with some own typing in a paragraph the Delete removed, offers only Use theirs and Copy, and Use theirs leaves the live text with no draft', async ({ site, open }) => {
+  const [a, b] = [await open(site, { path: STATES }), await open(site, { path: STATES })]
+  const errors = [...problems(a, DELETED_DRAFT), ...problems(b, DELETED_DRAFT)]
+  await typeAtEnd(b, '', 0)
+  await b.keyboard.press('Enter')
+  await b.keyboard.type('Extra4567', { delay: 40 })
+  await expect(version(b)).toHaveText('Draft', { timeout: 20_000 })
+  await expect.poll(stored, { timeout: 20_000 }).toContain('Extra4567')
+  await expect(editor(a)).toContainText('Extra4567')
+  await deletedWhileAway(a, b, async () => {
+    await typeAtEnd(b, ' mine4567', 40)
+    await typeAtEnd(b, ' first4567', 40, 0)
+  })
+
+  await expect(conflict(b)).toContainText('Deleted by admin', { timeout: 40_000 })
+  const buttons = (await conflict(b).getByRole('button').allTextContents()).map(name => name.trim())
+  await conflict(b).getByRole('button', { name: 'Use theirs' }).click()
+  await expect(conflict(b)).toHaveCount(0)
+  await b.waitForTimeout(2_000)
+  expect([buttons, await text(a), await text(b), (await control()).texts['1'].draft, (await everyStored()).includes('Extra4567'), errors]).toEqual([['Use theirs', 'Copy'], 'FirstLast', 'FirstLast', undefined, false, []])
+})
+
+test('keep mine after a Delete seen on rejoining a server started again since puts in only your own typing, so the deploy never brings back the deleted draft', async ({ site, open }) => {
+  test.setTimeout(150_000)
+  const [a, b] = [await open(site, { path: STATES }), await open(site, { path: STATES })]
+  const errors = [...problems(a, RESTARTED), ...problems(b, RESTARTED)]
+  await draftWith(b, 'DR4567')
+  await expect(editor(a)).toContainText('DR4567')
+  await deletedWhileAway(a, b, () => typeAtEnd(b, ' mine4567', 40, 0), () => site.restart())
+
+  await expect(conflict(b)).toContainText('Deleted by admin', { timeout: 60_000 })
+  await b.getByRole('button', { name: 'Keep mine' }).click()
+  await expect.poll(() => Promise.all([text(a), text(b)]), { timeout: 45_000 }).toEqual(['First mine4567Last', 'First mine4567Last'])
+  await expect.poll(stored, { timeout: 20_000 }).toContain('mine4567')
+  expect([count(await stored(), 'mine4567'), (await everyStored()).includes('DR4567'), errors]).toEqual([1, false, []])
+})
+
 test('themes erase: a word typed then erased in a live text the API stores in another form than the editor writes is saved as its state alone, with no text written and no draft made', async ({ site, open }) => {
   await control({ reset: { drafts: true, live: { html: APART } }, set: { reword: 'none' } })
   const a = await open(site, { path: STATES })
