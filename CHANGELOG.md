@@ -10,6 +10,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
+- A `class` or `title` the API stored on a paragraph, heading, list item, link or mark is kept when the text is edited, and none comes in from a paste ([#TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
 - A window whose connection drops during its own Delete puts the keys it held into the text, with no conflict message, and no window shows a notice for its own tab's Publish, Delete, Restore or Keep mine, across a rejoin too ([#47](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/47)).
 - A window that missed another tab's Delete while it was away shows its held keys with that Delete's notice, even when later ops ran ([#47](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/47)).
 - A Publish, Delete or Restore whose window drops after the server says go still finishes, without everyone waiting 30 s ([#47](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/47)).

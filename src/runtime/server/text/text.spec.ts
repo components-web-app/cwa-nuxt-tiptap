@@ -16,6 +16,8 @@ describe('the HTML the server makes', () => {
     ['<h2 id="a">Title</h2><p>Hello  there</p>'],
     ['<p>a<br>b</p><ul><li><p>x</p></li></ul>'],
     ['<p><a target="_blank" rel="noopener noreferrer" href="/x">l</a></p>'],
+    ['<h2 id="a" class="title" title="A">T</h2><p class="lead" title="P"><strong class="b" title="B">s</strong> <em class="i">e</em> <a class="l" title="L" href="/x">l</a></p><ul class="list"><li class="item" title="I"><p>x</p></li></ul>'],
+    ['<p title="2024">a</p><p class="true" title="1.50">b</p>'],
   ])('is what the editor stores: %s', (html) => {
     expect(stored(html)).toBe(html)
   })
@@ -32,6 +34,10 @@ describe('the HTML the server makes', () => {
     ;((fragment.get(1) as Y.XmlElement).get(0) as Y.XmlText).format(0, 1, { language: { lang: 'not a language', dir: 'sideways' } })
 
     expect(texts.toHtml(doc)).toBe('<h2>T</h2><p>x</p><h3 id="also">U</h3><p><span lang="de">y</span></p>')
+  })
+
+  test('a change from outside that only adds a class or title is a change', () => {
+    expect([texts.same('<p>x</p>', '<p class="a">x</p>'), texts.same('<p>x</p>', '<p title="a">x</p>')]).toEqual([false, false])
   })
 
   test('a document shows only the HTML it holds', () => {
