@@ -88,7 +88,7 @@ export function useEditorBuild({ html, site, classes, editable, locked, shownLoc
     const made = new Editor({
       ...(join ? {} : { content: html.value }),
       parseOptions,
-      editorProps: { attributes: () => ({ role: editable() ? 'textbox' : 'presentation', class: classes() }) },
+      editorProps: { attributes: () => ({ role: editable() || shownLocked() ? 'textbox' : 'presentation', class: classes() }) },
       extensions: extensions(join),
       editable: editable(),
       onCreate: ({ editor: created }) => {
