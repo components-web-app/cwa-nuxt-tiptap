@@ -57,7 +57,7 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
   let carried: ReturnType<typeof takeOver>
   let focusNext = false
   function carriedCaret() {
-    if (!ports.focused()) {
+    if (!editor.live()?.view.hasFocus()) {
       return carried?.caret ?? (keysToJoin.value ? caretKept(editor.live(), false) : undefined)
     }
     return usable.value || !keysToJoin.value ? undefined : caretKept(editor.live(), true)
