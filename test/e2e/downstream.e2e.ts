@@ -180,6 +180,25 @@ test('themes delete: an admin typing while their other window deletes the draft 
   expect([saved, before.filter(word => count(shown, word)), counted(shown, during), shown.includes('warm'), texts['1'].draft, textWritesAfterDelete(log), seen.some(state => state.conflict), deleterNotices, errors]).toEqual([before, [], during.map(() => 0), false, undefined, [], true, 0, []])
 })
 
+test('themes erase: a word typed then erased in a live text the API stores in another form than the editor writes is saved as its state alone, with no text written and no draft made', async ({ site, open }) => {
+  await control({ reset: { drafts: true, live: { html: APART } }, set: { reword: 'none' } })
+  const a = await open(site, { path: STATES })
+  const errors = problems(a)
+  const writes = async () => ((await control()).sites as string[]).filter(line => /^(PATCH|POST) /.test(line))
+  await a.waitForTimeout(1_000)
+  const before = (await writes()).length
+  await typeAtEnd(a, ' gone', 0, 0)
+  for (let key = 0; key < 5; key++) {
+    await a.keyboard.press('Backspace')
+  }
+  await expect(editor(a)).not.toContainText('gone')
+  await expect.poll(async () => (await writes()).length, { timeout: 10_000 }).toBeGreaterThan(before)
+  await a.waitForTimeout(1_000)
+
+  const { texts, live } = await control()
+  expect([(await writes()).slice(before).map(line => line.split(' ').slice(0, 2).join(' ')), texts['1'].draft, live.html, await version(a).textContent(), errors]).toEqual([['PATCH state'], undefined, APART, 'Live', []])
+})
+
 for (const variant of ['at once', 'after Done then Edit']) {
   test(`template draft-delete ${variant}: the deleted draft's words are gone, the first click and keys land within 5 s, typing saves with no failed save, and Done gives Edit back`, async ({ site, open }) => {
     const a = await open(site, { path: STATES })
