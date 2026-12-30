@@ -195,6 +195,44 @@ describe('delete draft', () => {
     expect([world.writes.at(-1)?.iri, world.writes.at(-1)?.deletes?.map(({ opId, undone }) => [opId, !!undone]), world.core.deletes()]).toEqual([LIVE, [['op-1', true]], []])
   })
 
+  test.each([
+    ['once', 1, [LIVE, [['op-1', true]]], []],
+    ['again', 2, [LIVE, [['op-1', false]]], ['undone unwritten']],
+  ])('a refused Delete whose live row write naming it undone is refused %s reads the live version again and tries once more, and logs it when that fails too', async (_case, refusals, last, logged) => {
+    const { world } = onDraft()
+    world.onGo = (opId, person) => world.done(opId, false, person)
+    const write = world.core.writeRow
+    const fresh = world.core.fresh
+    const reads: string[] = []
+    let writes = 0
+    let left = refusals
+    world.core.fresh = (iri) => {
+      reads.push(iri)
+      return fresh(iri)
+    }
+    world.core.writeRow = async (...given) => {
+      writes++
+      return writes > 1 && left-- > 0 ? 'refused' : write(...given)
+    }
+    world.start(deleteDraft())
+    await world.advance(40_000)
+
+    expect([writes, reads.filter(iri => iri === LIVE).length, [world.writes.at(-1)?.iri, world.writes.at(-1)?.deletes?.map(({ opId, undone }) => [opId, !!undone])], world.logs.filter(({ event }) => event === 'undone unwritten').map(({ event }) => event)]).toEqual([3, 3, last, logged])
+  })
+
+  test('a refused Delete whose live version can\'t be read again to write its row naming it undone logs it', async () => {
+    const { world } = onDraft()
+    const fresh = world.core.fresh
+    world.onGo = (opId, person) => {
+      world.core.fresh = iri => iri === LIVE ? Promise.reject(new Error('read failed')) : fresh(iri)
+      world.done(opId, false, person)
+    }
+    world.start(deleteDraft())
+    await world.advance(40_000)
+
+    expect(world.logs.filter(({ event }) => event === 'undone unwritten').map(({ fields }) => fields?.written)).toEqual(['failed'])
+  })
+
   test('a Delete whose window says it failed after the API deleted the draft is still named', async () => {
     const { world } = onDraft()
     world.onGo = (opId, person) => {
