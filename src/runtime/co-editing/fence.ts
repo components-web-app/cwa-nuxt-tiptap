@@ -1,10 +1,10 @@
-// The fence a session rejoins through: the join its editor was last built on, or the record of unsaved words an earlier session of its person on its text left in the tab, its person being the one the server last said the cookie names, every record of anyone else dropped, and what it was built on dropped unshown when the cookie came to name someone else, whose own changes each next join takes on, even one built without deciding, what the window last saw of the owner, a hello that says an op ran it never heard the end of checked against its words as that op's unlock would be, its last save, the last unlock's take-out and the ops whose deletes it hasn't checked its words against, an unlock's save taken as that only once the window checked its words against the op's edit, the lock-time copy of a join that ended locked, which a rejoin decides on, a rejoin's wait for the owner's hello before it builds, taking no save heard meanwhile as its last and counting an op unlocked meanwhile, merges only its own words, or shows them in the conflict message as they were before those ops, or, after a Delete it learned of only then, never merges and shows only its own changes put onto the fresh doc, with Use theirs and Copy only when any of them can't go in as typed, and then settles any Keep mine still pending against the fresh doc, works out again on its text as it is now a whole text a Delete ran since, and the record it leaves in the tab when it ends with words unsaved.
+// The fence a session rejoins through: the join its editor was last built on, or the record of unsaved words an earlier session of its person on its text left in the tab, its person being the one the server last said the cookie names, every record of anyone else dropped, and what it was built on dropped unshown when the cookie came to name someone else, whose own changes each next join takes on, even one built without deciding, what the window last saw of the owner, a hello that says an op ran it never heard the end of checked against its words as that op's unlock would be, its last save, the last unlock's take-out and the ops whose deletes it hasn't checked its words against, an unlock's save taken as that only once the window checked its words against the op's edit, the lock-time copy of a join that ended locked, which a rejoin decides on, a rejoin's wait for the owner's hello before it builds, taking no save heard meanwhile as its last and counting an op unlocked meanwhile, merges only its own words, or shows them in the conflict message as they were before those ops, or, after a Delete it learned of only then on the same history, never merges and shows only its own changes put onto the fresh doc, counting own words the Delete removed past its save as ones that can't go in, with Use theirs and Copy only when any of them can't go in as typed, and then settles any Keep mine still pending against the fresh doc, works out again on its text as it is now a whole text a Delete ran since, and the record it leaves in the tab when it ends with words unsaved.
 import * as Y from 'yjs'
 import type { Conflict, Hello, Seen, TextSessionDeps } from './contracts'
 import type { Offer } from './conflict'
 import { afterHello } from './after-op'
 import { copyOf } from './copy'
-import { opChangeOf } from './delete-sets'
+import { opChangeOf, opUnheard } from './delete-sets'
 import type { OpChange } from './delete-sets'
 import type { OpenJoin } from './join'
 import type { OwnChanges } from './own-changes'
@@ -98,7 +98,9 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps, deleted
     const { join, hello, held } = pending
     const own = built!.own
     const last = held ? copyOf(lockedCopy ?? built!.doc) : built!.doc
-    const offer = offerOf({ last, fresh: join.doc, own, ops: missed, held, notice: by.notice })
+    const before = seen?.gen === hello?.gen ? seen?.ops : undefined
+    const unheard = before === undefined ? [] : (hello?.deletes ?? []).flatMap(one => one.ops > before && one.saved ? [opUnheard(last, join.doc, one.saved)] : [])
+    const offer = offerOf({ last, fresh: join.doc, own, ops: [...missed, ...unheard], held, notice: by.notice })
     offer && own.shownIn(join.doc, last)
     missed = []
     build(join)
@@ -116,7 +118,7 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps, deleted
     }
     waiting = undefined
     const by = deletion.by()
-    if (by) {
+    if (by && (!pending.hello || !seen || pending.hello.gen === seen.gen)) {
       return decideDeleted(pending, by)
     }
     const { join, hello, held } = pending
@@ -156,7 +158,7 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps, deleted
     built: () => built,
     base: () => base,
     ops: () => seen?.ops,
-    rework(words: Y.Doc, notice: string | undefined) {
+    rework(words: Y.Doc, notice?: string) {
       const now = built
       const offer = now && !words.gc ? offerOf({ last: words, fresh: now.doc, own: now.own, ops: [], held: false, notice }) : undefined
       const changed = now && deps.textOf(words) !== deps.textOf(now.doc)

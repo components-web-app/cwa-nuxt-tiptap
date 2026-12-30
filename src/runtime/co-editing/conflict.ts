@@ -1,20 +1,22 @@
-// The conflict message a session shows through the field saver: Keep mine starts a `keep` op with the window's words without their history, what its join holds of the room, the op count it was shown at and any text they were typed onto or own update of the window's they hold, says while any it started is unanswered, and shows them again, one message at a time, if it fails, without Keep mine for an own update that can't go in, worked out again on the text as it is for a whole text a Delete ran since, or if its unlock, for words with no text they were typed onto nor own update, or a rejoin leaves theirs, Use theirs drops them, and Copy copies them.
+// The conflict message a session shows through the field saver: Keep mine starts a `keep` op with the window's words without their history, what its join holds of the room, the op count it was shown at and any text they were typed onto or own update of the window's they hold, says while any it started is unanswered, and shows them again, one message at a time, if it fails, without Keep mine, and saying so in the field's status, for an own update that can't go in or was refused, worked out again on the text as it is for a whole text a Delete ran since, or if its unlock, for words with no text they were typed onto nor own update, or a rejoin leaves theirs, Use theirs drops them, and Copy copies them.
 import { ref, shallowRef } from 'vue'
 import * as Y from 'yjs'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
 import type { Conflict } from './contracts'
-import { DELETED_SINCE, MISSED_AN_OP } from './protocol'
+import { DELETED_SINCE, UNPLACED } from './protocol'
 import type { Messages } from './protocol'
 import { newOpId } from './socket'
+
+export const KEEPLESS_MESSAGE = 'Some of your words can\'t go back in where you typed them. Copy them before you go on.'
 
 export interface Offer { shown: Conflict, words: Y.Doc, onto?: Uint8Array, own?: Uint8Array }
 
 export interface ConflictDeps {
-  saver: () => Pick<CwaFieldSaver, 'conflict' | 'resolved'>
+  saver: () => Pick<CwaFieldSaver, 'conflict' | 'resolved' | 'failed'>
   room: () => { name: string, seen: () => Uint8Array, send: (message: Messages['fromWindow']) => void } | undefined
   ops: () => number | undefined
   bare: (words: Y.Doc) => Y.Doc
-  rework: (words: Y.Doc, notice: string | undefined) => Offer | undefined
+  rework: (words: Y.Doc) => Offer | undefined
   copy: (text: string) => Promise<void> | void
   tookTheirs: () => void
   started: (opId: string) => void
@@ -33,6 +35,7 @@ export function useConflict({ saver, room, ops, bare, rework, copy, tookTheirs, 
   function show(kept: Kept) {
     conflict.value = kept.shown
     open = kept
+    kept.shown.keepless && saver().failed(KEEPLESS_MESSAGE)
     kept.shown.copyOnly || kept.shown.keepless || saver().conflict({ value: kept.shown.text, keepMine, loadNew: useTheirs })
   }
 
@@ -76,10 +79,10 @@ export function useConflict({ saver, room, ops, bare, rework, copy, tookTheirs, 
 
   function shownAgain(kept: Kept, notice: string | undefined, reason: string | undefined) {
     if (reason === DELETED_SINCE && !kept.own && !kept.onto) {
-      const redone = rework(kept.words, kept.shown.notice)
+      const redone = rework(kept.words)
       return redone && { ...redone, at: ops() }
     }
-    if (kept.own && reason && reason !== MISSED_AN_OP) {
+    if (kept.own && (reason === UNPLACED || reason === 'refused')) {
       return { ...kept, shown: { ...kept.shown, keepless: true } }
     }
     return notice ? { ...kept, shown: { ...kept.shown, notice } } : kept

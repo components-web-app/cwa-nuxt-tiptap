@@ -2,7 +2,7 @@
 import * as Y from 'yjs'
 import { Awareness } from 'y-protocols/awareness'
 import { decodeMessage, encodeMessage } from '../../src/runtime/co-editing/protocol'
-import type { Messages } from '../../src/runtime/co-editing/protocol'
+import type { DeletedAt, Messages } from '../../src/runtime/co-editing/protocol'
 import { D, P, peer, saveOf } from './y-peers'
 import type { Peer } from './y-peers'
 
@@ -77,7 +77,7 @@ export function createSessionServer() {
   const providers: FakeProvider[] = []
   const heard: { room: string, provider: FakeProvider, message: FromWindow }[] = []
   const held = new Map<FakeProvider, (() => void)[]>()
-  const state = { term: 1, ops: 0, gen: 0, notice: undefined as string | undefined, noticeOp: undefined as string | undefined, deletes: [] as { ops: number, opId: string, notice?: string }[], lost: 0, base: undefined as Uint8Array | undefined }
+  const state = { term: 1, ops: 0, gen: 0, notice: undefined as string | undefined, noticeOp: undefined as string | undefined, deletes: [] as DeletedAt[], lost: 0, base: undefined as Uint8Array | undefined }
   const answer: { hello: (room: Room) => Hello | undefined, flush: (provider: FakeProvider, id: string) => object | undefined, holdJoins: boolean, dropJoins: number, deny: string[] } = {
     hello: room => ({ type: 'hello', gen: state.gen, ops: state.ops, base: state.base ?? saveOf(room.owner.doc), ...(state.notice && { notice: state.notice }), ...(state.noticeOp && { noticeOp: state.noticeOp }), ...(state.deletes.length > 0 && { deletes: state.deletes }) }),
     flush: (_, id) => ({ flushed: id, saved: { '@id': '/component/1', '_metadata': { version: 2 } } }),

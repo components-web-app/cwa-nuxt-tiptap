@@ -44,6 +44,7 @@ function fromOthers(message: ToWindow): ToWindow {
 
 export function useTextSession(deps: TextSessionDeps): TextSession {
   let deletedBy: { notice?: string } | undefined
+  let lastDeleted: string | undefined
   const greeting = awaitHello({ ports: deps.ports, ms: 2 * JOIN_MS, unreachable: on => handlers.unreachable(on), takes: askedHeld })
   const ports = greeting.ports
   const joined = shallowRef<OpenJoin>()
@@ -65,7 +66,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     started: opId => ladder.begin(`start:${opId}`),
     ops: () => fence.ops(),
     bare: deps.ports.bare,
-    rework: (words, by) => fence.rework(words, by),
+    rework: words => fence.rework(words, lastDeleted),
   })
   const fence = useFence({ deps: { textOf: deps.textOf, ports, build: (join, focus) => {
     deps.build(join, focus)
@@ -94,6 +95,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
 
   function deletedWith(by: string | undefined) {
     deletedBy = { notice: by }
+    lastDeleted = by
   }
 
   function deleting(unlock: Unlock) {
