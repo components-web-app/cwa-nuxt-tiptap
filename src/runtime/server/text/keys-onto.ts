@@ -18,13 +18,22 @@ function idFor(onto: Uint8Array, html: Html) {
   })
 }
 
+function deletedIn(ds: Y.Snapshot['ds'], client: number, clock: number, len: number) {
+  for (let at = clock; at < clock + len; at++) {
+    if (!Y.isDeleted(ds, Y.createID(client, at))) {
+      return false
+    }
+  }
+  return true
+}
+
 function holdsState(room: Y.Doc, onto: Y.Snapshot) {
   const sv = Y.decodeStateVector(Y.encodeStateVector(room))
   const ds = Y.snapshot(room).ds
   let whole = [...onto.sv].every(([client, clock]) => (sv.get(client) ?? 0) >= clock)
-  onto.ds.clients.forEach((ranges, client) => ranges.forEach(({ clock, len }) => {
-    whole &&= Array.from({ length: len }, (_, at) => clock + at).every(at => Y.isDeleted(ds, Y.createID(client, at)))
-  }))
+  onto.ds.clients.forEach((ranges, client) => {
+    whole &&= ranges.every(({ clock, len }) => deletedIn(ds, client, clock, len))
+  })
   return whole
 }
 
