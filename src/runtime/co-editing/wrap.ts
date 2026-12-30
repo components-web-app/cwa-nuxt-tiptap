@@ -1,4 +1,4 @@
-// Runs a publish, delete or restore through the owner of each text of its component this tab has co-edited: starts it over the text's room when the tab holds it synced, or as a plain request when it doesn't, goes on only at `go`, says once the action is done whether it worked, and holds a room the action locked until the owner unlocks it.
+// Runs a publish, delete or restore through the owner of each text of its component this tab has co-edited: starts it over the text's room when the tab holds it synced, or as a plain request when it doesn't, goes on only at `go`, says once the action is done whether it worked, as a plain request when the room's join has ended since, and holds a room the action locked until the owner unlocks it.
 import { decodeMessage, encodeMessage } from './protocol'
 import type { Messages, Operation } from './protocol'
 import { OP_ROUTE, routeUnder } from './shared-text'
@@ -13,6 +13,7 @@ export type Action
     | { name: 'restore', iri: string, targetIri: string, from: 'trash' | 'history' }
 
 export interface Room {
+  ended: () => boolean
   send: (message: Messages['fromWindow']) => void
   heard: (listener: (message: Messages['toWindow']) => void) => () => void
 }
@@ -55,8 +56,13 @@ export function createActionWrapper({ targets, post, newId }: WrapperDeps) {
     })
   }
 
-  function overRoom(room: Room, op: Operation) {
+  function doneOver(target: Target, opId: string) {
+    return (ok: boolean) => post({ iri: target.iri, field: target.field, gen: target.gen, body: { type: 'done', opId, ok } }, new AbortController().signal).catch(() => {})
+  }
+
+  function overRoom(target: Target, room: Room, op: Operation) {
     const opId = newId()
+    const asRequest = doneOver(target, opId)
     let locked = false
     return new Promise<Started>((resolve, reject) => {
       const finish = () => {
@@ -71,7 +77,7 @@ export function createActionWrapper({ targets, post, newId }: WrapperDeps) {
         if (message.type === 'go') {
           finish()
           const send = (ok: boolean) => () => room.send({ type: 'done', opId, ok })
-          resolve({ done: ok => locked ? untilUnlocked(room, opId, send(ok)) : Promise.resolve(send(ok)()) })
+          resolve({ done: ok => room.ended() ? asRequest(ok) : locked ? untilUnlocked(room, opId, send(ok)) : Promise.resolve(send(ok)()) })
         }
         else if (message.type === 'fail') {
           finish()
@@ -95,7 +101,7 @@ export function createActionWrapper({ targets, post, newId }: WrapperDeps) {
     if (!('go' in answer)) {
       throw new ActionRefused('fail' in answer ? answer.fail : 'refused')
     }
-    return { done: ok => post({ iri, field, gen, body: { type: 'done', opId, ok } }, new AbortController().signal).catch(() => {}) }
+    return { done: doneOver({ iri, field, gen }, opId) }
   }
 
   return async function wrapped(action: Action, next: () => Promise<unknown>) {
@@ -105,7 +111,7 @@ export function createActionWrapper({ targets, post, newId }: WrapperDeps) {
     const op = operationOf(action as Exclude<Action, { name: 'add' }>)
     const chosen = targets(action)
     const letGo = () => chosen.forEach(target => target.release?.())
-    const started = await Promise.allSettled(chosen.map(target => target.room ? overRoom(target.room, op) : overRequest(target, op)))
+    const started = await Promise.allSettled(chosen.map(target => target.room ? overRoom(target, target.room, op) : overRequest(target, op)))
     const went = started.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])
     const failed = started.find(result => result.status === 'rejected')
     if (failed) {
@@ -127,8 +133,19 @@ export function createActionWrapper({ targets, post, newId }: WrapperDeps) {
 const iriOf = (text: string) => text.slice(0, text.lastIndexOf('#'))
 const fieldOf = (text: string) => text.slice(text.lastIndexOf('#') + 1)
 
-function roomOver(provider: { sendStateless: (payload: string) => void, on: (event: 'stateless', listener: (event: { payload: string }) => void) => unknown, off: (event: 'stateless', listener: (event: { payload: string }) => void) => unknown }): Room {
+interface RoomProvider {
+  sendStateless: (payload: string) => void
+  on: ((event: 'stateless', listener: (event: { payload: string }) => void) => unknown) & ((event: 'destroy', listener: () => void) => unknown)
+  off: (event: 'stateless', listener: (event: { payload: string }) => void) => unknown
+}
+
+function roomOver(provider: RoomProvider): Room {
+  let ended = false
+  provider.on('destroy', () => {
+    ended = true
+  })
   return {
+    ended: () => ended,
     send: message => provider.sendStateless(encodeMessage('fromWindow', message)),
     heard(listener) {
       const onStateless = ({ payload }: { payload: string }) => {
