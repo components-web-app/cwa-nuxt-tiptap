@@ -549,6 +549,18 @@ describe('CwaTipTapEditor: keys pressed before the shared text arrives', () => {
     expect([editor().getHTML(), sessions.text(TEXT)]).toEqual(['<p>Hello there</p>', 'Hello there'])
   })
 
+  test.each(['End', 'ArrowLeft'])('keys typed after %s, pressed with the focus still on the selected component, wait for the shared text and go in once, in order, where the text was clicked', async (key) => {
+    const { editor, ready } = await selecting('<p>Hello there</p>', 5, 300)
+
+    press(key)
+    press('m')
+    press('y')
+    await ready()
+    await wait(20)
+
+    expect([editor().getHTML(), sessions.text(TEXT)]).toEqual(['<p>Hellomy there</p>', 'Hellomy there'])
+  })
+
   test('once the shared editor is ready, keys are its own again', async () => {
     const { editor, ready } = await selecting()
     press('!')
