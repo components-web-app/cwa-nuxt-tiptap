@@ -246,10 +246,19 @@ const locked = session.locked
 const conflictText = computed(() => conflictMessage(conflict.value?.notice))
 const conflictBox = useTemplateRef<HTMLElement>('conflictBox')
 
+let focusedBox: HTMLElement | undefined
+const unfocused = (active: Element | null) => !active || active === document.body
+
 function focusConflict(open: unknown, was: unknown) {
   const active = document.activeElement
-  const fromText = !active || active === document.body || !!editorElement()?.contains(active)
-  open && !was && fromText && conflictBox.value?.focus({ preventScroll: true })
+  if (open && !was && (unfocused(active) || !!editorElement()?.contains(active))) {
+    focusedBox = conflictBox.value ?? undefined
+    focusedBox?.focus({ preventScroll: true })
+  }
+  if (!open && was) {
+    focusedBox && (unfocused(active) || focusedBox.contains(active)) && editor.value?.view.focus()
+    focusedBox = undefined
+  }
 }
 watch(conflict, focusConflict, { flush: 'post' })
 

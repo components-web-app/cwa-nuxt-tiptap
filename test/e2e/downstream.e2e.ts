@@ -832,7 +832,7 @@ for (const [when, passed, first] of OWN_DROPS) {
 }
 
 for (const answer of ['Keep mine', 'Use theirs'] as const) {
-  test(`sbp delete while selected, ${answer}: a window whose text stays selected through another's Delete of its draft, its editor moving to the live text, is not editable and not focused while the conflict message shows, so no key pressed then seems taken, still shows the other's typing with no caret of its own there, and after ${answer} the words it types land in the text and the store once each`, async ({ site, open }) => {
+  test(`sbp delete while selected, ${answer}: a window whose text stays selected through another's Delete of its draft, its editor moving to the live text, is not editable and not focused while the conflict message shows, so no key pressed then seems taken, still shows the other's typing with no caret of its own there, and after ${answer} the words it types straight away, without clicking back in, land in the text and the store once each and in order`, async ({ site, open }) => {
     await control({ reset: { drafts: true, live: { html: APART } }, set: { reword: 'none' } })
     const [a, b] = [await open(site, { path: STATES }), await open(site, { path: STATES })]
     const errors = [...problems(a, DELETED_DRAFT), ...problems(b, DELETED_DRAFT)]
@@ -861,14 +861,14 @@ for (const answer of ['Keep mine', 'Use theirs'] as const) {
     await a.getByRole('button', { name: answer }).click()
     await expect(conflict(a)).toHaveCount(0, { timeout: 20_000 })
     const after = ['a01z', 'a02z', 'a03z']
-    await typeAtEnd(a, after.map(word => ` ${word}`).join(''))
+    await a.keyboard.type(after.map(word => ` ${word}`).join(''), { delay: 40 })
 
     const landed = [...(answer === 'Keep mine' ? during : []), ...theirs, ...after]
     await expect.poll(() => once(landed), { timeout: 20_000 }).toEqual(landed.map(() => 1))
     await a.waitForTimeout(2_000)
     const words = [...during, ...meanwhile, ...theirs, ...after]
     const onceEach = words.map(word => landed.includes(word) ? 1 : 0)
-    expect([whileShown, typedMeanwhile, counted(plain(await stored()), words), counted(await text(a), words), counted(await text(b), words), await conflict(a).count(), errors]).toEqual([['false', false], [[0, 0, 0], [0, 0, 0]], onceEach, onceEach, onceEach, 0, []])
+    expect([whileShown, typedMeanwhile, counted(plain(await stored()), words), counted(await text(a), words), counted(await text(b), words), inOrder(plain(await stored()), after.map(word => ` ${word}`)), await conflict(a).count(), errors]).toEqual([['false', false], [[0, 0, 0], [0, 0, 0]], onceEach, onceEach, onceEach, [], 0, []])
   })
 }
 

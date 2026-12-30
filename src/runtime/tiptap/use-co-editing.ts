@@ -84,6 +84,7 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
       }
       replaying = true
       try {
+        editor.placeCaret()
         pressAll(current.view, keys)
       }
       finally {
