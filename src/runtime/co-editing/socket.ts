@@ -1,9 +1,10 @@
-// The tab's one WebSocket to the site's server, how long a join or the ask before it may take, the editor ID it asks the server for before each join, answered with the user the server found the cookie names, a session-aware provider with a fresh document for each join, keeping what is deleted from it, that writes under that ID and names it and the pairs it kept, the same at every sign-in, the joins an action may hold open, every text the tab has opened since it signed in, the ops it has started since then, the gen the server last named to the tab for each text, and each ended session's record of its person's unsaved words on its text, until a session builds on it, a session of someone else joins, or the tab signs out, and the grant of every editor ID the tab was issued since it signed in, for the person it was issued to, until a session of someone else joins.
+// The tab's one WebSocket to the site's server, how long a join or the ask before it may take, the editor ID it asks the server for before each join, answered with the user the server found the cookie names, a session-aware provider with a fresh document for each join, keeping what is deleted from it and never what it can't place yet, that writes under that ID and names it and the pairs it kept, the same at every sign-in, the joins an action may hold open, every text the tab has opened since it signed in, the ops it has started since then, the gen the server last named to the tab for each text, and each ended session's record of its person's unsaved words on its text, until a session builds on it, a session of someone else joins, or the tab signs out, and the grant of every editor ID the tab was issued since it signed in, for the person it was issued to, until a session of someone else joins.
 import { HocuspocusProvider, HocuspocusProviderWebsocket, WebSocketStatus } from '@hocuspocus/provider'
 import * as Y from 'yjs'
 import type { Seen } from './contracts'
 import type { OwnChanges } from './own-changes'
 import { COLLABORATION_ROUTE, ID_ROUTE, pairOf, routeUnder } from './shared-text'
+import { dropWaiting } from './waiting'
 import type { Issued } from './shared-text'
 
 export function collaborationUrl(page: Pick<Location, 'protocol' | 'host'>, baseURL: string) {
@@ -87,6 +88,7 @@ function createTab() {
     issued && (document.clientID = issued.clientId)
     let token: string | undefined
     const provider = new HocuspocusProvider({ websocketProvider: tabSocket(baseURL), name: room, document, sessionAwareness: true, token: () => token ??= issued ? [...new Set([pairOf(issued), ...pairs()])].join(',') : '' })
+    document.on('afterTransaction', (transaction: Y.Transaction) => transaction.origin === provider && dropWaiting(document))
     const held: Held = { text, provider, holders: 0 }
     opened.add(held)
     joined.add(text)

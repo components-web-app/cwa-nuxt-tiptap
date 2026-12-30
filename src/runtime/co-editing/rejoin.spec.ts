@@ -67,6 +67,21 @@ describe('a window rejoining its text with a fresh doc', () => {
     expect([answer.kind, fresh.text()]).toEqual(['merge', 'mine alpha beta theirs'])
   })
 
+  test('a merge carries none of what the old doc holds but can\'t place, so the fresh join has nothing waiting', () => {
+    const { room, window, own, saved } = world()
+    window.set(D(P('mine alpha beta')))
+    const other = peer(21, Y.encodeStateAsUpdate(room.doc))
+    other.set(D(P('alpha beta one')))
+    const placed = Y.encodeStateVector(other.doc)
+    other.set(D(P('alpha beta one two')))
+    Y.applyUpdate(window.doc, Y.encodeStateAsUpdate(other.doc, placed), 'sync')
+    const waited = !!window.doc.store.pendingStructs
+
+    const { answer, fresh } = decide(room, window, own, { base: saved })
+
+    expect([waited, answer.kind, fresh.doc.store.pendingStructs, fresh.doc.store.pendingDs, fresh.text()]).toEqual([true, 'merge', null, null, 'mine alpha beta'])
+  })
+
   test('28: words that reached the server before the drop are never merged in twice', () => {
     const { room, window, own, saved } = world()
     window.set(D(P('mine alpha beta')))

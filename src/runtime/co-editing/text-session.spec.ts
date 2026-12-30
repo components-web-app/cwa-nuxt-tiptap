@@ -4,6 +4,7 @@ import { freshServer } from '../../../test/utils/session-server'
 import type { SessionServer } from '../../../test/utils/session-server'
 import { ANN, BOB, LIVE, room, sessionWindow, stubPage, TEXT, textOf, typeInto } from '../../../test/utils/session-window'
 import type { SessionWindow } from '../../../test/utils/session-window'
+import { peer } from '../../../test/utils/y-peers'
 import { MISSED_AN_OP } from './protocol'
 import { REDIS_REASON, UNAPPLIED_REASON } from './shared-text'
 import { closeTabSocket, holdSynced } from './socket'
@@ -1007,6 +1008,27 @@ describe('a server closing one session', () => {
     await window.settle()
 
     expect([window.session.refused.value, window.session.conflict.value]).toEqual([true, undefined])
+  })
+})
+
+describe('a join to a room holding items it can\'t place yet', () => {
+  test('keeps none of them, is let in, and has the whole text once the room places them', async () => {
+    const other = peer(9001, Y.encodeStateAsUpdate(server.room(room()).owner.doc))
+    const line = () => (other.doc.getXmlFragment('default').get(0) as Y.XmlElement).get(0) as Y.XmlText
+    const placed = Y.encodeStateVector(other.doc)
+    line().insert(0, 'one ')
+    const first = Y.encodeStateAsUpdate(other.doc, placed)
+    const later = Y.encodeStateVector(other.doc)
+    line().insert(4, 'two ')
+    line().delete(0, 1)
+    Y.applyUpdate(server.room(room()).owner.doc, Y.encodeStateAsUpdate(other.doc, later), 'elsewhere')
+
+    const window = await sessionWindow()
+    const waiting = [window.doc().store.pendingStructs, window.doc().store.pendingDs]
+    Y.applyUpdate(server.room(room()).owner.doc, first, 'elsewhere')
+    await window.settle()
+
+    expect([waiting, server.providers.length, window.text(), server.text(room())]).toEqual([[null, null], 1, 'ne two Hello', 'ne two Hello'])
   })
 })
 
