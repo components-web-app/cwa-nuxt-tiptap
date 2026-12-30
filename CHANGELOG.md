@@ -6,7 +6,6 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
-- On a site with several servers, a window joining a server still waiting for part of the text from another one is no longer turned away, and shown the conflict message, on every try until that part arrives ([#54](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/54)).
 - Once a save holds everything someone typed, the next save of others' words or an op's change is no longer made with their sign-in, even when the save took its text before the server heard they had typed ([#54](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/54)).
 - A window whose words were all saved by the time it rejoined is told so at once instead of after up to 8 seconds, and the words it typed since that a save holds stay in the text if its person is refused ([#54](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/54)).
 - Typing not yet sent when a field remounts or is selected again merges into the text once it rejoins, instead of opening a conflict message, and words a save already holds stay in the text when someone is refused after rejoining ([#54](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/54)).

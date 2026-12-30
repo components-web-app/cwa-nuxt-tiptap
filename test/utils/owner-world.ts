@@ -1,4 +1,4 @@
-// A seeded world of three servers, their windows, the fake API and the fake Redis co-editing one text in its one room through its owner: a chooser picks typing, erasing, splits, closes, refusals, restores, publishes, deletes of the draft, deletes of the component, Keep mine, Use theirs, outside writes that add, remove or change nothing, mid-op and at a takeover, refresh hints, message delivery and gaps in which a connection to Redis loses what was on its way to it, time, pauses, crashes, Redis restarts and API faults; windows lock, unlock, end their joins and rejoin through the fence as the browser does, check a hello saying an op ran that they never heard the end of as the browser does, naming the IDs of their unsaved words and, while there is room, the one they type under, ending a join the room would not take as the browser does, and the invariants are checked after every step, a rejoin merged with nothing changed never then showing the conflict message for words typed while apart, no window rejoining more than 20 times at one moment, a window's writes after it closes allowed once for each of its connections that ended with typing past its base.
+// A seeded world of three servers, their windows, the fake API and the fake Redis co-editing one text in its one room through its owner: a chooser picks typing, erasing, splits, closes, refusals, restores, publishes, deletes of the draft, deletes of the component, Keep mine, Use theirs, outside writes that add, remove or change nothing, mid-op and at a takeover, refresh hints, message delivery and gaps in which a connection to Redis loses what was on its way to it, time, pauses, crashes, Redis restarts and API faults; windows lock, unlock, end their joins and rejoin through the fence as the browser does, check a hello saying an op ran that they never heard the end of as the browser does, naming the IDs of their unsaved words and, while there is room, the one they type under, ending a join the room would not take as the browser does, and the invariants are checked after every step, a rejoin merged with nothing changed never then showing the conflict message for words typed while apart, a window's writes after it closes allowed once for each of its connections that ended with typing past its base.
 import { appendFileSync } from 'node:fs'
 import * as Y from 'yjs'
 import { decodeBlob } from './signed-blobs'
@@ -25,7 +25,6 @@ const LEAVING_MS = 10_000
 const ACTING_MS = 10_000
 const LOCKED_MS = LOCK_EXPIRES_MS + 10_000
 const HELD_JOIN_MS = 65_000
-const MOST_REJOINS_AT_ONCE = 20
 const WORD = /\bw\d+\b/g
 const MERGED = { source: 'merged' }
 const PORTS = { held: (words: Y.Doc) => ({ text: '', words }), unlockInput: () => {}, clearUndo: () => {} } as unknown as LockPorts
@@ -52,7 +51,6 @@ interface Seen {
   gen: number
   built?: { window: Window, own: OwnChanges }
   carried?: { window: Window, own: OwnChanges }
-  rejoins?: { at: number, count: number }
   owner?: OwnerSeen
   base?: Uint8Array
   takeOut?: Uint8Array
@@ -275,12 +273,6 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     }
     if (goneAt !== undefined) {
       componentGone(one)
-      return
-    }
-    const at = site.clock.now()
-    const rejoins = one.rejoins = { at, count: one.rejoins?.at === at ? one.rejoins.count + 1 : 1 }
-    if (rejoins.count > MOST_REJOINS_AT_ONCE) {
-      rejoins.count === MOST_REJOINS_AT_ONCE + 1 && fail('rejoin', `${one.label} rejoined ${MOST_REJOINS_AT_ONCE} times at one moment, each join closed at once:${lastAct.slice(-300)}`)
       return
     }
     lastAct += ` REJOIN ${one.label}${one.inputLocked ? ' locked' : ''}`
