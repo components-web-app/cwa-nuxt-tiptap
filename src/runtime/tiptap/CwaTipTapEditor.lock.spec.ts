@@ -430,6 +430,32 @@ describe('CwaTipTapEditor taken off the page and put back on the same text', () 
     expect([...before, back.view.hasFocus(), back.state.selection.from]).toEqual([false, 'Hello', false, true, 5])
   })
 
+  for (const typed of ['carried to it', 'typed into it after a click']) {
+    test(`made read-only before the join of the editor put back, with keys ${typed}, it stays on its text until it is joined, where those keys go in once each at the caret, then leaves it`, async () => {
+      const { model, lock, press, takeOff, putBack, editor } = await onAndOff()
+      await lock()
+      const carriedKeys = typed.startsWith('carried')
+      carriedKeys && press('a')
+      await takeOff()
+      sessions.timing.joinMs = 100
+      await putBack()
+      await vi.waitFor(() => expect(editor()?.isInitialized).toBe(true))
+      const alone = editor()
+      carriedKeys || alone.view.dom.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+      carriedKeys || alone.commands.setTextSelection(4)
+      carriedKeys || alone.view.focus()
+      carriedKeys || pressKey('a', {}, alone.view.dom)
+      const join = sessions.last().joins.at(-1)!
+      model.readOnly.value = true
+      await wait(10)
+      const whileJoining = join.ended
+
+      await vi.waitFor(() => expect(join.endedBy).toBe('alone'))
+
+      expect([whileJoining, sessions.text(TEXT), editor().isEditable]).toEqual([false, 'Helalo', false])
+    })
+  }
+
   test('an editor put back whose join takes it past 2 s from being taken off still types the keys pressed until it is ready, and takes the focus', async () => {
     const { lock, press, takeOff, putBack, ready } = await onAndOff()
     await lock()
@@ -514,6 +540,69 @@ describe('CwaTipTapEditor mounted, before its first join is built', () => {
     await vi.waitFor(() => expect(editor().getText()).toBe('Helablo'))
 
     expect([clicked, typedBefore, editor().view.hasFocus(), editor().state.selection.from, model.writes, sessions.text(TEXT)]).toEqual([[true, true, true, false], 'Hello', true, 6, [], 'Helablo'])
+  })
+
+  test('it shows no formatting menus, whose commands its lock would drop, until it is joined, and then shows them', async () => {
+    const { wrapper, editor } = await beforeJoin()
+    const menus = () => editor().state.plugins.map(plugin => (plugin as unknown as { key: string }).key.replace(/\$.*/, '')).filter(key => /^(bubbleMenu|floatingMenu)$/.test(key)).sort()
+    editor().commands.setTextSelection({ from: 1, to: 6 })
+    editor().view.focus()
+    await nextTick()
+    const before = [wrapper.findComponent(BubbleMenu).exists(), menus()]
+
+    await vi.waitFor(() => expect(isShared(editor())).toBe(true))
+    await nextTick()
+
+    expect([before, wrapper.findComponent(BubbleMenu).exists(), menus()]).toEqual([[false, []], true, ['bubbleMenu', 'floatingMenu']])
+  })
+
+  const DESELECTED = {
+    'with the focus kept': () => {},
+    'with the focus moved off it': (alone: Editor) => alone.view.dom.blur(),
+    'greeted as it joins': () => sessions.timing.helloMs = 20,
+  }
+
+  for (const [how, before] of Object.entries(DESELECTED)) {
+    test(`deselected ${how}, with keys typed into it before its join, it goes read-only but stays on its text until it is joined, where those keys go in once each at the caret, then leaves it`, async () => {
+      const { wrapper, editor } = await beforeJoin()
+      const first = editor()
+      first.commands.setTextSelection(4)
+      first.view.focus()
+      ;['a', 'b'].forEach(key => pressKey(key, {}, first.view.dom))
+      const join = sessions.last().joins.at(-1)!
+      before(first)
+      await wrapper.setProps({ disabled: true })
+      await wait(10)
+      const whileJoining = [join.ended, editor().isEditable]
+
+      await vi.waitFor(() => expect(join.endedBy).toBe('alone'))
+
+      expect([whileJoining, sessions.text(TEXT), editor().isEditable, isShared(editor())]).toEqual([[false, false], 'Helablo', false, false])
+    })
+  }
+
+  test('signed out after it is deselected with keys typed into it before its join, it leaves its text, and signed in again it doesn\'t join while deselected', async () => {
+    const { wrapper } = await beforeJoin()
+    editorOf(wrapper)!.view.focus()
+    pressKey('a', {}, editorOf(wrapper)!.view.dom)
+    await wrapper.setProps({ disabled: true })
+    const joins = sessions.last().joins
+
+    events.tell('cwa:auth:signed-out', undefined)
+    await wait(10)
+    events.tell('cwa:auth:signed-in', { user: {} as never, method: 'password' })
+    await wait(150)
+
+    expect([joins.length, joins.at(-1)!.ended, sessions.text(TEXT)]).toEqual([1, true, 'Hello'])
+  })
+
+  test('deselected with no keys typed into it before its join, it leaves its text at once', async () => {
+    const { wrapper } = await beforeJoin()
+    const join = sessions.last().joins.at(-1)!
+    await wrapper.setProps({ disabled: true })
+    await wait(10)
+
+    expect([join.endedBy, sessions.text(TEXT)]).toEqual(['alone', 'Hello'])
   })
 
   test('disabled, it can\'t take the focus, isn\'t shown read-only and holds no keys', async () => {

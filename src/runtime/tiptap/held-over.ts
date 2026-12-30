@@ -33,9 +33,9 @@ export function handOver(text: string, keys: readonly KeyboardEvent[], caret: Ca
   setTimeout(() => carried.get(text) === left && carried.delete(text), CARRIED_MS)
 }
 
-export function takeOver(text: string, inEditor: () => boolean, holdsInEditor: () => boolean): Carried | undefined {
+export function takeOver(text: string, inEditor: () => boolean, holdsInEditor: () => boolean, onHeld: () => void): Carried | undefined {
   const left = carried.get(text)
   carried.delete(text)
   left?.keys.stop()
-  return left && { ...left, keys: holdKeys(() => inEditor() ? holdsInEditor() : !left.moved(), { throughShortcuts: true, after: left.keys.held(), shields: () => !inEditor() }) }
+  return left && { ...left, keys: holdKeys(() => inEditor() ? holdsInEditor() : !left.moved(), { throughShortcuts: true, after: left.keys.held(), shields: () => !inEditor(), onHeld }) }
 }

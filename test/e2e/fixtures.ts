@@ -373,6 +373,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
       await page.goto(`${on.origin}${path}`)
       if (ready) {
         await expect(editor(page)).toBeVisible({ timeout: 20_000 })
+        await expect(editor(page)).not.toHaveAttribute('aria-readonly', 'true', { timeout: 20_000 })
       }
       return page
     })

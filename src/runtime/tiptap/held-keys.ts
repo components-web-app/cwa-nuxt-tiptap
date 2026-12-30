@@ -1,4 +1,4 @@
-// Keeps the keys pressed before the editor can take them, after any it is given, then types them into it, and can keep the moves and Escape from a page control holding the focus meanwhile.
+// Keeps the keys pressed before the editor can take them, after any it is given, then types them into it, saying when it holds one, and can keep the moves and Escape from a page control holding the focus meanwhile.
 import type { EditorView } from '@tiptap/pm/view'
 
 const LIMIT_MS = 5000
@@ -49,7 +49,7 @@ export function pressAll(view: EditorView, events: readonly KeyboardEvent[]) {
 
 export type HeldKeys = ReturnType<typeof holdKeys>
 
-export function holdKeys(wanted: () => boolean, { limitMs = LIMIT_MS as number | null, throughShortcuts = false, after = [] as readonly KeyboardEvent[], shields = (() => false) as () => boolean } = {}) {
+export function holdKeys(wanted: () => boolean, { limitMs = LIMIT_MS as number | null, throughShortcuts = false, after = [] as readonly KeyboardEvent[], shields = (() => false) as () => boolean, onHeld = () => {} } = {}) {
   const held = [...after]
 
   function hold(event: KeyboardEvent) {
@@ -62,7 +62,10 @@ export function holdKeys(wanted: () => boolean, { limitMs = LIMIT_MS as number |
       return
     }
     event.preventDefault()
-    event.repeat || held.push(event)
+    if (!event.repeat) {
+      held.push(event)
+      onHeld()
+    }
   }
 
   function stop() {

@@ -1,4 +1,4 @@
-// Joins the field's shared text through co-editing's session, lends it the editor's lock, keeps the field read-only while its conflict message is open and before its first join, holding the keys typed into it before that join for it, carries the keys it holds, its caret and its focus to the next field put on the same text when it is taken off the page, and says, once a change to the page has settled, when the field edits alone, through its model, instead: a field made read-only while an operation holds its text, or while its conflict message is open or the Keep mine chosen there runs, leaves the text only once it is done.
+// Joins the field's shared text through co-editing's session, lends it the editor's lock, keeps the field read-only while its conflict message is open and before its first join, holding the keys typed into it before that join for it, and on its text through a deselect until they are in, with no menus until then, carries the keys it holds, its caret and its focus to the next field put on the same text when it is taken off the page, and says, once a change to the page has settled, when the field edits alone, through its model, instead: a field made read-only while an operation holds its text, or while its conflict message is open or the Keep mine chosen there runs, leaves the text only once it is done.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { EditorView } from '@tiptap/pm/view'
 import type { LockPorts } from '../co-editing/contracts'
@@ -36,7 +36,9 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
   }, alone => aloneByDesign.value = alone, { immediate: true })
   const offline = computed(() => disabled() || readOnly() || signedOut.value)
   const holdsText = ref(false)
-  const away = computed(() => signedOut.value || (offline.value && !holdsText.value))
+  const keysToJoin = ref(false)
+  const keysHeld = () => keysToJoin.value = true
+  const away = computed(() => signedOut.value || (offline.value && !holdsText.value && !keysToJoin.value))
   const published = new Map<string, string>()
   const name = computed(() => {
     const shown = iri()
@@ -54,7 +56,12 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
   let startCarried = false
   let carried: ReturnType<typeof takeOver>
   let focusNext = false
-  const carriedCaret = () => ports.focused() ? undefined : carried?.caret
+  function carriedCaret() {
+    if (!ports.focused()) {
+      return carried?.caret ?? (keysToJoin.value ? caretKept(editor.live(), false) : undefined)
+    }
+    return usable.value || !keysToJoin.value ? undefined : caretKept(editor.live(), true)
+  }
   const lockedKeys = () => [...startKeys, ...(lockKeys?.held() ?? [])]
 
   const ports: LockPorts = {
@@ -79,7 +86,7 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
     },
     unlockInput(replay) {
       inputLocked = false
-      const keys = [...ports.focused() || startCarried ? startKeys : [], ...lockKeys?.held() ?? []]
+      const keys = [...ports.focused() || startCarried || keysToJoin.value ? startKeys : [], ...lockKeys?.held() ?? []]
       lockKeys?.stop()
       lockKeys = lockCaret = undefined
       startKeys = []
@@ -87,16 +94,16 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
       editor.clearUndo()
       const current = editor.live()
       current && showLock(current)
-      if (!replay || !current || session.conflict.value) {
-        return
+      if (replay && current && !session.conflict.value) {
+        replaying = true
+        try {
+          pressAll(current.view, keys)
+        }
+        finally {
+          replaying = false
+        }
       }
-      replaying = true
-      try {
-        pressAll(current.view, keys)
-      }
-      finally {
-        replaying = false
-      }
+      starting || (keysToJoin.value = false)
     },
     clearUndo: editor.clearUndo,
     focused: () => !!editor.live()?.view.hasFocus(),
@@ -143,6 +150,7 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
     starting = undefined
     carried = undefined
     keys.typeInto(view)
+    keysToJoin.value = false
   }
 
   function caretNow() {
@@ -165,6 +173,7 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
     if (isOff || isAlone) {
       early?.stop()
       early = undefined
+      keysToJoin.value = false
       focusNext = false
       editor.build(undefined, focus)
       return
@@ -197,10 +206,11 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
   })
 
   onMounted(() => {
-    carried = takeOver(name.value, ports.focused, joining)
+    carried = takeOver(name.value, ports.focused, joining, keysHeld)
     early = carried?.keys
     focusNext = !!carried?.focused()
-    early ??= joining() ? holdKeys(ports.focused, { throughShortcuts: true }) : undefined
+    keysToJoin.value = !!carried?.keys.held().length
+    early ??= joining() ? holdKeys(ports.focused, { throughShortcuts: true, onHeld: keysHeld }) : undefined
   })
 
   onBeforeUnmount(() => {
@@ -218,6 +228,7 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
     editable,
     locked,
     shownLocked,
+    joining: computed(joining),
     disabled: computed(() => offline.value || session.refused.value),
   }
 }

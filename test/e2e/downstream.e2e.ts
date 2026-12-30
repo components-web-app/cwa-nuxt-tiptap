@@ -961,6 +961,23 @@ test('themes pre-join: a click into the text of a page just loaded, before its e
   expect([early, counted(shown, words), inOrder(shown, words), shown.startsWith('FirstLast j0z'), await field(a).evaluate(dom => dom.contains(document.activeElement)), errors]).toEqual([true, words.map(() => 1), [], true, true, []])
 })
 
+test('themes pre-join deselect: a click into the text of a page just loaded, typing at once and Deselect before its editor has joined, stores every word once each and in order where clicked, and leaves the field read-only', async ({ site, open }) => {
+  const a = await open(site, { path: STATES })
+  const errors = problems(a)
+  const joining = await slowEditorIds(a)
+  const words = Array.from({ length: 2 }, (_, index) => `d${index}z`)
+
+  await a.reload()
+  await expect(a.locator('.ProseMirror')).toHaveCount(1, { timeout: 10_000 })
+  const early = await clickAndType(a, words, joining)
+  const stillJoining = joining()
+  await a.getByRole('button', { name: 'Deselect' }).click()
+
+  await expect.poll(async () => counted(plain(await stored()), words), { timeout: 20_000 }).toEqual(words.map(() => 1))
+  const kept = plain(await stored())
+  expect([early, stillJoining, inOrder(kept, words), kept.includes('Last d0z'), await a.locator('.ProseMirror').getAttribute('contenteditable'), errors]).toEqual([true, true, [], true, 'false', []])
+})
+
 for (const before of ['from the Publish button', 'typing into the text as the Publish lands']) {
   test(`themes pre-join remount, ${before}: a click into the text put back after its own Publish, before its editor has joined, and typing at once, keeps every word once each and in order in both windows and the store, with the focus`, async ({ site, open }) => {
     const [a, b] = [await open(site, { path: `${STATES}&site&gaponlive` }), await open(site, { path: `${STATES}&site` })]
