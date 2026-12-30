@@ -1,4 +1,4 @@
-// Joins the field's shared text through co-editing's session, lends it the editor's lock, keeps the field read-only while its conflict message is open, carries the keys it holds, its caret and its focus to the next field put on the same text when it is taken off the page, and says, once a change to the page has settled, when the field edits alone, through its model, instead: a field made read-only while an operation holds its text, or while its conflict message is open or the Keep mine chosen there runs, leaves the text only once it is done.
+// Joins the field's shared text through co-editing's session, lends it the editor's lock, keeps the field read-only while its conflict message is open and before its first join, holding the keys typed into it before that join for it, carries the keys it holds, its caret and its focus to the next field put on the same text when it is taken off the page, and says, once a change to the page has settled, when the field edits alone, through its model, instead: a field made read-only while an operation holds its text, or while its conflict message is open or the Keep mine chosen there runs, leaves the text only once it is done.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { EditorView } from '@tiptap/pm/view'
 import type { LockPorts } from '../co-editing/contracts'
@@ -54,6 +54,7 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
   let startCarried = false
   let carried: ReturnType<typeof takeOver>
   let focusNext = false
+  const carriedCaret = () => ports.focused() ? undefined : carried?.caret
   const lockedKeys = () => [...startKeys, ...(lockKeys?.held() ?? [])]
 
   const ports: LockPorts = {
@@ -117,7 +118,7 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
       early = undefined
       focusNext = false
       starting = keys
-      editor.build(join, wanted, keys && { ...keys, typeInto: view => typeOrHold(keys, view) }, carried?.caret)
+      editor.build(join, wanted, keys && { ...keys, typeInto: view => typeOrHold(keys, view) }, carriedCaret())
     },
     textOf: editor.textOf,
   })
@@ -149,9 +150,11 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
     return current && caretOf(current)
   }
 
-  const shownLocked = () => session.locked.value || !!session.conflict.value || session.unreachable.value
+  const usable = computed(() => !offline.value && !session.refused.value && !session.gone.value && !session.conflict.value)
+  const joining = () => usable.value && !aloneByDesign.value && !editor.builtOn.value
+  const shownLocked = () => session.locked.value || !!session.conflict.value || session.unreachable.value || joining()
   const locked = () => !replaying && (inputLocked || shownLocked())
-  const editable = computed(() => !offline.value && !session.refused.value && !session.gone.value && !session.conflict.value && (aloneByDesign.value ? !editor.builtOn.value : !!editor.builtOn.value))
+  const editable = computed(() => usable.value && !(aloneByDesign.value && editor.builtOn.value))
 
   watch(() => session.locked.value || !!session.conflict.value || session.keeping.value, (held) => {
     holdsText.value = held
@@ -194,9 +197,10 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
   })
 
   onMounted(() => {
-    carried = takeOver(name.value, ports.focused)
+    carried = takeOver(name.value, ports.focused, joining)
     early = carried?.keys
     focusNext = !!carried?.focused()
+    early ??= joining() ? holdKeys(ports.focused, { throughShortcuts: true }) : undefined
   })
 
   onBeforeUnmount(() => {
@@ -205,7 +209,7 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
     lockKeys?.stop()
     early?.stop()
     starting?.stop()
-    ;(focused || keys.length) && handOver(name.value, keys, carried?.caret ?? caretKept(editor.live(), focused), focused)
+    ;(focused || keys.length) && handOver(name.value, keys, carriedCaret() ?? caretKept(editor.live(), focused), focused)
     session.disconnect()
   })
 

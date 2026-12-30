@@ -922,3 +922,81 @@ test('themes publish gap: a site taking the field off the page as its own Publis
   await expect(fieldState(a)).not.toContainText('error')
   expect([counted(shown, words), inOrder(shown, words), inOrder(plain(await stored()), words), await field(a).evaluate(dom => dom.contains(document.activeElement)), errors]).toEqual([words.map(() => 1), [], [], true, []])
 })
+
+async function slowEditorIds(page: Page, slow = () => true) {
+  const ids = { asked: 0, answered: 0 }
+  page.on('response', response => /\/id$/.test(response.url()) && ids.answered++)
+  await page.route(/\/id$/, async (route) => {
+    const asking = route.request().method() === 'POST'
+    ids.asked += asking ? 1 : 0
+    asking && slow() && await page.waitForTimeout(1100)
+    return route.fallback()
+  })
+  return () => ids.asked > ids.answered
+}
+
+async function clickAndType(page: Page, words: string[], joining: () => boolean) {
+  await page.locator('.ProseMirror p').last().click()
+  const early = joining()
+  await page.keyboard.press('End')
+  for (const word of words) {
+    await page.keyboard.type(` ${word}`, { delay: 30 })
+    await page.waitForTimeout(150)
+  }
+  return early
+}
+
+test('themes pre-join: a click into the text of a page just loaded, before its editor has joined, and typing at once, keeps every word once each and in order where clicked, with the focus', async ({ site, open }) => {
+  const a = await open(site, { path: `${STATES}&site` })
+  const errors = problems(a)
+  const joining = await slowEditorIds(a)
+  const words = Array.from({ length: 10 }, (_, index) => `j${index}z`)
+
+  await a.reload()
+  await expect(a.locator('.ProseMirror')).toHaveCount(1, { timeout: 10_000 })
+  const early = await clickAndType(a, words, joining)
+
+  await expect.poll(async () => counted(plain(await stored()), words), { timeout: 20_000 }).toEqual(words.map(() => 1))
+  const shown = await text(a)
+  expect([early, counted(shown, words), inOrder(shown, words), shown.startsWith('FirstLast j0z'), await field(a).evaluate(dom => dom.contains(document.activeElement)), errors]).toEqual([true, words.map(() => 1), [], true, true, []])
+})
+
+for (const before of ['from the Publish button', 'typing into the text as the Publish lands']) {
+  test(`themes pre-join remount, ${before}: a click into the text put back after its own Publish, before its editor has joined, and typing at once, keeps every word once each and in order in both windows and the store, with the focus`, async ({ site, open }) => {
+    const [a, b] = [await open(site, { path: `${STATES}&site&gaponlive` }), await open(site, { path: `${STATES}&site` })]
+    const errors = [...problems(a), ...problems(b)]
+    await draftWith(a, 'warm')
+    const typing = before.includes('typing')
+    const sent = { at: 0, slowIds: !typing }
+    await a.route('**/html_contents/**', (route) => {
+      route.request().method() === 'PATCH' && route.request().postData()?.includes('publishedAt') && (sent.at = Date.now())
+      return route.fallback()
+    })
+    const joining = await slowEditorIds(a, () => sent.slowIds)
+    const words = Array.from({ length: 12 }, (_, index) => `k${String(index).padStart(2, '0')}z`)
+    typing && await control({ set: { delay: 1500 } })
+    await a.evaluate(() => document.querySelector('.ProseMirror')!.setAttribute('data-before', ''))
+
+    await publishNow(a)
+    if (typing) {
+      await expect.poll(() => sent.at, { timeout: 10_000 }).toBeGreaterThan(0)
+      await a.waitForTimeout(Math.max(0, sent.at + 1450 - Date.now()))
+      sent.slowIds = true
+      await a.locator('.ProseMirror p').last().click()
+      await a.keyboard.press('End')
+      for (const word of words.slice(0, 3)) {
+        await a.keyboard.type(` ${word}`, { delay: 30 })
+      }
+    }
+    await expect(a.locator('.ProseMirror:not([data-before])')).toHaveCount(1, { timeout: 20_000 })
+    const early = await clickAndType(a, typing ? words.slice(3) : words, joining)
+    await control({ set: { delay: 0 } })
+
+    await expect(outcome(a)).toHaveText('publish done', { timeout: 20_000 })
+    await expect.poll(async () => counted(plain(await stored()), words), { timeout: 20_000 }).toEqual(words.map(() => 1))
+    await expect.poll(async () => counted(await text(b), words), { timeout: 10_000 }).toEqual(words.map(() => 1))
+    const shown = await text(a)
+    await expect(fieldState(a)).not.toContainText('error')
+    expect([early, counted(shown, words), inOrder(shown, words), inOrder(plain(await stored()), words), await field(a).evaluate(dom => dom.contains(document.activeElement)), errors]).toEqual([true, words.map(() => 1), [], [], true, []])
+  })
+}
