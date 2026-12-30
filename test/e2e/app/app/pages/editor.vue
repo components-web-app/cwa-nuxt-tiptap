@@ -3,6 +3,7 @@
     <div @click="clickSelect">
       <CwaHtmlField
         v-if="asSite && !trashed"
+        :key="fieldKey"
         :iri="current"
         field="html"
         prose-class="prose"
@@ -83,6 +84,8 @@ const trashed = ref(false)
 const outcome = ref('')
 const states = route.query.states !== undefined
 const asSite = route.query.site !== undefined
+const fieldKey = ref(0)
+watch(current, (now, was) => route.query.remountonlive !== undefined && was !== iri && now === iri && fieldKey.value++, { flush: 'sync' })
 const fieldState = computed(() => {
   const state = ($cwa.resources.getResource(current.value).value as { fieldStates?: Record<string, { status?: string, error?: { message?: string } }> } | undefined)?.fieldStates?.html
   return [state?.status, state?.error?.message].filter(Boolean).join(': ')

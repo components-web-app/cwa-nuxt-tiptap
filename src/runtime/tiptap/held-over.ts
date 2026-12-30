@@ -1,10 +1,10 @@
-// Carries what a field's editor held when it was taken off the page, the keys held for it, its caret and whether it had the focus, to the next editor put on the same text in this tab within 5 s, holding the keys pressed meanwhile while no other field has the focus.
+// Carries what a field's editor held when it was taken off the page, the keys held for it, its caret and whether it had the focus, to the next editor put on the same text in this tab within 2 s, holding the keys pressed meanwhile while no other field has the focus.
 import { focusTaken } from './focus-keep'
 import type { Caret } from './focus-keep'
 import { holdKeys } from './held-keys'
 import type { HeldKeys } from './held-keys'
 
-const CARRIED_MS = 5000
+const CARRIED_MS = 2000
 
 interface Carried { keys: HeldKeys, caret: Caret, focused: boolean }
 

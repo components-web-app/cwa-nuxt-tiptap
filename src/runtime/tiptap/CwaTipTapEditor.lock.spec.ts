@@ -199,7 +199,7 @@ describe('CwaTipTapEditor while an operation locks its text', () => {
     expect([moves, press('Home').defaultPrevented]).toEqual([[true, true, true, true, true], false])
   })
 
-  test('keys held are never typed once the editor is gone, and once no editor is put back on its text within 5 s the page\'s keys are its own again, and an editor put back later types none of them', async () => {
+  test('keys held are never typed once the editor is gone, the page\'s keys are held for 2 s, then once no editor is put back on its text they are its own again, and an editor put back later types none of them', async () => {
     const { editor, lock, press, takeOff, putBack, ready } = await onAndOff()
     const view = editor().view
     await lock()
@@ -207,14 +207,16 @@ describe('CwaTipTapEditor while an operation locks its text', () => {
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     await takeOff()
-    await vi.advanceTimersByTimeAsync(5000)
+    await vi.advanceTimersByTimeAsync(1999)
+    const before = pressKey('b', {}, document.body).defaultPrevented
+    await vi.advanceTimersByTimeAsync(1)
     const after = pressKey('c', {}, document.body).defaultPrevented
     vi.useRealTimers()
     await putBack()
     const back = await ready()
     await wait(10)
 
-    expect([view.state.doc.textContent, after, back.getText()]).toEqual(['Hello', false, 'Hello'])
+    expect([view.state.doc.textContent, before, after, back.getText()]).toEqual(['Hello', true, false, 'Hello'])
   })
 
   test('while locked, the notice says what typed is kept for, and goes at the unlock', async () => {
