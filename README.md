@@ -234,6 +234,7 @@ The text stays read-only in your window until you choose. Anyone who had nothing
 - **Keep mine** replaces what others typed since the change, and they are told who kept their version. History keeps both. After someone else's Delete it puts in only the keys you pressed, unless someone else since removed the paragraph they went into, turned it into a heading or the like, or the server holding the text crashed or rebuilt its history; then it replaces what others typed since, as after any other change.
 - Keys you pressed through someone else's Delete that include Enter, kept with **Keep mine** after someone else typed in the same paragraph, can move their words to the end of the first half, or bring back what they erased there.
 - If your connection drops while **Keep mine** runs after someone else's Delete, and someone else typed since, you can be shown your keys again although they went in. Choosing **Keep mine** again changes nothing more.
+- Keys you pressed through someone else's Delete whose first key is the character just after where you pressed them, kept with **Keep mine** after someone else typed at that same place, can go inside their word.
 - Without `NUXT_CWA_CONTRIBUTORS_KEY`, History records only who saved each change. In co-edited text, a save can include other people's typing.
 - With it, a save names at most 50 people; anyone past the first 50 in order isn't named in that save.
 - Typing whose server crashes, or loses Redis, before the server holding the text hears whose it is, is saved naming nobody for it.
