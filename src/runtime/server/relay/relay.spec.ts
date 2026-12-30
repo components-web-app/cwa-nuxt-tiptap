@@ -442,6 +442,23 @@ describe('refusals', () => {
     expect([atOnce, leaveSave?.status, takenOutNow(), world.of('barred'), tab.closed]).toEqual([[[tab.id, 'unconfirmed']], status === 'none' ? undefined : status, [[tab.id, 'unconfirmed'], ...takenOut ? [[earlier.id, 'unconfirmed']] : []], [], 'closed'])
   })
 
+  test('a typist the API could not confirm has their window still leaving the text, whose typing a save already holds, let go at the end of its grace with nothing sent to take out', async () => {
+    const world = await createRelayWorld()
+    const leaving = await world.open({ cookie: 'session=alice' })
+    const tab = await world.open({ cookie: 'session=alice' })
+    await world.say({ type: 'owner', server: 'owner' }, 1)
+    leaving.type('before ')
+    await world.advance(0)
+    leaving.close()
+    await world.advance(0)
+    await world.say({ type: 'saved', room: leaving.room, version: 2, snapshot: Y.encodeSnapshot(Y.snapshot(world.roomDoc())) })
+
+    world.relay().unconfirmed(tab.id)
+    await world.advance(LEAVING_MS)
+
+    expect([world.of('left').length, world.of('refused').map(({ conn }) => conn), world.relay().holds(leaving.id)]).toEqual([1, [tab.id], false])
+  })
+
   test('a typist the API could not confirm is closed only once their unsaved typing is on its way to be taken out, so a leave as the session closes sends nothing of theirs', async () => {
     const world = await createRelayWorld({ leaves: 'on-close' })
     const alice = await world.open({ cookie: 'session=alice' })
