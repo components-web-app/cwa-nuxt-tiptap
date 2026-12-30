@@ -1,4 +1,4 @@
-// The conflict message a session shows through the field saver: Keep mine starts a `keep` op with the window's words without their history, what its join holds of the room, the op count it was shown at and any text they were typed onto or own update of the window's they hold, names the editor IDs the open message's own update was typed under, says while any it started is unanswered, and shows them again, one message at a time, if it fails, without Keep mine, and saying so in the field's status until that message closes, when the status goes back to what the session says, for an own update that can't go in or was refused, worked out again on the text as it is for a whole text a Delete ran since, or if its unlock, for words with no text they were typed onto nor own update, or a rejoin leaves theirs, Use theirs drops them, and Copy copies them.
+// The conflict message a session shows through the field saver: Keep mine starts a `keep` op with the window's words without their history, what its join holds of the room, the op count it was shown at and any text they were typed onto or own update of the window's they hold, names the editor IDs every own update it shows, runs or holds was typed under, the open one's first, says while any it started is unanswered, and shows them again, one message at a time, if it fails, without Keep mine, and saying so in the field's status until that message closes, when the status goes back to what the session says, for an own update that can't go in or was refused, worked out again on the text as it is for a whole text a Delete ran since, or if its unlock, for words with no text they were typed onto nor own update, or a rejoin leaves theirs, Use theirs drops them, and Copy copies them.
 import { ref, shallowRef } from 'vue'
 import * as Y from 'yjs'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
@@ -24,6 +24,8 @@ export interface ConflictDeps {
 }
 
 interface Kept extends Offer { at?: number }
+
+const clientsOf = (own: Uint8Array) => Y.decodeUpdate(own).structs.map(struct => struct.id.client)
 
 export function useConflict({ saver, room, ops, bare, rework, copy, tookTheirs, started, settled }: ConflictDeps) {
   const conflict = shallowRef<Conflict>()
@@ -130,7 +132,7 @@ export function useConflict({ saver, room, ops, bare, rework, copy, tookTheirs, 
     failed,
     unlocked,
     keeping: () => keeping.size > 0,
-    ownIds: () => open?.own ? [...new Set(Y.decodeUpdate(open.own).structs.map(struct => struct.id.client))] : [],
+    ownIds: () => [...new Set([open, ...keeping.values(), ...again].flatMap(kept => kept?.own ? clientsOf(kept.own) : []))],
     running,
     rejoined: (text: string) => [...keeping.keys()].forEach(opId => judged(opId, text)),
   }

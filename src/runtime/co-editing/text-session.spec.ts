@@ -2686,6 +2686,69 @@ describe('Keep mine after a Delete seen on rejoining', () => {
     expect([shown, window.session.conflict.value, new Set(Y.decodeUpdate(op.own!).structs.map(struct => struct.id.client)), server.text(room()), window.provider().tokens.at(-1)!.split(',').at(-1)]).toEqual([{ text: 'Live mine', notice: DELETED }, undefined, new Set([window.builds[0]!.join.doc.clientID]), 'Live mine', pairFor(window.builds[0]!.join.doc.clientID)])
   })
 
+  test('Keep mine of own typing whose start the owner never got before the connection dropped is shown again at the rejoin, and Keep mine then puts in only that window\'s words', async () => {
+    const window = await away()
+    await window.session.keepMine()
+    await window.settle()
+    server.socket().drop()
+    server.socket().back()
+    await window.settle(HELLO_MS)
+    const again = window.session.conflict.value
+
+    await window.session.keepMine()
+    await window.settle()
+    const { op } = keepSent(window)
+    Y.applyUpdate(owner(), op.own!)
+
+    expect([again, window.provider().tokens.at(-1)!.split(',').at(-1), window.session.conflict.value, server.text(room())]).toEqual([{ text: 'Live mine', notice: DELETED }, pairFor(window.builds[0]!.join.doc.clientID), undefined, 'Live mine'])
+  })
+
+  test('Keep mine of own typing that failed while another message was open has its editor IDs named at a rejoin while it waits to be shown again', async () => {
+    const window = await away()
+    await window.session.keepMine()
+    await window.settle()
+    const { opId } = keepSent(window)
+    const prior = server.save(room())
+    window.type('x', 1)
+    await window.settle()
+    server.lock(room(), 'op-2')
+    await window.settle()
+    server.set(room(), 'Restored')
+    server.unlock(room(), { opId: 'op-2', saved: prior, notice: 'Restored by Ann' })
+    await window.settle()
+    server.tell(room(), { type: 'fail', opId, reason: 'busy' })
+    await window.settle()
+    const waiting = window.session.conflict.value?.notice
+    server.socket().drop()
+    server.socket().back()
+    await window.settle(HELLO_MS)
+    const named = window.provider().tokens.at(-1)!.split(',')
+
+    expect([waiting, named.includes(pairFor(window.builds[0]!.join.doc.clientID))]).toEqual(['Restored by Ann', true])
+  })
+
+  test('Keep mine of own typing that went in, though the window missed its unlock and others typed since, changes nothing more when chosen again', async () => {
+    const window = await away()
+    await window.session.keepMine()
+    await window.settle()
+    const { opId, op } = keepSent(window)
+    server.lock(room(), opId)
+    await window.settle()
+    server.socket().drop()
+    Y.applyUpdate(owner(), op.own!)
+    server.typeElsewhere(room(), 'theirs ')
+    Object.assign(server.state, { notice: 'Ann kept their version', noticeOp: opId, base: server.save(room()) })
+    server.socket().back()
+    await window.settle(HELLO_MS)
+
+    await window.session.keepMine()
+    await window.settle()
+    const again = keepSent(window)
+    again.opId === opId || Y.applyUpdate(owner(), again.op.own!)
+
+    expect([window.session.conflict.value?.keepless, server.text(room())]).toEqual([undefined, 'theirs Live mine'])
+  })
+
   test('Keep mine of own typing that fails as unplaced shows the words again with Use theirs and Copy only', async () => {
     const window = await away()
     await window.session.keepMine()
