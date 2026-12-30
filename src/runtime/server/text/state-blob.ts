@@ -1,4 +1,4 @@
-// Writes a text's Yjs state with its history's generation and lineage, the owner's term and server, the op count and the last Deletes run on it, with the state each one's save held, as the text a row's state holds, signed under the site's secret for its text and the hash of the HTML its row names, once over all but the Deletes, as servers from before they were kept read it, and once more with them, refused past the API's 8 MB, and reads back only a blob signed so for that text and hash.
+// Writes a text's Yjs state with its history's generation and lineage, the owner's term and server, the op count and the last Deletes run on it, with the state each one's save held, what its edit removed and whether it was undone, as the text a row's state holds, signed under the site's secret for its text and the hash of the HTML its row names, once over all but the Deletes, as servers from before they were kept read it, and once more with them, refused past the API's 8 MB, and reads back only a blob signed so for that text and hash.
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import type { DeletedAt } from '../../co-editing/protocol'
 import type { Text } from '../owner/names'
@@ -18,11 +18,11 @@ const isCount = (value: unknown): value is number => Number.isSafeInteger(value)
 const isName = (value: unknown): value is string => typeof value === 'string' && value !== ''
 const isBase64 = (value: unknown): value is string => typeof value === 'string' && encodeUpdate(decodeUpdate(value)) === value
 const isDelete = (value: unknown) => {
-  const { ops, opId, notice, saved } = (value ?? {}) as Record<string, unknown>
-  return isCount(ops) && isName(opId) && (notice === undefined || typeof notice === 'string') && (saved === undefined || isBase64(saved))
+  const { ops, opId, notice, saved, removed, undone } = (value ?? {}) as Record<string, unknown>
+  return isCount(ops) && isName(opId) && (notice === undefined || typeof notice === 'string') && [saved, removed].every(bytes => bytes === undefined || isBase64(bytes)) && (undone === undefined || undone === true)
 }
-const readDelete = ({ saved, ...rest }: Record<string, unknown>) => ({ ...rest, ...(typeof saved === 'string' && { saved: decodeUpdate(saved) }) }) as DeletedAt
-const writeDelete = ({ saved, ...rest }: DeletedAt) => ({ ...rest, ...(saved && { saved: encodeUpdate(saved) }) })
+const readDelete = ({ saved, removed, ...rest }: Record<string, unknown>) => ({ ...rest, ...(typeof saved === 'string' && { saved: decodeUpdate(saved) }), ...(typeof removed === 'string' && { removed: decodeUpdate(removed) }) }) as DeletedAt
+const writeDelete = ({ saved, removed, ...rest }: DeletedAt) => ({ ...rest, ...(saved && { saved: encodeUpdate(saved) }), ...(removed && { removed: encodeUpdate(removed) }) })
 const deletesIn = (value: unknown) => value === undefined ? [] : Array.isArray(value) && value.every(isDelete) ? value.map(readDelete) : undefined
 
 export function createStateBlobs(secret: string) {

@@ -79,7 +79,27 @@ describe('taking a text', () => {
     again.send({ type: 'hello' })
     await site.advance(1000)
 
-    expect([site.api.draft, again.inbox.filter(({ type }) => type === 'hello').map(hello => 'deletes' in hello && hello.deletes)]).toEqual([undefined, [[{ ops: 1, opId: 'op-del', notice: 'Deleted', saved: expect.any(Uint8Array) }]]])
+    expect([site.api.draft, again.inbox.filter(({ type }) => type === 'hello').map(hello => 'deletes' in hello && hello.deletes)]).toEqual([undefined, [[{ ops: 1, opId: 'op-del', notice: 'Deleted', saved: expect.any(Uint8Array), removed: expect.any(Uint8Array) }]]])
+  })
+
+  test.each([
+    ['the live row', 'the draft row'],
+    ['the draft row', 'the live row'],
+  ])('a Delete %s names and %s names undone is never named in a new owner\'s hello, and the save after keeps it undone', async (named) => {
+    const draft = `${LIVE}-draft-1`
+    const ran = { ops: 3, opId: 'op-3', notice: 'Deleted' }
+    const undone = { ...ran, undone: true as const }
+    const [live, drafted] = named === 'the live row' ? [ran, undone] : [undone, ran]
+    const site = await createOwnerSite({ publishable: true, draft: { iri: draft, html: '<p>Start</p>', version: 1 }, state: rowFor(['Start'], { ops: 3, deletes: [live] }) })
+    site.api.draftState = { ...rowFor(['Start'], { ops: 3, deletes: [drafted] }), forVersion: 1 }
+    const alice = await site.open('a', 'alice', { iri: draft })
+    await site.advance(1000)
+    alice.send({ type: 'hello' })
+    await site.advance(1000)
+    alice.type('more')
+    await site.advance(10_000)
+
+    expect([alice.inbox.filter(({ type }) => type === 'hello').map(hello => 'deletes' in hello ? hello.deletes : 'none'), site.storedState(draft)?.deletes]).toEqual([['none'], [undone]])
   })
 
   test('the rows a new owner fences, and each save after, still record the Deletes before it', async () => {

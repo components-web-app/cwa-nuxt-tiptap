@@ -11,7 +11,7 @@ export const UNPLACED = 'unplaced'
 
 export type RequestKind = 'read' | 'rows' | 'write' | 'writeRow' | 'createRow' | 'history'
 
-export interface DeletedAt { ops: number, opId: string, notice?: string, saved?: Uint8Array }
+export interface DeletedAt { ops: number, opId: string, notice?: string, saved?: Uint8Array, removed?: Uint8Array, undone?: true }
 
 export interface Messages {
   fromWindow:
@@ -111,7 +111,7 @@ const operations: Record<Operation['kind'], Shape> = {
   keep: { room: 'text', update: 'bytes', seen: 'bytes', onto: 'bytes?', own: 'bytes?', at: 'count?' },
 }
 
-const deletedAt: Shape = { ops: 'count', opId: 'text', notice: 'text?', saved: 'bytes?' }
+const deletedAt: Shape = { ops: 'count', opId: 'text', notice: 'text?', saved: 'bytes?', removed: 'bytes?' }
 
 const REQUESTS: RequestKind[] = ['read', 'rows', 'write', 'writeRow', 'createRow', 'history']
 const BASE64 = /^(?:[A-Z0-9+/]{4})*(?:[A-Z0-9+/]{2}==|[A-Z0-9+/]{3}=)?$/i

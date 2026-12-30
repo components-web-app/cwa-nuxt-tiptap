@@ -19,7 +19,7 @@ const decode = (state: string | null | undefined) => blobs.decode(state, HASH)
 
 const blobOf = (y: Uint8Array, more: Partial<StateBlob> = {}): StateBlob => ({ y, gen: 0, lineage: 'l-1', term: 9, server: 'server-a', ops: 4, ...more })
 
-const DELETES = [{ ops: 2, opId: 'op-2', notice: 'Deleted by Ann', saved: Y.encodeStateVector(new Map([[5, 3]])) }, { ops: 4, opId: 'op-4' }]
+const DELETES = [{ ops: 2, opId: 'op-2', notice: 'Deleted by Ann', saved: Y.encodeStateVector(new Map([[5, 3]])), removed: Y.encodeSnapshot(Y.emptySnapshot) }, { ops: 4, opId: 'op-4', undone: true as const }]
 
 const FIELDS = { y: 'AAA=', gen: 0, lineage: 'l', term: 1, server: 's', ops: 0 }
 
@@ -65,7 +65,7 @@ describe('the blob a version\'s row holds in its state', () => {
   })
 
   test('a blob of the form these tests build with Deletes reads back, so each refusal below is for its one fault', () => {
-    expect(decode(signedWithDeletes({ ...FIELDS, deletes: [{ ops: 1, opId: 'op-1', saved: 'AQI=' }] }))).toEqual({ ...FIELDS, y: new Uint8Array([0, 0]), deletes: [{ ops: 1, opId: 'op-1', saved: new Uint8Array([1, 2]) }] })
+    expect(decode(signedWithDeletes({ ...FIELDS, deletes: [{ ops: 1, opId: 'op-1', saved: 'AQI=', removed: 'AwQ=' }, { ops: 2, opId: 'op-2', undone: true }] }))).toEqual({ ...FIELDS, y: new Uint8Array([0, 0]), deletes: [{ ops: 1, opId: 'op-1', saved: new Uint8Array([1, 2]), removed: new Uint8Array([3, 4]) }, { ops: 2, opId: 'op-2', undone: true }] })
   })
 
   test('holds nothing else beside its signature, so nothing in it can lock a text', () => {
@@ -148,6 +148,9 @@ describe('the blob a version\'s row holds in its state', () => {
     ['a Delete whose notice is not text', signedWithDeletes({ ...FIELDS, deletes: [{ ops: 1, opId: 'op-1', notice: 2 }] })],
     ['a Delete whose saved state is not text', signedWithDeletes({ ...FIELDS, deletes: [{ ops: 1, opId: 'op-1', saved: 2 }] })],
     ['a Delete whose saved state is not base64', signedWithDeletes({ ...FIELDS, deletes: [{ ops: 1, opId: 'op-1', saved: 'not base64!' }] })],
+    ['a Delete whose removed words are not text', signedWithDeletes({ ...FIELDS, deletes: [{ ops: 1, opId: 'op-1', removed: 2 }] })],
+    ['a Delete whose removed words are not base64', signedWithDeletes({ ...FIELDS, deletes: [{ ops: 1, opId: 'op-1', removed: 'not base64!' }] })],
+    ['a Delete undone with anything but true', signedWithDeletes({ ...FIELDS, deletes: [{ ops: 1, opId: 'op-1', undone: 'yes' }] })],
     ['Deletes signed only as a blob from before they were kept', signed({ ...FIELDS, deletes: [{ ops: 1, opId: 'op-1' }] })],
   ])('%s reads as no blob', (_reason, state) => {
     expect(decode(state)).toBeUndefined()

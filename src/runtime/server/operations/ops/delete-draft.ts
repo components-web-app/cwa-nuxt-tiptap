@@ -23,8 +23,12 @@ export function deleteDraftOp(): OpDescription {
       const state = stateOf(core)
       const written = await core.writeRow(targetOf(core, live), state.y, state.html)
       if (typeof written === 'string') {
+        core.deleted({ ...kept, notice: noticeOf('delete'), undone: true })
         throw new Error('unwritten')
       }
+    },
+    async failed({ core }, answered) {
+      answered && kept && core.deleted({ ...kept, notice: noticeOf('delete'), undone: true })
     },
     async edit({ core }) {
       const fresh = await core.fresh(core.text.iri)

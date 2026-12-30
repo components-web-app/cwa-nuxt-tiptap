@@ -33,7 +33,7 @@ export interface OpDescription {
   before?: (ctx: OpContext) => Promise<void>
   edit: (ctx: OpContext) => Promise<Change>
   after?: (ctx: OpContext) => Promise<void>
-  failed?: (ctx: OpContext) => Promise<void>
+  failed?: (ctx: OpContext, answered: boolean) => Promise<void>
   notice: (ctx: OpContext) => string | undefined
   deletedDraft?: () => boolean
   readOnly?: true

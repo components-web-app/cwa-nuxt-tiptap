@@ -1,7 +1,7 @@
 // Runs a text's operations one at a time on its owner, each through the same steps: lock every window and server, cover their typing, save the cut, run the op's action, make its edit and save it, put it into the room only once saved unless it only takes typing out, and unlock with the edit itself, or with none and the target as it was when its save fails; an outside write of another version than the room's target is read again from the target first, one that is the room's own saved past is no change, the target moving on to it when it is newer, a Keep mine decided before the last op's edit reached its window, or of a whole text decided before a Delete since, fails at once, and one whose first save meets a change from outside fails as that change goes in, a refusal goes ahead of every op still waiting, with saves held while it waits, and one heard while an op is locked but before its save is taken into that op, its unlock sending what it took out apart from the base, which fails if its starter was refused, and an op its starter gave up on while queued is dropped; an outside op that takes nothing in goes first again after a wait, with saves held meanwhile while the room's target is already that write's version, and its owner stands down after the last try; an op whose owner's term ends stops at its next step, taking no answer that comes after.
 import * as Y from 'yjs'
 import { DELETED_SINCE, MISSED_AN_OP } from '../../co-editing/protocol'
-import { lackedBy } from '../../co-editing/delete-sets'
+import { lackedBy, minus } from '../../co-editing/delete-sets'
 import type { Fresh, OwnerCore, Pipeline, Target } from '../owner/core'
 import { latest, ReadFailed, settledRead } from '../owner/reads'
 import type { Holder } from '../saving/proxy'
@@ -30,6 +30,11 @@ const WORK_MS = 30_000
 type Outside = Extract<Fresh, { gone: false }>
 
 const joined = (first: Edited | undefined, then: Edited): Edited => first?.changed ? { ...then, changed: true, prior: first.prior } : then
+
+function keptRemoving(core: OwnerCore, opId: string, planned: Edited) {
+  const at = core.deletes().find(one => one.opId === opId)
+  at && core.deleted({ ...at, removed: Y.encodeSnapshot(Y.createSnapshot(minus(Y.decodeUpdate(planned.edit).ds, Y.decodeSnapshot(planned.prior).ds), new Map())) })
+}
 
 const takeOutOf = (taken: Edited | undefined) => Y.encodeSnapshot(Y.createSnapshot(taken?.changed ? lackedBy(taken.state.snapshot.ds, Y.decodeSnapshot(taken.prior).ds) : Y.createDeleteSet(), new Map()))
 
@@ -192,7 +197,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
       await desc.before?.(ctx)
       const ok = desc.action === 'go' ? await ctx.go() : true
       core.term.check()
-      ok || await desc.failed?.(ctx)
+      ok || await desc.failed?.(ctx, current.done !== undefined)
       if (!ok && current.done === undefined) {
         throw new Aborted('undone')
       }
@@ -204,6 +209,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
       current.edited = true
       const planned = (desc.takesOutTyping ? applyEdit : forkEdit)(core, own ?? (folded && { html: folded.html }), from, started.kind === 'keep' && own ? started.user : undefined)
       const forked = planned.changed && !desc.takesOutTyping
+      desc.deletedDraft?.() && keptRemoving(core, started.opId, planned)
       if (planned.changed || taken?.changed || core.room().target !== settled || current.folded) {
         landed = ['saved', 'nothing'].includes(await saveEdit(core, planned, holderFor(started), forked))
       }

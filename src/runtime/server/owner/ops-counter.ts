@@ -1,11 +1,14 @@
-// Counts a text's operations: one more for each, from Redis, starting at what Redis or its rows record, whichever is higher, and never twice from this owner, and keeps the latest eight Deletes among them that its rows record or its owner runs, each once, oldest first.
+// Counts a text's operations: one more for each, from Redis, starting at what Redis or its rows record, whichever is higher, and never twice from this owner, and keeps the latest eight Deletes among them that its rows record or its owner runs, each once, oldest first, one undone winning over its other copies, naming only those not undone as run.
 import type { DeletedAt } from '../../co-editing/protocol'
 import type { Redis } from './ports'
 
 const DELETES_KEPT = 8
 
 function newest(known: readonly DeletedAt[], more: readonly DeletedAt[]) {
-  const byOp = new Map([...known, ...more].map(one => [one.opId, one]))
+  const byOp = new Map<string, DeletedAt>()
+  for (const one of [...known, ...more]) {
+    byOp.get(one.opId)?.undone || byOp.set(one.opId, one)
+  }
   return [...byOp.values()].sort((one, other) => one.ops - other.ops).slice(-DELETES_KEPT)
 }
 
@@ -14,7 +17,8 @@ export function createOpsCounter({ redis, key }: { redis: Pick<Redis, 'get' | 'i
   let deletes: DeletedAt[] = []
   return {
     ops: () => last,
-    deletes: () => deletes,
+    deletes: () => deletes.filter(one => !one.undone),
+    kept: () => deletes,
     deleted(at: DeletedAt) {
       deletes = newest(deletes, [at])
     },

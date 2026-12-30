@@ -227,7 +227,7 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
       ? { status: 200, body: { entries: [{ user: { username: state.history } }] } }
       : { status: 403 }),
     writeRow: (target, y, written, { gen, lineage } = room) => answered('writeRow', stop, () => {
-      writes.push({ iri: target.iri, forVersion: target.version, y, html: written, hash: texts.hash(written), created: !target.row, gen, lineage, state: '', deletes: deletes.deletes() })
+      writes.push({ iri: target.iri, forVersion: target.version, y, html: written, hash: texts.hash(written), created: !target.row, gen, lineage, state: '', deletes: deletes.kept() })
       const row: Row = { iri: `${target.iri}/row`, version: writes.length, forVersion: target.version, htmlHash: texts.hash(written), state: '', y, gen, lineage, term: 1, server: 'a', ops: state.ops }
       const known = api.get(target.iri)
       known && api.set(target.iri, { ...known, row })

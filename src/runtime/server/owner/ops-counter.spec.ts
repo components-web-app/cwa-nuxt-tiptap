@@ -76,4 +76,16 @@ describe('the count of a text\'s operations', () => {
 
     expect(counter.deletes()).toEqual([{ ops: 3, opId: 'op-3' }, { ops: 5, opId: 'op-5', notice: 'Deleted by Ann' }, ...[6, 7, 8, 9, 10, 11].map(at => ({ ops: at, opId: `op-${at}` }))])
   })
+
+  test.each([
+    ['before', true],
+    ['after', false],
+  ])('keeps a Delete undone over its other copy heard %s it, for every row it writes, and names it as run nowhere else', (_order, undoneFirst) => {
+    const counter = createOpsCounter({ redis: redisCounting(), key: 'k' })
+    const ran = { ops: 3, opId: 'op-3' }
+    const copies = undoneFirst ? [[{ ...ran, undone: true as const }], [ran]] : [[ran], [{ ...ran, undone: true as const }]]
+    copies.forEach(also => counter.seen(3, also))
+
+    expect([counter.kept(), counter.deletes()]).toEqual([[{ ...ran, undone: true }], []])
+  })
 })

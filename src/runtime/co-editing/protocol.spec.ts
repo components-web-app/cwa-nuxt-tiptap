@@ -24,7 +24,7 @@ const samples: { [H in Hop]: Messages[H][] } = {
     { type: 'hello', gen: 0, ops: 3, base: bytes(9) },
     { type: 'hello', gen: 1, ops: 5, base: bytes(9), notice: 'Published by Ann' },
     { type: 'unlock', opId: 'op-1', ops: 4, changed: true, sv: bytes(4), edit: bytes(5), base: bytes(1), takeOut: bytes(8), prior: bytes(2), notice: 'Deleted by Ann', deleted: true },
-    { type: 'hello', gen: 1, ops: 5, base: bytes(9), notice: 'Published by Ann', noticeOp: 'op-5', deletes: [{ ops: 3, opId: 'op-3' }, { ops: 4, opId: 'op-4', notice: 'Deleted by Ann' }] },
+    { type: 'hello', gen: 1, ops: 5, base: bytes(9), notice: 'Published by Ann', noticeOp: 'op-5', deletes: [{ ops: 3, opId: 'op-3' }, { ops: 4, opId: 'op-4', notice: 'Deleted by Ann', saved: bytes(2), removed: bytes(3) }] },
     { type: 'lineage', gen: 2 },
     { type: 'go', opId: 'op-1' },
     { type: 'fail', opId: 'op-1', reason: 'timeout' },

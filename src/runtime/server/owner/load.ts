@@ -27,7 +27,7 @@ export interface LoadDeps {
   reads: Reads
   openRoom: OpenRoom
   newLineage: () => string
-  ops: { seen: (ops: number, deletes?: readonly DeletedAt[]) => void, ops: () => number, deletes: () => DeletedAt[] }
+  ops: { seen: (ops: number, deletes?: readonly DeletedAt[]) => void, ops: () => number, kept: () => DeletedAt[] }
   gens: { remembered: () => Promise<number>, present: () => Promise<number[]>, remember: (gen: number) => Promise<unknown> }
   raise: (rowTerms: number[]) => number
   fence: (iri: string, row: Row, gen?: number) => Promise<Fenced>
@@ -81,7 +81,7 @@ export async function loadText(deps: LoadDeps): Promise<Loaded | NotLoaded> {
   let { gen, lineage } = 'seed' in plan.history ? plan.history.seed : { gen: plan.history.gen, lineage: plan.history.load.lineage }
   let y = loading?.y ?? texts.seed(plan.target.html)
   if ('seed' in plan.history) {
-    const written = await reads.sendRow(plan.target, { y, gen, lineage, term, server, ops: deps.ops.ops(), deletes: deps.ops.deletes() }, texts.hash(plan.target.html))
+    const written = await reads.sendRow(plan.target, { y, gen, lineage, term, server, ops: deps.ops.ops(), deletes: deps.ops.kept() }, texts.hash(plan.target.html))
     const made = reads.writtenRow(written)
     const winner = made ? undefined : await winnerOf(reads, plan.target.iri, written)
     const fenced = winner && await deps.fence(plan.target.iri, winner)
