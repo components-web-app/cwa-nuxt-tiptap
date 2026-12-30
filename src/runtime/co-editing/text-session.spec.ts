@@ -2172,15 +2172,27 @@ describe('Keep mine after a Delete seen on rejoining', () => {
     expect([window.session.conflict.value, sent(window, 'start')]).toEqual([{ text: 'Hello mine Second more', notice: 'Deleted by Bob', keepless: true }, []])
   })
 
-  test('for a window that stayed connected through the Delete, own typing it erased again before any of it reached the room is shown with Use theirs and Copy only, and Keep mine sends nothing', async () => {
-    const window = await deletedWhileConnected((typing) => {
-      typing.type(' mine', 5)
-      lineIn(typing.doc()).delete(5, 5)
-    })
+  const typedThenErased = (typing: SessionWindow) => {
+    typing.type(' mine', 5)
+    lineIn(typing.doc()).delete(5, 5)
+  }
+
+  test('for a window that stayed connected through the Delete, own typing it erased again before any of it reached the room shows no message and sends nothing', async () => {
+    const window = await deletedWhileConnected(typedThenErased)
 
     await window.session.keepMine()
 
-    expect([window.session.conflict.value?.keepless, sent(window, 'start')]).toEqual([true, []])
+    expect([window.session.conflict.value, sent(window, 'start')]).toEqual([undefined, []])
+  })
+
+  test('for a window that stayed connected through the Delete, with own typing it erased again before any of it reached the room, keys held through the lock are shown on the live text, and Keep mine sends only the text they were typed onto', async () => {
+    const window = await deletedWhileConnected(typedThenErased, ['Live'], 'held ')
+    const shown = window.session.conflict.value
+
+    await window.session.keepMine()
+    const { op } = keepSent(window)
+
+    expect([shown, !!op.onto, op.own]).toEqual([{ text: 'held Live', notice: 'Deleted by Bob' }, true, undefined])
   })
 
   test('keys held through a Delete that changed nothing are shown with the text they were typed onto, and Keep mine sends only that text, though the window has own typing the room never got', async () => {
@@ -2212,6 +2224,20 @@ describe('Keep mine after a Delete seen on rejoining', () => {
     const { op } = keepSent(window)
 
     expect([shown, op.own, textOf(docOf(op.update))]).toEqual([{ text: 'Hello mine' }, undefined, 'Hello mine'])
+  })
+
+  test('closing the editor while a message with Use theirs and Copy only is open after the window is refused leaves the field saying so', async () => {
+    server.room(room()).owner.set(D(P('Hello')), 'seed')
+    const window = await away({ live: D(H('Live')) })
+    const before = window.session.conflict.value?.keepless
+    server.refuse(window.provider())
+    await window.settle(2 * JOIN_MS)
+    const cutOff = [window.session.refused.value, window.session.conflict.value?.keepless]
+
+    window.session.disconnect()
+    await window.settle()
+
+    expect([before, cutOff, window.calls.at(-1)]).toEqual([true, [true, true], ['failed', REFUSED_MESSAGE]])
   })
 
   test.each([

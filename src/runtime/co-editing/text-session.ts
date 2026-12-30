@@ -307,7 +307,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
       conflicts.show(offer.shown, offer.words, offer)
     }
     else {
-      shown ? conflicts.show(unlock.deleted ? { ...shown.conflict, keepless: true } : shown.conflict, shown.words) : notice.value = unlock.notice
+      shown ? conflicts.show(shown.conflict, shown.words) : notice.value = unlock.notice
     }
     conflicts.unlocked(unlock.opId, deps.textOf(join.doc))
   }
