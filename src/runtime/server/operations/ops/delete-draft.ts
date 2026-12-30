@@ -1,4 +1,4 @@
-// Delete draft: writes the live version's row from the room before the module deletes the draft, then settles the target on the live version and puts the live version's text into the room.
+// Delete draft: writes the live version's row from the room before the module deletes the draft, then settles the target on the live version and puts the live version's text into the room, its notice known by then so the row its save writes can name it.
 import type { OpDescription } from '../op'
 import { stateOf, targetOf } from '../edit'
 import { nameFor, noticeOf } from '../notice'
@@ -28,10 +28,8 @@ export function deleteDraftOp(): OpDescription {
       }
       deleted = true
       core.retarget({ ...targetOf(core, fresh), draft: false })
+      name = await nameFor(core)
       return { html: fresh.html }
-    },
-    async after({ core }) {
-      name = deleted ? await nameFor(core) : undefined
     },
     notice: () => deleted ? noticeOf('delete', name) : undefined,
     deletedDraft: () => deleted,

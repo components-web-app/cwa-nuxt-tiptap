@@ -79,6 +79,7 @@ export interface SaverDeps {
   entry: Pick<RoomEntry, 'landed'>
   term: Pick<Term, 'term' | 'check' | 'answer'>
   ops: () => number
+  deletes: () => DeletedAt[]
   request: (build: ReadRequest, iri: string, holder: Holder) => Promise<Answer>
   write: ApiWrites['write']
   fresh: (iri: string, holder: Holder) => Promise<Fresh>
@@ -116,6 +117,8 @@ export interface OwnerCore {
   term: Pick<Term, 'check' | 'act'>
   ops: () => number
   nextOps: () => Promise<number>
+  deletes: () => DeletedAt[]
+  deleted: (at: DeletedAt) => void
   send: (message: OpBody) => void
   room: () => TextRoom
   entry: Pick<RoomEntry, 'edit' | 'editIn'>
@@ -147,5 +150,4 @@ export interface Pipeline {
   stop: (reason: string) => void
   readonly running: boolean
   readonly notice: { text: string, opId: string } | undefined
-  readonly deletes: DeletedAt[]
 }

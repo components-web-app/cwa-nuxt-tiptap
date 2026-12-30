@@ -102,7 +102,7 @@ export function createOwner(deps: OwnerDeps) {
       return Promise.resolve('refused')
     }
     const { gen, lineage } = label ?? room
-    return term.answer(reads.writeRow(target, { y, gen, lineage, term: term.term, server, ops: counter.ops() }, texts.hash(html)))
+    return term.answer(reads.writeRow(target, { y, gen, lineage, term: term.term, server, ops: counter.ops(), deletes: counter.deletes() }, texts.hash(html)))
   }
 
   function restoreRow(target: Target, before: Row): Promise<Written> {
@@ -137,6 +137,7 @@ export function createOwner(deps: OwnerDeps) {
     entry,
     term,
     ops: counter.ops,
+    deletes: counter.deletes,
     request: (build, _iri, holder) => requests.as(build, holder),
     write: writes.write,
     fresh: (iri, holder) => (people.answering(holder) ? readsAs(holder) : reads).fresh(iri),
@@ -172,6 +173,8 @@ export function createOwner(deps: OwnerDeps) {
     term,
     ops: counter.ops,
     nextOps: counter.next,
+    deletes: counter.deletes,
+    deleted: counter.deleted,
     send: sendOp,
     room: () => room!,
     entry,
@@ -197,7 +200,7 @@ export function createOwner(deps: OwnerDeps) {
     log: (event, fields) => hooks.log?.(event, fields),
   }
   const pipeline = deps.pipeline(core)
-  const messages = createHeard({ now: clock.now, room: () => room, term: () => term.term, ops: counter.ops, entry, people, claims, pipeline, reads, changed: () => autosave.changed(), save: holder => save(undefined, holder), send: sendOp, outranked: heard => standDown(heard) })
+  const messages = createHeard({ now: clock.now, room: () => room, term: () => term.term, ops: counter.ops, deletes: counter.deletes, entry, people, claims, pipeline, reads, changed: () => autosave.changed(), save: holder => save(undefined, holder), send: sendOp, outranked: heard => standDown(heard) })
 
   async function fence(iri: string, row: Row, gen?: number) {
     const fenced = await fenceRow({ iri, row, term: term.term, server, gen, blobs: textBlobs, write: write => writes.write(write, 'any'), readBack: () => reads.fresh(iri), reread: () => reads.rowOf(iri) })
@@ -214,7 +217,7 @@ export function createOwner(deps: OwnerDeps) {
       seed: () => texts.seed(target.html),
       html: y => savedOf(y, texts).html,
       newLineage,
-      write: (y, gen, lineage) => reads.writeRow(target, { y, gen, lineage, term: term.term, server, ops: counter.ops() }, texts.hash(target.html)).then(row => typeof row === 'string' ? undefined : row),
+      write: (y, gen, lineage) => reads.writeRow(target, { y, gen, lineage, term: term.term, server, ops: counter.ops(), deletes: counter.deletes() }, texts.hash(target.html)).then(row => typeof row === 'string' ? undefined : row),
       reread: () => reads.rowOf(target.iri),
     })
   }

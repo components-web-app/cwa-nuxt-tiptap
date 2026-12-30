@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from 'vitest'
 import { createOwnerSite, LIVE, rowFor, SITE } from '../../../../test/utils/owner-site'
 import type { Call, OwnerSite } from '../../../../test/utils/owner-site'
-import { answersLocks, restore, startOp, untilGo } from '../../../../test/utils/owner-ops'
+import { answersLocks, deleteDraft, restore, runOp, startOp, untilGo } from '../../../../test/utils/owner-ops'
 import { createStateBlobs } from '../text/state-blob'
 import { siteBlobs, TEST_TEXT } from '../../../../test/utils/signed-blobs'
 import { createTexts } from '../text/text'
@@ -51,6 +51,47 @@ describe('taking a text', () => {
     await site.advance(10_000)
 
     expect([site.stored(), site.storedState()?.ops]).toEqual(['<p>Start more</p>', 9])
+  })
+
+  test('a new owner answers a hello with the Deletes its rows record, so a window that missed one while the text changed server still hears of it', async () => {
+    const deletes = [{ ops: 3, opId: 'op-3', notice: 'Deleted by Ann' }]
+    const site = await createOwnerSite({ state: rowFor(['Start'], { term: 4, ops: 3, deletes }) })
+    const alice = await site.open('a', 'alice')
+    await site.advance(1000)
+    alice.send({ type: 'hello' })
+    await site.advance(1000)
+
+    expect(alice.inbox.filter(({ type }) => type === 'hello')).toMatchObject([{ ops: 3, deletes }])
+  })
+
+  test('a Delete is still named in the hello of the owner that takes the text after a restart, with its op count and notice', async () => {
+    const site = await createOwnerSite({ publishable: true })
+    const alice = await site.open('a', 'alice', { prepare: answersLocks })
+    await site.advance(1000)
+    alice.type('drafted')
+    await site.advance(3000)
+    await runOp(site, 'a', deleteDraft(), () => site.api.discard(), { opId: 'op-del' })
+    await site.advance(3000)
+    site.redis.restart()
+    await site.advance(30_000)
+    const again = await site.open('a', 'alice', { doc: alice.doc, prepare: answersLocks })
+    await site.advance(1000)
+    again.send({ type: 'hello' })
+    await site.advance(1000)
+
+    expect([site.api.draft, again.inbox.filter(({ type }) => type === 'hello').map(hello => 'deletes' in hello && hello.deletes)]).toEqual([undefined, [[{ ops: 1, opId: 'op-del', notice: 'Deleted' }]]])
+  })
+
+  test('the rows a new owner fences, and each save after, still record the Deletes before it', async () => {
+    const deletes = [{ ops: 3, opId: 'op-3', notice: 'Deleted by Ann' }]
+    const site = await createOwnerSite({ state: rowFor(['Start'], { term: 4, ops: 3, deletes }) })
+    const alice = await site.open('a', 'alice')
+    await site.advance(1000)
+    const fenced = site.storedState()
+    alice.type('more')
+    await site.advance(10_000)
+
+    expect([fenced?.term, fenced?.deletes, site.stored(), site.storedState()?.deletes]).toEqual([5, deletes, '<p>Start more</p>', deletes])
   })
 
   test('a load that finds the component deleted closes every window on the text as gone', async () => {

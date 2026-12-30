@@ -19,6 +19,8 @@ const decode = (state: string | null | undefined) => blobs.decode(state, HASH)
 
 const blobOf = (y: Uint8Array, more: Partial<StateBlob> = {}): StateBlob => ({ y, gen: 0, lineage: 'l-1', term: 9, server: 'server-a', ops: 4, ...more })
 
+const DELETES = [{ ops: 2, opId: 'op-2', notice: 'Deleted by Ann' }, { ops: 4, opId: 'op-4' }]
+
 const FIELDS = { y: 'AAA=', gen: 0, lineage: 'l', term: 1, server: 's', ops: 0 }
 
 function signed(fields: Record<string, unknown>, secret = TEST_SECRET) {
@@ -30,6 +32,18 @@ describe('the blob a version\'s row holds in its state', () => {
     const blob = blobOf(update('Hello'), { gen: 2 })
 
     expect(decode(encode(blob))).toEqual(blob)
+  })
+
+  test('holds the Deletes its text\'s owner last ran, with their op counts and notices, and reads them back', () => {
+    const blob = blobOf(update('Hello'), { deletes: DELETES })
+
+    expect(decode(encode(blob))).toEqual(blob)
+  })
+
+  test('with no Deletes, holds no field for them and is signed as a blob from before they were kept, which reads back as one', () => {
+    const y = update('A')
+
+    expect([encode(blobOf(y, { deletes: [] })), decode(signed(FIELDS))]).toEqual([encode(blobOf(y)), { ...FIELDS, y: new Uint8Array([0, 0]) }])
   })
 
   test('holds nothing else beside its signature, so nothing in it can lock a text', () => {
@@ -74,6 +88,7 @@ describe('the blob a version\'s row holds in its state', () => {
     ['term', 10],
     ['server', 'server-b'],
     ['ops', 5],
+    ['deletes', [{ ops: 9, opId: 'op-9' }]],
   ])('with its %s changed after it was signed, reads as no blob', (field, value) => {
     const state = JSON.parse(encode(blobOf(update('Hello'))))
     const changed = JSON.parse(encode(blobOf(update('Hello'), { [field]: value })))
@@ -105,6 +120,10 @@ describe('the blob a version\'s row holds in its state', () => {
     ['no server', signed({ ...FIELDS, server: undefined })],
     ['a negative term', signed({ ...FIELDS, term: -1 })],
     ['an op count that is not whole', signed({ ...FIELDS, ops: 1.5 })],
+    ['Deletes that are not a list', signed({ ...FIELDS, deletes: { ops: 1, opId: 'op-1' } })],
+    ['a Delete with no op ID', signed({ ...FIELDS, deletes: [{ ops: 1 }] })],
+    ['a Delete whose op count is text', signed({ ...FIELDS, deletes: [{ ops: '1', opId: 'op-1' }] })],
+    ['a Delete whose notice is not text', signed({ ...FIELDS, deletes: [{ ops: 1, opId: 'op-1', notice: 2 }] })],
   ])('%s reads as no blob', (_reason, state) => {
     expect(decode(state)).toBeUndefined()
   })

@@ -67,4 +67,13 @@ describe('the count of a text\'s operations', () => {
 
     expect([await counter.next(), await counter.next()]).toEqual([4, 5])
   })
+
+  test('keeps the latest eight Deletes its rows record or its owner runs, each once, oldest first, for every row it writes after', () => {
+    const counter = createOpsCounter({ redis: redisCounting(), key: 'k' })
+    counter.seen(5, [{ ops: 3, opId: 'op-3' }, { ops: 5, opId: 'op-5', notice: 'Deleted by Ann' }])
+    counter.seen(4, [{ ops: 1, opId: 'op-1' }, { ops: 5, opId: 'op-5', notice: 'Deleted by Ann' }])
+    ;[6, 7, 8, 9, 10, 11].forEach(at => counter.deleted({ ops: at, opId: `op-${at}` }))
+
+    expect(counter.deletes()).toEqual([{ ops: 3, opId: 'op-3' }, { ops: 5, opId: 'op-5', notice: 'Deleted by Ann' }, ...[6, 7, 8, 9, 10, 11].map(at => ({ ops: at, opId: `op-${at}` }))])
+  })
 })
