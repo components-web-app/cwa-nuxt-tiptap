@@ -2,7 +2,7 @@
   <ClientOnly>
     <div @click="clickSelect">
       <CwaHtmlField
-        v-if="asSite && !trashed && !takenOff"
+        v-if="asSite && !trashed"
         :iri="current"
         field="html"
         prose-class="prose"
@@ -83,7 +83,6 @@ const trashed = ref(false)
 const outcome = ref('')
 const states = route.query.states !== undefined
 const asSite = route.query.site !== undefined
-const takenOff = ref(false)
 const fieldState = computed(() => {
   const state = ($cwa.resources.getResource(current.value).value as { fieldStates?: Record<string, { status?: string, error?: { message?: string } }> } | undefined)?.fieldStates?.html
   return [state?.status, state?.error?.message].filter(Boolean).join(': ')
@@ -166,10 +165,6 @@ onMounted(() => {
     restore,
     publish,
     holdActions: () => gate = new Promise(resolve => open = resolve),
-    takeOffField: (ms: number) => {
-      takenOff.value = true
-      setTimeout(() => takenOff.value = false, ms)
-    },
     releaseActions: () => {
       gate = undefined
       open()

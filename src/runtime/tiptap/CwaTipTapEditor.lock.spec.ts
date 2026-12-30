@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
-import { computed, defineComponent, h, nextTick, ref } from 'vue'
-import type { Ref } from 'vue'
+import { computed, nextTick } from 'vue'
 import type { Editor } from '@tiptap/core'
 import { BubbleMenu } from '@tiptap/vue-3/menus'
 import { CwaUiLinkPopover } from '#components'
@@ -27,18 +26,13 @@ mockNuxtImport<typeof useCwaRealtime>('useCwaRealtime', () => () => ({ peers: co
 const HELD = 'Locked while a change elsewhere runs… What you type is kept until it is done.'
 const mounted: VueWrapper[] = []
 
-function pageShowing(shown: Ref<boolean>, props: InstanceType<typeof CwaTipTapEditor>['$props']) {
-  return defineComponent({ render: () => shown.value ? h(CwaTipTapEditor, props) : null })
-}
-
-async function locked(html = '<p>Hello</p>', at = 4, shown?: Ref<boolean>) {
+async function locked(html = '<p>Hello</p>', at = 4) {
   const model = resourceModel(html)
   sessions.seeds[TEXT] = html
   current.cwa = pageOf(events, () => model.stored.value).cwa
-  const props = { model: model.field as any, iri: LIVE, field: 'html' }
-  const wrapper = shown ? mount(pageShowing(shown, props), { attachTo: document.body }) : mount(CwaTipTapEditor, { props, attachTo: document.body })
+  const wrapper = mount(CwaTipTapEditor, { props: { model: model.field as any, iri: LIVE, field: 'html' }, attachTo: document.body })
   mounted.push(wrapper)
-  const editor = () => editorOf(shown ? wrapper.findComponent(CwaTipTapEditor) : wrapper)!
+  const editor = () => editorOf(wrapper)!
   await vi.waitFor(() => expect([isShared(editor()), editor().isEditable]).toEqual([true, true]))
   const fake = sessions.last()
   editor().commands.setTextSelection(at)
@@ -50,24 +44,6 @@ async function locked(html = '<p>Hello</p>', at = 4, shown?: Ref<boolean>) {
   }
   const buttons = () => wrapper.findAll('.cwa-tiptap-conflict-button').map(button => button.text())
   return { wrapper, editor, model, fake, session: fake.session, press, lock, buttons }
-}
-
-async function onAndOff(html = '<p>Hello</p>', at = 4) {
-  const shown = ref(true)
-  const on = await locked(html, at, shown)
-  const ready = async () => {
-    await vi.waitFor(() => expect(isShared(on.editor())).toBe(true))
-    return on.editor()
-  }
-  const takeOff = async () => {
-    shown.value = false
-    await nextTick()
-  }
-  const putBack = async () => {
-    shown.value = true
-    await nextTick()
-  }
-  return { ...on, shown, ready, takeOff, putBack }
 }
 
 afterEach(() => {
@@ -199,22 +175,17 @@ describe('CwaTipTapEditor while an operation locks its text', () => {
     expect([moves, press('Home').defaultPrevented]).toEqual([[true, true, true, true, true], false])
   })
 
-  test('keys held are never typed once the editor is gone, and once no editor is put back on its text within 5 s the page\'s keys are its own again, and an editor put back later types none of them', async () => {
-    const { editor, lock, press, takeOff, putBack, ready } = await onAndOff()
+  test('keys held are never typed once the editor is gone, and the page\'s keys are its own again', async () => {
+    const { editor, wrapper, fake, lock, press } = await locked()
     const view = editor().view
     await lock()
     press('a')
 
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    await takeOff()
-    await vi.advanceTimersByTimeAsync(5000)
-    const after = pressKey('c', {}, document.body).defaultPrevented
-    vi.useRealTimers()
-    await putBack()
-    const back = await ready()
-    await wait(10)
+    wrapper.unmount()
+    mounted.splice(mounted.indexOf(wrapper), 1)
+    fake.deps.ports.unlockInput(true)
 
-    expect([view.state.doc.textContent, after, back.getText()]).toEqual(['Hello', false, 'Hello'])
+    expect([view.state.doc.textContent, pressKey('c', {}, document.body).defaultPrevented]).toEqual(['Hello', false])
   })
 
   test('while locked, the notice says what typed is kept for, and goes at the unlock', async () => {
@@ -266,124 +237,6 @@ describe('CwaTipTapEditor while an operation locks its text', () => {
     await nextTick()
 
     expect([wrapper.find('.cwa-tiptap-notice').text(), wrapper.find('.cwa-tiptap-conflict').exists()]).toEqual(['Restored by Ann', false])
-  })
-})
-
-describe('CwaTipTapEditor taken off the page and put back on the same text', () => {
-  test('keys held through a lock, and keys pressed before it is back, go in once each, in order, at the caret, and the editor put back takes the focus', async () => {
-    const { lock, press, takeOff, putBack, ready } = await onAndOff()
-    await lock()
-    ;['a', 'b'].forEach(key => press(key))
-
-    await takeOff()
-    const between = pressKey('c', {}, document.body).defaultPrevented
-    await putBack()
-    const back = await ready()
-
-    await vi.waitFor(() => expect(back.getText()).toBe('Helabclo'))
-    expect([between, back.view.hasFocus(), back.state.selection.from]).toEqual([true, true, 7])
-  })
-
-  test('keys carried to an editor put back whose hello lets typing in as it is built, before it is ready, go in at the caret once it is', async () => {
-    const { lock, press, takeOff, putBack, ready } = await onAndOff()
-    await lock()
-    ;['a', 'b'].forEach(key => press(key))
-
-    await takeOff()
-    pressKey('c', {}, document.body)
-    sessions.timing.afterBuild = () => {
-      sessions.last().deps.ports.lockInput()
-      sessions.last().deps.ports.unlockInput(true)
-    }
-    await putBack()
-    const back = await ready()
-
-    await vi.waitFor(() => expect(back.getText()).toBe('Helabclo'))
-    expect([back.view.hasFocus(), back.state.selection.from]).toEqual([true, 7])
-  })
-
-  test('keys carried to an editor put back while the op still locks the text go in at its unlock, before the keys pressed in it meanwhile, and a rejoin after keeps the caret after them', async () => {
-    const { editor, lock, press, takeOff, putBack, ready } = await onAndOff()
-    await lock()
-    press('a')
-
-    await takeOff()
-    pressKey('b', {}, document.body)
-    sessions.timing.beforeBuild = () => sessions.last().lock()
-    await putBack()
-    const back = await ready()
-    await vi.waitFor(() => expect(back.view.hasFocus()).toBe(true))
-    pressKey('c', {}, back.view.dom)
-    await wait(10)
-    const whileLocked = back.getText()
-    sessions.last().unlock()
-
-    await vi.waitFor(() => expect(back.getText()).toBe('Helabclo'))
-    sessions.last().drop()
-    await vi.waitFor(() => expect([editor() !== back, isShared(editor())]).toEqual([true, true]))
-    await wait(10)
-
-    expect([whileLocked, editor().state.selection.from]).toEqual(['Hello', 7])
-  })
-
-  for (const relocked of [false, true]) {
-    test(`with the focus moved to another field meanwhile, the editor put back${relocked ? ' while the op still locks the text' : ''} leaves the focus there and still types the keys held for it, but none typed in that field`, async () => {
-      const { lock, press, takeOff, putBack, ready } = await onAndOff()
-      await lock()
-      ;['a', 'b'].forEach(key => press(key))
-
-      await takeOff()
-      const other = document.body.appendChild(document.createElement('input'))
-      other.focus()
-      const inOther = pressKey('x', {}, other).defaultPrevented
-      relocked && (sessions.timing.beforeBuild = () => sessions.last().lock())
-      await putBack()
-      const back = await ready()
-      await wait(10)
-      const whileLocked = back.getText()
-      relocked && sessions.last().unlock()
-
-      await vi.waitFor(() => expect(back.getText()).toBe('Helablo'))
-      expect([inOther, document.activeElement === other, back.view.hasFocus(), whileLocked]).toEqual([false, true, false, relocked ? 'Hello' : 'Helablo'])
-    })
-  }
-
-  const AGAIN = {
-    'its join is built': () => sessions.timing.joinMs = 50,
-    'its editor on the join is ready': (shown: Ref<boolean>) => sessions.timing.beforeBuild = () => shown.value = false,
-    'the op still locking the text is unlocked': () => sessions.timing.beforeBuild = () => sessions.last().lock(),
-  }
-
-  for (const [again, before] of Object.entries(AGAIN)) {
-    test(`put back, then taken off again before ${again}, the editor put back once more types the keys carried once each, in order, at the caret`, async () => {
-      const { lock, press, shown, takeOff, putBack, ready } = await onAndOff()
-      await lock()
-      ;['a', 'b'].forEach(key => press(key))
-      await takeOff()
-      pressKey('c', {}, document.body)
-
-      before(shown)
-      await putBack()
-      again.includes('unlocked') && await ready()
-      await wait(10)
-      await takeOff()
-      sessions.timing.joinMs = 0
-      sessions.timing.beforeBuild = undefined
-      await putBack()
-      const back = await ready()
-
-      await vi.waitFor(() => expect(back.getText()).toBe('Helabclo'))
-      expect([back.view.hasFocus(), back.state.selection.from]).toEqual([true, 7])
-    })
-  }
-
-  test('an editor that had no focus and held no keys holds none of the page\'s keys once it is gone', async () => {
-    const { editor, takeOff } = await onAndOff()
-    editor().view.dom.blur()
-
-    await takeOff()
-
-    expect(pressKey('c', {}, document.body).defaultPrevented).toBe(false)
   })
 })
 

@@ -4,10 +4,6 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
-### Fixed
-
-- A text taken off the page and put back within 5 s, as a site may do while its own Publish runs, keeps the keys held for it and those pressed meanwhile, types them once each at its caret, and takes the focus back unless it moved to another field ([#TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
-
 ## [0.1.0-beta.1] - 2026-12-30
 
 ### Changed
