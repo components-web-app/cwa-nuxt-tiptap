@@ -209,7 +209,7 @@ for (const [who, user] of [['another person', 'other'], ['the same person in ano
   })
 }
 
-test('keep mine after a Delete by another person, in a window that stayed connected while its typing never reached the server, puts in only its own typing: the deleted draft\'s words never come back', async ({ site, open }) => {
+test('keep mine after a Delete by another person, in a window whose typing never reached the server, which is cut at the lock and rejoins, puts in only its own typing: the deleted draft\'s words never come back', async ({ site, open }) => {
   const [a, b] = [await open(site, { path: STATES, user: 'other' }), await open(site, { path: STATES, cuttable: true })]
   const errors = [...problems(a, DELETED_DRAFT), ...problems(b, DELETED_DRAFT)]
   await draftWith(b, 'DR4567')
@@ -222,11 +222,29 @@ test('keep mine after a Delete by another person, in a window that stayed connec
   await expect.poll(() => text(a), { timeout: 20_000 }).toBe('FirstLast')
 
   await expect(conflict(b)).toContainText('Deleted by other', { timeout: 40_000 })
-  const buttons = (await conflict(b).getByRole('button').allTextContents()).map(name => name.trim())
+  const shown = [await text(b), (await conflict(b).getByRole('button').allTextContents()).map(name => name.trim())]
   await b.getByRole('button', { name: 'Keep mine' }).click()
   await expect.poll(() => Promise.all([text(a), text(b)]), { timeout: 20_000 }).toEqual(['First mine4567Last', 'First mine4567Last'])
   await expect.poll(stored, { timeout: 20_000 }).toContain('mine4567')
-  expect([buttons, count(await stored(), 'mine4567'), (await everyStored()).includes('DR4567'), errors]).toEqual([['Keep mine', 'Use theirs', 'Copy'], 1, false, []])
+  expect([shown, await stored(), (await everyStored()).includes('DR4567'), errors]).toEqual([['FirstLast', ['Keep mine', 'Use theirs', 'Copy']], '<p>First mine4567</p><p>Last</p>', false, []])
+})
+
+test('a Delete by another person that removes a connected window\'s words no save held, as when its first save met a change from outside, offers that window only Use theirs and Copy, and Use theirs never brings the deleted draft back', async ({ site, open }) => {
+  const [a, b] = [await open(site, { path: STATES, user: 'other' }), await open(site, { path: STATES, cuttable: true })]
+  const errors = [...problems(a, DELETED_DRAFT), ...problems(b, DELETED_DRAFT)]
+  await draftWith(b, 'DR4567')
+  await expect(editor(a)).toContainText('DR4567')
+  networkOf(b).holdNextAck(500, () => control({ outside: '<p>First</p><p>Last DR4567 outside</p>' }))
+  await typeAtEnd(b, ' mine4567', 20, 0)
+  await deleteDraft(a)
+  await expect(version(a)).toHaveText('Live', { timeout: 20_000 })
+
+  await expect(conflict(b)).toContainText('Deleted by other', { timeout: 20_000 })
+  const buttons = (await conflict(b).getByRole('button').allTextContents()).map(name => name.trim())
+  await b.getByRole('button', { name: 'Use theirs' }).click()
+  await expect.poll(() => Promise.all([text(a), text(b)]), { timeout: 20_000 }).toEqual(['FirstLast', 'FirstLast'])
+  const { log } = await control()
+  expect([buttons, log.filter((line: string) => /PATCH html 412/.test(line)).length > 0, (await everyStored()).includes('DR4567'), errors]).toEqual([['Use theirs', 'Copy'], true, false, []])
 })
 
 test('keep mine after a Delete seen on rejoining, with some own typing in a paragraph the Delete removed, offers only Use theirs and Copy, and Use theirs leaves the live text with no draft', async ({ site, open }) => {

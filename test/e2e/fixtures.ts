@@ -211,7 +211,7 @@ export async function listenRedis(url: string) {
 
 export interface OpenOptions { user?: string, path?: string, ready?: boolean, cuttable?: boolean }
 
-const cutOffs = new WeakMap<Page, { off: () => void, on: () => void, mute: () => void, dropAfter: (passed: string) => void, holdHellos: () => void, hellos: () => number, greet: () => void }>()
+const cutOffs = new WeakMap<Page, { off: () => void, on: () => void, mute: () => void, dropAfter: (passed: string) => void, holdHellos: () => void, hellos: () => number, greet: () => void, holdNextAck: (ms: number, meanwhile: () => Promise<unknown>) => void }>()
 
 const isHello = (message: string | Buffer) => String(message).includes('"type":"hello"')
 
@@ -223,7 +223,9 @@ async function routeSockets(page: Page) {
   let off = false
   let muted = false
   let greeting = true
+  let ackHold: { ms: number, meanwhile: () => Promise<unknown> } | undefined
   const pass = (send: () => void) => off ? held.push(send) : send()
+  const isAck = (message: string | Buffer) => String(message).includes('"type":"locked"')
   await page.routeWebSocket(/.*/, (socket) => {
     const server = socket.connectToServer()
     const close = () => {
@@ -239,7 +241,9 @@ async function routeSockets(page: Page) {
       }
     }
     socket.onMessage((message) => {
-      muted || pass(() => server.send(message))
+      const holding = ackHold && isAck(message) ? ackHold : undefined
+      holding && (ackHold = undefined)
+      holding ? void holding.meanwhile().then(() => setTimeout(() => server.send(message), holding.ms)) : muted || pass(() => server.send(message))
       dropping(message)
     })
     server.onMessage((message) => {
@@ -255,6 +259,7 @@ async function routeSockets(page: Page) {
     dropAfter: passed => dropAt = passed,
     holdHellos: () => greeting = false,
     hellos: () => hellos.length,
+    holdNextAck: (ms, meanwhile) => ackHold = { ms, meanwhile },
     greet() {
       greeting = true
       hellos.splice(0).forEach(send => send())
