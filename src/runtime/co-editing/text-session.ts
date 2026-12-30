@@ -238,9 +238,9 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
   }
 
   function joinAs(text: string, gen: number, issued: IdAnswer, wasLocked: boolean) {
-    keepGrant(issued.clientId, pairOf(issued))
+    keepGrant(issued.user, issued.clientId, pairOf(issued))
     fence.meet(text, issued.user)
-    const next = openJoin(text, gen, deps.baseURL, handlers, issued, () => namedIds().flatMap(id => grantOf(id) ?? []))
+    const next = openJoin(text, gen, deps.baseURL, handlers, issued, () => namedIds().flatMap(id => grantOf(issued.user, id) ?? []))
     locks.set(next, windowLock({
       doc: next.doc,
       ports,

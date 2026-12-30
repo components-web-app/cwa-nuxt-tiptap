@@ -1,4 +1,4 @@
-// Keeps, for each connection a relay holds, what it changed since a save covered it: every client id it typed with, and of a connection that came back the words already in the room under the IDs its grants verify past the last save its relay knows for that room, at once or once one is heard, and only those past each later one heard, until a save holds them, what its own transactions took out of this server's copy, what else its updates erased, and its undo stack, each only of what the update check accepted from it, given as its credit with a count that rises at every send each time it changes anything, from which a refusal builds the update that takes its unsaved changes back out of a copy, those words from before it came back included, with that copy's snapshot, the change the take-out makes, and which item each one it puts back copies.
+// Keeps, for each connection a relay holds, what it changed since a save covered it: every client id it typed with, and of a connection that came back the words already in the room under the IDs its grants verify past the last save its relay knows for that room, at once or once one is heard, and only those past each later one heard, until a save or a later base holds them, telling the owner when a base narrows them, what its own transactions took out of this server's copy, what else its updates erased, and its undo stack, each only of what the update check accepted from it, given as its credit with a count that rises at every send each time it changes anything, from which a refusal builds the update that takes its unsaved changes back out of a copy, those words from before it came back included, with that copy's snapshot, the change the take-out makes, and which item each one it puts back copies.
 import * as Y from 'yjs'
 import { covers, insertsWithin, ofClients, overlap, rangesOf } from '../../co-editing/delete-sets'
 import type { DeleteSet } from '../../co-editing/delete-sets'
@@ -98,6 +98,32 @@ export function createTypists({ connectionOf, claim }: { connectionOf: Connectio
     })
   }
 
+  function clear(typist: Typist, snapshot: Y.Snapshot) {
+    typist.typed.clear()
+    typist.deleted = []
+    typist.erased = typist.erased.filter(set => !covers(snapshot, set))
+    typist.undo.clear(true, false)
+    typist.claimed = false
+  }
+
+  function narrow(typist: Typist, snapshot: Y.Snapshot) {
+    unsavedEarlier(typist, snapshot)
+    if (!typist.claimed) {
+      typist.erased = typist.erased.filter(set => !covers(snapshot, set))
+      return false
+    }
+    const inserts = [...typist.typed].every(([client, clock]) => (snapshot.sv.get(client) ?? 0) >= clock)
+    const deletes = typist.deleted.every(set => covers(snapshot, set))
+    if (inserts && deletes) {
+      clear(typist, snapshot)
+      return true
+    }
+    const typed = typist.typed.size
+    typist.typed.forEach((clock, client) => (snapshot.sv.get(client) ?? 0) >= clock && typist.typed.delete(client))
+    typist.undo.undoStack = typist.undo.undoStack.filter(item => !(insertsWithin(snapshot, item) && covers(snapshot, item.deletions)))
+    return typist.typed.size < typed
+  }
+
   function rebase(typist: Typist, base: Uint8Array) {
     let saved: Y.Snapshot
     try {
@@ -106,16 +132,7 @@ export function createTypists({ connectionOf, claim }: { connectionOf: Connectio
     catch {
       return
     }
-    unsavedEarlier(typist, saved)
-    typist.typed.forEach((clock, client) => (saved.sv.get(client) ?? 0) >= clock && typist.typed.delete(client))
-  }
-
-  function clear(typist: Typist, snapshot: Y.Snapshot) {
-    typist.typed.clear()
-    typist.deleted = []
-    typist.erased = typist.erased.filter(set => !covers(snapshot, set))
-    typist.undo.clear(true, false)
-    typist.claimed = false
+    narrow(typist, saved) && claim(typist.conn, typist.room)
   }
 
   return {
@@ -145,25 +162,10 @@ export function createTypists({ connectionOf, claim }: { connectionOf: Connectio
     claims: () => [...typists.values()].filter(({ claimed }) => claimed).map(({ conn, room }) => ({ conn, room })),
     saved(room: string, encoded: Uint8Array) {
       const snapshot = Y.decodeSnapshot(encoded)
-      const still: string[] = []
-      typists.forEach((typist) => {
-        if (typist.room !== room) {
-          return
-        }
-        unsavedEarlier(typist, snapshot)
-        if (!typist.claimed) {
-          typist.erased = typist.erased.filter(set => !covers(snapshot, set))
-          return
-        }
-        const all = [...typist.typed].every(([client, clock]) => (snapshot.sv.get(client) ?? 0) >= clock) && typist.deleted.every(set => covers(snapshot, set))
-        if (all) {
-          clear(typist, snapshot)
-          return
-        }
-        typist.undo.undoStack = typist.undo.undoStack.filter(item => !(insertsWithin(snapshot, item) && covers(snapshot, item.deletions)))
-        still.push(typist.conn)
-      })
-      return still
+      const inRoom = [...typists.values()].filter(typist => typist.room === room)
+      inRoom.forEach(typist => narrow(typist, snapshot))
+      const still = inRoom.filter(({ claimed }) => claimed)
+      return still.map(({ conn }) => conn)
     },
     refuse(conn: string) {
       const typist = typists.get(conn)

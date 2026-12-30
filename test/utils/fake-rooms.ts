@@ -1,4 +1,4 @@
-// Hocuspocus's rooms on one server: a doc per room name, watched when asked so a test fails when one changes from anything but a window's connection, Redis, its load or its server's room entry, loaded as onLoadDocument would and handed over once another server holding it has sent its state or the Redis extension's wait for it runs out, kept in step with the other servers' through the fake Redis as the extension does, their states exchanged again once this server's Redis connection is back, each copy counted behind while it lacks the others' state, and unloaded once the last connection to it closes, and windows connected to a server's doc, closed as unapplied when an update brings items under an editor ID they were not let in with.
+// Hocuspocus's rooms on one server: a doc per room name, watched when asked so a test fails when one changes from anything but a window's connection, Redis, its load or its server's room entry, loaded as onLoadDocument would and handed over once another server holding it has sent its state or the Redis extension's wait for it runs out, kept in step with the other servers' through the fake Redis as the extension does, their states exchanged again once this server's Redis connection is back, each copy counted behind while it lacks the others' state, and unloaded once the last connection to it closes, and windows connected to a server's doc, closed as unapplied when an update isn't whole or brings items under an editor ID they were not let in with.
 import * as Y from 'yjs'
 import { HOCUSPOCUS_REDIS } from '../../src/runtime/server/owner/hocuspocus'
 import type { Clock } from '../../src/runtime/server/owner/ports'
@@ -142,7 +142,7 @@ export function createFakeRooms(redis: FakeRedis, server: string, load: (name: s
 
 export function connectWindow(window: Y.Doc, server: Y.Doc, id: string, { ids, unapplied }: { ids?: ReadonlySet<number>, unapplied?: () => void } = {}) {
   let online = true
-  const takes = (accepted: Accepted | undefined) => !ids || !accepted || accepted.clients.every(client => ids.has(client))
+  const takes = (accepted: Accepted | undefined) => !ids || (!!accepted && accepted.clients.every(client => ids.has(client)))
   const apply = (update: Uint8Array, accepted: Accepted | undefined) => takes(accepted) ? Y.applyUpdate(server, update, connectionOrigin(id, accepted)) : unapplied?.()
   const send = (update: Uint8Array) => apply(update, acceptedIfWhole(server, update))
   const sync = () => {

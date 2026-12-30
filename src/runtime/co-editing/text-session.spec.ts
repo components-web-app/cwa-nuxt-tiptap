@@ -1123,6 +1123,33 @@ describe('the editor IDs a join names', () => {
     expect([window.provider().tokens.at(-1), window.session.conflict.value]).toEqual([[window.doc().clientID, ...ids].map(pairFor).join(','), undefined])
   })
 
+  test('a rejoin after the cookie becomes another person\'s names only the ID issued to them, though the window has words unsaved, and joins at once', async () => {
+    const window = await sessionWindow()
+    server.socket().drop()
+    window.type('offline ')
+    server.issuing.user = BOB
+    const before = server.providers.length
+
+    server.socket().back()
+    await window.settle()
+
+    expect([server.providers.slice(before).map(provider => provider.tokens), window.text()]).toEqual([[[pairFor(server.issuing.next - 1)]], 'Hello'])
+  })
+
+  test('a field remounted while the socket is connected names, in its first token, the IDs of its record\'s words the room lacks', async () => {
+    const first = await sessionWindow()
+    server.socket().drop()
+    first.type('offline ')
+    const typedUnder = first.doc().clientID
+    first.session.disconnect()
+    server.socket().back()
+    await first.settle()
+
+    const again = await sessionWindow()
+
+    expect([again.provider().tokens, again.text(), server.text(room())]).toEqual([[[pairFor(server.issuing.next - 1), pairFor(typedUnder)].join(',')], 'offline Hello', 'offline Hello'])
+  })
+
   test('a join the server issues no editor ID for, as the API refuses it, goes read-only with the refused message and its unsaved words to copy, and opens nothing', async () => {
     const window = await sessionWindow()
     server.socket().drop()

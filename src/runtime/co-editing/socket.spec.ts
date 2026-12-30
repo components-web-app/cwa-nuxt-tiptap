@@ -4,7 +4,7 @@ import type { FakeProvider, SessionServer } from '../../../test/utils/session-se
 import { stubPage } from '../../../test/utils/session-window'
 import * as Y from 'yjs'
 import { ownChanges } from './own-changes'
-import { askEditorId, closeTabSocket, collaborationUrl, genOf, holdSynced, JOIN_MS, keepRecord, knownTexts, noteGen, open, takeRecord } from './socket'
+import { askEditorId, closeTabSocket, collaborationUrl, genOf, grantOf, holdSynced, JOIN_MS, keepGrant, keepRecord, keepRecordsOf, knownTexts, noteGen, open, takeRecord } from './socket'
 
 vi.mock('@hocuspocus/provider', async () => (await import('../../../test/utils/session-server')).hocuspocusDouble)
 
@@ -212,5 +212,24 @@ describe('the records of unsaved words a tab keeps', () => {
     keepRecord('/_api/users/ann', '/_api/a#html', newer)
 
     expect([takeRecord('/_api/users/ann', '/_api/a#html'), takeRecord('/_api/users/ann', '/_api/a#html'), takeRecord('/_api/users/ann', '/_api/a#html')]).toEqual([newer, older, undefined])
+  })
+})
+
+describe('the grants a tab keeps', () => {
+  test('a grant is kept for the person it was issued to only, until a session joins as someone else', () => {
+    keepGrant('/_api/users/ann', 7, '7.ann')
+    const kept = [grantOf('/_api/users/ann', 7), grantOf('/_api/users/bob', 7)]
+    keepRecordsOf('/_api/users/ann')
+    const stays = grantOf('/_api/users/ann', 7)
+    keepRecordsOf('/_api/users/bob')
+
+    expect([kept, stays, grantOf('/_api/users/ann', 7)]).toEqual([['7.ann', undefined], '7.ann', undefined])
+  })
+
+  test('a grant goes when the tab signs out', () => {
+    keepGrant('/_api/users/ann', 7, '7.ann')
+    closeTabSocket()
+
+    expect(grantOf('/_api/users/ann', 7)).toBeUndefined()
   })
 })

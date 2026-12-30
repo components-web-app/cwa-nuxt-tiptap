@@ -1,4 +1,4 @@
-// A site of servers that co-edit one text through its owner: the fake Redis on a fake clock, the fake API, each server's rooms, watched for changes outside room entry, each owner's opening of its room held when a test asks, relay and owner, and windows that type into the text's one room under their doc's ID and any others they name, closed as unapplied when they send items under any other, keeping what is deleted from their docs as the browser's do.
+// A site of servers that co-edit one text through its owner: the fake Redis on a fake clock, the fake API, each server's rooms, watched for changes outside room entry, each owner's opening of its room held when a test asks, relay and owner, and windows that type into the text's one room under their doc's ID and any others they name, closed as unapplied when they send an update that isn't whole or items under any other, keeping what is deleted from their docs as the browser's do.
 import { createPrivateKey } from 'node:crypto'
 import { personKey } from '../../src/runtime/server/access/access'
 import * as Y from 'yjs'
