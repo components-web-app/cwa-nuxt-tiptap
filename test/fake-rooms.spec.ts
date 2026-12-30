@@ -4,7 +4,8 @@ import { HOCUSPOCUS_REDIS } from '../src/runtime/server/owner/hocuspocus'
 import { createFakeRedis } from './utils/fake-redis'
 import type { FakeRedis } from './utils/fake-redis'
 import { createFakeClock } from './utils/fake-clock'
-import { createFakeRooms as createRooms } from './utils/fake-rooms'
+import { connectWindow, createFakeRooms as createRooms } from './utils/fake-rooms'
+import { D, P, peer } from './utils/y-peers'
 import { createOwnerSite, typeInto } from './utils/owner-site'
 
 const ROOM = 'example.com/_api/component/html_contents/1#html@0'
@@ -156,5 +157,32 @@ describe('the fake Hocuspocus rooms', () => {
     await site.settle()
 
     expect([waited, joined, bob.html()]).toEqual([[false, null], true, alice.html()])
+  })
+})
+
+describe('a window connected to its server\'s room', () => {
+  const line = (doc: Y.Doc) => (doc.getXmlFragment('default').get(0) as Y.XmlElement).get(0) as Y.XmlText
+
+  test('a window whose merge fills its room\'s gap gets what the room then places', () => {
+    const owner = peer(1)
+    owner.set(D(P('alpha beta')), 'owner')
+    const room = new Y.Doc({ gc: false })
+    Y.applyUpdate(room, Y.encodeStateAsUpdate(owner.doc), 'redis')
+    const old = peer(10, Y.encodeStateAsUpdate(owner.doc), new Y.Doc({ gc: false })).doc
+    line(old).insert(10, ' mine')
+    Y.applyUpdate(owner.doc, Y.encodeStateAsUpdate(old), 'conn')
+    const other = peer(2, Y.encodeStateAsUpdate(owner.doc), new Y.Doc({ gc: false })).doc
+    const before = Y.encodeStateVector(other)
+    line(other).insert(15, ' theirs')
+    Y.applyUpdate(room, Y.encodeStateAsUpdate(other, before), 'redis')
+    const waited = !!room.store.pendingStructs
+    const fresh = new Y.Doc({ gc: false })
+    fresh.clientID = 12
+    let unapplied = false
+    connectWindow(fresh, room, 'w', { ids: new Set([10, 12]), unapplied: () => unapplied = true })
+
+    Y.applyUpdate(fresh, Y.encodeStateAsUpdate(old, Y.encodeStateVector(fresh)), 'merged')
+
+    expect([waited, unapplied, fresh.store.pendingStructs, line(room).toString(), line(fresh).toString()]).toEqual([true, false, null, 'alpha beta mine theirs', 'alpha beta mine theirs'])
   })
 })

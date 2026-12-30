@@ -44,6 +44,7 @@ export interface Window {
   cookie: string
   room: string
   doc: Y.Doc
+  roomDoc: () => Y.Doc
   type: (word: string) => void
   erase: (count: number) => void
   html: () => string | null
@@ -246,6 +247,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
         cookie,
         room,
         doc,
+        roomDoc: () => seat.document,
         type: word => typeInto(doc, word),
         erase: count => eraseFrom(doc, count),
         html: () => texts.toHtml(doc),

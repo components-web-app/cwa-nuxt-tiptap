@@ -1,4 +1,4 @@
-// A seeded world of three servers, their windows, the fake API and the fake Redis co-editing one text in its one room through its owner: a chooser picks typing, erasing, splits, closes, refusals, restores, publishes, deletes of the draft, deletes of the component, Keep mine, Use theirs, outside writes that add, remove or change nothing, mid-op and at a takeover, refresh hints, message delivery and gaps in which a connection to Redis loses what was on its way to it, time, pauses, crashes, Redis restarts and API faults; windows lock, unlock, end their joins and rejoin through the fence as the browser does, check a hello saying an op ran that they never heard the end of as the browser does, naming the IDs of their unsaved words and, while there is room, the one they type under, ending a join the room would not take as the browser does, and the invariants are checked after every step, a rejoin merged with nothing changed never then showing the conflict message for words typed while apart, no window rejoining more than 20 times at one moment, a window's writes after it closes allowed once for each of its connections that ended with typing past its base.
+// A seeded world of three servers, their windows, the fake API and the fake Redis co-editing one text in its one room through its owner: a chooser picks typing, erasing, splits, closes, refusals, restores, publishes, deletes of the draft, deletes of the component, Keep mine, Use theirs, outside writes that add, remove or change nothing, mid-op and at a takeover, refresh hints, message delivery and gaps in which a connection to Redis loses what was on its way to it, time, pauses, crashes, Redis restarts and API faults; windows lock, unlock, end their joins and rejoin through the fence as the browser does, check a hello saying an op ran that they never heard the end of as the browser does, naming the IDs of their unsaved words and, while there is room, the one they type under, ending a join the room would not take as the browser does, and the invariants are checked after every step, a rejoin merged with nothing changed never then showing the conflict message for words typed while apart, no window rejoining more than 20 times at one moment, every connected window holding just what its room holds, and its own typing on its way, once everything settled, a window's writes after it closes allowed once for each of its connections that ended with typing past its base.
 import { appendFileSync } from 'node:fs'
 import * as Y from 'yjs'
 import { decodeBlob } from './signed-blobs'
@@ -6,7 +6,7 @@ import { afterHello, afterOp, afterUnheld } from '../../src/runtime/co-editing/a
 import { EMPTY, HELLO_MS } from '../../src/runtime/co-editing/fence'
 import { COVER_MS, holds, LOCK_EXPIRES_MS } from '../../src/runtime/co-editing/lock'
 import { LEASE_MS } from '../../src/runtime/server/owner/lease'
-import { deletedIn, opChangeOf } from '../../src/runtime/co-editing/delete-sets'
+import { covers, deletedIn, opChangeOf } from '../../src/runtime/co-editing/delete-sets'
 import type { OpChange } from '../../src/runtime/co-editing/delete-sets'
 import { ownChanges, writtenUnder } from '../../src/runtime/co-editing/own-changes'
 import type { OwnChanges } from '../../src/runtime/co-editing/own-changes'
@@ -1364,6 +1364,17 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     })
   }
 
+  function apartFrom(one: Seen) {
+    const { doc, roomDoc } = one.window
+    const room = Y.snapshot(roomDoc())
+    const mine = Y.snapshot(doc)
+    const own = new Set([doc.clientID, ...named.get(one.window) ?? [], ...owns.get(one.window)?.clients ?? []])
+    const behind = (client: number) => (mine.sv.get(client) ?? 0) < (room.sv.get(client) ?? 0)
+    const clients = [...new Set([...room.sv.keys(), ...mine.sv.keys()])]
+    const apart = clients.filter(client => own.has(client) ? behind(client) : mine.sv.get(client) !== room.sv.get(client)).map(String)
+    return covers(mine, room.ds) ? apart : [...apart, 'deletes']
+  }
+
   async function settle() {
     await wake(true)
     site.api.conflicts = 0
@@ -1383,6 +1394,10 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       check()
     }
     rowsHeld(true)
+    for (const one of open().filter(one => connected(one) && !paused.has(one.server) && !crashed.has(one.server))) {
+      const apart = apartFrom(one)
+      apart.length && fail('drift', `${one.label} differs from its room on ${one.server} once everything settled, under ${apart.join(', ')}: ${htmlOf(one.window.doc)} beside ${htmlOf(one.window.roomDoc())}`)
+    }
     const missing = [...typed.keys()].filter(word => typed.get(word) !== 'outside' && !everStored.has(word) && !erased.has(word) && !excused.has(word) && !discarded.has(word) && !open().some(one => one.conflict?.words.includes(word)))
     missing.length && trace?.(`END ${open().map(one => `${one.label} held=${one.held.join(',')} c=${one.conflict?.words.join(',') ?? '-'} k=${keptOf(one).join(',') || '-'} L=${one.inputLocked} P=${!!one.pending} html=${htmlOf(docOf(one))}`).join(' | ')}`)
     missing.length && fail('I1', `${missing.join(', ')} typed but never stored (${stored()})`)

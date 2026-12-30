@@ -1,4 +1,4 @@
-// A stand-in for the site's server as a text's session sees it: the editor IDs it issues, 53 bits wide, to the person the page's cookie names, or refuses or fails to, Hocuspocus 4's tab socket and session-aware providers, emitting their events in the real order, and rooms with real Yjs documents, keeping what is deleted as the site's rooms do, that refuse a join with a reason when told, relay typing, close a join as unapplied when its sync or an update brings items under an editor ID its last token doesn't name with a grant issued to the person its cookie named at that join, for that text and gen, drop a gone session's messages, answer `hello` and flushes, and speak the window messages.
+// A stand-in for the site's server as a text's session sees it: the editor IDs it issues, 53 bits wide, to the person the page's cookie names, or refuses or fails to, Hocuspocus 4's tab socket and session-aware providers, emitting their events in the real order, and rooms with real Yjs documents, keeping what is deleted as the site's rooms do, that refuse a join with a reason when told, relay typing to every synced session, the one it came from included, as Hocuspocus does, close a join as unapplied when its sync or an update brings items under an editor ID its last token doesn't name with a grant issued to the person its cookie named at that join, for that text and gen, drop a gone session's messages, answer `hello` and flushes, and speak the window messages.
 import * as Y from 'yjs'
 import { Awareness } from 'y-protocols/awareness'
 import { decodeMessage, encodeMessage } from '../../src/runtime/co-editing/protocol'
@@ -115,7 +115,7 @@ export function createSessionServer() {
       owner.set(D(P('Hello')), 'seed')
       found = { name, owner, sessions: new Set() }
       const made = found
-      owner.doc.on('update', (update: Uint8Array, origin: unknown) => made.sessions.forEach(session => session !== origin && session.synced && toWindow(session, () => Y.applyUpdate(session.document, update, session))))
+      owner.doc.on('update', (update: Uint8Array) => made.sessions.forEach(session => session.synced && toWindow(session, () => Y.applyUpdate(session.document, update, session))))
       rooms.set(name, found)
     }
     return found
