@@ -1,4 +1,4 @@
-// Keeps, for each connection a relay holds, what it changed since a save covered it: every client id it typed with, and of a connection that came back the words already in the room under the IDs its grants verify past the last save its relay knows for that room, at once or once one is heard, and only those past each later one heard, until a save or a later base holds them, telling the owner when a base narrows them, what its own transactions took out of this server's copy, what else its updates erased, and its undo stack, each only of what the update check accepted from it, given as its credit with a count that rises at every send each time it changes anything, from which a refusal builds the update that takes its unsaved changes back out of a copy, those words from before it came back included, with that copy's snapshot, the change the take-out makes, and which item each one it puts back copies.
+// Keeps, for each connection a relay holds, what it changed since a save covered it: every client id it typed with, and of a connection that came back the words already in the room under the IDs its grants verify past the last save its relay knows for that room, at once or once one is heard, and only those past each later one heard, until a save or a later base holds them, telling the owner when a base narrows them or a save holds them all, what its own transactions took out of this server's copy, what else its updates erased, and its undo stack, each only of what the update check accepted from it, given as its credit with a count that rises at every send each time it changes anything, from which a refusal builds the update that takes its unsaved changes back out of a copy, those words from before it came back included, with that copy's snapshot, the change the take-out makes, and which item each one it puts back copies.
 import * as Y from 'yjs'
 import { covers, insertsWithin, ofClients, overlap, rangesOf } from '../../co-editing/delete-sets'
 import type { DeleteSet } from '../../co-editing/delete-sets'
@@ -163,9 +163,8 @@ export function createTypists({ connectionOf, claim }: { connectionOf: Connectio
     saved(room: string, encoded: Uint8Array) {
       const snapshot = Y.decodeSnapshot(encoded)
       const inRoom = [...typists.values()].filter(typist => typist.room === room)
-      inRoom.forEach(typist => narrow(typist, snapshot))
-      const still = inRoom.filter(({ claimed }) => claimed)
-      return still.map(({ conn }) => conn)
+      const told = inRoom.filter(typist => narrow(typist, snapshot) || typist.claimed)
+      return told.map(({ conn }) => conn)
     },
     refuse(conn: string) {
       const typist = typists.get(conn)

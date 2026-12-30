@@ -1,4 +1,4 @@
-// Keeps, for a text's owner, what each window changed since a save covered it: who typed, until a save holds it or a newer credit from them names nothing, and whose cookie the next save goes with; each editor ID's person for the room's life; each connection's newest credit by its rising count, never again once that connection is refused, whose IDs and deletes then credit nobody; the server's own changes, credited to nobody or to whoever chose a Keep mine; every credit cleared once a landed save holds it; what others erased that a refused connection's take-out should leave erased; and whom a save names, a background save waiting a little for a credit not yet heard.
+// Keeps, for a text's owner, what each window changed since a save covered it: who typed, by their newest credit, until a save holds it or a newer credit from them names nothing, and whose cookie the next save goes with; each editor ID's person for the room's life; each connection's newest credit by its rising count, never again once that connection is refused, whose IDs and deletes then credit nobody; the server's own changes, credited to nobody or to whoever chose a Keep mine; every credit cleared once a landed save holds it; what others erased that a refused connection's take-out should leave erased; and whom a save names, a background save waiting a little for a credit not yet heard.
 import * as Y from 'yjs'
 import type { Messages } from '../../co-editing/protocol'
 import { covers, rangesOf } from '../../co-editing/delete-sets'
@@ -62,7 +62,7 @@ export function createClaims({ server, clock, people, log = () => {} }: { server
       }
       const changed = credit.sv.size > 0 || rangesOf(credit.ds).size > 0
       const newer = message.seq > (high.get(message.conn) ?? 0)
-      if (changed) {
+      if (changed && message.seq >= (high.get(message.conn) ?? 0)) {
         claims.set(message.conn, { server: message.server, conn: message.conn, at: clock.now() })
       }
       else if (newer) {

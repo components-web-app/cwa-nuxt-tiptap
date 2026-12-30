@@ -281,7 +281,7 @@ describe('a typist whose update lets in words that reached the room early', () =
     early(alice, carol)
     bobSends()
 
-    expect([room.getText('t').toString(), typists.saved('room', Y.encodeSnapshot(Y.snapshot(bob))), typists.claimed('bob')]).toEqual(['bob', [], false])
+    expect([room.getText('t').toString(), typists.saved('room', Y.encodeSnapshot(Y.snapshot(bob))), typists.claimed('bob')]).toEqual(['bob', ['bob'], false])
   })
 
   test('a refused typist who sent again words the room holds has their words taken out', () => {

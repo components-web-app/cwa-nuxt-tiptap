@@ -164,7 +164,7 @@ describe('typing and leaving', () => {
     expect(world.of('typed').map(({ conn, room, server }) => ({ conn, room, server }))).toEqual([{ conn: alice.id, room: alice.room, server: 'a' }])
   })
 
-  test('a save covering a window\'s typing ends its claim, and typing after it claims again', async () => {
+  test('a save covering a window\'s typing ends its claim, telling the owner it typed nothing since, and typing after it claims again', async () => {
     const world = await createRelayWorld()
     const alice = await world.open()
     alice.type('one')
@@ -175,7 +175,7 @@ describe('typing and leaving', () => {
     alice.type('two')
     await world.advance(0)
 
-    expect([claimed, world.relay().claimed(alice.id), world.of('typed').length]).toEqual([false, true, 2])
+    expect([claimed, world.relay().claimed(alice.id), world.of('typed').map(({ credit }) => Y.decodeSnapshot(credit).sv.size)]).toEqual([false, true, [1, 0, 1]])
   })
 
   test('a save tells each window in its room the save\'s snapshot as its base, and none in another room', async () => {

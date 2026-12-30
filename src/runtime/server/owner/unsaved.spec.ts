@@ -217,6 +217,14 @@ describe('the credits an owner names a save\'s people from', () => {
     expect(claims.claimed('a1')).toBe(true)
   })
 
+  test('an older credit that names something, heard after a newer one that names nothing, leaves no claim', () => {
+    const { claims, inserted } = creditsOn()
+    claims.typed(typedBy('a', 'a1', { user: userOf('a1'), seq: 2, sv: new Map() }))
+    inserted('a1', 1, 100, 1)
+
+    expect([claims.claimed('a1'), claims.typist()]).toEqual([false, undefined])
+  })
+
   test('a credit that names nothing changed is no claim of typing', () => {
     const { claims } = creditsOn()
     claims.typed(typedBy('a', 'a1', { sv: new Map(), erased: deletes([0, 3]) }))
