@@ -110,7 +110,7 @@
         {{ conflictText }}
       </p>
       <button
-        v-if="!conflict.copyOnly"
+        v-if="!conflict.copyOnly && !conflict.keepless"
         type="button"
         class="cwa-tiptap-conflict-button"
         @click="session.keepMine()"

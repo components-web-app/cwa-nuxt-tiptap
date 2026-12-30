@@ -1,4 +1,4 @@
-// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, locks and unlocks with each op, takes no notice or Delete from an op its tab started, checks its words at an unlock whose lock never came without unlocking anything, and shows the conflict message when a change lost a window's own words or the room would not take them, or, in place of putting them in, when keys held through a Delete type something, with the text they were typed onto, so a deleted draft comes back only by Keep mine and with the words typed since.
+// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, locks and unlocks with each op, takes no notice or Delete from an op its tab started, checks its words at an unlock whose lock never came without unlocking anything, and shows the conflict message when a change lost a window's own words or the room would not take them, or, in place of putting them in, when keys held through a Delete type something, with the text they were typed onto, so a deleted draft comes back only by Keep mine and with the words typed since, or, for a Delete it learned of only at a rejoin, only its own changes go in by Keep mine.
 import { ref, shallowRef, watch } from 'vue'
 import { WebSocketStatus } from '@hocuspocus/provider'
 import * as Y from 'yjs'
@@ -63,11 +63,14 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     copy: deps.copy ?? (text => navigator.clipboard?.writeText(text)),
     tookTheirs: saves.tookTheirs,
     started: opId => ladder.begin(`start:${opId}`),
+    ops: () => fence.ops(),
+    bare: deps.ports.bare,
+    rework: (words, by) => fence.rework(words, by),
   })
   const fence = useFence({ deps: { textOf: deps.textOf, ports, build: (join, focus) => {
     deps.build(join, focus)
     greeting.built(join)
-  } }, show: conflicts.show, notice: text => notice.value = text, release, lockedOn: join => !!locks.get(join)?.current.value, keeps: { any: conflicts.keeping, rejoined: doc => conflicts.rejoined(deps.textOf(doc)) }, deleted: deletedWith })
+  } }, show: conflicts.show, notice: text => notice.value = text, release, lockedOn: join => !!locks.get(join)?.current.value, keeps: { any: conflicts.keeping, rejoined: doc => conflicts.rejoined(deps.textOf(doc)) }, deleted: deletedWith, deletion: { by: () => deletedBy, taken: () => deletedBy = undefined } })
   let wanted = false
   let closes = 0
   let lastClose = 0
@@ -85,7 +88,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     const copy = copyOf(built.doc)
     const onto = Y.encodeSnapshot(Y.snapshot(copy))
     const { text, words, typed } = deps.ports.held(copy)
-    typed && conflicts.show({ text, ...(asking.notice && { notice: asking.notice }) }, words, onto)
+    typed && conflicts.show({ text, ...(asking.notice && { notice: asking.notice }) }, words, { onto })
     return typed
   }
 
@@ -140,7 +143,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
           return ladder.end(`start:${message.opId}`)
         case 'fail':
           ladder.end(`start:${message.opId}`)
-          return conflicts.failed(message.opId, message.reason === MISSED_AN_OP ? notice.value : undefined)
+          return conflicts.failed(message.opId, message.reason === MISSED_AN_OP ? notice.value : undefined, message.reason)
       }
     },
     payload: (join, payload) => join === joined.value ? saves.heard(payload) : held.heard(join, payload),

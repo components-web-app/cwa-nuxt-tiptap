@@ -43,11 +43,13 @@ export interface Conflict {
   text: string
   notice?: string
   copyOnly?: boolean
+  keepless?: boolean
 }
 
 export interface LockPorts {
   lockInput: () => void
   held: (copy: Y.Doc) => { text: string, words: Y.Doc, typed: boolean }
+  bare: (words: Y.Doc) => Y.Doc
   unlockInput: (replay: boolean) => void
   clearUndo: () => void
   focused: () => boolean

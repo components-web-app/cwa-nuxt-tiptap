@@ -9,7 +9,7 @@ import { useTextSession } from '../co-editing/text-session'
 import { focusTaken } from './focus-keep'
 import { holdKeys, pressAll } from './held-keys'
 import type { HeldKeys } from './held-keys'
-import { caretOf, heldWords } from './held-text'
+import { bareWords, caretOf, heldWords } from './held-text'
 import type { HeldCaret } from './held-text'
 import { showLock } from './input-lock'
 import type { useEditorBuild } from './use-editor'
@@ -90,6 +90,7 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
         replaying = false
       }
     },
+    bare: words => bareWords(words, editor.aloneExtensions),
     clearUndo: editor.clearUndo,
     focused: () => !!editor.live()?.view.hasFocus(),
   }

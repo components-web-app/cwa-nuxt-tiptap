@@ -1,61 +1,63 @@
-// The conflict message a session shows through the field saver: Keep mine starts a `keep` op with the window's words, what its join holds of the room and any text they were typed onto, says while any it started is unanswered, and shows them again, one message at a time, if it fails, or if its unlock, for words with no text they were typed onto, or a rejoin leaves theirs, Use theirs drops them, and Copy copies them.
+// The conflict message a session shows through the field saver: Keep mine starts a `keep` op with the window's words without their history, what its join holds of the room, the op count it was shown at and any text they were typed onto or own update of the window's they hold, says while any it started is unanswered, and shows them again, one message at a time, if it fails, without Keep mine for an own update that can't go in, worked out again on the text as it is for a whole text a Delete ran since, or if its unlock, for words with no text they were typed onto nor own update, or a rejoin leaves theirs, Use theirs drops them, and Copy copies them.
 import { ref, shallowRef } from 'vue'
 import * as Y from 'yjs'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
 import type { Conflict } from './contracts'
+import { DELETED_SINCE, MISSED_AN_OP } from './protocol'
 import type { Messages } from './protocol'
 import { newOpId } from './socket'
+
+export interface Offer { shown: Conflict, words: Y.Doc, onto?: Uint8Array, own?: Uint8Array }
 
 export interface ConflictDeps {
   saver: () => Pick<CwaFieldSaver, 'conflict' | 'resolved'>
   room: () => { name: string, seen: () => Uint8Array, send: (message: Messages['fromWindow']) => void } | undefined
+  ops: () => number | undefined
+  bare: (words: Y.Doc) => Y.Doc
+  rework: (words: Y.Doc, notice: string | undefined) => Offer | undefined
   copy: (text: string) => Promise<void> | void
   tookTheirs: () => void
   started: (opId: string) => void
 }
 
-interface Kept { shown: Conflict, words: Y.Doc, onto?: Uint8Array }
+interface Kept extends Offer { at?: number }
 
-export function useConflict({ saver, room, copy, tookTheirs, started }: ConflictDeps) {
+export function useConflict({ saver, room, ops, bare, rework, copy, tookTheirs, started }: ConflictDeps) {
   const conflict = shallowRef<Conflict>()
-  let words: Y.Doc | undefined
-  let onto: Uint8Array | undefined
+  let open: Kept | undefined
   const keeping = new Map<string, Kept>()
   const running = ref(false)
   const again: Kept[] = []
   const counted = () => running.value = keeping.size > 0
 
-  function show(shown: Conflict, from: Y.Doc, typedOnto?: Uint8Array) {
-    conflict.value = shown
-    words = from
-    onto = typedOnto
-    shown.copyOnly || saver().conflict({ value: shown.text, keepMine, loadNew: useTheirs })
+  function show(kept: Kept) {
+    conflict.value = kept.shown
+    open = kept
+    kept.shown.copyOnly || kept.shown.keepless || saver().conflict({ value: kept.shown.text, keepMine, loadNew: useTheirs })
   }
 
   function drop() {
-    const open = conflict.value
+    const shown = conflict.value
     conflict.value = undefined
-    words = undefined
-    onto = undefined
-    open && saver().resolved()
+    open = undefined
+    shown && saver().resolved()
   }
 
   async function keepMine() {
-    const open = conflict.value
+    const kept = open
     const into = room()
-    if (!open || open.copyOnly || !words) {
+    if (!kept || kept.shown.copyOnly || kept.shown.keepless) {
       return
     }
     if (!into) {
       throw new Error('This text is not connected yet.')
     }
     const opId = newOpId()
-    const kept: Kept = { shown: open, words, ...(onto && { onto }) }
     keeping.set(opId, kept)
     counted()
     drop()
     started(opId)
-    into.send({ type: 'start', opId, op: { kind: 'keep', room: into.name, update: Y.encodeStateAsUpdate(kept.words), seen: into.seen(), ...(kept.onto && { onto: kept.onto }) } })
+    into.send({ type: 'start', opId, op: { kind: 'keep', room: into.name, update: Y.encodeStateAsUpdate(bare(kept.words)), seen: into.seen(), ...(kept.onto && { onto: kept.onto }), ...(kept.own && { own: kept.own }), ...(kept.at !== undefined && { at: kept.at }) } })
     next()
   }
 
@@ -69,15 +71,27 @@ export function useConflict({ saver, room, copy, tookTheirs, started }: Conflict
 
   function next() {
     const kept = conflict.value ? undefined : again.shift()
-    kept && show(kept.shown, kept.words, kept.onto)
+    kept && show(kept)
   }
 
-  function failed(opId: string, notice?: string) {
+  function shownAgain(kept: Kept, notice: string | undefined, reason: string | undefined) {
+    if (reason === DELETED_SINCE && !kept.own && !kept.onto) {
+      const redone = rework(kept.words, kept.shown.notice)
+      return redone && { ...redone, at: ops() }
+    }
+    if (kept.own && reason && reason !== MISSED_AN_OP) {
+      return { ...kept, shown: { ...kept.shown, keepless: true } }
+    }
+    return notice ? { ...kept, shown: { ...kept.shown, notice } } : kept
+  }
+
+  function failed(opId: string, notice?: string, reason?: string) {
     const kept = keeping.get(opId)
     if (kept) {
       keeping.delete(opId)
       counted()
-      again.push(notice ? { ...kept, shown: { ...kept.shown, notice } } : kept)
+      const shown = shownAgain(kept, notice, reason)
+      shown && again.push(shown)
       next()
     }
   }
@@ -88,14 +102,16 @@ export function useConflict({ saver, room, copy, tookTheirs, started }: Conflict
   }
 
   function unlocked(opId: string, text: string) {
-    keeping.get(opId)?.onto ? keeping.delete(opId) : judged(opId, text)
+    const kept = keeping.get(opId)
+    kept?.onto || kept?.own ? keeping.delete(opId) : judged(opId, text)
     counted()
   }
 
   return {
     conflict,
-    show(shown: Conflict, from: Y.Doc, typedOnto?: Uint8Array) {
-      conflict.value || show(shown, from, typedOnto)
+    show(shown: Conflict, words: Y.Doc, kept: Pick<Offer, 'onto' | 'own'> = {}) {
+      const at = ops()
+      conflict.value || show({ shown, words, ...kept, ...(at !== undefined && { at }) })
     },
     drop() {
       keeping.clear()

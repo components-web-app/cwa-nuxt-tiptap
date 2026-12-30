@@ -1,4 +1,4 @@
-// Records what a window's own transactions did to a text's document, every clientID it typed under and every delete it made, takes on another join's as its own, keeping only the deletes its document holds, and tells which of those IDs hold words a save lacks, the newest that one join may name beside its fresh one, whether a save's snapshot lacks any of it, deletes words it had not saved before the op, holds words an op's take-out removed, or holds words that ops removed, by their own deletes or inside what those deleted, that the window hadn't erased itself, no check had judged already, and that each op's save lacked or its take-out removed, in that document or a copy of it, and gives that document as it was before those ops, keeping what each check judged, a rejoin's message judging every word of it a fresh join had deleted.
+// Records what a window's own transactions did to a text's document, every clientID it typed under, every delete it made and the inserts of its undos and of its rewrites that deleted words too, takes on another join's as its own, keeping only the deletes its document holds, and tells which of those IDs hold words a save lacks, the newest that one join may name beside its fresh one, whether a save's snapshot lacks any of it, deletes words it had not saved before the op, holds words an op's take-out removed, whether it inserted words past a fresh doc by an undo or by rewriting words that doc holds deleted, or holds words that ops removed, by their own deletes or inside what those deleted, that the window hadn't erased itself, no check had judged already, and that each op's save lacked or its take-out removed, in that document or a copy of it, and gives that document as it was before those ops, keeping what each check judged, a rejoin's message judging every word of it a fresh join had deleted.
 import * as Y from 'yjs'
 import { copyOf } from './copy'
 import { MAX_EDITOR_IDS } from './shared-text'
@@ -14,6 +14,8 @@ function readSnapshot(base: Uint8Array) {
   }
 }
 
+interface Rewrite { client: number, from: number, to: number, ds: DeleteSet, undo: boolean }
+
 export interface OwnChanges {
   clients: ReadonlySet<number>
   deletes: readonly DeleteSet[]
@@ -24,6 +26,8 @@ export interface OwnChanges {
   removedBy: (ops: readonly OpChange[], on?: Y.Doc) => boolean
   beforeOp: (ops: readonly OpChange[], on: Y.Doc) => Y.Doc
   isOwnDelete: (id: Y.ID) => boolean
+  rewrites: readonly Rewrite[]
+  rewroteIn: (fresh: Y.Doc) => boolean
   removedIn: (fresh: Y.Doc, on?: Y.Doc) => boolean
   judged: (ops: readonly OpChange[], on: Y.Doc) => void
   shownIn: (fresh: Y.Doc, on: Y.Doc) => void
@@ -35,11 +39,14 @@ export interface OwnChanges {
 export function ownChanges(doc: Y.Doc, fromRoom: (origin: unknown) => boolean): OwnChanges {
   const clients = new Set<number>()
   const deletes: DeleteSet[] = []
+  const rewrites: Rewrite[] = []
   const own = (transaction: Y.Transaction) => transaction.local && !fromRoom(transaction.origin)
   const after = (transaction: Y.Transaction) => {
     if (own(transaction)) {
       clients.add(doc.clientID)
       transaction.deleteSet.clients.size && deletes.push(transaction.deleteSet)
+      const rewrite = { client: doc.clientID, from: transaction.beforeState.get(doc.clientID) ?? 0, to: transaction.afterState.get(doc.clientID) ?? 0, ds: transaction.deleteSet, undo: transaction.origin instanceof Y.UndoManager }
+      rewrite.to > rewrite.from && (rewrite.undo || transaction.deleteSet.clients.size) && rewrites.push(rewrite)
     }
   }
   doc.on('afterTransaction', after)
@@ -114,6 +121,12 @@ export function ownChanges(doc: Y.Doc, fromRoom: (origin: unknown) => boolean): 
       return upTo.size || rangesOf(overlap(undone, Y.snapshot(on).ds)).size ? stateBefore(on, undone, upTo) : on
     },
     isOwnDelete,
+    rewrites,
+    rewroteIn(fresh) {
+      const ds = Y.snapshot(fresh).ds
+      const deletedThere = (id: Y.ID) => Y.isDeleted(ds, id)
+      return rewrites.some(({ client, to, ds: deleted, undo }) => to > Y.getState(fresh.store, client) && (undo || anyDeleted(deleted, deletedThere)))
+    },
     judgedSet: () => judgedSet,
     removedIn(fresh, on = doc) {
       const ds = Y.snapshot(fresh).ds
@@ -129,6 +142,7 @@ export function ownChanges(doc: Y.Doc, fromRoom: (origin: unknown) => boolean): 
     },
     adopt(from) {
       from.clients.forEach(client => clients.add(client))
+      rewrites.push(...from.rewrites)
       judgedSet = union([judgedSet, from.judgedSet()])
       const ds = Y.snapshot(doc).ds
       deletes.push(...from.deletes.map(set => heldIn(set, ds)).filter(set => set.clients.size))
