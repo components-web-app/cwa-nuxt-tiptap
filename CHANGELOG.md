@@ -10,6 +10,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
+- Typing not yet sent when a field remounts or is selected again merges into the text once it rejoins, instead of opening a conflict message, and words a save already holds stay in the text when someone is refused after rejoining ([#TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
 - Typing as a window's connection comes back, with every word saved, no longer opens a conflict message, and keys pressed before the text was ready go in when the editor is rebuilt as the window rejoins ([#TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
 - Keys held while a text is locked go in at the caret where they were pressed when the window rejoins as the lock ends, instead of at the start of the text ([#51](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/51)).
 - A window whose connection drops during its own Delete puts the keys it held into the text, with no conflict message, and no window shows a notice for its own tab's Publish, Delete, Restore or Keep mine, across a rejoin too ([#47](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/47)).

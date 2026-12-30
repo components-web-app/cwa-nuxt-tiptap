@@ -1,4 +1,4 @@
-// The tab's one WebSocket to the site's server, how long a join or the ask before it may take, the editor ID it asks the server for before each join, answered with the user the server found the cookie names, a session-aware provider with a fresh document for each join, keeping what is deleted from it, that writes under that ID and names it and the pairs it kept, the same at every sign-in, the joins an action may hold open, every text the tab has opened since it signed in, the ops it has started since then, the gen the server last named to the tab for each text, and each ended session's record of its person's unsaved words on its text, until a session builds on it, a session of someone else joins, or the tab signs out.
+// The tab's one WebSocket to the site's server, how long a join or the ask before it may take, the editor ID it asks the server for before each join, answered with the user the server found the cookie names, a session-aware provider with a fresh document for each join, keeping what is deleted from it, that writes under that ID and names it and the pairs it kept, the same at every sign-in, the joins an action may hold open, every text the tab has opened since it signed in, the ops it has started since then, the gen the server last named to the tab for each text, and each ended session's record of its person's unsaved words on its text, until a session builds on it, a session of someone else joins, or the tab signs out, and the grant of every editor ID the tab was issued since it signed in.
 import { HocuspocusProvider, HocuspocusProviderWebsocket, WebSocketStatus } from '@hocuspocus/provider'
 import * as Y from 'yjs'
 import type { Seen } from './contracts'
@@ -50,6 +50,7 @@ function createTab() {
   const gens = new Map<string, number>()
   const joined = new Set<string>()
   const records = new Map<string, Map<string, WindowRecord[]>>()
+  const grants = new Map<number, string>()
   const started = new Set<string>()
   let ops = 0
 
@@ -131,11 +132,14 @@ function createTab() {
       ;[...records.keys()].forEach(other => other === user || records.delete(other))
     },
     takeRecord: (user: string, text: string) => records.get(user)?.get(text)?.pop(),
+    keepGrant: (clientId: number, pair: string) => grants.set(clientId, pair),
+    grantOf: (clientId: number) => grants.get(clientId),
     closeTabSocket() {
       opened.forEach(destroy)
       gens.clear()
       joined.clear()
       records.clear()
+      grants.clear()
       started.clear()
       socket?.destroy()
       socket = undefined
@@ -143,4 +147,4 @@ function createTab() {
   }
 }
 
-export const { open, connected, onSocket, holdSynced, newOpId, startedHere, genOf, noteGen, knownTexts, keepRecord, keepRecordsOf, takeRecord, closeTabSocket } = createTab()
+export const { open, connected, onSocket, holdSynced, newOpId, startedHere, genOf, noteGen, knownTexts, keepRecord, keepRecordsOf, takeRecord, keepGrant, grantOf, closeTabSocket } = createTab()

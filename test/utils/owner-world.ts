@@ -1,4 +1,4 @@
-// A seeded world of three servers, their windows, the fake API and the fake Redis co-editing one text in its one room through its owner: a chooser picks typing, erasing, splits, closes, refusals, restores, publishes, deletes of the draft, deletes of the component, Keep mine, Use theirs, outside writes that add, remove or change nothing, mid-op and at a takeover, refresh hints, message delivery and gaps in which a connection to Redis loses what was on its way to it, time, pauses, crashes, Redis restarts and API faults; windows lock, unlock, end their joins and rejoin through the fence as the browser does, check a hello saying an op ran that they never heard the end of as the browser does, naming the IDs of their unsaved words, and the invariants are checked after every step, a window's writes after it closes allowed once for each of its connections that ended with typing past its base.
+// A seeded world of three servers, their windows, the fake API and the fake Redis co-editing one text in its one room through its owner: a chooser picks typing, erasing, splits, closes, refusals, restores, publishes, deletes of the draft, deletes of the component, Keep mine, Use theirs, outside writes that add, remove or change nothing, mid-op and at a takeover, refresh hints, message delivery and gaps in which a connection to Redis loses what was on its way to it, time, pauses, crashes, Redis restarts and API faults; windows lock, unlock, end their joins and rejoin through the fence as the browser does, check a hello saying an op ran that they never heard the end of as the browser does, naming the IDs of their unsaved words and, while there is room, the one they type under, ending a join the room would not take as the browser does, and the invariants are checked after every step, a rejoin merged with nothing changed never then showing the conflict message for words typed while apart, a window's writes after it closes allowed once for each of its connections that ended with typing past its base.
 import { appendFileSync } from 'node:fs'
 import * as Y from 'yjs'
 import { decodeBlob } from './signed-blobs'
@@ -8,17 +8,16 @@ import { COVER_MS, holds, LOCK_EXPIRES_MS } from '../../src/runtime/co-editing/l
 import { LEASE_MS } from '../../src/runtime/server/owner/lease'
 import { deletedIn, opChangeOf } from '../../src/runtime/co-editing/delete-sets'
 import type { OpChange } from '../../src/runtime/co-editing/delete-sets'
-import { ownChanges } from '../../src/runtime/co-editing/own-changes'
+import { ownChanges, writtenUnder } from '../../src/runtime/co-editing/own-changes'
 import type { OwnChanges } from '../../src/runtime/co-editing/own-changes'
 import { rejoin } from '../../src/runtime/co-editing/rejoin'
 import { parseRoom } from '../../src/runtime/co-editing/room-name'
 import type { Hello, LockPorts, Seen as OwnerSeen } from '../../src/runtime/co-editing/contracts'
 import { decodeMessage } from '../../src/runtime/co-editing/protocol'
 import type { Messages } from '../../src/runtime/co-editing/protocol'
-import type { CloseWhy } from '../../src/runtime/server/relay/relay'
 import { seedRandom } from './seeded-random'
 import { createOwnerSite, LIVE, typeInto } from './owner-site'
-import type { Call, OwnerSite, Window } from './owner-site'
+import type { Call, OwnerSite, Window, WindowEnd } from './owner-site'
 import { userOf } from './fake-cwa-api'
 
 const SERVERS = ['a', 'b', 'c']
@@ -51,6 +50,7 @@ interface Seen {
   typedEnds: number[]
   gen: number
   built?: { window: Window, own: OwnChanges }
+  carried?: { window: Window, own: OwnChanges }
   owner?: OwnerSeen
   base?: Uint8Array
   takeOut?: Uint8Array
@@ -188,6 +188,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   const pendingRows = new Set<string>()
   const versionHashes = new Map<string, string>()
   const greeted = new WeakSet<Window>()
+  const quietlyMerged = new WeakSet<Window>()
   const watchedRooms = new WeakSet<Y.Doc>()
 
   const trace = process.env.OWNER_WORLD_TRACE ? (line: string) => appendFileSync(process.env.OWNER_WORLD_TRACE!, `${line}\n`) : undefined
@@ -226,10 +227,10 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   note(site.stored())
 
   function wire(one: Seen, window: Window) {
-    let why: CloseWhy | undefined
+    let why: WindowEnd | undefined
     Object.defineProperty(window, 'closed', {
       get: () => why,
-      set(next: CloseWhy | undefined) {
+      set(next: WindowEnd | undefined) {
         const first = why === undefined
         why = next
         first && next && queueMicrotask(() => ended(one, window, next))
@@ -252,7 +253,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   async function join(one: Seen, wasLocked = false) {
     const held = wasLocked || one.pending?.held === true
     one.pending = undefined
-    const ids = one.built?.own.unsaved(one.base) ?? []
+    const ids = one.built ? writtenUnder(one.built.own, one.built.window.doc, one.base) : []
     const window = await site.open(one.server, one.cookie, {
       gen: one.gen,
       ids,
@@ -303,7 +304,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     ;[...one.held, ...one.conflict?.words ?? [], ...keptOf(one)].forEach(word => everStored.has(word) || excused.add(word))
   }
 
-  function ended(one: Seen, window: Window, why: CloseWhy) {
+  function ended(one: Seen, window: Window, why: WindowEnd) {
     trace?.(`CLOSED ${window.id} ${why}${window === one.window ? '' : ' old'}`)
     missedOn(one, window)
     one.lock?.window === window && window === one.built?.window && (one.lockCopy = one.lock.copy)
@@ -325,6 +326,21 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       wordsNotShownSavedGoWhenTheyLeave(one)
       return
     }
+    if (why === 'unapplied') {
+      unapplied(one, window)
+      return
+    }
+    rejoinAfter(one)
+  }
+
+  function unapplied(one: Seen, window: Window) {
+    const built = one.built
+    const shown = !!built?.own.pastBase(one.base ?? EMPTY)
+    shown && quietlyMerged.has(window) && fail('rejoin', `${one.label} rejoined by merge with nothing changed, then its own words typed while apart were not taken and shown in the conflict message: ${htmlOf(built!.window.doc)}`)
+    shown && showConflict(one, built!.window.doc, [])
+    one.carried = built ?? one.carried
+    one.built = undefined
+    one.pending = undefined
     rejoinAfter(one)
   }
 
@@ -346,10 +362,12 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   }
 
   function build(one: Seen, window: Window) {
-    if (one.built && one.built.window !== window) {
-      owns.get(window)!.adopt(one.built.own)
-      one.built.own.stop()
+    const before = one.built ?? one.carried
+    if (before && before.window !== window) {
+      owns.get(window)!.adopt(before.own)
+      before.own.stop()
     }
+    one.carried = undefined
     one.built = { window, own: owns.get(window)! }
     one.lockCopy = undefined
     if (greeted.has(window)) {
@@ -463,6 +481,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     const old = one.missed.length ? own.beforeOp(one.missed, last) : last
     const decided = rejoin({ old, own, seen: one.owner, base: one.base, fresh: window.doc, hello, changed: pending.changed, takeOut: one.takeOut, ops: one.missed, textOf: doc => site.texts.toHtml(doc) ?? '' })
     one.missed = []
+    decided.kind === 'merge' && quietlyMerged.add(window)
     decided.kind === 'merge' && Y.applyUpdate(window.doc, decided.update, MERGED)
     lastAct += ` DECIDED ${one.label} ${decided.kind}`
     decided.kind === 'conflict' || (one.splitWhileRejoining = undefined)

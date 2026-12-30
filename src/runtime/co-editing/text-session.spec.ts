@@ -1053,7 +1053,7 @@ describe('the editor IDs a join names', () => {
     expect([named(window), window.text()]).toEqual([[typing, window.doc().clientID].sort(), 'mine Hello'])
   })
 
-  test('a rejoin with every word saved names the ID its editor still types under, so what is typed there after the join is asked for is the window\'s own once it syncs', async () => {
+  test('a rejoin with every word saved names the ID its editor still types under, so what is typed there after the join is asked for is the window\'s own once it syncs, with no conflict message', async () => {
     const window = await sessionWindow()
     window.type('mine ')
     await window.settle()
@@ -1069,7 +1069,7 @@ describe('the editor IDs a join names', () => {
     server.releaseJoins()
     await window.settle()
 
-    expect([named(window), window.text(), server.text(room())]).toEqual([[typing, window.doc().clientID].sort(), 'late mine Hello', 'late mine Hello'])
+    expect([named(window), window.text(), server.text(room()), window.session.conflict.value]).toEqual([[typing, window.doc().clientID].sort(), 'late mine Hello', 'late mine Hello', undefined])
   })
 
   test('a window that rejoins 70 times, typing and saving between each, never names more than 64 IDs and is never refused', async () => {
@@ -1102,6 +1102,25 @@ describe('the editor IDs a join names', () => {
     }
 
     expect(window.provider().tokens.at(-1)).toBe([window.doc().clientID, ...ids.slice(-63)].map(pairFor).join(','))
+  })
+
+  test('a window with unsaved words under 63 IDs whose last join typed nothing names those 63 after its fresh doc\'s, and rejoins with no conflict message', async () => {
+    server.state.base = server.save(room())
+    const window = await sessionWindow()
+    const ids: number[] = []
+    for (let at = 0; at < 63; at++) {
+      window.type(`w${at} `)
+      ids.push(window.doc().clientID)
+      await window.settle()
+      server.socket().drop()
+      server.socket().back()
+      await window.settle()
+    }
+    server.socket().drop()
+    server.socket().back()
+    await window.settle()
+
+    expect([window.provider().tokens.at(-1), window.session.conflict.value]).toEqual([[window.doc().clientID, ...ids].map(pairFor).join(','), undefined])
   })
 
   test('a join the server issues no editor ID for, as the API refuses it, goes read-only with the refused message and its unsaved words to copy, and opens nothing', async () => {

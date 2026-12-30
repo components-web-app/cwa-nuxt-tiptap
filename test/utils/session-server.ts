@@ -1,8 +1,9 @@
-// A stand-in for the site's server as a text's session sees it: the editor IDs it issues, 53 bits wide, to the person the page's cookie names, or refuses or fails to, Hocuspocus 4's tab socket and session-aware providers, emitting their events in the real order, and rooms with real Yjs documents, keeping what is deleted as the site's rooms do, that refuse a join with a reason when told, relay typing, drop a gone session's messages, answer `hello` and flushes, and speak the window messages.
+// A stand-in for the site's server as a text's session sees it: the editor IDs it issues, 53 bits wide, to the person the page's cookie names, or refuses or fails to, Hocuspocus 4's tab socket and session-aware providers, emitting their events in the real order, and rooms with real Yjs documents, keeping what is deleted as the site's rooms do, that refuse a join with a reason when told, relay typing, close a join as unapplied when its update brings items under an editor ID its last token didn't name, drop a gone session's messages, answer `hello` and flushes, and speak the window messages.
 import * as Y from 'yjs'
 import { Awareness } from 'y-protocols/awareness'
 import { decodeMessage, encodeMessage } from '../../src/runtime/co-editing/protocol'
 import type { Messages } from '../../src/runtime/co-editing/protocol'
+import { UNAPPLIED_REASON } from '../../src/runtime/co-editing/shared-text'
 import { D, P, peer, saveOf } from './y-peers'
 import type { Peer } from './y-peers'
 
@@ -113,6 +114,22 @@ export function createSessionServer() {
       rooms.set(name, found)
     }
     return found
+  }
+
+  function closeSession(session: FakeProvider, reason: string) {
+    room(session.name).sessions.delete(session)
+    session.synced = false
+    session.emit('close', { event: { code: 1000, reason } })
+  }
+
+  function unnamedIn(provider: FakeProvider, update: Uint8Array) {
+    const named = new Set((provider.tokens.at(-1) ?? '').split(',').map(pair => Number(pair.split('.')[0])))
+    const reach = room(provider.name).owner.doc.store
+    return Y.decodeUpdate(update).structs.some(struct => !(struct instanceof Y.Skip) && struct.id.clock + struct.length > Y.getState(reach, struct.id.client) && !named.has(struct.id.client))
+  }
+
+  function fromProvider(provider: FakeProvider, update: Uint8Array) {
+    unnamedIn(provider, update) ? closeSession(provider, UNAPPLIED_REASON) : Y.applyUpdate(room(provider.name).owner.doc, update, provider)
   }
 
   function toWindow(session: FakeProvider, job: () => void) {
@@ -238,7 +255,7 @@ export function createSessionServer() {
       provider.joining = false
       provider.emit('close', event)
     }
-    const onUpdate = (update: Uint8Array, origin: unknown) => origin !== provider && provider.attached && arrive(provider, () => Y.applyUpdate(room(name).owner.doc, update, provider))
+    const onUpdate = (update: Uint8Array, origin: unknown) => origin !== provider && provider.attached && arrive(provider, () => fromProvider(provider, update))
     document.on('update', onUpdate)
     const join = () => {
       provider.joining = false
@@ -325,11 +342,7 @@ export function createSessionServer() {
       held.delete(session)
       waiting.forEach(job => job())
     },
-    close(session: FakeProvider, reason = 'closed') {
-      room(session.name).sessions.delete(session)
-      session.synced = false
-      session.emit('close', { event: { code: 1000, reason } })
-    },
+    close: (session: FakeProvider, reason = 'closed') => closeSession(session, reason),
     refuse(session: FakeProvider) {
       room(session.name).sessions.delete(session)
       session.emit('authenticationFailed', { reason: 'permission-denied' })

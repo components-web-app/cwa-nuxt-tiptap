@@ -548,6 +548,26 @@ describe('a connection that dropped and came back', () => {
     expect(copy.getText('t').toString()).toBe(kept)
   })
 
+  test('a refusal after a rejoin keeps the window\'s words from before it that a base heard since holds, and names none of their IDs', () => {
+    const room = new Y.Doc({ gc: false })
+    const window = new Y.Doc({ gc: false })
+    window.clientID = 21
+    window.getText('t').insert(0, 'a')
+    const older = Y.encodeSnapshot(Y.snapshot(window))
+    window.getText('t').insert(1, 'b')
+    const newer = Y.encodeSnapshot(Y.snapshot(window))
+    Y.applyUpdate(room, Y.encodeStateAsUpdate(window), REDIS)
+    const typists = createTypists({ connectionOf, claim: () => {} })
+    typists.watch('back', { room: 'room', doc: room, ids: new Set([21]) }, older)
+    typists.based('room', newer)
+    const { clientIds, undo } = typists.refuse('back')
+    const copy = new Y.Doc({ gc: false })
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(room))
+    undo.length && Y.applyUpdate(copy, undo)
+
+    expect([clientIds, copy.getText('t').toString()]).toEqual([[], 'ab'])
+  })
+
   test('a refusal after a rejoin takes out the window\'s words from before it, though the window sent words under the same ID before the last save was heard', () => {
     const room = new Y.Doc({ gc: false })
     const window = new Y.Doc({ gc: false })
