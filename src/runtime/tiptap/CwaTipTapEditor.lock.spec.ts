@@ -328,14 +328,20 @@ describe('CwaTipTapEditor taken off the page and put back on the same text', () 
     expect([whileLocked, editor().state.selection.from]).toEqual(['Hello', 7])
   })
 
-  for (const relocked of [false, true]) {
-    test(`with the focus moved to another field meanwhile, the editor put back${relocked ? ' while the op still locks the text' : ''} leaves the focus there and still types the keys held for it, but none typed in that field`, async () => {
+  const MOVES = {
+    'a click': (other: HTMLElement) => other.dispatchEvent(new Event('pointerdown', { bubbles: true })),
+    'Tab': () => pressKey('Tab', {}, document.body),
+  }
+
+  for (const [moved, move] of Object.entries(MOVES)) for (const relocked of [false, true]) {
+    test(`with the focus moved by ${moved} to another field meanwhile, the editor put back${relocked ? ' while the op still locks the text' : ''} leaves the focus there and still types the keys held for it, but none typed in that field`, async () => {
       const { lock, press, takeOff, putBack, ready } = await onAndOff()
       await lock()
       ;['a', 'b'].forEach(key => press(key))
 
       await takeOff()
       const other = document.body.appendChild(document.createElement('input'))
+      move(other)
       other.focus()
       const inOther = pressKey('x', {}, other).defaultPrevented
       relocked && (sessions.timing.beforeBuild = () => sessions.last().lock())
@@ -349,6 +355,59 @@ describe('CwaTipTapEditor taken off the page and put back on the same text', () 
       expect([inOther, document.activeElement === other, back.view.hasFocus(), whileLocked]).toEqual([false, true, false, relocked ? 'Hello' : 'Helablo'])
     })
   }
+
+  test('the page moving the focus to a button while the editor is gone, as a bar does with a focus it finds empty, takes neither the keys pressed then nor the focus: the editor put back types them at the caret and takes the focus back', async () => {
+    const { lock, press, takeOff, putBack, ready } = await onAndOff()
+    await lock()
+    press('a')
+
+    await takeOff()
+    const bar = document.body.appendChild(document.createElement('button'))
+    bar.focus()
+    const onBar = pressKey('b', {}, bar).defaultPrevented
+    await putBack()
+    const back = await ready()
+
+    await vi.waitFor(() => expect(back.getText()).toBe('Helablo'))
+    expect([onBar, back.view.hasFocus(), back.state.selection.from]).toEqual([true, true, 6])
+  })
+
+  test('a click into another field after the editor is put back but before its join is built leaves the focus there, and the keys held still go in', async () => {
+    const { lock, press, takeOff, putBack, ready } = await onAndOff()
+    await lock()
+    press('a')
+
+    await takeOff()
+    sessions.timing.joinMs = 50
+    await putBack()
+    const other = document.body.appendChild(document.createElement('input'))
+    other.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    other.focus()
+    const back = await ready()
+
+    await vi.waitFor(() => expect(back.getText()).toBe('Helalo'))
+    expect([document.activeElement === other, back.view.hasFocus()]).toEqual([true, false])
+  })
+
+  test('an editor put back whose join takes it past 2 s from being taken off still types the keys pressed until it is ready, and takes the focus', async () => {
+    const { lock, press, takeOff, putBack, ready } = await onAndOff()
+    await lock()
+    press('a')
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await takeOff()
+    sessions.timing.joinMs = 2500
+    await vi.advanceTimersByTimeAsync(400)
+    await putBack()
+    await vi.advanceTimersByTimeAsync(1900)
+    const late = pressKey('b', {}, document.activeElement ?? document.body).defaultPrevented
+    await vi.advanceTimersByTimeAsync(1000)
+    vi.useRealTimers()
+    const back = await ready()
+
+    await vi.waitFor(() => expect(back.getText()).toBe('Helablo'))
+    expect([late, back.view.hasFocus(), back.state.selection.from]).toEqual([true, true, 6])
+  })
 
   const AGAIN = {
     'its join is built': () => sessions.timing.joinMs = 50,

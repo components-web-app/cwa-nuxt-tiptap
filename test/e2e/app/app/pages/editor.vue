@@ -2,7 +2,7 @@
   <ClientOnly>
     <div @click="clickSelect">
       <CwaHtmlField
-        v-if="asSite && !trashed"
+        v-if="asSite && !trashed && fieldShown"
         :key="fieldKey"
         :iri="current"
         field="html"
@@ -37,6 +37,12 @@
     >
       Move to Trash
     </button>
+    <button
+      v-if="gapOnLive"
+      ref="barAction"
+    >
+      Bar action
+    </button>
     <button @click="signOut">
       Sign out
     </button>
@@ -68,6 +74,7 @@
 
 <script setup lang="ts">
 import type { Ref } from 'vue'
+import { focusWhenReady } from '#cwa/admin/editing/action-focus'
 import { CwaManagerPanelArea } from '#cwa/test-utils/manager-panel-area'
 
 type Item = Record<string, any>
@@ -86,6 +93,14 @@ const states = route.query.states !== undefined
 const asSite = route.query.site !== undefined
 const fieldKey = ref(0)
 watch(current, (now, was) => route.query.remountonlive !== undefined && was !== iri && now === iri && fieldKey.value++, { flush: 'sync' })
+const gapOnLive = route.query.gaponlive !== undefined
+const fieldShown = ref(true)
+const barAction = useTemplateRef<HTMLElement>('barAction')
+watch(current, (now, was) => gapOnLive && was !== iri && now === iri && hideField(400))
+function hideField(ms: number) {
+  fieldShown.value = false
+  setTimeout(() => fieldShown.value = true, ms)
+}
 const fieldState = computed(() => {
   const state = ($cwa.resources.getResource(current.value).value as { fieldStates?: Record<string, { status?: string, error?: { message?: string } }> } | undefined)?.fieldStates?.html
   return [state?.status, state?.error?.message].filter(Boolean).join(': ')
@@ -126,6 +141,7 @@ async function run(action: Parameters<typeof $cwa.events.run>[0], change: () => 
 const publishAsSite = async () => {
   outcome.value = 'publish running'
   const published = await $cwa.resourcesManager.updateResource({ endpoint: current.value, data: { publishedAt: 'now' } })
+  gapOnLive && focusWhenReady(() => barAction.value)
   outcome.value = published ? 'publish done' : 'publish failed'
 }
 const publish = () => asSite
