@@ -9,6 +9,9 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 - A text stays co-edited, with its editor, its caret and its focus, when the first save after a Publish with Edit live version on makes its draft ([#55](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/55)).
 - A text taken off the page and put back within 2 s, as a site does when its own Publish moves it from the draft to the live version, keeps the keys held for it and those pressed meanwhile, types them once each at its caret, and takes the focus back unless it moved to another field ([#55](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/55)).
 - A text off the page while the module's bar takes the empty focus, or put back but not yet editable, keeps the keys pressed meanwhile from the bar and takes the focus back from it, unless you clicked or tabbed elsewhere ([#56](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/56)).
+- A text just put on the page, by a page load or its own Publish, takes a click and the focus before it has joined its shared text, read-only, and types the keys pressed then at the click once it has ([#58](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/58)).
+- The arrows and Escape pressed while a text off the page holds the keys for it no longer reach the page control holding the focus meanwhile, such as the module's bar ([#58](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/58)).
+- A text deselected before it has joined keeps the keys typed into it until they are in, and shows no formatting menus or text panel until it can apply them ([#58](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/58)).
 
 ## [0.1.0-beta.1] - 2026-12-30
 

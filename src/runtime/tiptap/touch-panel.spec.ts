@@ -102,6 +102,19 @@ describe('the text panel: when it shows', () => {
     expect([title(), menus(wrapper)]).toEqual(['Text', [false, false]])
   })
 
+  test('the text tapped before its join opens no panel, whose buttons its lock would drop, and opens it once joined, with the focus kept', async () => {
+    sessions.timing.joinMs = 100
+    const { editor, title, tap } = await show(undefined, { shared: true })
+    const alone = editor()
+    await tap({ from: 1, to: 6 })
+    const before = title()
+
+    await vi.waitFor(() => expect(editor() !== alone && editor().isFocused).toBe(true))
+    await settled()
+
+    expect([before, title()]).toEqual([undefined, 'Text'])
+  })
+
   test('with a mouse the menus stay and no panel opens', async () => {
     const { wrapper, title, tap } = await show(undefined, { touch: false })
     await tap()
