@@ -10,6 +10,8 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
+- A Delete, Publish or change from outside whose HTML the API stores in its own form no longer writes that text again, so deleting a draft no longer makes a new draft identical to the live text ([#41](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/41)).
+- Keep mine on keys held through someone else's Delete puts only those keys into the text as it is by then, so words others typed since stay ([#41](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/41)).
 - Keys pressed while someone else deletes the draft are shown in the conflict message instead of going in, so the draft comes back only if you choose Keep mine ([#40](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/40)).
 - Keys held during an operation are kept when a second lock comes before the unlock, as when a reconnect is locked by the same operation ([#40](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/40)).
 - Keys typed while a window rejoins its text, such as just after a server restart, stay where they were typed instead of jumping to the end of the line, and keys pressed before the editor is ready go in first and show in the conflict message [#35](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/35)
