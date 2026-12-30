@@ -141,7 +141,7 @@ import { Highlight } from '@tiptap/extension-highlight'
 
 export default defineCwaTipTapConfig({
   extensions: [Highlight],
-  toStoredHtml: html => html.replaceAll('<blockquote>', '<blockquote class="quote">'),
+  toStoredHtml: html => html.replaceAll('<br>', '<br />'),
 })
 ```
 
@@ -244,7 +244,8 @@ The text stays read-only in your window until you choose. Anyone who had nothing
 - When two people erase the same words at once and the one whose erase took them out is then refused, the other isn't named for it.
 - During a rolling deploy that adds `NUXT_CWA_CONTRIBUTORS_KEY`, saves sent through a server that doesn't have it yet name only who saved.
 - Closing the page, or moving away, before you answer **Keep mine** or **Use theirs** loses your unsaved words.
-- Typing pauses while a Publish, Delete, Restore or Keep mine runs: about 2 seconds, and longer on a slow API. Keys you press meanwhile are kept and go in once it is done, except during a Delete started elsewhere, when they are shown in the conflict message.
+- Typing pauses while a Publish, Delete, Restore or Keep mine runs: about 2 seconds, and longer on a slow API. Keys you press meanwhile are kept and go in once it is done, except during a Delete started in another tab or browser, when they are shown in the conflict message.
+- A tab knows its own Publish, Delete, Restore and Keep mine by the ID it gave them. Another editor of the text who starts one under an ID the tab used before a new server took the text over makes the tab take it as its own: it shows no notice for it, and keys it held through a Delete go into the text instead of the conflict message.
 - Keys pressed while a Publish or Restore is starting go in at the nearest place in the new text, which can be inside a word.
 - A Restore from a page that hasn't opened the text in an editor since you signed in reaches the others as a change from outside: anyone with unsaved words is shown them in the conflict message instead of having them saved first.
 - A text you leave while a Publish, Delete or Restore holds it stays connected until that is done and you've answered any conflict message. If the connection drops meanwhile, it keeps trying to reconnect, and says so, until it can put your keys in, or, after a Delete, show them in the conflict message.
@@ -263,6 +264,9 @@ The text stays read-only in your window until you choose. Anyone who had nothing
 - On a site run on several servers, editing pauses on a server that can't reach Redis until Redis is back: its editors join again and again, and after 20 seconds are read-only with *The server for this text can't be reached.* What they typed stays on screen. The server warns when Redis goes and when it is back.
 - Changing `NUXT_CWA_COLLABORATION_SECRET` starts each shared text again from its saved HTML the next time it is opened. During a rolling deploy that changes it, servers on the old and new value can't read each other's records, so a text open across both can be rebuilt more than once, and anyone with unsaved words then is shown them. Change it only with every server stopped, or keep it.
 - A single change over 1 MB, such as a very large paste, is refused.
+- HTML the editor can't hold, such as an element or attribute none of its extensions reads, is removed from a text the first time it is saved from the editor; History keeps the earlier version. The editor keeps `class` and `title` but takes neither from a paste, even one copied from the same text. Add an extension for anything else your site writes through the API.
+- The first time a text whose HTML from the API has a `class` or `title` loads after you deploy this version, everyone in it is shown that it was changed outside the editor, as the editor takes in what it used to drop.
+- During a rolling deploy, or in a window opened before it until it is reloaded, typing in a paragraph or list removes its `class` and `title` again. History keeps them.
 - Words not yet saved in a window joined more than a week ago, which then loses its connection, are shown to you to keep rather than put back by themselves.
 - A text keeps its whole history while it is edited. Once that passes 1 MB, it is rebuilt from the saved HTML the next time someone opens the text after nobody had it open; anyone with the page still open then joins the rebuilt text. A text someone always has open keeps growing, on the server and in each window that has it open, and at 8 MB its saves fail and the server logs it.
 - With WebSocket support on, Nitro's Node server accepts a WebSocket upgrade on any path. Only `/_cwa/collaboration` does anything with it.

@@ -4,6 +4,7 @@ import * as Y from 'yjs'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
 import type { Conflict } from './contracts'
 import type { Messages } from './protocol'
+import { newOpId } from './socket'
 
 export interface ConflictDeps {
   saver: () => Pick<CwaFieldSaver, 'conflict' | 'resolved'>
@@ -14,9 +15,6 @@ export interface ConflictDeps {
 }
 
 interface Kept { shown: Conflict, words: Y.Doc, onto?: Uint8Array }
-
-let opCount = 0
-const newOpId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}-${++opCount}`
 
 export function useConflict({ saver, room, copy, tookTheirs, started }: ConflictDeps) {
   const conflict = shallowRef<Conflict>()

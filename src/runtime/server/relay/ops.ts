@@ -98,8 +98,8 @@ export function createRelayOps({ server, clock, conns, docOf, send, tell, close,
     const doc = docOf(message.room)
     doc && unlockInto(doc, message.edit)
     await flush(message.room).catch(() => {})
-    const { opId, ops, changed, sv, edit, base, takeOut, prior, notice, deleted, actor } = message
-    conns().filter(conn => conn.open && (!conn.doc || conn.room === message.room)).forEach(conn => tell(conn.id, { type: 'unlock', opId, ops, changed, sv, edit, base, takeOut, prior, ...(notice && conn.id !== actor && { notice }), ...(deleted && conn.id !== actor && { deleted }) }))
+    const { opId, ops, changed, sv, edit, base, takeOut, prior, notice, deleted } = message
+    conns().filter(conn => conn.open && (!conn.doc || conn.room === message.room)).forEach(conn => tell(conn.id, { type: 'unlock', opId, ops, changed, sv, edit, base, takeOut, prior, ...(notice && { notice }), ...(deleted && { deleted }) }))
     if (counts) {
       end(opId)
       starts.delete(opId)

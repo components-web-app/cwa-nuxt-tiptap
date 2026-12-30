@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { API, LOCKED, START, conflict, control, count, editor, expect, field, fieldState, held, holdActions, notice, outcome, plain, releaseActions, restore, stored, test, text, version } from './fixtures'
+import { API, LOCKED, START, conflict, control, count, editor, expect, field, fieldState, held, holdActions, networkOf, notice, outcome, plain, releaseActions, restore, stored, test, text, version } from './fixtures'
 import { hashText } from '../../src/runtime/server/text/hash'
 import { DELETED_DRAFT, deleteDraft, done, edit, everyStored, expectEditable, inOrder, problems, publishNow, typeAtEnd, watch } from './scenarios'
 
@@ -740,8 +740,33 @@ test('sbp delete, Keep mine after the deleter typed at the held caret: keys held
   expect([plain(await stored()), counted(await text(a), words), counted(await text(b), words), await conflict(a).count(), errors]).toEqual(['First line L d01z d02z d03zqa01zast', onceEach, onceEach, 0, []])
 })
 
+const OWN_DROPS = [['it says the Delete is done', '"type":"done"', false], ['it is told to go', '"type":"go"', true]] as const
+
+for (const [when, passed, first] of OWN_DROPS) {
+  test(`sbp delete, own after a drop: keys the deleter types while its own Delete runs, its connection dropping once ${when}, go into the live text and are stored once each, with no conflict message and no notice, while another tab keeps the text open`, async ({ site, open }) => {
+    const [a, b] = [await open(site, { path: STATES, cuttable: true }), await open(site, { path: STATES })]
+    const errors = [...problems(a, DELETED_DRAFT), ...problems(b, DELETED_DRAFT)]
+    await draftWith(b, 'warm')
+    await expect(version(a)).toHaveText('Draft', { timeout: 20_000 })
+    const states = await watch(a)
+    first && networkOf(a).dropAfter(passed)
+    await holdActions(a)
+    await deleteDraft(a)
+    await expect(held(a)).toBeVisible({ timeout: 10_000 })
+    const during = ['d01z', 'd02z', 'd03z']
+    await typeAtEnd(a, during.map(word => ` ${word}`).join(''))
+    first || networkOf(a).dropAfter(passed)
+    await releaseActions(a)
+
+    await expect.poll(() => once(during), { timeout: 20_000 }).toEqual(during.map(() => 1))
+    await a.waitForTimeout(2_000)
+    const seen = await states()
+    expect([seen.some(state => state.conflict), seen.filter(state => /(Deleted|Published|Restored) by/.test(state.notices)).length, plain(await stored()).includes('warm'), inOrder(plain(await stored()), during), await conflict(a).count(), errors]).toEqual([false, 0, false, [], 0, []])
+  })
+}
+
 for (const answer of ['Keep mine', 'Use theirs'] as const) {
-  test(`sbp delete while selected, ${answer}: a window whose text stays selected through another's Delete of its draft, its editor moving to the live text, is not editable and not focused while the conflict message shows, so no key pressed then seems taken, still shows the other's typing with no caret of its own there, and after ${answer} the words it types land in the text and the store once each`, async ({ site, open }) => {
+  test(`sbp delete while selected, ${answer}: a window whose text stays selected through another's Delete of its draft, its editor moving to the live text, is not editable and not focused while the conflict message shows, so no key pressed then seems taken, still shows the other's typing with no caret of its own there, and after ${answer} the words it types straight away, without clicking back in, land in the text and the store once each and in order`, async ({ site, open }) => {
     await control({ reset: { drafts: true, live: { html: APART } }, set: { reword: 'none' } })
     const [a, b] = [await open(site, { path: STATES }), await open(site, { path: STATES })]
     const errors = [...problems(a, DELETED_DRAFT), ...problems(b, DELETED_DRAFT)]
@@ -770,14 +795,14 @@ for (const answer of ['Keep mine', 'Use theirs'] as const) {
     await a.getByRole('button', { name: answer }).click()
     await expect(conflict(a)).toHaveCount(0, { timeout: 20_000 })
     const after = ['a01z', 'a02z', 'a03z']
-    await typeAtEnd(a, after.map(word => ` ${word}`).join(''))
+    await a.keyboard.type(after.map(word => ` ${word}`).join(''), { delay: 40 })
 
     const landed = [...(answer === 'Keep mine' ? during : []), ...theirs, ...after]
     await expect.poll(() => once(landed), { timeout: 20_000 }).toEqual(landed.map(() => 1))
     await a.waitForTimeout(2_000)
     const words = [...during, ...meanwhile, ...theirs, ...after]
     const onceEach = words.map(word => landed.includes(word) ? 1 : 0)
-    expect([whileShown, typedMeanwhile, counted(plain(await stored()), words), counted(await text(a), words), counted(await text(b), words), await conflict(a).count(), errors]).toEqual([['false', false], [[0, 0, 0], [0, 0, 0]], onceEach, onceEach, onceEach, 0, []])
+    expect([whileShown, typedMeanwhile, counted(plain(await stored()), words), counted(await text(a), words), counted(await text(b), words), inOrder(plain(await stored()), after.map(word => ` ${word}`)), await conflict(a).count(), errors]).toEqual([['false', false], [[0, 0, 0], [0, 0, 0]], onceEach, onceEach, onceEach, [], 0, []])
   })
 }
 
@@ -810,6 +835,63 @@ test('sbp restore: a restore from a window whose editor on the text has closed, 
   const saved = plain(String(writes.slice(0, restoredAt).filter((write: { html?: string }) => write.html).at(-1)?.html))
   const before = words.slice(0, lockedAt - 1)
   expect([before.filter(word => !saved.includes(word)), plain(await stored()).includes('Restored text'), await conflict(b).count(), errors]).toEqual([[], true, 0, []])
+})
+
+const LONG = '<p>The quick brown fox jumps over the lazy dog while the farmer counts his sheep in the valley below the old stone bridge.</p><p>Every morning the baker opens her shop at six and sells warm bread to the people walking past on their way to the station.</p>'
+const shownText = (html: string) => html.replace(/<[^>]+>/g, '')
+
+async function watchLock(page: Page) {
+  await page.evaluate((locked) => {
+    const seen = window as unknown as { keys: number, lock: { at: number, until?: number } | undefined }
+    seen.keys = 0
+    window.addEventListener('keydown', () => seen.keys++, true)
+    new MutationObserver(() => {
+      const shown = [...document.querySelectorAll('[role="status"]')].some(status => status.textContent?.includes(locked))
+      shown && !seen.lock && (seen.lock = { at: seen.keys })
+      !shown && seen.lock && seen.lock.until === undefined && (seen.lock.until = seen.keys)
+    }).observe(document.body, { subtree: true, childList: true, characterData: true })
+  }, LOCKED)
+  return () => page.evaluate(() => (window as unknown as { lock?: { at: number, until?: number } }).lock)
+}
+
+test('sbp restore caret: keys another person types at the end of the text while a Restore runs all land in order at the end of the restored text, never inside a word earlier in it, those held by the lock at the unlock, and both windows and the store agree character for character', async ({ site, open }) => {
+  await control({ reset: { drafts: true, live: { html: LONG } }, set: { reword: 'none' } })
+  const [a, b] = [await open(site, { path: STATES }), await open(site, { path: STATES })]
+  const errors = [...problems(a), ...problems(b)]
+  await a.waitForTimeout(1_000)
+  const earlier = await stored()
+  await typeAtEnd(b, ' BEFORERESTORE')
+  await expect.poll(stored, { timeout: 20_000 }).toContain('BEFORERESTORE')
+  await expect.poll(() => text(a), { timeout: 20_000 }).toContain('BEFORERESTORE')
+  const lock = await watchLock(b)
+  const typed = ' RW1 RW2 RW3 RW4 RW5 RW6 RW7 RW8'
+  const typing = (async () => {
+    for (const key of typed) {
+      await b.keyboard.type(key)
+      await b.waitForTimeout(150)
+    }
+  })()
+  await a.waitForTimeout(1_000)
+  await holdActions(a)
+  await restore(a, earlier)
+  await expect(held(b)).toBeVisible({ timeout: 10_000 })
+  await a.waitForTimeout(1_000)
+  await releaseActions(a)
+  await typing
+
+  await expect(outcome(a)).toHaveText('restore done', { timeout: 20_000 })
+  await expect(notice(b)).toHaveText('Restored by admin', { timeout: 20_000 })
+  const restored = shownText(earlier)
+  const after = (found: string) => found.startsWith(restored) ? found.slice(restored.length) : `NOT AT THE END: ${found}`
+  await expect.poll(async () => shownText(await stored()), { timeout: 20_000 }).toMatch(/RW8$/)
+  await b.waitForTimeout(2_000)
+  const { writes } = await control()
+  const restoredAt = writes.findIndex((write: { html?: string }) => write.html === earlier)
+  const saved = shownText(String(writes.slice(0, restoredAt).filter((write: { html?: string }) => write.html).at(-1)?.html))
+  const savedFirst = saved.slice(saved.indexOf('BEFORERESTORE') + 'BEFORERESTORE'.length)
+  const final = shownText(await stored())
+  const locked = await lock()
+  expect([savedFirst + after(final), await text(a), await text(b), !!locked && savedFirst.length <= locked.at && locked.at < (locked.until ?? 0), await conflict(b).count(), errors]).toEqual([typed, final, final, true, 0, []])
 })
 
 test('sbp keep mine: keys held while a change from outside runs are in the conflict message, and Keep mine stores them after the words before, once each, and closes the message for good', async ({ site, open }) => {
