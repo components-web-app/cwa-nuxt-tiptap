@@ -4,12 +4,11 @@ import * as Y from 'yjs'
 import { copyOf } from '../../co-editing/copy'
 import type { Html, OwnerTexts } from '../owner/core'
 import { ISSUED_FROM } from '../access/grants'
-import { forkAt } from './fork'
+import { ABOVE_SEEDS, forkAt } from './fork'
 import { holdsAll } from './holds'
 
 export type KeysOnto = { update: Uint8Array } | 'held' | undefined
 
-const ABOVE_SEEDS = 2 ** 32
 const SPAN = BigInt(ISSUED_FROM - ABOVE_SEEDS)
 
 function idFor(onto: Uint8Array, snapshot: Y.Snapshot, html: Html) {

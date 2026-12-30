@@ -1,4 +1,4 @@
-// Keep mine: puts the text a window held at the lock back into the room as an edit for everyone, saved as that person, with "X kept their version", or, for keys held through a Delete that name the text they were typed onto, only those keys onto the text as it is now, falling back to the whole text when they can't go in that way, or, for a window's own update, only that update and any keys typed onto the text with it in, failing as unplaced when they can't go in, unless the window decided it before the last op's edit reached it, a whole text before a Delete since, or before a change from outside its first save met.
+// Keep mine: puts the text a window held at the lock back into the room as an edit for everyone, saved as that person, with "X kept their version", or, for keys held through a Delete that name the text they were typed onto, only those keys onto the text as it is now, falling back to the whole text when they can't go in that way, or, for a window's own update, only that update and any keys typed onto the text with it in, failing as unplaced when they can't go in, unless the window decided it before the last op's edit reached it, a whole text before a Delete since, or naming no op count after any, or before a change from outside its first save met.
 import * as Y from 'yjs'
 import { copyOf } from '../../../co-editing/copy'
 import { anyDeleted } from '../../../co-editing/delete-sets'
@@ -34,7 +34,8 @@ export function missed(seen: Uint8Array, last: Edited | undefined) {
 }
 
 export function deletedSince(op: KeepOp, deletes: readonly DeletedAt[]) {
-  return !op.onto && !op.own && op.at !== undefined && deletes.some(one => one.ops > op.at!)
+  const at = op.at ?? 0
+  return !op.onto && !op.own && deletes.some(one => one.ops > at)
 }
 
 function withOwn(room: Y.Doc, own: Uint8Array, onto: Uint8Array | undefined, html: Html, texts: Pick<OwnerTexts, 'replace'>): KeysOnto {

@@ -8,7 +8,7 @@ import { createPipeline } from '../pipeline'
 import { DELETED_SINCE, MISSED_AN_OP, UNPLACED } from '../../../co-editing/protocol'
 import { ownChanges } from '../../../co-editing/own-changes'
 import { acceptedIfWhole } from '../../text/update-guard'
-import { newClientId } from '../../access/grants'
+import { ISSUED_FROM, newClientId } from '../../access/grants'
 
 function typeKeys(typist: { type: (html: string) => void }, before: string, keys: string, after: string) {
   ;[...keys].forEach((_, at) => typist.type(`<p>${before}${keys.slice(0, at + 1)}${after}</p>`))
@@ -365,9 +365,9 @@ describe('keep mine', () => {
   })
 
   describe('after a Delete', () => {
-    function deleted() {
-      const made = ready({ draft: DRAFT, html: '<p>Draft words</p>', servers: ['a', 'b'] })
-      made.world.api.set(LIVE, { draft: false, version: 4, html: '<p>Live</p>' })
+    function deleted(html = '<p>Draft words</p>', live = '<p>Live</p>') {
+      const made = ready({ draft: DRAFT, html, servers: ['a', 'b'] })
+      made.world.api.set(LIVE, { draft: false, version: 4, html: live })
       made.world.onGo = (opId, person) => {
         made.world.api.delete(DRAFT)
         made.world.done(opId, true, person)
@@ -384,6 +384,30 @@ describe('keep mine', () => {
       await world.advance(2000)
 
       expect([world.html(), world.of('lock').map(({ opId }) => opId), world.of('fail').map(({ opId, reason }) => [opId, reason])]).toEqual(['<p>Live</p>', ['delete-1'], [['keep-1', DELETED_SINCE]]])
+    })
+
+    test('own typing just after draft words the Delete rewrote goes in after the live words put there, never inside them', async () => {
+      const { world } = deleted('<p>Hello brave world</p>', '<p>Hello bold world</p>')
+      const typed = docOf(Y.encodeStateAsUpdate(world.doc))
+      typed.clientID = ISSUED_FROM
+      ;((typed.getXmlFragment('default').get(0) as Y.XmlElement).get(0) as Y.XmlText).insert(11, ' new')
+      const own = Y.encodeStateAsUpdate(typed, Y.encodeStateVector(world.doc))
+      world.start(deleteDraft(), { opId: 'delete-1' })
+      await world.advance(2000)
+      world.start({ ...keepOf('<p>Hello bold new world</p>', world.room.saved.y), seen: seenIn(world), own }, { opId: 'keep-1', server: 'b', conn: 'b-keeper' })
+      await world.advance(2000)
+
+      expect([world.html(), world.of('fail')]).toEqual(['<p>Hello bold new world</p>', []])
+    })
+
+    test('a keep of the whole text that names no op count is taken as decided before every Delete, so it fails with no lock', async () => {
+      const { world } = deleted()
+      world.start(deleteDraft(), { opId: 'delete-1' })
+      await world.advance(2000)
+      world.start({ ...keepOf('<p>Draft words mine</p>', world.room.saved.y), seen: seenIn(world) }, { opId: 'keep-1', server: 'b', conn: 'b-keeper' })
+      await world.advance(2000)
+
+      expect([world.html(), world.of('fail').map(({ opId, reason }) => [opId, reason])]).toEqual(['<p>Live</p>', [['keep-1', DELETED_SINCE]]])
     })
 
     test.each([
