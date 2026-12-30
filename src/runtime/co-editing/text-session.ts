@@ -1,4 +1,4 @@
-// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under and, while there is room, of the one its editor still types under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, locks and unlocks with each op, takes no notice or Delete from an op its tab started, checks its words at an unlock whose lock never came without unlocking anything, and shows the conflict message when a change lost a window's own words or the room would not take them, or, in place of putting them in, when keys held through a Delete type something, with the text they were typed onto, and, after a Delete, at its unlock or one learned of only at a rejoin, only its own changes go in by Keep mine, so a deleted draft never comes back, and leaves the field saying it was refused or can't reach the server when a message closes.
+// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under and, while there is room, of the one its editor still types under, and then of those an open message's own words were typed under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, locks and unlocks with each op, takes no notice or Delete from an op its tab started, checks its words at an unlock whose lock never came without unlocking anything, and shows the conflict message when a change lost a window's own words or the room would not take them, or, in place of putting them in, when keys held through a Delete type something, with the text they were typed onto, and, after a Delete, at its unlock or one learned of only at a rejoin, only its own changes go in by Keep mine, so a deleted draft never comes back, and leaves the field saying it was refused or can't reach the server when a message closes.
 import { ref, shallowRef, watch } from 'vue'
 import { WebSocketStatus } from '@hocuspocus/provider'
 import * as Y from 'yjs'
@@ -20,7 +20,7 @@ import { windowLock } from './lock'
 import { encodeMessage, MISSED_AN_OP } from './protocol'
 import type { Messages } from './protocol'
 import { serverSaves } from './saves'
-import { pairOf } from './shared-text'
+import { MAX_EDITOR_IDS, pairOf } from './shared-text'
 import { askEditorId, connected, genOf, grantOf, JOIN_MS, keepGrant, noteGen, onSocket, startedHere } from './socket'
 import type { IdAnswer } from './socket'
 
@@ -282,7 +282,9 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
 
   function namedIds() {
     const built = fence.built()
-    return built ? writtenUnder(built.own, built.doc, fence.base()) : []
+    const written = built ? writtenUnder(built.own, built.doc, fence.base()) : []
+    const kept = conflicts.ownIds().filter(id => !written.includes(id))
+    return [...written, ...kept].slice(0, MAX_EDITOR_IDS - 1)
   }
 
   function roomAt(doc: Y.Doc, unlock: Unlock) {

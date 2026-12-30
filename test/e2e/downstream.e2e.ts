@@ -229,6 +229,30 @@ test('keep mine after a Delete by another person, in a window whose typing never
   expect([shown, await stored(), (await everyStored()).includes('DR4567'), errors]).toEqual([['FirstLast', ['Keep mine', 'Use theirs', 'Copy']], '<p>First mine4567</p><p>Last</p>', false, []])
 })
 
+test('keep mine after a Delete by another person, chosen after the window reconnects while its message is open, puts in only its own typing beside what others typed since', async ({ site, open }) => {
+  const [a, b] = [await open(site, { path: STATES, user: 'other' }), await open(site, { path: STATES, cuttable: true })]
+  const errors = [...problems(a, DELETED_DRAFT), ...problems(b, DELETED_DRAFT)]
+  await draftWith(b, 'DR4567')
+  await expect(editor(a)).toContainText('DR4567')
+  networkOf(b).mute()
+  await typeAtEnd(b, ' mine4567', 40, 0)
+  networkOf(b).on()
+  await deleteDraft(a)
+  await expect(version(a)).toHaveText('Live', { timeout: 20_000 })
+  await expect(conflict(b)).toContainText('Deleted by other', { timeout: 40_000 })
+
+  networkOf(b).dropAfter('"type":"saved"')
+  await typeAtEnd(a, ' theirs4567', 40, 1)
+  await expect.poll(stored, { timeout: 20_000 }).toContain('theirs4567')
+  await expect(conflict(b)).toContainText('Deleted by other')
+  await b.waitForTimeout(3000)
+  await b.getByRole('button', { name: 'Keep mine' }).click()
+  await expect.poll(stored, { timeout: 20_000 }).toContain('mine4567')
+  await expect(conflict(b)).toBeHidden({ timeout: 20_000 })
+
+  expect([await stored(), (await everyStored()).includes('DR4567'), errors]).toEqual(['<p>First mine4567</p><p>Last theirs4567</p>', false, []])
+})
+
 test('a Delete by another person that removes a connected window\'s words no save held, as when its first save met a change from outside, offers that window only Use theirs and Copy, and Use theirs never brings the deleted draft back', async ({ site, open }) => {
   const [a, b] = [await open(site, { path: STATES, user: 'other' }), await open(site, { path: STATES, cuttable: true })]
   const errors = [...problems(a, DELETED_DRAFT), ...problems(b, DELETED_DRAFT)]

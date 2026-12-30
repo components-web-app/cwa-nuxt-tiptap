@@ -32,6 +32,8 @@ afterEach(() => {
 
 const sent = (window: SessionWindow, type: string) => server.heardFrom(window.provider()).filter(message => message.type === type)
 
+const pairFor = (id: number) => `${id}.1800000000000.g${id}`
+
 async function startedHere(window: SessionWindow, name: 'publish' | 'delete' | 'restore') {
   const actions: Record<typeof name, Action> = {
     publish: { name: 'publish', iri: LIVE, targetIri: LIVE },
@@ -1037,7 +1039,6 @@ describe('a join to a room holding items it can\'t place yet', () => {
 
 describe('the editor IDs a join names', () => {
   const FIRST = 2 ** 53 - 10_000
-  const pairFor = (id: number) => `${id}.1800000000000.g${id}`
   const named = (window: SessionWindow) => window.provider().tokens.at(-1)!.split(',').map(pair => Number(pair.split('.')[0])).sort()
 
   test('a join first asks the server for its editor ID, for its text and gen, and its fresh doc and caret write under that ID, the one its token names', async () => {
@@ -2668,6 +2669,21 @@ describe('Keep mine after a Delete seen on rejoining', () => {
     await window.settle()
 
     expect(window.session.conflict.value?.notice).toBe('Deleted by Cat')
+  })
+
+  test('Keep mine of own typing after a reconnect while its message is open names the editor IDs it was typed under, so it goes in with only that window\'s words', async () => {
+    const window = await away()
+    const shown = window.session.conflict.value
+    server.socket().drop()
+    server.socket().back()
+    await window.settle(HELLO_MS)
+
+    await window.session.keepMine()
+    await window.settle()
+    const { op } = keepSent(window)
+    Y.applyUpdate(owner(), op.own!)
+
+    expect([shown, window.session.conflict.value, new Set(Y.decodeUpdate(op.own!).structs.map(struct => struct.id.client)), server.text(room()), window.provider().tokens.at(-1)!.split(',').at(-1)]).toEqual([{ text: 'Live mine', notice: DELETED }, undefined, new Set([window.builds[0]!.join.doc.clientID]), 'Live mine', pairFor(window.builds[0]!.join.doc.clientID)])
   })
 
   test('Keep mine of own typing that fails as unplaced shows the words again with Use theirs and Copy only', async () => {
