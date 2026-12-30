@@ -4,6 +4,12 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
+## [0.1.0-beta.1] - 2026-12-30
+
+### Changed
+
+- Needs `@cwa/nuxt` 2.0.0-beta.3 or later, whose selection follows to the live version when someone else deletes the draft you have selected. History needs the API Components Bundle 2.0.0-beta.5 [#49](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/49)
+
 ### Added
 
 - An edge build of `main`, `@cwa/nuxt-tiptap-edge`, published by CI on every push that passes, to try fixes before a release [#34](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/34)
