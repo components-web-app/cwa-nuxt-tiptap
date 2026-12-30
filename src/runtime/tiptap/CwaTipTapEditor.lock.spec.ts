@@ -441,6 +441,33 @@ describe('CwaTipTapEditor rebuilt on a new join', () => {
     expect(editor().state.selection.from).toBe(11)
   })
 
+  test('keys held through a lock across a rejoin whose unlock comes as the editor is rebuilt go in, in order, once each, after the letter the caret was after, in the room too', async () => {
+    const { editor, fake, lock, press } = await locked('<p>Hello there</p>', 6)
+    await lock()
+    ;['a', 'b'].forEach(key => press(key))
+    sessions.timing.afterBuild = () => fake.unlock()
+
+    await rejoined(editor, fake, () => sessions.typeElsewhere(TEXT, 'Oh ', 0))
+
+    await vi.waitFor(() => expect([editor().getText(), sessions.text(TEXT)]).toEqual(['Oh Helloab there', 'Oh Helloab there']))
+    expect(editor().state.selection.from).toBe(11)
+  })
+
+  test('keys held through a lock long after a rebuild that could not take the focus back go in at the caret placed since', async () => {
+    const { editor, fake, lock, press } = await locked('<p>Hello there</p>', 6)
+    const bar = document.body.appendChild(document.createElement('button'))
+    sessions.timing.afterBuild = () => bar.focus()
+
+    await rejoined(editor, fake, () => {})
+    editor().commands.setTextSelection(3)
+    editor().view.focus()
+    await lock()
+    ;['a', 'b'].forEach(key => press(key))
+    fake.unlock()
+
+    await vi.waitFor(() => expect([editor().getText(), sessions.text(TEXT)]).toEqual(['Heabllo there', 'Heabllo there']))
+  })
+
   test('a rejoin with nothing changed leaves the selection as it was', async () => {
     const { editor, fake } = await locked('<p>Hello there</p>')
     editor().commands.setTextSelection({ from: 3, to: 9 })

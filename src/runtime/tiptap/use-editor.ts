@@ -1,4 +1,4 @@
-// Builds the field's TipTap editor, on a join's copy of the text or alone on the field's model, keeping the focus, and the caret after the same characters, put there once, when it is built again, so keys typed before it is ready stay where they went, and reading the browser's caret before each message from the room.
+// Builds the field's TipTap editor, on a join's copy of the text or alone on the field's model, keeping the focus, and the caret after the same characters, put there once, when it is built again, and at once when asked before it is ready, so keys typed or replayed before it is ready stay where they went, and reading the browser's caret before each message from the room.
 import { Placeholder } from '@tiptap/extensions'
 import { Collaboration } from '@tiptap/extension-collaboration'
 import { CollaborationCaret } from '@tiptap/extension-collaboration-caret'
@@ -35,6 +35,7 @@ export function useEditorBuild({ html, site, classes, editable, locked, shownLoc
   const editor = shallowRef<Editor>()
   const editorKey = ref(0)
   const builtOn = shallowRef<Join>()
+  let placeNow = () => {}
   const textSchema = getSchema([...textExtensions(true), ...site.extensions])
   const aloneExtensions = [...textExtensions(false), ...site.extensions]
 
@@ -79,7 +80,7 @@ export function useEditorBuild({ html, site, classes, editable, locked, shownLoc
   function build(join?: Join, wantsFocus = false, keys?: HeldKeys) {
     const previous = live()
     const focus = (wantsFocus || !!previous?.view.hasFocus()) && !focusTaken(element()) && !besideClicked(element())
-    const caret = caretKept(previous, focus)
+    let caret = caretKept(previous, focus)
     let rendered = !join
     let settled = false
     let unreadCaret: (() => void) | undefined
@@ -110,6 +111,12 @@ export function useEditorBuild({ html, site, classes, editable, locked, shownLoc
     })
     editor.value = made
     editorKey.value++
+    placeNow = () => {
+      if (!made.isInitialized) {
+        place(made, caret)
+        caret = undefined
+      }
+    }
     previous && nextTick(() => nextTick(() => {
       previous.destroy()
       editor.value === made && settleOnce(made)
@@ -129,6 +136,7 @@ export function useEditorBuild({ html, site, classes, editable, locked, shownLoc
     element,
     live,
     build,
+    placeCaret: () => placeNow(),
     textOf: (doc: Y.Doc) => textOfNode(yXmlFragmentToProseMirrorRootNode(doc.getXmlFragment('default'), textSchema)),
     clearUndo: () => live() && yUndoPluginKey.getState(live()!.state)?.undoManager.clear(),
     setEditable: () => {
