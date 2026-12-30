@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
 import { decodeMessage } from '../../co-editing/protocol'
+import { ownChanges } from '../../co-editing/own-changes'
 import { createOwnerSite, LIVE, SITE } from '../../../../test/utils/owner-site'
 import { answersLocks } from '../../../../test/utils/owner-ops'
-import type { Call, OwnerSite } from '../../../../test/utils/owner-site'
+import type { Call, OwnerSite, Window } from '../../../../test/utils/owner-site'
 import { connectionOf, connectionOrigin, REDIS } from '../../../../test/utils/fake-rooms'
 import { acceptedIfWhole } from '../text/update-guard'
 import { personKey } from '../access/access'
@@ -28,6 +29,58 @@ async function ready(servers = ['a', 'b']) {
 
 const savedAs = (cookie: string) => ({ url, request }: Call) => !url.includes('/_/collaboration_states') && request.method === 'PATCH' && request.headers.cookie === cookie
 
+describe('a typist the API could not confirm', () => {
+  test('has their unsaved typing taken out of the text, keeping everyone else\'s, and is closed to join again', async () => {
+    const { site, alice, bob } = await ready()
+    bob.type('unsure')
+    alice.type('good')
+    await site.advance(100)
+
+    bob.unconfirmed()
+    await site.advance(10_000)
+
+    expect([site.stored()?.includes('unsure'), site.stored()?.includes('good'), site.projected(), bob.closed, site.texts.toHtml(alice.roomDoc())?.includes('unsure')]).toEqual([false, true, site.stored(), 'closed', false])
+  })
+
+  test('joins again once the API answers, every copy of the text ending alike without their taken-out words, which their window finds removed in the doc it is greeted on', async () => {
+    const { site, alice, bob } = await ready()
+    const own = ownChanges(bob.doc, origin => origin !== null)
+    bob.type('unsure')
+    alice.type('good')
+    await site.advance(100)
+    bob.unconfirmed()
+    await site.advance(10_000)
+
+    const back = answersLocks(await site.open('b', 'bob', { ids: [bob.doc.clientID] }))
+    back.send({ type: 'hello' })
+    await site.advance(1000)
+    const hello = back.inbox.find(message => message.type === 'hello')
+    const copies = [alice.html(), back.html(), site.texts.toHtml(alice.roomDoc()), site.texts.toHtml(back.roomDoc()), site.projected()]
+
+    expect([new Set(copies).size, copies[0]?.includes('good'), copies[0]?.includes('unsure'), bob.text().includes('unsure'), !!hello, own.removedIn(back.doc)]).toEqual([1, true, false, true, true, true])
+  })
+
+  test.each([
+    ['their access could not be checked', (bob: Window) => bob.unconfirmed(), 'Someone\'s access couldn\'t be checked'],
+    ['they were refused', (bob: Window) => bob.refuse(), 'Edit access removed'],
+  ])('has the others told why someone\'s typing came out, here as %s', async (_, takeOut, notice) => {
+    const { site, alice, bob } = await ready()
+    const notices: (string | undefined)[] = []
+    const answer = alice.heard!
+    alice.heard = (message) => {
+      message.type === 'unlock' && notices.push(message.notice)
+      answer(message)
+    }
+    bob.type('unsure')
+    await site.advance(100)
+
+    takeOut(bob)
+    await site.advance(10_000)
+
+    expect(notices).toEqual([notice])
+  })
+})
+
 describe('a refused typist', () => {
   test('a refused typist\'s relay tells the owner `refused(conn, clientIds, undo, seen)`', async () => {
     const { site, bob, heard } = await ready()
@@ -36,7 +89,7 @@ describe('a refused typist', () => {
     bob.refuse()
     await site.advance(100)
 
-    expect(heard.filter(({ type }) => type === 'refused').map(({ undo, seen, change, ...rest }) => [rest, undo.length > 0, seen.length > 0, change.length > 0])).toEqual([[{ type: 'refused', term: 0, server: 'b', conn: bob.id, room: bob.room, clientIds: [bob.doc.clientID], copies: [] }, true, true, true]])
+    expect(heard.filter(({ type }) => type === 'refused').map(({ undo, seen, change, ...rest }) => [rest, undo.length > 0, seen.length > 0, change.length > 0])).toEqual([[{ type: 'refused', term: 0, server: 'b', conn: bob.id, room: bob.room, clientIds: [bob.doc.clientID], copies: [], why: 'refused' }, true, true, true]])
   })
 
   test('a refused person\'s unsaved typing is undone with their own UndoManager, keeping everyone else\'s', async () => {

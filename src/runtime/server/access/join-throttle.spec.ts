@@ -1,13 +1,14 @@
 import { describe, expect, test, vi } from 'vitest'
 import { Hocuspocus } from '@hocuspocus/server'
 import { createJoinThrottle } from './join-throttle'
+import { isRefusal, Refused } from './text-of'
 
 function setUp(limit = 3) {
   let time = 0
   const throttle = createJoinThrottle({ limit, windowMs: 60_000, now: () => time })
   const api = vi.fn(async (good: boolean) => {
     if (!good) {
-      throw Object.assign(new Error('Unauthorized'), { statusCode: 401 })
+      throw new Refused(401)
     }
     return 'person'
   })
@@ -85,13 +86,27 @@ describe('joins from one address', () => {
 
     expect(await join('198.51.100.7', true, true)).toBe('in')
   })
+
+  test.each([
+    ['a server error', () => new Refused(503)],
+    ['no status', () => new Refused(0)],
+    ['no answer at all', () => new Error('down')],
+  ])('are not counted when the API could not answer, here with %s, so an outage never turns the address away', async (_, failure) => {
+    const throttle = createJoinThrottle({ limit: 300, windowMs: 60_000, now: () => 0 })
+    await times(300, () => throttle.join('198.51.100.7', async () => {
+      throw failure()
+    }, false).then(() => 'in', () => 'failed'))
+    const api = vi.fn(async () => 'person')
+
+    expect([await throttle.join('198.51.100.7', api, false), api.mock.calls.length]).toEqual(['person', 1])
+  })
 })
 
 describe('a refused join', () => {
   async function consoleOf(limit: number, tries: number) {
     const throttle = createJoinThrottle({ limit, windowMs: 60_000 })
     const hocuspocus = new Hocuspocus({ quiet: true, onAuthenticate: () => throttle.join('198.51.100.7', async () => {
-      throw new Error('Unauthorized')
+      throw new Refused(401)
     }, false) })
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     const refusals = await times(tries, () => hocuspocus.hooks('onAuthenticate', {} as never).then(() => 'in', () => 'refused'))
@@ -109,8 +124,16 @@ describe('a refused join', () => {
   test('carries the API\'s answer when it failed, and nothing when the address was over the limit', async () => {
     const { api } = setUp()
     const throttle = createJoinThrottle({ limit: 1, windowMs: 60_000 })
-    const causes = await times(2, () => throttle.join('198.51.100.7', () => api(false), false).catch((error: Error) => (error.cause as { statusCode?: number } | undefined)?.statusCode ?? 'none') as Promise<string>)
+    const causes = await times(2, () => throttle.join('198.51.100.7', () => api(false), false).catch((error: Error) => (error.cause as Refused | undefined)?.status ?? 'none') as Promise<string>)
 
     expect(causes).toEqual([401, 'none'])
+  })
+
+  test('is read as a refusal when the API refused it, and never when the address was over the limit', async () => {
+    const { api } = setUp()
+    const throttle = createJoinThrottle({ limit: 1, windowMs: 60_000 })
+    const errors = await times(2, () => throttle.join('198.51.100.7', () => api(false), false).catch(error => String(isRefusal(error))))
+
+    expect(errors).toEqual(['true', 'false'])
   })
 })

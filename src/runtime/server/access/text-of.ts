@@ -1,4 +1,4 @@
-// Asks the API, as the person who would edit it, whether they may edit a field's shared text, which text an IRI names: its published IRI, and the version an admin's read of it resolves to, which user they are, all of that for a text named by its published IRI, and whether a join that failed was refused, by the API or for failing too often, or met an API that could not answer, and whether the API itself refused the person.
+// Asks the API, as the person who would edit it, whether they may edit a field's shared text, which text an IRI names: its published IRI, and the version an admin's read of it resolves to, which user they are, all of that for a text named by its published IRI, and whether a join that failed was refused by the API, never for its address failing too often, or met an API that could not answer, and whether the API itself refused the person.
 import type { Text } from '../owner/names'
 import type { ApiFetch } from '../owner/ports'
 import { API_ORIGIN } from '../saving/api'
@@ -17,10 +17,9 @@ export const refusalStatus = (error: unknown) => ((error as { cause?: unknown } 
 
 export const refusedByApi = (error: unknown) => REFUSED.includes(refusalStatus(error))
 
-export function isRefusal(error: unknown) {
-  const cause = (error as { cause?: unknown } | undefined)?.cause
-  return cause === undefined || (cause instanceof Refused && (cause.status === undefined || REFUSALS.includes(cause.status)))
-}
+export const refuses = (failure: unknown) => failure instanceof Refused && (failure.status === undefined || REFUSALS.includes(failure.status))
+
+export const isRefusal = (error: unknown) => refuses((error as { cause?: unknown } | undefined)?.cause)
 
 export function createTextAccess(fetchOf: (site: string) => Promise<ApiFetch>) {
   async function allowedStatus(site: string, cookie: string, iri: string, field: string) {

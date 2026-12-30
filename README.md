@@ -203,7 +203,7 @@ While the server taking over a text can't reach the API, windows opened meanwhil
 
 What this design accepts, such as two people editing the same spot in the same instant, is in [Known limits](#known-limits).
 
-An admin's access is checked again every 15 seconds while they stay connected. Someone signed out in another browser, or whose access is removed, can keep receiving the text until the next check refuses them, so for up to about 15 seconds. When the API answers with an error instead, the check must fail for about 30 seconds before it closes the connection. One refusal (401 or 403) closes it, and what they typed since the last save is taken back out. Signing out with the admin's own button saves first, then closes the connection.
+An admin's access is checked again every 15 seconds while they stay connected. Someone signed out in another browser, or whose access is removed, can keep receiving the text until the next check refuses them, so for up to about 15 seconds. When the API answers with an error, or not at all, the check must fail for about 30 seconds before it closes the connection, and the editor joins again as soon as the API answers. One refusal (401 or 403) closes it, and what they typed since the last save is taken back out. Signing out with the admin's own button saves first, then closes the connection.
 
 ### A change made outside the editor
 
@@ -228,6 +228,7 @@ The text stays read-only in your window until you choose. Anyone who had nothing
 - If Redis or the server holding the text failed or stalled just before a Restore or a change from outside, someone can be shown the conflict message though none of their words was lost: words already saved, which can then appear twice, or, when they never heard that a Publish, Restore or other change had finished, unsaved words someone else erased meanwhile. History keeps them.
 - If Redis restarts just before a Publish, Delete, Restore or change from outside, typing that hadn't yet reached the server holding the text can come back into the text after it, while its writer is also shown it in the conflict message. History keeps it.
 - If Redis restarts and the server holding a text takes more than 2 seconds to load it again, as on a slow API or after a longer outage, anyone with unsaved words is shown them in the conflict message.
+- If the API can't confirm someone's access for about 30 seconds, as when it is slow or down, their words not saved yet leave the text, and they are shown them in the conflict message once the API answers again: **Keep mine** puts them back. Someone who has already left by then loses those of their words that weren't saved as they left.
 - If Redis restarts while a Publish, Delete, Restore or Keep mine is running, a change from outside made during it, such as the draft being deleted, can be undone by the unsaved words saved straight after. History keeps both.
 - A server holding the text that stalls for longer than a takeover (about 15 s) and then comes back can remove words typed meanwhile inside paragraphs it had removed, or a change made outside meanwhile, without a message.
 - Someone who leaves just as Redis drops messages between servers can have their last typing saved late, or not at all if the draft is deleted outside meanwhile.

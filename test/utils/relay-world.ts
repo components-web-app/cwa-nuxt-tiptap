@@ -1,4 +1,4 @@
-// Relays on their own for their specs: the fake Redis on a fake clock, each relay's rooms watched for changes outside room entry, an owner that only hears and speaks on the text's op channel, and windows that sync with their server's room doc, whose messages wait until their join is in as a session's inbox holds them, each closed session left as Hocuspocus would.
+// Relays on their own for their specs: the fake Redis on a fake clock, each relay's rooms watched for changes outside room entry, an owner that only hears and speaks on the text's op channel, and windows that sync with their server's room doc, whose messages wait until their join is in as a session's inbox holds them, each closed session left as Hocuspocus would, after the close or, when a spec asks, on it.
 import * as Y from 'yjs'
 import { vi } from 'vitest'
 import { decodeMessage, encodeMessage } from '../../src/runtime/co-editing/protocol'
@@ -61,7 +61,7 @@ export function typeInto(doc: Y.Doc, words: string) {
 
 export const textIn = (doc: Y.Doc) => ((doc.getXmlFragment('default').get(0) as Y.XmlElement | undefined)?.get(0) as Y.XmlText | undefined)?.toString() ?? ''
 
-export async function createRelayWorld({ servers: names = ['a'], fetch = vi.fn<ApiFetch>(async () => ({ status: 200, headers: {}, body: {} })), flush = async () => {} }: { servers?: string[], fetch?: ApiFetch, flush?: (room: string) => Promise<void> } = {}) {
+export async function createRelayWorld({ servers: names = ['a'], fetch = vi.fn<ApiFetch>(async () => ({ status: 200, headers: {}, body: {} })), flush = async () => {}, leaves = 'after' }: { servers?: string[], fetch?: ApiFetch, flush?: (room: string) => Promise<void>, leaves?: 'after' | 'on-close' } = {}) {
   const redis = createFakeRedis()
   const clock = createFakeClock(redis)
   const text: Text = { site: SITE, iri: LIVE, field: 'html' }
@@ -104,7 +104,7 @@ export async function createRelayWorld({ servers: names = ['a'], fetch = vi.fn<A
           }
           window.closed = why
           window.unlink()
-          queueMicrotask(() => relay.leave(conn))
+          leaves === 'on-close' ? relay.leave(conn) : queueMicrotask(() => relay.leave(conn))
         },
         flush,
         allowed: async () => true,

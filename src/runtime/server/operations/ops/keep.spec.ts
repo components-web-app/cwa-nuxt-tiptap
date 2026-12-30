@@ -311,6 +311,14 @@ describe('refuse', () => {
     expect([world.html(), applyUnlock(world.peers.get('b')!.doc, unlocked()!), unlocked()?.notice, world.saves.length]).toEqual(['<p>Start</p>', '<p>Start</p>', 'Edit access removed', 0])
   })
 
+  test('heard from a server that names no reason, still takes that typist\'s unsaved changes out as a refusal', async () => {
+    const { world, pipeline, unlocked, refused, undo, seen } = refusing()
+    pipeline.refuse('a1', [refused.doc.clientID], undo, seen, [], undefined)
+    await world.advance(2000)
+
+    expect([world.html(), unlocked()?.notice]).toEqual(['<p>Start</p>', 'Edit access removed'])
+  })
+
   test('takes them out even when that can\'t be saved, so no later save puts them back', async () => {
     const { world, pipeline, refused, undo, seen } = refusing()
     world.core.writeRow = async () => 'refused'

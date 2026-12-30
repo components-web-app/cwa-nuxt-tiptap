@@ -139,6 +139,13 @@
       class="cwa-tiptap-conflict"
     />
     <p
+      v-else-if="refused"
+      class="cwa-tiptap-held"
+      role="status"
+    >
+      {{ REFUSED_MESSAGE }}
+    </p>
+    <p
       v-else-if="gone"
       class="cwa-tiptap-held"
       role="status"
@@ -198,6 +205,7 @@ import { mergeConfigs } from './config'
 import { focusEnd } from './focus-end'
 import { useMarkPopover } from './mark-popover'
 import { GONE, HELD, UNREACHABLE, WAITING, conflictMessage } from './messages'
+import { REFUSED_MESSAGE } from '../co-editing/text-session'
 import { useTouchPanel } from './touch-panel'
 import { useCoEditing } from './use-co-editing'
 import { useEditorBuild } from './use-editor'
@@ -241,7 +249,7 @@ const built = useEditorBuild({
 const { editor, editorKey, element: editorElement } = built
 const coEditing = useCoEditing({ iri: () => props.iri, field: props.field, label: props.label ?? 'Content', disabled: () => !!props.disabled, readOnly: () => readOnly.value, editor: built })
 const { session, disabled, joining } = coEditing
-const { conflict, notice, gone, unreachable, ladder } = session
+const { conflict, notice, refused, gone, unreachable, ladder } = session
 const locked = session.locked
 const conflictText = computed(() => conflictMessage(conflict.value?.notice))
 const conflictBox = useTemplateRef<HTMLElement>('conflictBox')

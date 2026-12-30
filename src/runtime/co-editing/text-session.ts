@@ -1,4 +1,4 @@
-// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under and, while there is room, of the one its editor still types under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, locks and unlocks with each op, takes no notice or Delete from an op its tab started, checks its words at an unlock whose lock never came without unlocking anything, and shows the conflict message when a change lost a window's own words or the room would not take them, or, in place of putting them in, when keys held through a Delete type something, with the text they were typed onto, so a deleted draft comes back only by Keep mine and with the words typed since.
+// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one until a join is let in, and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under and, while there is room, of the one its editor still types under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, locks and unlocks with each op, takes no notice or Delete from an op its tab started, checks its words at an unlock whose lock never came without unlocking anything, and shows the conflict message when a change lost a window's own words or the room would not take them, or, in place of putting them in, when keys held through a Delete type something, with the text they were typed onto, so a deleted draft comes back only by Keep mine and with the words typed since.
 import { ref, shallowRef, watch } from 'vue'
 import { WebSocketStatus } from '@hocuspocus/provider'
 import * as Y from 'yjs'
@@ -27,7 +27,7 @@ export { JOIN_MS }
 export { COVER_MS, LOCK_EXPIRES_MS } from './lock'
 export const REFUSED_MESSAGE = 'You can no longer edit this text. Sign in again to go on.'
 export const UNREACHABLE_MESSAGE = 'The server for this text can\'t be reached.'
-const CLOSES_FORGOTTEN_MS = 30_000
+const CLOSES_FORGOTTEN_MS = 60_000
 
 type ToWindow = Messages['toWindow']
 type Unlock = Extract<ToWindow, { type: 'unlock' }>
@@ -110,6 +110,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
   const handlers: JoinHandlers = {
     synced(join) {
       if (join === joined.value) {
+        refused.value && letBackIn()
         saves.joined()
         send(join, { type: 'hello' })
         fence.synced(join)
@@ -184,6 +185,11 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     deps.saver().failed(REFUSED_MESSAGE)
     built?.own.pastBase(fence.base() ?? EMPTY) && conflicts.show({ text: deps.textOf(built.doc), copyOnly: true }, built.doc)
     release(false)
+  }
+
+  function letBackIn() {
+    refused.value = false
+    deps.saver().resolved()
   }
 
   function rejoinAfter(closed: boolean, wasLocked: boolean) {

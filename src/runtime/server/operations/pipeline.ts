@@ -328,10 +328,10 @@ export function createPipeline(core: OwnerCore): Pipeline {
       }
     },
     gone: addGone,
-    refuse(conn, clientIds, undo, seen, copies = []) {
+    refuse(conn, clientIds, undo, seen, copies = [], why = 'refused') {
       const queued = waiting.get(`refuse ${conn}`)?.refused
       if (!queued) {
-        add({ opId: nextId('refuse'), kind: 'refuse', refused: { conn, clientIds, undo, seen: [seen], copies } }, `refuse ${conn}`)
+        add({ opId: nextId('refuse'), kind: 'refuse', refused: { conn, clientIds, undo, seen: [seen], copies, why } }, `refuse ${conn}`)
         refusing() && core.hold(true)
         return
       }
