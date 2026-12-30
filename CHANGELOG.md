@@ -4,6 +4,10 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
+### Fixed
+
+- A text stays co-edited, with its editor, its caret and its focus, when the first save after a Publish with Edit live version on makes its draft ([#TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
+
 ## [0.1.0-beta.1] - 2026-12-30
 
 ### Changed

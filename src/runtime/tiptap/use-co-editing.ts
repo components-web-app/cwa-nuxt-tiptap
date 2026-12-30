@@ -1,4 +1,4 @@
-// Joins the field's shared text through co-editing's session, lends it the editor's lock, keeps the field read-only while its conflict message is open, and says when the field edits alone, through its model, instead: a field made read-only while an operation holds its text, or while its conflict message is open or the Keep mine chosen there runs, leaves the text only once it is done.
+// Joins the field's shared text through co-editing's session, lends it the editor's lock, keeps the field read-only while its conflict message is open, and says, once a change to the page has settled, when the field edits alone, through its model, instead: a field made read-only while an operation holds its text, or while its conflict message is open or the Keep mine chosen there runs, leaves the text only once it is done.
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { EditorView } from '@tiptap/pm/view'
 import type { LockPorts } from '../co-editing/contracts'
@@ -27,11 +27,12 @@ export interface CoEditingDeps {
 export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: CoEditingDeps) {
   const $cwa = useCwa()
   const signedOut = ref(false)
-  const liveBeside = computed(() => {
+  const aloneByDesign = ref(false)
+  watch(() => {
     const draft = $cwa.resources.findDraftComponentIri(iri()).value
-    return $cwa.admin.resourceStackManager.forcePublishedVersion.value === true && !!draft && draft !== iri()
-  })
-  const aloneByDesign = computed(() => $cwa.resources.isNewResource(iri()) || liveBeside.value)
+    const liveBeside = $cwa.admin.resourceStackManager.forcePublishedVersion.value === true && !!draft && draft !== iri()
+    return $cwa.resources.isNewResource(iri()) || liveBeside
+  }, alone => aloneByDesign.value = alone, { immediate: true })
   const offline = computed(() => disabled() || readOnly() || signedOut.value)
   const holdsText = ref(false)
   const away = computed(() => signedOut.value || (offline.value && !holdsText.value))

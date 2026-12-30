@@ -165,6 +165,7 @@ onMounted(() => {
     restore,
     publish,
     holdActions: () => gate = new Promise(resolve => open = resolve),
+    editLive: (on: boolean) => $cwa.admin.resourceStackManager.forcePublishedVersion.value = on,
     releaseActions: () => {
       gate = undefined
       open()
