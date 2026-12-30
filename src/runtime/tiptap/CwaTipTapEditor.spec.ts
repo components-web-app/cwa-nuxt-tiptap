@@ -174,6 +174,7 @@ describe('CwaTipTapEditor: stored HTML as it comes and goes', () => {
     ['spaces typed in a row, shown with pre-wrap', '<p>Hello  there</p>', '<p>Hello  there</p>'],
     ['no empty paragraphs between blocks written on separate lines', '<p>One</p>\n    <p>Two</p>', '<p>One</p><p>Two</p>'],
     ['a new-tab link\'s rel as the API stores it', '<p><a target="_blank" rel="noopener noreferrer" href="/a">Hi</a></p>', '<p><a target="_blank" rel="noopener noreferrer" href="/a">Hi</a></p>'],
+    ['the class and title the API stored', '<h2 class="t" title="T">H</h2><p class="lead" title="P"><em class="e" title="E">Hi</em></p>', '<h2 class="t" title="T">H</h2><p class="lead" title="P"><em class="e" title="E">Hi</em></p>'],
   ])('keeps %s, read-only and shared, writing nothing', async (_, html, shown) => {
     const readOnly = await mountEditor(html, { disabled: true })
     expect(readOnly.editor().getHTML()).toBe(shown)
@@ -226,6 +227,20 @@ describe('CwaTipTapEditor: stored HTML as it comes and goes', () => {
 
     editor().commands.clearContent(true)
     expect(stored.value).toBeNull()
+  })
+
+  test('the class and title the API stored are saved with what is typed, and a paste brings none in', async () => {
+    const { editor, stored } = await mountEditor('<p class="lead" title="P">Hello <a class="l" href="/a" title="L">there</a></p>', { iri: NEW_RESOURCE_IRI })
+
+    editor().commands.insertContentAt(6, ' world')
+    const typed = stored.value
+    editor().commands.setTextSelection(endOf(editor()))
+    editor().view.pasteHTML('<p class="x" title="X"><strong class="s" title="S">Pasted</strong></p>')
+
+    expect([typed, stored.value]).toEqual([
+      '<p class="lead" title="P">Hello world <a class="l" href="/a" title="L">there</a></p>',
+      '<p class="lead" title="P">Hello world <a class="l" href="/a" title="L">there</a><strong>Pasted</strong></p>',
+    ])
   })
 
   test('a component not added yet is edited on its own, through the field\'s model, with no shared text', async () => {
