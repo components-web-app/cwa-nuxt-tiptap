@@ -1,8 +1,8 @@
-// Runs a publish, delete or restore through the owner of each text of its component this tab has co-edited: starts it over the text's room when the tab holds it synced, or as a plain request when it doesn't, goes on only at `go`, says once the action is done whether it worked, as a plain request when the room's join has ended since, and holds a room the action locked until the owner unlocks it.
+// Runs a publish, delete or restore through the owner of each text of its component this tab has co-edited, under an op ID the tab knows as its own: starts it over the text's room when the tab holds it synced, or as a plain request when it doesn't, goes on only at `go`, says once the action is done whether it worked, as a plain request when the room's join has ended since, and holds a room the action locked until the owner unlocks it.
 import { decodeMessage, encodeMessage } from './protocol'
 import type { Messages, Operation } from './protocol'
 import { OP_ROUTE, routeUnder } from './shared-text'
-import { genOf, holdSynced, knownTexts } from './socket'
+import { genOf, holdSynced, knownTexts, newOpId } from './socket'
 
 export const GO_MS = 15_000
 
@@ -185,12 +185,10 @@ export function postOver(baseURL: string) {
   }
 }
 
-let made = 0
-
 export function wrapperFor(published: (iri: string) => string | undefined, baseURL: string) {
   return createActionWrapper({
     targets: tabTargets(published),
     post: postOver(baseURL),
-    newId: () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}-wrap-${++made}`,
+    newId: newOpId,
   })
 }

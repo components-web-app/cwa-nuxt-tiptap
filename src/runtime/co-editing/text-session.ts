@@ -1,4 +1,4 @@
-// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, locks and unlocks with each op, checks its words at an unlock whose lock never came without unlocking anything, and shows the conflict message when a change lost a window's own words or the room would not take them, or, in place of putting them in, when keys held through a Delete type something, with the text they were typed onto, so a deleted draft comes back only by Keep mine and with the words typed since.
+// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, locks and unlocks with each op, takes no notice or Delete from an op its tab started, checks its words at an unlock whose lock never came without unlocking anything, and shows the conflict message when a change lost a window's own words or the room would not take them, or, in place of putting them in, when keys held through a Delete type something, with the text they were typed onto, so a deleted draft comes back only by Keep mine and with the words typed since.
 import { ref, shallowRef, watch } from 'vue'
 import { WebSocketStatus } from '@hocuspocus/provider'
 import * as Y from 'yjs'
@@ -18,7 +18,7 @@ import { encodeMessage, MISSED_AN_OP } from './protocol'
 import type { Messages } from './protocol'
 import { serverSaves } from './saves'
 import { pairOf } from './shared-text'
-import { askEditorId, connected, genOf, JOIN_MS, noteGen, onSocket } from './socket'
+import { askEditorId, connected, genOf, JOIN_MS, noteGen, onSocket, startedHere } from './socket'
 import type { IdAnswer } from './socket'
 
 export { HELLO_MS } from './fence'
@@ -28,7 +28,19 @@ export const REFUSED_MESSAGE = 'You can no longer edit this text. Sign in again 
 export const UNREACHABLE_MESSAGE = 'The server for this text can\'t be reached.'
 const CLOSES_FORGOTTEN_MS = 30_000
 
-type Unlock = Extract<Messages['toWindow'], { type: 'unlock' }>
+type ToWindow = Messages['toWindow']
+type Unlock = Extract<ToWindow, { type: 'unlock' }>
+
+function fromOthers(message: ToWindow): ToWindow {
+  switch (message.type) {
+    case 'unlock':
+      return startedHere(message.opId) ? { ...message, notice: undefined, deleted: undefined } : message
+    case 'hello':
+      return { ...message, ...(startedHere(message.noticeOp) && { notice: undefined }), deletes: message.deletes?.filter(one => !startedHere(one.opId)) }
+    default:
+      return message
+  }
+}
 
 export function useTextSession(deps: TextSessionDeps): TextSession {
   let deletedBy: { notice?: string } | undefined
@@ -103,10 +115,11 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
         fence.synced(join)
       }
     },
-    message(join, message) {
+    message(join, heard) {
       if (join !== joined.value) {
         return
       }
+      const message = fromOthers(heard)
       switch (message.type) {
         case 'lock':
           notice.value = undefined

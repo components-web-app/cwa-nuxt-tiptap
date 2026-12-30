@@ -3,6 +3,7 @@ import type { Ref, ShallowRef } from 'vue'
 import type * as Y from 'yjs'
 import type { Awareness } from 'y-protocols/awareness'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
+import type { DeletedAt } from './protocol'
 
 export type CwaResource = NonNullable<Parameters<CwaFieldSaver['saved']>[0]>
 
@@ -14,7 +15,7 @@ export interface Seen {
 export interface Hello extends Seen {
   base: Uint8Array
   notice?: string
-  deleted?: number
+  deletes?: DeletedAt[]
 }
 
 export type JoinEnd = 'drop' | 'closed' | 'cut' | 'expired' | 'lineage' | 'alone' | 'unmount' | 'refused' | 'unapplied'

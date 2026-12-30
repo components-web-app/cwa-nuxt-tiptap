@@ -12,13 +12,13 @@ const restoredTo = (world: ReturnType<typeof ready>['world'], html: string) => {
 }
 
 describe('the edit and the unlock', () => {
-  test('the unlock names the room, the op count, the window that started it and the notice', async () => {
+  test('the unlock names the room, the op, the op count and the notice', async () => {
     const { world, unlocked } = ready()
     restoredTo(world, '<p>Earlier</p>')
     world.start(restore(), { person: 'ann', conn: 'a-ann-window' })
     await world.advance(1000)
 
-    expect(unlocked()).toMatchObject({ type: 'unlock', opId: 'op-1', room: ROOM, ops: 1, actor: 'a-ann-window', notice: 'Restored by Ann' })
+    expect(unlocked()).toMatchObject({ type: 'unlock', opId: 'op-1', room: ROOM, ops: 1, notice: 'Restored by Ann' })
   })
 
   test('the edit is the owner\'s own change, never anyone\'s typing', async () => {
@@ -115,12 +115,12 @@ describe('the edit and the unlock', () => {
     expect([unchanged, unlocked()!.changed]).toEqual([false, true])
   })
 
-  test('the pipeline gives the last op\'s notice for the owner\'s hello answers', async () => {
+  test('the pipeline gives the last op\'s notice and which op left it for the owner\'s hello answers', async () => {
     const { world, pipeline } = ready()
     restoredTo(world, '<p>Earlier</p>')
-    world.start(restore())
+    world.start(restore(), { opId: 'tab-op' })
     await world.advance(1000)
 
-    expect([pipeline.notice, pipeline.running]).toEqual(['Restored by Ann', false])
+    expect([pipeline.notice, pipeline.running]).toEqual([{ text: 'Restored by Ann', opId: 'tab-op' }, false])
   })
 })

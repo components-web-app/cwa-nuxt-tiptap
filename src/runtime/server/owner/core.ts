@@ -1,6 +1,6 @@
 // The contracts between a text's owner and the parts it runs: the room it holds, the version its saves go to, one save, and what an operation may ask of it.
 import type * as Y from 'yjs'
-import type { Messages } from '../../co-editing/protocol'
+import type { DeletedAt, Messages } from '../../co-editing/protocol'
 import type { Answer, ReadRequest } from '../linking/relay-write'
 import type { ApiWrites } from '../saving/api-writes'
 import type { RoomEntry } from '../text/room-entry'
@@ -146,6 +146,6 @@ export interface Pipeline {
   open: (outside?: Extract<Fresh, { gone: false }>) => void
   stop: (reason: string) => void
   readonly running: boolean
-  readonly notice: string | undefined
-  readonly deleted: number | undefined
+  readonly notice: { text: string, opId: string } | undefined
+  readonly deletes: DeletedAt[]
 }

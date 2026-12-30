@@ -94,12 +94,12 @@ describe('delete draft', () => {
     ])
   })
 
-  test('that deleted the draft says so in its unlock, and the pipeline keeps at which op, for the hellos after', async () => {
+  test('that deleted the draft says so in its unlock, and the pipeline keeps at which op count, which op it was and its notice, for the hellos after, so the tab that started it knows it as its own', async () => {
     const { world, pipeline, unlocked } = deleting()
-    world.start(deleteDraft())
+    world.start(deleteDraft(), { opId: 'tab-op' })
     await world.advance(2000)
 
-    expect([unlocked()?.deleted, pipeline.deleted, unlocked()?.ops]).toEqual([true, unlocked()!.ops, 1])
+    expect([unlocked()?.deleted, pipeline.deletes, unlocked()?.ops]).toEqual([true, [{ ops: unlocked()!.ops, opId: 'tab-op', notice: 'Deleted by Ann' }], 1])
   })
 
   test.each([
@@ -119,19 +119,29 @@ describe('delete draft', () => {
     world.start(deleteDraft())
     await world.advance(2000)
 
-    expect([world.of('unlock').length, unlocked()?.deleted, pipeline.deleted]).toEqual([1, undefined, undefined])
+    expect([world.of('unlock').length, unlocked()?.deleted, pipeline.deletes]).toEqual([1, undefined, []])
   })
 
   test('a Publish or Restore after it keeps the op the draft was deleted at', async () => {
     const { world, pipeline, unlocked } = deleting()
     world.start(deleteDraft())
     await world.advance(2000)
-    const at = pipeline.deleted
+    const [at] = pipeline.deletes
     world.onGo = (opId, person) => world.done(opId, true, person)
     world.start(restore(), { opId: 'op-2' })
     await world.advance(2000)
 
-    expect([unlocked()?.deleted, pipeline.deleted, unlocked()!.ops > at!]).toEqual([undefined, at, true])
+    expect([unlocked()?.deleted, pipeline.deletes, unlocked()!.ops > at!.ops]).toEqual([undefined, [{ ops: at!.ops, opId: 'op-1', notice: 'Deleted by Ann' }], true])
+  })
+
+  test('the pipeline keeps the latest eight Deletes, oldest first, for the hellos after, so a window that missed a few hears of each', async () => {
+    const { world, pipeline } = deleting()
+    for (const at of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
+      world.start(deleteDraft(), { opId: `delete-${at}` })
+      await world.advance(2000)
+    }
+
+    expect([pipeline.deletes.map(({ opId }) => opId), pipeline.deletes.map(({ ops }) => ops)]).toEqual([[2, 3, 4, 5, 6, 7, 8, 9].map(at => `delete-${at}`), [2, 3, 4, 5, 6, 7, 8, 9]])
   })
 
   test('then the next first edit never brings back the deleted draft\'s text (54, the server\'s side)', async () => {
