@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
 import { roomName } from '../../co-editing/room-name'
-import { createOwnerSite, LIVE, SITE } from '../../../../test/utils/owner-site'
+import { createOwnerSite, LIVE, SITE, typeInto } from '../../../../test/utils/owner-site'
 import type { Call, OwnerSite, Window } from '../../../../test/utils/owner-site'
 import { answersLocks, deleteDraft, heardOn, passing, restore, startOp, untilGo } from '../../../../test/utils/owner-ops'
 import type { HeldMessage } from '../../../../test/utils/fake-redis'
@@ -320,5 +320,51 @@ describe('an owner that stood down after a Delete draft\'s go, with its edit\'s 
     await site.advance(10_000)
 
     expect([drafted, bob.closed, site.owners(), outsideOps(heard), contentWrites(site, from), site.api.draft, converged(site, ['b'], [again])]).toEqual(['<p>Start drafted</p>', 'expired', ['b'], ['Changed outside the editor'], [], undefined, Array.from({ length: 4 }, () => '<p>Start</p>')])
+  })
+})
+
+describe('Keep mine after a Delete seen on rejoining', () => {
+  async function deletedWhileAway() {
+    const site = await createOwnerSite({ publishable: true })
+    const alice = await site.open('a', 'alice', { prepare: answersLocks })
+    await site.advance(1000)
+    alice.type('drafted')
+    await site.advance(3000)
+    const request = await startOp(site, 'a', deleteDraft())
+    await untilGo(site, request)
+    site.api.discard()
+    request.send({ type: 'done', opId: request.opId, ok: true })
+    await site.advance(3000)
+    const away = 2 ** 52 + 77
+    const bob = await site.open('b', 'bob', { prepare: answersLocks, ids: [away] })
+    await site.advance(1000)
+    const typed = new Y.Doc({ gc: false })
+    Y.applyUpdate(typed, Y.encodeStateAsUpdate(bob.doc))
+    const fresh = Y.encodeStateVector(typed)
+    return { site, bob, typed, fresh, away }
+  }
+
+  function keepOwn(window: Window, typed: Y.Doc, fresh: Uint8Array, opId: string) {
+    window.send({ type: 'start', opId, op: { kind: 'keep', room: window.room, update: Y.encodeStateAsUpdate(typed), seen: Y.encodeSnapshot(Y.snapshot(window.doc)), own: Y.encodeStateAsUpdate(typed, fresh), at: 0 } })
+  }
+
+  test('puts in only the window\'s own typing, under its own editor ID, never the deleted draft\'s words', async () => {
+    const { site, bob, typed, fresh, away } = await deletedWhileAway()
+    typed.clientID = away
+    typeInto(typed, 'mine')
+    keepOwn(bob, typed, fresh, 'keep-1')
+    await site.advance(5000)
+
+    expect([site.api.draft?.html, bob.inbox.filter(({ type }) => type === 'fail')]).toEqual(['<p>Start mine</p>', []])
+  })
+
+  test('is refused when its own update holds typing under an editor ID that isn\'t the window\'s', async () => {
+    const { site, bob, typed, fresh } = await deletedWhileAway()
+    typed.clientID = 2 ** 52 + 78
+    typeInto(typed, 'mine')
+    keepOwn(bob, typed, fresh, 'keep-1')
+    await site.advance(5000)
+
+    expect([site.api.draft?.html, bob.inbox.filter(({ type }) => type === 'fail').map(message => 'reason' in message && message.reason)]).toEqual([undefined, ['refused']])
   })
 })

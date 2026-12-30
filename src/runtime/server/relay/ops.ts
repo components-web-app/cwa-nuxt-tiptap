@@ -14,7 +14,7 @@ type OpBody = Op extends infer M ? M extends Op ? Omit<M, 'term'> : never : neve
 
 export type CloseWhy = 'refused' | 'cut' | 'gone' | 'expired' | 'lineage' | 'redis'
 
-export interface OpConnection { id: string, room: string, open: boolean, person: string, user: string, doc?: Y.Doc }
+export interface OpConnection { id: string, room: string, open: boolean, person: string, user: string, doc?: Y.Doc, ids?: ReadonlySet<number> }
 
 interface Lock { opId: string, room: string, until: number, answers: ReturnType<typeof createAnswers>, expire: () => void }
 

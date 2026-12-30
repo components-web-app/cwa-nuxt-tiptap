@@ -2,7 +2,7 @@ import { describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { deferred } from '../../../../test/utils/deferred'
 import { REDIS } from '../../../../test/utils/fake-rooms'
-import { createRelayWorld, LIVE, roomAt, SITE, textIn } from '../../../../test/utils/relay-world'
+import { createRelayWorld, LIVE, roomAt, SITE, textIn, typeInto } from '../../../../test/utils/relay-world'
 import type { RelayWindow, RelayWorld } from '../../../../test/utils/relay-world'
 import { afterUnheld } from '../../co-editing/after-op'
 import { windowLock } from '../../co-editing/lock'
@@ -429,6 +429,30 @@ describe('a window\'s other messages', () => {
     await world.advance(0)
 
     expect([reader.told('fail'), writer.told('fail'), world.of('start')]).toEqual([[{ type: 'fail', opId: 'op-1', reason: 'refused' }], [{ type: 'fail', opId: 'op-2', reason: 'refused' }], []])
+  })
+
+  test('a Keep mine with its window\'s own update goes to the owner only when every item in it is under the window\'s own editor IDs and it applies whole to the room', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    const ownUnder = (clientId: number, words: string, base = world.roomDoc()) => {
+      const typed = new Y.Doc()
+      Y.applyUpdate(typed, Y.encodeStateAsUpdate(base))
+      typed.clientID = clientId
+      typeInto(typed, words)
+      return Y.encodeStateAsUpdate(typed, Y.encodeStateVector(base))
+    }
+    const unsent = new Y.Doc()
+    Y.applyUpdate(unsent, Y.encodeStateAsUpdate(world.roomDoc()))
+    unsent.clientID = alice.doc.clientID
+    typeInto(unsent, 'never sent ')
+    const keep = (opId: string, own: Uint8Array) => alice.send({ type: 'start', opId, op: { kind: 'keep', room: alice.room, update: new Uint8Array(), seen: Y.encodeSnapshot(Y.emptySnapshot), own } })
+
+    keep('mine', ownUnder(alice.doc.clientID, 'mine '))
+    keep('theirs', ownUnder(alice.doc.clientID + 1, 'theirs '))
+    keep('gap', ownUnder(alice.doc.clientID, 'after ', unsent))
+    await world.advance(0)
+
+    expect([world.of('start').map(({ opId }) => opId), alice.told('fail').map(({ opId, reason }) => [opId, reason])]).toEqual([['mine'], [['theirs', 'refused'], ['gap', 'refused']]])
   })
 
   test('a start not yet gone ahead is sent again to a new owner, and a starter leaving before go tells the owner it is done', async () => {

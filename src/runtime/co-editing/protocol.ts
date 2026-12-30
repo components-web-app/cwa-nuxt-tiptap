@@ -1,11 +1,13 @@
-// The typed messages between a window, its relay and a text's owner, the reason a Keep mine that missed an op fails with, the record a hello keeps of each recent Delete, their encoding as text with Yjs bytes in base64, and what a count in one is.
+// The typed messages between a window, its relay and a text's owner, the reasons a Keep mine that missed an op, came before a Delete since or can't go in fails with, the record a hello keeps of each recent Delete, their encoding as text with Yjs bytes in base64, and what a count in one is.
 export type Operation
   = | { kind: 'publish', iri: string, targetIri: string, at?: string }
     | { kind: 'delete', iri: string, targetIri: string }
     | { kind: 'restore', iri: string, targetIri: string }
-    | { kind: 'keep', room: string, update: Uint8Array, seen: Uint8Array, onto?: Uint8Array }
+    | { kind: 'keep', room: string, update: Uint8Array, seen: Uint8Array, onto?: Uint8Array, own?: Uint8Array, at?: number }
 
 export const MISSED_AN_OP = 'missed an op'
+export const DELETED_SINCE = 'deleted since'
+export const UNPLACED = 'unplaced'
 
 export type RequestKind = 'read' | 'rows' | 'write' | 'writeRow' | 'createRow' | 'history'
 
@@ -106,7 +108,7 @@ const operations: Record<Operation['kind'], Shape> = {
   publish: { iri: 'text', targetIri: 'text', at: 'text?' },
   delete: { iri: 'text', targetIri: 'text' },
   restore: { iri: 'text', targetIri: 'text' },
-  keep: { room: 'text', update: 'bytes', seen: 'bytes', onto: 'bytes?' },
+  keep: { room: 'text', update: 'bytes', seen: 'bytes', onto: 'bytes?', own: 'bytes?', at: 'count?' },
 }
 
 const deletedAt: Shape = { ops: 'count', opId: 'text', notice: 'text?' }

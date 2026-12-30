@@ -12,6 +12,7 @@ const samples: { [H in Hop]: Messages[H][] } = {
     { type: 'start', opId: 'op-2', op: { kind: 'delete', iri: '/_api/component/html_contents/1-draft', targetIri: '/_api/component/html_contents/1-draft' } },
     { type: 'start', opId: 'op-3', op: { kind: 'restore', iri: '/_api/component/html_contents/1', targetIri: '/_api/component/html_contents/1' } },
     { type: 'start', opId: 'op-4', op: { kind: 'keep', room: ROOM, update: bytes(1, 2, 3), seen: bytes(4) } },
+    { type: 'start', opId: 'op-5', op: { kind: 'keep', room: ROOM, update: bytes(1), seen: bytes(4), onto: bytes(5), own: bytes(6, 7), at: 3 } },
     { type: 'done', opId: 'op-1', ok: false },
     { type: 'hello' },
     { type: 'refresh' },
