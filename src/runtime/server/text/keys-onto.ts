@@ -1,0 +1,73 @@
+// Puts the keys a window typed onto an earlier state of a text's room onto the room as it is now: the change from that state to the window's HTML, made in a copy of the room at that state under an editor ID no grant names, the same ID for the same state and HTML so a repeat is no change, or nothing when the room doesn't hold that state whole or the change would go in with any of its words deleted.
+import { createHash } from 'node:crypto'
+import * as Y from 'yjs'
+import { copyOf } from '../../co-editing/copy'
+import type { Html, OwnerTexts } from '../owner/core'
+import { newClientId } from '../access/grants'
+import { forkAt } from './fork'
+import { holdsAll } from './holds'
+
+export type KeysOnto = { update: Uint8Array } | 'held' | undefined
+
+function idFor(onto: Uint8Array, html: Html) {
+  let digest = createHash('sha256').update('cwa:keys-onto:v1').update(onto).update(JSON.stringify(html)).digest()
+  return newClientId(() => {
+    const drawn = new Uint8Array(digest.subarray(0, 8))
+    digest = createHash('sha256').update(digest).digest()
+    return drawn
+  })
+}
+
+function holdsState(room: Y.Doc, onto: Y.Snapshot) {
+  const sv = Y.decodeStateVector(Y.encodeStateVector(room))
+  const ds = Y.snapshot(room).ds
+  let whole = [...onto.sv].every(([client, clock]) => (sv.get(client) ?? 0) >= clock)
+  onto.ds.clients.forEach((ranges, client) => ranges.forEach(({ clock, len }) => {
+    whole &&= Array.from({ length: len }, (_, at) => clock + at).every(at => Y.isDeleted(ds, Y.createID(client, at)))
+  }))
+  return whole
+}
+
+function typedOn(room: Y.Doc, onto: Uint8Array, html: Html) {
+  try {
+    const snapshot = Y.decodeSnapshot(onto)
+    if (!holdsState(room, snapshot)) {
+      return undefined
+    }
+    const at = forkAt(room, snapshot, idFor(onto, html))
+    return at.store.pendingStructs || at.store.pendingDs ? (at.destroy(), undefined) : at
+  }
+  catch {
+    return undefined
+  }
+}
+
+function lostIn(room: Y.Doc, at: Y.Doc, update: Uint8Array) {
+  const after = copyOf(room, update)
+  const kept = Y.snapshot(at).ds
+  const now = Y.snapshot(after).ds
+  const lost = (after.store.clients.get(at.clientID) ?? []).some(struct => struct instanceof Y.Item && !Y.isDeleted(kept, struct.id) && Y.isDeleted(now, struct.id))
+  after.destroy()
+  return lost
+}
+
+export function keysOnto(room: Y.Doc, onto: Uint8Array, html: Html, texts: Pick<OwnerTexts, 'replace'>): KeysOnto {
+  const at = typedOn(room, onto, html)
+  if (!at) {
+    return undefined
+  }
+  let update: Uint8Array | undefined
+  const take = (made: Uint8Array) => {
+    update = made
+  }
+  at.on('update', take)
+  at.transact(() => texts.replace(at, html))
+  at.off('update', take)
+  const made = update
+  const lost = !!made && !holdsAll(room, made) && lostIn(room, at, made)
+  at.destroy()
+  if (lost) {
+    return undefined
+  }
+  return made && !holdsAll(room, made) ? { update: made } : 'held'
+}

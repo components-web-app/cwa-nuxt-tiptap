@@ -79,6 +79,21 @@ describe('delete draft', () => {
     ])
   })
 
+  test.each([['a line break', '<p>Live<br />text</p>'], ['a no-break space', '<p>Live\u00A0text</p>']])('of a live text the API stores in another form than the editor writes, as with %s, puts it into the room by writing only the live version\'s row, never its text, so no draft is made', async (_form, live) => {
+    const { world, unlocked } = deleting()
+    world.api.set(LIVE, { draft: false, version: 4, html: live })
+    world.start(deleteDraft())
+    await world.advance(2000)
+
+    expect([world.saves.filter(({ input }) => input.html !== '<p>Draft words</p>'), world.writes.map(({ iri, forVersion, html }) => [iri, forVersion, html]), world.room.target, world.room.saved.html, unlocked()?.notice]).toMatchObject([
+      [],
+      [[LIVE, 4, '<p>Draft words</p>'], [LIVE, 4, live]],
+      { iri: LIVE, draft: false, version: 4, html: live },
+      live,
+      'Deleted by Ann',
+    ])
+  })
+
   test('that deleted the draft says so in its unlock, and the pipeline keeps at which op, for the hellos after', async () => {
     const { world, pipeline, unlocked } = deleting()
     world.start(deleteDraft())
@@ -253,6 +268,21 @@ describe('outside', () => {
     await world.advance(2000)
 
     expect([applyUnlock(world.peers.get('a')!.doc, unlocked()!), applyUnlock(world.peers.get('b')!.doc, unlocked()!), unlocked()?.notice]).toEqual(['<p>From the assistant</p>', '<p>From the assistant</p>', 'Changed outside the editor'])
+  })
+
+  test('a write from outside the API stores in another form than the editor writes goes into the room by writing only its row, never its text again', async () => {
+    const { world, pipeline, unlocked } = ready()
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>From<br />the API</p>' })
+    pipeline.outside(theirs(false, 2, '<p>From<br />the API</p>'))
+    await world.advance(2000)
+
+    expect([world.html(), world.saves, world.writes.map(({ iri, forVersion, html }) => [iri, forVersion, html]), world.room.target, unlocked()?.notice]).toMatchObject([
+      '<p>From<br>the API</p>',
+      [],
+      [[LIVE, 2, '<p>From<br />the API</p>']],
+      { iri: LIVE, draft: false, version: 2 },
+      'Changed outside the editor (by Ann)',
+    ])
   })
 
   test('a window whose unsaved words an outside write removed is sent what it needs to show them: they are past the base, in the prior, and gone after the edit (20, the server\'s side)', async () => {

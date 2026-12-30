@@ -33,6 +33,7 @@ export function createTexts(configs: CwaTipTapConfig[]) {
     toHtml,
     seed: (html: Html) => seedUpdate(html, parse(html)),
     shows: (doc: Y.Doc, html: Html) => read(doc).eq(parse(html)),
+    same: (one: Html, other: Html) => one === other || parse(one).eq(parse(other)),
     replace: (doc: Y.Doc, html: Html) => updateYFragment(doc, doc.getXmlFragment(FIELD), parse(html), { mapping: new Map(), isOMark: new Map() }),
     plain: (html: Html) => {
       const node = parse(html)

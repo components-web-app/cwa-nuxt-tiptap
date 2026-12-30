@@ -193,7 +193,7 @@ Each save goes to the API as one admin: one who typed since the save before. Wit
 
 While the server taking over a text can't reach the API, windows opened meanwhile stay read-only, saying the server can't be reached, until it can.
 
-**Publish, Delete and Restore.** While one runs, the text is read-only in every window for a moment and says why, such as *Publishing…*. Each window's latest typing is saved first, so History has everyone's work, and what you type meanwhile goes in once it is done. Deleting a draft takes every window to the live version's text; what you type while someone else deletes it is shown to you in the conflict message instead, so the draft comes back only if you choose **Keep mine**. Deleting the component leaves every window on it read-only, with the notice. Moving a component to Trash closes its editor, which saves at once; restoring it from Trash and Add don't lock the text.
+**Publish, Delete and Restore.** While one runs, the text is read-only in every window for a moment and says why, such as *Publishing…*. Each window's latest typing is saved first, so History has everyone's work, and what you type meanwhile goes in once it is done. Deleting a draft takes every window to the live version's text; what you type while someone else deletes it is shown to you in the conflict message instead, so the draft comes back only if you choose **Keep mine**, which puts those keys into the text as it is by then, keeping what others typed since. Deleting the component leaves every window on it read-only, with the notice. Moving a component to Trash closes its editor, which saves at once; restoring it from Trash and Add don't lock the text.
 
 **What other admins see.**
 
@@ -231,7 +231,9 @@ The text stays read-only in your window until you choose. Anyone who had nothing
 - A server holding the text that stalls for longer than a takeover (about 15 s) and then comes back can remove words typed meanwhile inside paragraphs it had removed, or a change made outside meanwhile, without a message.
 - Someone who leaves just as Redis drops messages between servers can have their last typing saved late, or not at all if the draft is deleted outside meanwhile.
 - A save the API stores only after the server stopped waiting for it, on an API more than 10 seconds slow, can bring back words a Publish, Delete or Restore removed after it was sent, or a deleted draft. They come back as a change from outside, and History keeps them.
-- **Keep mine** replaces what others typed since the change, and they are told who kept their version. History keeps both.
+- **Keep mine** replaces what others typed since the change, and they are told who kept their version. History keeps both. After someone else's Delete it puts in only the keys you pressed, unless someone else since removed the paragraph they went into, turned it into a heading or the like, or the server holding the text crashed or rebuilt its history; then it replaces what others typed since, as after any other change.
+- Keys you pressed through someone else's Delete that include Enter, kept with **Keep mine** after someone else typed in the same paragraph, can move their words to the end of the first half, or bring back what they erased there.
+- If your connection drops while **Keep mine** runs after someone else's Delete, and someone else typed since, you can be shown your keys again although they went in. Choosing **Keep mine** again changes nothing more.
 - Without `NUXT_CWA_CONTRIBUTORS_KEY`, History records only who saved each change. In co-edited text, a save can include other people's typing.
 - With it, a save names at most 50 people; anyone past the first 50 in order isn't named in that save.
 - Typing whose server crashes, or loses Redis, before the server holding the text hears whose it is, is saved naming nobody for it.

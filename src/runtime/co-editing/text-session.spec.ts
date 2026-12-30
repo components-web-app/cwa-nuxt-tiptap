@@ -1704,6 +1704,69 @@ describe('keys held through a Delete', () => {
     expect([start!.op.kind, textOf(words), window.session.conflict.value]).toEqual(['keep', 'held Live', undefined])
   })
 
+  test('Keep mine sends the text the keys were typed onto, never what came after, so the owner puts them onto the text as it is by then', async () => {
+    const { window, prior } = await deleting()
+    server.unlock(room(), { saved: prior, notice: DELETED, deleted: true })
+    await window.settle()
+    const typedOnto = Y.snapshot(window.doc())
+    server.typeElsewhere(room(), 'theirs ')
+    await window.settle()
+
+    await window.session.keepMine()
+    const [start] = sent(window, 'start') as { op: { onto?: Uint8Array } }[]
+
+    expect([window.text(), !!start!.op.onto && Y.equalSnapshots(Y.decodeSnapshot(start!.op.onto), typedOnto)]).toEqual(['theirs Live', true])
+  })
+
+  test('Keep mine is settled by its unlock though others typed since, so the message never comes back', async () => {
+    const { window, prior } = await deleting()
+    server.unlock(room(), { saved: prior, notice: DELETED, deleted: true })
+    await window.settle()
+    server.typeElsewhere(room(), 'theirs ')
+    await window.settle()
+    await window.session.keepMine()
+    await window.settle()
+    const { opId } = sent(window, 'start')[0] as { opId: string }
+    server.lock(room(), opId)
+    await window.settle()
+    server.typeElsewhere(room(), 'held ', 7)
+
+    server.unlock(room(), { opId, saved: server.save(room()) })
+    await window.settle()
+
+    expect([window.text(), window.session.conflict.value, window.session.keeping.value]).toEqual(['theirs held Live', undefined, false])
+  })
+
+  test('Keep mine pending when its join ends shows the keys again on a rejoin whose text lacks them', async () => {
+    const { window, prior } = await deleting()
+    server.unlock(room(), { saved: prior, notice: DELETED, deleted: true })
+    await window.settle()
+    await window.session.keepMine()
+    await window.settle()
+    const { opId } = sent(window, 'start')[0] as { opId: string }
+    server.lock(room(), opId)
+    await window.settle()
+
+    await window.settle(LOCK_EXPIRES_MS)
+
+    expect([window.session.conflict.value?.text, window.session.keeping.value]).toEqual(['held Live', false])
+  })
+
+  test('Keep mine that fails shows the keys again', async () => {
+    const { window, prior } = await deleting()
+    server.unlock(room(), { saved: prior, notice: DELETED, deleted: true })
+    await window.settle()
+    await window.session.keepMine()
+    await window.settle()
+    const { opId } = sent(window, 'start')[0] as { opId: string }
+
+    server.tell(room(), { type: 'fail', opId, reason: 'unsaved' })
+    server.unlock(room(), { opId, saved: server.save(room()), changed: false })
+    await window.settle()
+
+    expect([window.session.conflict.value?.text, window.session.keeping.value]).toEqual(['held Live', false])
+  })
+
   test('Use theirs drops them, starts nothing and leaves the live text', async () => {
     const { window, prior } = await deleting()
     server.unlock(room(), { saved: prior, notice: DELETED, deleted: true })

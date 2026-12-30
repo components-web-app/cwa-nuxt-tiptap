@@ -3,7 +3,7 @@ export type Operation
   = | { kind: 'publish', iri: string, targetIri: string, at?: string }
     | { kind: 'delete', iri: string, targetIri: string }
     | { kind: 'restore', iri: string, targetIri: string }
-    | { kind: 'keep', room: string, update: Uint8Array, seen: Uint8Array }
+    | { kind: 'keep', room: string, update: Uint8Array, seen: Uint8Array, onto?: Uint8Array }
 
 export const MISSED_AN_OP = 'missed an op'
 
@@ -104,7 +104,7 @@ const operations: Record<Operation['kind'], Shape> = {
   publish: { iri: 'text', targetIri: 'text', at: 'text?' },
   delete: { iri: 'text', targetIri: 'text' },
   restore: { iri: 'text', targetIri: 'text' },
-  keep: { room: 'text', update: 'bytes', seen: 'bytes' },
+  keep: { room: 'text', update: 'bytes', seen: 'bytes', onto: 'bytes?' },
 }
 
 const REQUESTS: RequestKind[] = ['read', 'rows', 'write', 'writeRow', 'createRow', 'history']
