@@ -734,6 +734,32 @@ describe('the API cleaning what it stores (tests 56 and 60)', () => {
   })
 })
 
+describe('an API that stores HTML in its own form', () => {
+  const own = (html: string) => html.replaceAll('<br>', '<br />')
+
+  test.each([['a published text', false], ['a draft', true]])('typing on %s that ends as the API stored it writes its state alone, never its text, so no draft is made', async (_, draft) => {
+    const world = await createSavingWorld({ html: '<p>Start<br />here</p>', draft, stores: own })
+    world.write('<p>Start<br>here typed</p>')
+    world.write('<p>Start<br>here</p>')
+
+    const outcome = await world.save()
+    const iri = draft ? D : P
+    const row = world.rowOf(iri)!
+
+    expect([outcome, world.writes().length, world.calls.filter(isRowWrite).length, world.api.draft?.iri, world.room.target.iri, world.room.target.html, world.room.saved.html, staleRow(row, draft ? world.api.draft! : world.api.live, texts.hash), Y.equalSnapshots(Y.snapshot(docOfY(row.y)), Y.snapshot(world.doc))]).toEqual(['saved', 0, 1, draft ? D : undefined, iri, '<p>Start<br />here</p>', '<p>Start<br />here</p>', false, true])
+  })
+
+  test('a save the API stored only in its own form puts nothing into the room, writes no row again, logs no cleaning, and holds what the API stored as saved', async () => {
+    const world = await createSavingWorld({ stores: own })
+    world.write('<p>Start<br>more</p>')
+    const before = Y.snapshot(world.doc)
+
+    const outcome = await world.save()
+
+    expect([outcome, world.api.draft?.html, world.calls.filter(isRowWrite).length, world.heard.logs.filter(({ event }) => event === 'cleaned').length, world.heard.credits.length, Y.equalSnapshots(before, Y.snapshot(world.doc)), world.room.target.html, world.room.saved.html, staleRow(world.rowOf(D)!, world.api.draft!, texts.hash)]).toEqual(['saved', '<p>Start<br />more</p>', 0, 0, 0, true, '<p>Start<br />more</p>', '<p>Start<br />more</p>', false])
+  })
+})
+
 describe('a save carrying an op\'s edit the room doesn\'t hold yet', () => {
   function edited(world: SavingWorld, html: string) {
     const fork = new Y.Doc({ gc: false })
@@ -752,6 +778,15 @@ describe('a save carrying an op\'s edit the room doesn\'t hold yet', () => {
     const outcome = await world.saveInput(given)
 
     expect([outcome, changes, world.room.saved.html]).toEqual(['saved', ['<p>Start edit</p>'], '<p>Start edit</p>'])
+  })
+
+  test('stored by the API only in its own form, puts in only the edit, with no cleaning, and holds what the API stored as saved', async () => {
+    const world = await drafted({ stores: html => html.replaceAll('<br>', '<br />') })
+    const given = edited(world, '<p>Start<br>edit</p>')
+
+    const outcome = await world.saveInput(given)
+
+    expect([outcome, world.api.draft?.html, world.calls.filter(isRowWrite).length, world.heard.logs.filter(({ event }) => event === 'cleaned').length, world.heard.credits.length, Y.equalSnapshots(Y.snapshot(world.doc), Y.snapshot(docOfY(given.y))), world.room.saved.y === given.y, world.room.saved.html, staleRow(world.rowOf(D)!, world.api.draft!, texts.hash)]).toEqual(['saved', '<p>Start<br />edit</p>', 1, 0, 0, true, true, '<p>Start<br />edit</p>', false])
   })
 
   function watchedRow(world: SavingWorld) {
