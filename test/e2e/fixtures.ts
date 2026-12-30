@@ -211,27 +211,48 @@ export async function listenRedis(url: string) {
 
 export interface OpenOptions { user?: string, path?: string, ready?: boolean, cuttable?: boolean }
 
-const cutOffs = new WeakMap<Page, { off: () => void, on: () => void, mute: () => void, holdHellos: () => void, hellos: () => number, greet: () => void }>()
+const cutOffs = new WeakMap<Page, { off: () => void, on: () => void, mute: () => void, dropAfter: (passed: string) => void, holdHellos: () => void, hellos: () => number, greet: () => void }>()
 
 const isHello = (message: string | Buffer) => String(message).includes('"type":"hello"')
 
 async function routeSockets(page: Page) {
   const held: (() => void)[] = []
   const hellos: (() => void)[] = []
+  const open = new Set<() => void>()
+  let dropAt: string | undefined
   let off = false
   let muted = false
   let greeting = true
   const pass = (send: () => void) => off ? held.push(send) : send()
   await page.routeWebSocket(/.*/, (socket) => {
     const server = socket.connectToServer()
-    socket.onMessage(message => muted || pass(() => server.send(message)))
-    server.onMessage(message => greeting || !isHello(message) ? pass(() => socket.send(message)) : hellos.push(() => socket.send(message)))
+    const close = () => {
+      open.delete(close)
+      server.close()
+      socket.close()
+    }
+    open.add(close)
+    const dropping = (message: string | Buffer) => {
+      if (dropAt && String(message).includes(dropAt)) {
+        dropAt = undefined
+        ;[...open].forEach(drop => drop())
+      }
+    }
+    socket.onMessage((message) => {
+      muted || pass(() => server.send(message))
+      dropping(message)
+    })
+    server.onMessage((message) => {
+      greeting || !isHello(message) ? pass(() => socket.send(message)) : hellos.push(() => socket.send(message))
+      dropping(message)
+    })
     server.onClose(() => pass(() => socket.close()))
-    socket.onClose(() => server.close())
+    socket.onClose(close)
   })
   cutOffs.set(page, {
     off: () => off = true,
     mute: () => muted = true,
+    dropAfter: passed => dropAt = passed,
     holdHellos: () => greeting = false,
     hellos: () => hellos.length,
     greet() {

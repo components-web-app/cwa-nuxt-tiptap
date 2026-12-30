@@ -814,6 +814,33 @@ describe('CwaTipTapEditor rebuilt on a new join', () => {
     expect(editor().state.selection.from).toBe(11)
   })
 
+  test('keys held through a lock across a rejoin whose unlock comes as the editor is rebuilt go in, in order, once each, after the letter the caret was after, in the room too', async () => {
+    const { editor, fake, lock, press } = await locked('<p>Hello there</p>', 6)
+    await lock()
+    ;['a', 'b'].forEach(key => press(key))
+    sessions.timing.afterBuild = () => fake.unlock()
+
+    await rejoined(editor, fake, () => sessions.typeElsewhere(TEXT, 'Oh ', 0))
+
+    await vi.waitFor(() => expect([editor().getText(), sessions.text(TEXT)]).toEqual(['Oh Helloab there', 'Oh Helloab there']))
+    expect(editor().state.selection.from).toBe(11)
+  })
+
+  test('keys held through a lock long after a rebuild that could not take the focus back go in at the caret placed since', async () => {
+    const { editor, fake, lock, press } = await locked('<p>Hello there</p>', 6)
+    const bar = document.body.appendChild(document.createElement('button'))
+    sessions.timing.afterBuild = () => bar.focus()
+
+    await rejoined(editor, fake, () => {})
+    editor().commands.setTextSelection(3)
+    editor().view.focus()
+    await lock()
+    ;['a', 'b'].forEach(key => press(key))
+    fake.unlock()
+
+    await vi.waitFor(() => expect([editor().getText(), sessions.text(TEXT)]).toEqual(['Heabllo there', 'Heabllo there']))
+  })
+
   test('a rejoin with nothing changed leaves the selection as it was', async () => {
     const { editor, fake } = await locked('<p>Hello there</p>')
     editor().commands.setTextSelection({ from: 3, to: 9 })
@@ -984,6 +1011,44 @@ describe('CwaTipTapEditor: the conflict message', () => {
     await nextTick()
 
     expect([document.activeElement === other, editor().isEditable, wrapper.find('.cwa-tiptap-conflict').exists()]).toEqual([true, false, true])
+  })
+
+  test.each([['Keep mine', 'keepMine', 0], ['Use theirs', 'useTheirs', 1]] as const)('closed by %s, after it took the text\'s focus, it gives the focus back to the text at its caret, moved by the typing shown meanwhile, so keys pressed straight after go in there', async (_, call, index) => {
+    const { editor, wrapper, fake, session, lock } = await locked()
+    await lock()
+    fake.unlock({ conflict: conflictOf() })
+    await nextTick()
+    await nextTick()
+    const took = document.activeElement === wrapper.find('.cwa-tiptap-conflict').element
+    sessions.typeElsewhere(TEXT, 'Oh ', 0)
+    vi.mocked(session[call]).mockImplementation(async () => {
+      session.conflict.value = undefined
+    })
+
+    await wrapper.findAll('.cwa-tiptap-conflict-button')[index]!.trigger('click')
+    await nextTick()
+
+    expect([took, editor().view.hasFocus(), editor().state.selection.from, editor().getText()]).toEqual([true, true, 7, 'Oh Hello'])
+  })
+
+  test.each([
+    ['moved to another field while it is open', true],
+    ['in another field when it opened, and then left', false],
+  ])('closed with the focus %s, it leaves the focus where it is', async (_, took) => {
+    const { editor, wrapper, fake, session, lock } = await locked()
+    const other = document.body.appendChild(document.createElement('input'))
+    took || other.focus()
+    await lock()
+    fake.unlock({ conflict: conflictOf() })
+    await nextTick()
+    await nextTick()
+    took ? other.focus() : other.blur()
+    const focused = document.activeElement
+
+    session.conflict.value = undefined
+    await nextTick()
+
+    expect([focused === (took ? other : document.body), document.activeElement === focused, editor().view.hasFocus(), wrapper.find('.cwa-tiptap-conflict').exists()]).toEqual([true, true, false, false])
   })
 
   test.each([[0, 'keepMine'], [1, 'useTheirs'], [2, 'copy']] as const)('button %i calls the session\'s %s', async (index, call) => {

@@ -23,7 +23,7 @@ function roomOf(): TextRoom {
 function world({ loaded = true, fresh = { gone: false, iri: '/c/2', draft: true, version: 2, html: '<p>Saved</p>', row: undefined, item: {} } as Fresh } = {}) {
   let room: TextRoom | undefined = loaded ? roomOf() : undefined
   const sent: OpBody[] = []
-  const pipeline = { start: vi.fn(), heard: vi.fn(), outside: vi.fn(), gone: vi.fn(), refuse: vi.fn(), open: vi.fn(), stop: vi.fn(), running: false, notice: 'Published', deleted: undefined as number | undefined } satisfies Pipeline
+  const pipeline = { start: vi.fn(), heard: vi.fn(), outside: vi.fn(), gone: vi.fn(), refuse: vi.fn(), open: vi.fn(), stop: vi.fn(), running: false, notice: { text: 'Published', opId: 'op-5' } as Pipeline['notice'], deletes: [] as Pipeline['deletes'] } satisfies Pipeline
   let now = 0
   const clock = { now: () => now, after: () => () => {} }
   const people = createPeople({ server: 'a', clock, here: () => [] })
@@ -66,15 +66,15 @@ describe('what a text\'s owner hears', () => {
     room()!.doc.transact(() => room()!.doc.getText('t').insert(5, ' and typed'), 'window')
     heard.heard(op({ type: 'ask', id: 'w1', server: 'b', conn: 'c1', room: NAME }))
 
-    expect(sent).toEqual([{ type: 'hello', id: 'w1', gen: 2, ops: 7, base: Y.encodeSnapshot(room()!.saved.snapshot), holds: Y.encodeSnapshot(Y.snapshot(room()!.doc)), notice: 'Published' }])
+    expect(sent).toEqual([{ type: 'hello', id: 'w1', gen: 2, ops: 7, base: Y.encodeSnapshot(room()!.saved.snapshot), holds: Y.encodeSnapshot(Y.snapshot(room()!.doc)), notice: 'Published', noticeOp: 'op-5' }])
   })
 
-  test('an ask is answered with the op at which the last Delete deleted the draft, once there was one', () => {
+  test('an ask is answered with the latest Deletes that deleted the draft, each with its op count, op and notice, once there was one', () => {
     const { heard, sent, pipeline } = world()
-    pipeline.deleted = 6
+    pipeline.deletes = [{ ops: 4, opId: 'op-4' }, { ops: 6, opId: 'op-6', notice: 'Deleted by Ann' }]
     heard.heard(op({ type: 'ask', id: 'w1', server: 'b', conn: 'c1', room: NAME }))
 
-    expect(sent).toMatchObject([{ type: 'hello', ops: 7, notice: 'Published', deleted: 6 }])
+    expect(sent).toMatchObject([{ type: 'hello', ops: 7, notice: 'Published', noticeOp: 'op-5', deletes: [{ ops: 4, opId: 'op-4' }, { ops: 6, opId: 'op-6', notice: 'Deleted by Ann' }] }])
   })
 
   test('an ask, a claim or a presence for an older room is told the current generation, and the claim isn\'t counted', () => {

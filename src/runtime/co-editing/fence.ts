@@ -60,8 +60,9 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps, deleted
   }
 
   function heard(hello: Hello, join: OpenJoin, check = true) {
-    const missedDelete = !!seen && hello.deleted !== undefined && hello.gen === seen.gen && hello.deleted > seen.ops
-    missedDelete && deleted(hello.notice)
+    const before = seen?.gen === hello.gen ? seen.ops : undefined
+    const missed = before === undefined ? undefined : hello.deletes?.findLast(one => one.ops > before)
+    missed && deleted(missed.notice)
     if (waiting?.join === join) {
       clearTimeout(waiting.timer)
       waiting.hello = hello

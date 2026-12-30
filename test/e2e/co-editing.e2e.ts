@@ -312,6 +312,8 @@ test('one socket per tab, and none for a visitor, who loads no editor code or st
   admin.on('websocket', () => adminSockets++)
   await admin.goto(`${site.origin}/editor?two`)
   await expect(editor(admin)).toHaveCount(2, { timeout: 20_000 })
+  await expect(editor(admin).first()).not.toHaveAttribute('aria-readonly', 'true', { timeout: 20_000 })
+  await expect(editor(admin).last()).not.toHaveAttribute('aria-readonly', 'true', { timeout: 20_000 })
   expect(adminSockets).toBe(1)
 })
 
@@ -365,6 +367,30 @@ test('keys pressed while someone publishes are held, then go in once it is done,
   await expect(a.locator('.cwa-tiptap-caret')).toHaveCount(1, { timeout: 10_000 })
   await expect.poll(async () => plain((await control()).live.html), { timeout: 15_000 }).toBe('First Last f00')
   await expectEverywhere([a, b], ['f00', 'h1', 'h2', 'h3'])
+})
+
+test('keys a window holds through another\'s restore, its connection dropping as the lock reaches it, go in once it has rejoined and the restore is done, in order at its caret mid-text, once each in both windows and the store', async ({ site, open }) => {
+  const [a, b] = [await open(site), await open(site, { cuttable: true })]
+  await expectEverywhere([a, b], await typeWords(b, 'b', 1, 'end'))
+  let sockets = 0
+  b.on('websocket', () => sockets++)
+  await b.locator('.ProseMirror p').first().click()
+  await b.keyboard.press('Home')
+  await b.keyboard.press('ArrowRight')
+  await b.keyboard.press('ArrowRight')
+  await b.keyboard.press('ArrowRight')
+  networkOf(b).dropAfter('"type":"lock"')
+  await holdActions(a)
+  await restore(a, (await control()).live.html)
+  await expect(held(b)).toBeVisible({ timeout: 10_000 })
+  await b.keyboard.type(' k1 k2', { delay: 40 })
+  await expect.poll(() => sockets, { timeout: 15_000 }).toBeGreaterThan(0)
+  await expect(held(b)).toBeVisible()
+  await releaseActions(a)
+
+  await expect(held(b)).toHaveCount(0, { timeout: 15_000 })
+  await expect.poll(async () => [await text(a), await text(b), plain(await stored())], { timeout: 20_000 }).toEqual(['Fir k1 k2stLast b00', 'Fir k1 k2stLast b00', 'Fir k1 k2st Last b00'])
+  await expectEverywhere([a, b], ['k1', 'k2', 'b00'])
 })
 
 test('a change from outside that cannot finish while the API fails keeps the typing not saved yet, and runs again once the API is back', async ({ site, open }) => {
