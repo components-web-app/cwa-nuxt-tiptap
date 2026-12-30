@@ -836,3 +836,30 @@ test('sbp keep mine: keys held while a change from outside runs are in the confl
   await b.waitForTimeout(3_000)
   expect([shownAt > lockedAt, inOrder(plain(await stored()), kept.map(word => ` ${word}`)), await conflict(b).count(), errors]).toEqual([true, [], 0, []])
 })
+
+test('themes publish remount: a field taken off the page and put back while its own Publish locks its text, the publisher typing from just after clicking Publish now, keeps every word once each and in order in both windows and the store, with the focus back in it and no failed save', async ({ site, open }) => {
+  const SITE = `${STATES}&site`
+  const [a, b] = [await open(site, { path: SITE }), await open(site, { path: SITE })]
+  const errors = [...problems(a), ...problems(b)]
+  await draftWith(a, 'warm')
+  const words = Array.from({ length: 15 }, (_, index) => `r${String(index).padStart(2, '0')}z`)
+  await control({ set: { delay: 1500 } })
+
+  await publishNow(a)
+  await a.locator('.ProseMirror p').last().click()
+  await a.keyboard.press('End')
+  for (const [index, word] of words.entries()) {
+    index === 3 && await expect(held(a)).toBeVisible({ timeout: 10_000 })
+    index === 3 && await a.evaluate(() => (window as unknown as { takeOffField: (ms: number) => void }).takeOffField(500))
+    await a.keyboard.type(` ${word}`, { delay: 30 })
+    await a.waitForTimeout(150)
+  }
+  await control({ set: { delay: 0 } })
+
+  await expect(outcome(a)).toHaveText('publish done', { timeout: 20_000 })
+  await expect.poll(async () => counted(plain(await stored()), words), { timeout: 20_000 }).toEqual(words.map(() => 1))
+  await expect.poll(async () => counted(await text(b), words), { timeout: 10_000 }).toEqual(words.map(() => 1))
+  const shown = await text(a)
+  await expect(fieldState(a)).not.toContainText('error')
+  expect([counted(shown, words), inOrder(shown, words), inOrder(plain(await stored()), words), await field(a).evaluate(dom => dom.contains(document.activeElement)), errors]).toEqual([words.map(() => 1), [], [], true, []])
+})

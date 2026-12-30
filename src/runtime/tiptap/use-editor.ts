@@ -1,4 +1,4 @@
-// Builds the field's TipTap editor, on a join's copy of the text or alone on the field's model, keeping the focus, and the caret after the same characters, put there once, when it is built again, so keys typed before it is ready stay where they went, and reading the browser's caret before each message from the room.
+// Builds the field's TipTap editor, on a join's copy of the text or alone on the field's model, keeping the focus, and the caret after the same characters, put there once, when it is built again, or at the caret carried from an editor taken off the page, where the keys held for that one go in even without the focus, so keys typed before it is ready stay where they went, and reading the browser's caret before each message from the room.
 import { Placeholder } from '@tiptap/extensions'
 import { Collaboration } from '@tiptap/extension-collaboration'
 import { CollaborationCaret } from '@tiptap/extension-collaboration-caret'
@@ -76,10 +76,10 @@ export function useEditorBuild({ html, site, classes, editable, locked, shownLoc
     return !focus || made.view.hasFocus()
   }
 
-  function build(join?: Join, wantsFocus = false, keys?: HeldKeys) {
+  function build(join?: Join, wantsFocus = false, keys?: HeldKeys, carried?: Caret) {
     const previous = live()
     const focus = (wantsFocus || !!previous?.view.hasFocus()) && !focusTaken(element()) && !besideClicked(element())
-    const caret = caretKept(previous, focus)
+    const caret = carried ?? caretKept(previous, focus)
     let rendered = !join
     let settled = false
     let unreadCaret: (() => void) | undefined
@@ -95,7 +95,7 @@ export function useEditorBuild({ html, site, classes, editable, locked, shownLoc
         rendered = true
         unreadCaret = join && readCaretBeforeMessages(join.provider, created as Editor)
         settleOnce(created as Editor)
-        created.view.hasFocus() ? keys?.typeInto(created.view) : keys?.stop()
+        created.view.hasFocus() || carried ? keys?.typeInto(created.view) : keys?.stop()
       },
       onDestroy: () => {
         keys?.stop()
