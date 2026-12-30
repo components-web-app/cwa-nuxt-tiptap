@@ -24,7 +24,7 @@ function ontoDeleting(room: Y.Doc, client: number, clock: number, len: number) {
 }
 
 const paragraph = (text: string) => `<p>${text}</p>`
-const textOf = (doc: Y.Doc) => texts.toHtml(doc).replace(/<\/?p>/g, '')
+const textOf = (doc: Y.Doc) => String(texts.toHtml(doc)).replace(/<\/?p>/g, '')
 
 function seeded(text: string) {
   const room = new Y.Doc({ gc: false })
