@@ -53,6 +53,7 @@ export interface Window {
   online: () => void
   close: () => void
   refuse: () => void
+  unconfirmed: () => void
   reconnect: (to?: string) => Promise<Window>
 }
 
@@ -262,6 +263,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
           window.unlink()
           hosted.owning.relay.refuse(id, { text, person: personKey(SITE, cookie) })
         },
+        unconfirmed: () => hosted.owning.relay.unconfirmed(id),
         reconnect: (to = at) => site.open(to, cookie, { iri, canWrite, doc }),
       }
       stories.set(id, window)

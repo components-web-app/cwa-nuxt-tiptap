@@ -34,7 +34,6 @@ import { createLoad } from './hooks/load'
 import { createJoin } from './hooks/join'
 import { createLeave } from './hooks/leave'
 import { createStateless } from './hooks/stateless'
-import { SESSION_CLOSES } from './hooks/closes'
 
 export const clock: Clock = {
   now: Date.now,
@@ -89,10 +88,7 @@ export async function createCollaboration(secret: string, contributorsKey?: KeyO
   }
 
   function closeUnconfirmed(key: string) {
-    return Promise.all(sessions.people().filter(person => person.key === key).map(async (person) => {
-      ;(await sites.of(person.site)).owning.relay.unconfirmed(person.id)
-      sessions.connection(person.id)?.close(SESSION_CLOSES.closed)
-    }))
+    return Promise.all(sessions.people().filter(person => person.key === key).map(async person => (await sites.of(person.site)).owning.relay.unconfirmed(person.id)))
   }
 
   const access = createAccess<Person>({

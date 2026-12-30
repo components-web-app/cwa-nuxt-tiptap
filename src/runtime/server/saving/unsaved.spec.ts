@@ -28,6 +28,20 @@ async function ready(servers = ['a', 'b']) {
 
 const savedAs = (cookie: string) => ({ url, request }: Call) => !url.includes('/_/collaboration_states') && request.method === 'PATCH' && request.headers.cookie === cookie
 
+describe('a typist the API could not confirm', () => {
+  test('has their unsaved typing taken out of the text, keeping everyone else\'s, and is closed to join again', async () => {
+    const { site, alice, bob } = await ready()
+    bob.type('unsure')
+    alice.type('good')
+    await site.advance(100)
+
+    bob.unconfirmed()
+    await site.advance(10_000)
+
+    expect([site.stored()?.includes('unsure'), site.stored()?.includes('good'), site.projected(), bob.closed, site.texts.toHtml(alice.roomDoc())?.includes('unsure')]).toEqual([false, true, site.stored(), 'closed', false])
+  })
+})
+
 describe('a refused typist', () => {
   test('a refused typist\'s relay tells the owner `refused(conn, clientIds, undo, seen)`', async () => {
     const { site, bob, heard } = await ready()

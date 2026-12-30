@@ -12,7 +12,7 @@ type Op = Messages['op']
 type OpOf<T extends Op['type']> = Extract<Op, { type: T }>
 type OpBody = Op extends infer M ? M extends Op ? Omit<M, 'term'> : never : never
 
-export type CloseWhy = 'refused' | 'cut' | 'gone' | 'expired' | 'lineage' | 'redis'
+export type CloseWhy = 'refused' | 'closed' | 'cut' | 'gone' | 'expired' | 'lineage' | 'redis'
 
 export interface OpConnection { id: string, room: string, open: boolean, person: string, user: string, doc?: Y.Doc }
 

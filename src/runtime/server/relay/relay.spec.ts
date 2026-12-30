@@ -428,7 +428,20 @@ describe('refusals', () => {
     world.relay().unconfirmed(tab.id)
     await world.advance(0)
 
-    expect([world.of('refused').map(({ conn }) => conn).sort(), world.of('barred'), tab.closed]).toEqual([[earlier.id, tab.id].sort(), [], undefined])
+    expect([world.of('refused').map(({ conn }) => conn).sort(), world.of('barred'), tab.closed]).toEqual([[earlier.id, tab.id].sort(), [], 'closed'])
+  })
+
+  test('a typist the API could not confirm is closed only once their unsaved typing is on its way to be taken out, so a leave as the session closes sends nothing of theirs', async () => {
+    const world = await createRelayWorld({ leaves: 'on-close' })
+    const alice = await world.open({ cookie: 'session=alice' })
+    await world.open({ cookie: 'session=bob' })
+    alice.type('unsure ')
+    await world.advance(0)
+
+    world.relay().unconfirmed(alice.id)
+    await world.advance(0)
+
+    expect([world.of('left'), world.of('refused').map(({ conn }) => conn), alice.closed]).toEqual([[], [alice.id], 'closed'])
   })
 })
 
