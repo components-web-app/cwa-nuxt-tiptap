@@ -113,12 +113,12 @@ describe('what a text\'s owner hears', () => {
     const old = 'example.com/c/1#html@1'
     const [undo, seen] = [new Uint8Array([1]), new Uint8Array([2])]
     heard.heard(typedBy('b', 'c2', { room: old, term: 5 }))
-    heard.heard(op({ type: 'refused', server: 'b', conn: 'c1', room: NAME, clientIds: [4], undo, seen, change: new Uint8Array(), copies: [7] }))
+    heard.heard(op({ type: 'refused', server: 'b', conn: 'c1', room: NAME, clientIds: [4], undo, seen, change: new Uint8Array(), copies: [7], why: 'unconfirmed' }))
     heard.heard(op({ type: 'ask', id: 'w1', server: 'b', conn: 'c3', room: NAME }))
     const before = [sent.length, pipeline.refuse.mock.calls.length, people.readers().length]
     load()
 
-    expect([before, sent.map(message => message.type), pipeline.refuse.mock.calls, claims.claimed('c2'), people.readers()]).toEqual([[0, 0, 1], ['lineage', 'hello'], [['c1', [4], undo, seen, [7]]], false, []])
+    expect([before, sent.map(message => message.type), pipeline.refuse.mock.calls, claims.claimed('c2'), people.readers()]).toEqual([[0, 0, 1], ['lineage', 'hello'], [['c1', [4], undo, seen, [7], 'unconfirmed']], false, []])
   })
 
   test('a leaver\'s last typing heard while the owner loads goes into the room and is saved as them once it has', async () => {
@@ -240,9 +240,9 @@ describe('what a text\'s owner hears', () => {
     const { heard, pipeline, people } = world()
     people.here('b', { c1: NAME })
     const [undo, seen] = [new Uint8Array([1]), new Uint8Array([2])]
-    heard.heard(op({ type: 'refused', server: 'b', conn: 'c1', room: NAME, clientIds: [4], undo, seen, change: new Uint8Array(), copies: [7] }))
+    heard.heard(op({ type: 'refused', server: 'b', conn: 'c1', room: NAME, clientIds: [4], undo, seen, change: new Uint8Array(), copies: [7], why: 'unconfirmed' }))
 
-    expect([pipeline.refuse.mock.calls, people.readers()]).toEqual([[['c1', [4], undo, seen, [7]]], []])
+    expect([pipeline.refuse.mock.calls, people.readers()]).toEqual([[['c1', [4], undo, seen, [7], 'unconfirmed']], []])
   })
 
   test('any message naming a term above this owner\'s outranks it at once, unacted on, and one at or below its term doesn\'t', () => {

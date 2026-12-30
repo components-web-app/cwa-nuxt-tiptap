@@ -71,7 +71,7 @@ describe('access to a shared text, checked again while connected', () => {
     expect([during, soon, after, asked, sentAway]).toEqual([true, true, true, ['user=admin', 'user=admin'], []])
   })
 
-  test('a person the API could not confirm for two periods in a row is closed, never refused, and let through again once the API confirms them', async () => {
+  test('a person the API could not confirm for two periods in a row is closed, never refused, and let through again only once a join lets them in', async () => {
     const { access, sentAway, closed, later, answers } = setUp({ 'user=admin': 503 })
     access.letIn(who('user=admin'))
     later(RECHECK_MS)
@@ -79,8 +79,23 @@ describe('access to a shared text, checked again while connected', () => {
     later(RECHECK_MS)
     const second = await access.confirm(who('user=admin'))
     delete answers['user=admin']
+    const third = await access.confirm(who('user=admin'))
+    access.letIn(who('user=admin'))
 
-    expect([first, second, await access.confirm(who('user=admin')), sentAway, closed]).toEqual([true, false, true, [], ['user=admin']])
+    expect([first, second, third, await access.confirm(who('user=admin')), sentAway, closed]).toEqual([true, false, false, true, [], ['user=admin']])
+  })
+
+  test('a person closed as the API could not confirm them stays closed for every message while the API is still down, and is forgotten with nothing kept', async () => {
+    const { access, closed, later } = setUp({ 'user=admin': 503 })
+    access.letIn(who('user=admin'))
+    later(RECHECK_MS)
+    await access.confirm(who('user=admin'))
+    later(RECHECK_MS)
+    await access.confirm(who('user=admin'))
+    const messages = await Promise.all([0, 1].map(() => access.extension.beforeHandleMessage!({ context: who('user=admin') } as never).catch((error: { reason?: string }) => error.reason)))
+    access.forget('user=admin')
+
+    expect([messages, closed, access.size()]).toEqual([['cwa:closed', 'cwa:closed'], ['user=admin'], 0])
   })
 
   test('an answer between two failures starts the two periods again', async () => {

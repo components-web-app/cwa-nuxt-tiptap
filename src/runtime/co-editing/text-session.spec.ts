@@ -1233,6 +1233,17 @@ describe('the editor IDs a join names', () => {
     expect([first, before, server.asks.length, window.builds.length, window.session.refused.value]).toEqual([2, 2, 4, 1, false])
   })
 
+  test('a join whose ID can\'t be had for minutes, each ask taking a moment, asks at most once each 30 s once it has slowed to that', async () => {
+    server.issuing.answers.push(...Array(40).fill(503))
+    server.issuing.takes = 100
+    const window = await sessionWindow()
+    await window.settle(60_000)
+    const slowed = server.asks.length
+    await window.settle(120_000)
+
+    expect(server.asks.length - slowed).toBeLessThanOrEqual(4)
+  })
+
   test('an ID that can\'t be had for 8 s shows the waiting notice, and for 20 s says the server can\'t be reached, until one is had', async () => {
     server.issuing.answers.push(...Array(6).fill(503))
     const window = await sessionWindow()

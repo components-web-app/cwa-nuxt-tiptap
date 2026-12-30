@@ -165,13 +165,13 @@ describe('a join the API can\'t answer for', () => {
     await expect(join()).rejects.not.toMatchObject({ reason: expect.anything() })
   })
 
-  test('from an address that failed too often is refused', async () => {
+  test('from an address the API refused too often is closed to try again later, never refused', async () => {
     const { fake, join } = world({ limit: 1 })
     fake.api.users['session=a'] = null
     await join().catch(() => {})
     fake.api.users['session=a'] = USER
 
-    await expect(join()).rejects.not.toMatchObject({ reason: expect.anything() })
+    await expect(join()).rejects.toMatchObject({ reason: REDIS_REASON })
   })
 })
 

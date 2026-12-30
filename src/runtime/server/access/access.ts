@@ -1,5 +1,5 @@
 // Checks a connected person's access to the shared texts again while they stay connected, so a person signed out,
-// no longer an admin or whose session ended stops reading and changing them within a check or two, and one the API could not confirm for two checks is closed to join again, never refused.
+// no longer an admin or whose session ended stops reading and changing them within a check or two, and one the API could not confirm for two checks is closed to join again, never refused, and kept out until a join lets them in.
 import { createHash } from 'node:crypto'
 import type { Extension } from '@hocuspocus/server'
 import { closeError, SESSION_CLOSES } from '../hooks/closes'
@@ -15,6 +15,7 @@ export function personKey(host: string, cookie: string) {
 export function createAccess<Who extends { key: string }>({ check, refuse, unconfirmed, now = Date.now }: { check: (who: Who) => Promise<unknown>, refuse: (key: string) => void, unconfirmed: (key: string) => Promise<unknown>, now?: () => number }) {
   const seen = new Map<string, { good: number, asked: number }>()
   const refused = new Set<string>()
+  const unconfirmedKeys = new Set<string>()
   const asking = new Map<string, Promise<boolean | undefined>>()
 
   function sendAway(key: string) {
@@ -26,6 +27,7 @@ export function createAccess<Who extends { key: string }>({ check, refuse, uncon
 
   async function closeUnconfirmed(key: string) {
     seen.delete(key)
+    unconfirmedKeys.add(key)
     await unconfirmed(key)
     return false
   }
@@ -59,7 +61,7 @@ export function createAccess<Who extends { key: string }>({ check, refuse, uncon
   }
 
   async function confirm(who: Who, fresh = false): Promise<boolean> {
-    if (refused.has(who.key)) {
+    if (refused.has(who.key) || unconfirmedKeys.has(who.key)) {
       return false
     }
     const last = seen.get(who.key)
@@ -81,6 +83,7 @@ export function createAccess<Who extends { key: string }>({ check, refuse, uncon
   return {
     letIn(who: Who) {
       refused.delete(who.key)
+      unconfirmedKeys.delete(who.key)
       seen.set(who.key, { good: now(), asked: now() })
     },
     confirm,
@@ -88,9 +91,10 @@ export function createAccess<Who extends { key: string }>({ check, refuse, uncon
     forget(key: string) {
       seen.delete(key)
       refused.delete(key)
+      unconfirmedKeys.delete(key)
       asking.delete(key)
     },
-    size: () => seen.size + refused.size + asking.size,
+    size: () => seen.size + refused.size + unconfirmedKeys.size + asking.size,
     extension,
   }
 }

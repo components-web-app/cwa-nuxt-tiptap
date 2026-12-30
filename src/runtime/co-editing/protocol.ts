@@ -1,4 +1,4 @@
-// The typed messages between a window, its relay and a text's owner, the reason a Keep mine that missed an op fails with, the record a hello keeps of each recent Delete, their encoding as text with Yjs bytes in base64, and what a count in one is.
+// The typed messages between a window, its relay and a text's owner, why a typist's typing is taken out, the reason a Keep mine that missed an op fails with, the record a hello keeps of each recent Delete, their encoding as text with Yjs bytes in base64, and what a count in one is.
 export type Operation
   = | { kind: 'publish', iri: string, targetIri: string, at?: string }
     | { kind: 'delete', iri: string, targetIri: string }
@@ -6,6 +6,8 @@ export type Operation
     | { kind: 'keep', room: string, update: Uint8Array, seen: Uint8Array, onto?: Uint8Array }
 
 export const MISSED_AN_OP = 'missed an op'
+
+export type RefuseWhy = 'refused' | 'unconfirmed'
 
 export type RequestKind = 'read' | 'rows' | 'write' | 'writeRow' | 'createRow' | 'history'
 
@@ -39,7 +41,7 @@ export interface Messages {
     | { type: 'go', term: number, opId: string }
     | { type: 'fail', term: number, opId: string, reason: string }
     | { type: 'done', term: number, server: string, opId: string, ok: boolean, person: string }
-    | { type: 'refused', term: number, server: string, conn: string, room: string, clientIds: number[], undo: Uint8Array, seen: Uint8Array, change: Uint8Array, copies: number[] }
+    | { type: 'refused', term: number, server: string, conn: string, room: string, clientIds: number[], undo: Uint8Array, seen: Uint8Array, change: Uint8Array, copies: number[], why: RefuseWhy }
     | { type: 'barred', term: number, person: string }
     | { type: 'here', term: number, server: string, conns: Record<string, string> }
     | { type: 'left', term: number, server: string, conn: string, room: string, update: Uint8Array }
@@ -87,7 +89,7 @@ const shapes: { [H in Hop]: Record<string, Shape> } = {
     go: { term: 'count', opId: 'text' },
     fail: { term: 'count', opId: 'text', reason: 'text' },
     done: { term: 'count', server: 'text', opId: 'text', ok: 'flag', person: 'text' },
-    refused: { term: 'count', server: 'text', conn: 'text', room: 'text', clientIds: 'counts', undo: 'bytes', seen: 'bytes', change: 'bytes', copies: 'counts' },
+    refused: { term: 'count', server: 'text', conn: 'text', room: 'text', clientIds: 'counts', undo: 'bytes', seen: 'bytes', change: 'bytes', copies: 'counts', why: 'text' },
     barred: { term: 'count', person: 'text' },
     here: { term: 'count', server: 'text', conns: 'textsBy' },
     left: { term: 'count', server: 'text', conn: 'text', room: 'text', update: 'bytes' },

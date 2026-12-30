@@ -16,6 +16,7 @@ import { namesOf } from '../owner/names'
 import type { ApiFetch } from '../owner/ports'
 import type { createHellos } from './hello'
 import type { RelayOps } from './ops'
+import { LEAVING_MS } from './relay'
 import { PRESENCE_MS } from './presence'
 import { hearWindow } from './windows'
 import type { Window } from './windows'
@@ -413,22 +414,32 @@ describe('refusals', () => {
 
     expect([alice.closed, world.of('refused').map(({ conn, clientIds }) => [conn, clientIds]), again]).toEqual(['refused', [[alice.id, [alice.doc.clientID]], [alice.id, [alice.doc.clientID]]], 2])
   })
-  test('a typist the API could not confirm has its unsaved typing, and that of its person\'s connections still leaving the text, sent to the owner to take back out, with nobody barred', async () => {
-    const world = await createRelayWorld()
+  test.each([
+    ['is stored, never', 200, false],
+    ['fails, once it has', 503, true],
+    ['has no answer in the leaving grace, once that ends', 'none', true],
+  ] as const)('a typist the API could not confirm has its unsaved typing sent to the owner to take back out at once, and that of its person\'s connection still leaving the text, whose leave save %s, with nobody barred', async (_, status, takenOut) => {
+    const fetch = vi.fn<ApiFetch>(async () => ({ status: status === 'none' ? 200 : status, headers: {}, body: {} }))
+    const world = await createRelayWorld({ fetch })
     const earlier = await world.open({ cookie: 'session=alice' })
     const tab = await world.open({ cookie: 'session=alice' })
     await world.open({ cookie: 'session=bob' })
+    await world.say({ type: 'owner', server: 'owner' }, 1)
     earlier.type('before ')
     await world.advance(0)
     earlier.close()
     await world.advance(0)
     tab.type('after ')
     await world.advance(0)
+    const takenOutNow = () => world.of('refused').map(({ conn, why }) => [conn, why])
 
     world.relay().unconfirmed(tab.id)
     await world.advance(0)
+    const atOnce = takenOutNow()
+    const leaveSave = status === 'none' ? undefined : await world.relay().run(earlier.id, { kind: 'write', iri: LIVE, background: false, body: {} }, 1)
+    await world.advance(LEAVING_MS)
 
-    expect([world.of('refused').map(({ conn }) => conn).sort(), world.of('barred'), tab.closed]).toEqual([[earlier.id, tab.id].sort(), [], 'closed'])
+    expect([atOnce, leaveSave?.status, takenOutNow(), world.of('barred'), tab.closed]).toEqual([[[tab.id, 'unconfirmed']], status === 'none' ? undefined : status, [[tab.id, 'unconfirmed'], ...takenOut ? [[earlier.id, 'unconfirmed']] : []], [], 'closed'])
   })
 
   test('a typist the API could not confirm is closed only once their unsaved typing is on its way to be taken out, so a leave as the session closes sends nothing of theirs', async () => {

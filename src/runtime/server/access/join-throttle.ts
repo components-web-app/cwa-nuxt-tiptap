@@ -1,4 +1,6 @@
-// Refuses joins from an address that failed to join too often in the last minute, before the API is asked, and never bans it.
+// Turns away joins from an address the API refused too often in the last minute, before the API is asked, as a join to try again later that is never a refusal, and never bans it.
+import { refuses } from './text-of'
+
 export class JoinRefused extends Error {
   constructor(cause?: unknown) {
     super('', { cause })
@@ -32,7 +34,7 @@ export function createJoinThrottle({ limit, windowMs, now = Date.now }: { limit:
         return await authenticate()
       }
       catch (error) {
-        failed(address)
+        refuses(error) && failed(address)
         throw new JoinRefused(error)
       }
     },
