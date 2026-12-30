@@ -204,6 +204,19 @@ describe('the text panel: when it shows', () => {
     expect(title()).toBeUndefined()
   })
 
+  test('it closes when a conflict message makes the shared text read-only, also with the Link field focused, so none of its buttons is refused unseen', async () => {
+    const { editor, title, tap, press } = await show(undefined, { shared: true })
+    await vi.waitFor(() => expect(editor().extensionManager.extensions.some(extension => extension.name === 'collaboration')).toBe(true))
+    await tap({ from: 1, to: 6 })
+    await press('Link')
+    const open = title()
+
+    sessions.last().session.conflict.value = { text: 'Hello mine' }
+    await settled()
+
+    expect([open, editor().isEditable, title()]).toEqual(['Link', false, undefined])
+  })
+
   test('read-only text never opens it, and selecting the component does once it can be typed in', async () => {
     const { wrapper, title, editor } = await show(undefined, { props: { disabled: true } })
     editor().view.dom.dispatchEvent(new MouseEvent('click', { bubbles: true }))
