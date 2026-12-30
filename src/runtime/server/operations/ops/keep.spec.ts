@@ -2,10 +2,16 @@ import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
 import { applyUnlock, createOpsWorld, docOf, DRAFT, LIVE, publish, restore, ROOM, texts } from '../../../../../test/utils/ops-core'
 import { ready } from '../../../../../test/utils/ops-run'
+import { seedRandom } from '../../../../../test/utils/seeded-random'
 import { createPipeline } from '../pipeline'
 import { MISSED_AN_OP } from '../../../co-editing/protocol'
 import { ownChanges } from '../../../co-editing/own-changes'
 import { acceptedIfWhole } from '../../text/update-guard'
+import { newClientId } from '../../access/grants'
+
+function typeKeys(typist: { type: (html: string) => void }, before: string, keys: string, after: string) {
+  ;[...keys].forEach((_, at) => typist.type(`<p>${before}${keys.slice(0, at + 1)}${after}</p>`))
+}
 
 const keepOf = (html: string, from: Uint8Array, seen = Y.encodeSnapshot(Y.snapshot(docOf(from)))) => {
   const copy = docOf(from)
@@ -215,6 +221,38 @@ describe('keep mine', () => {
     await world.advance(2000)
 
     expect([world.html(), world.saves.slice(saves).filter(({ input }) => input.edit), world.of('fail'), world.of('unlock').at(-1)?.notice]).toEqual(['<p>Buying mine a house theirs</p>', [], [], undefined])
+  })
+
+  test.each([1, 2, 3, 4, 5, 6, 7, 8])('a keep naming the text its keys were typed onto puts them before a word someone typed at their place since that starts with the letter after it, never inside it (seed %i)', async (seed) => {
+    seedRandom(seed)
+    const { world } = ready({ html: '<p>to be eaten</p>', servers: ['a', 'b'] })
+    const onto = Y.encodeSnapshot(Y.snapshot(world.doc))
+    const words = keepOf(`<p>to b${seed} mine de eaten</p>`, world.room.saved.y)
+    const typist = world.peers.get('a')!
+    typist.doc.clientID = newClientId()
+    typeKeys(typist, 'to b', ' deuekx0', 'e eaten')
+    world.start({ ...words, seen: Y.encodeSnapshot(Y.snapshot(world.doc)), onto }, { server: 'b', conn: 'b-keeper' })
+    await world.advance(2000)
+
+    expect([world.html(), world.of('fail')]).toEqual([`<p>to b${seed} mine d deuekx0e eaten</p>`, []])
+  })
+
+  test('a keep naming the text its keys were typed onto, sent again after someone with a lower editor ID than any typed, changes nothing more', async () => {
+    const { world } = ready({ html: '<p>Buying a house</p>', servers: ['a', 'b'] })
+    const onto = Y.encodeSnapshot(Y.snapshot(world.doc))
+    const op = { ...keepOf('<p>Buying mine a house</p>', world.room.saved.y), onto }
+    world.start({ ...op, seen: Y.encodeSnapshot(Y.snapshot(world.doc)) }, { opId: 'keep-1', server: 'b', conn: 'b-keeper' })
+    await world.advance(2000)
+    const typist = world.peers.get('a')!
+    Y.applyUpdate(typist.doc, Y.encodeStateAsUpdate(world.doc), 'sync')
+    typist.doc.clientID = 2 ** 32
+    typist.type('<p>Buying mine a house low</p>')
+    await world.advance(2000)
+    const saves = world.saves.length
+    world.start({ ...op, seen: Y.encodeSnapshot(Y.snapshot(world.doc)) }, { opId: 'keep-2', server: 'b', conn: 'b-keeper' })
+    await world.advance(2000)
+
+    expect([world.html(), world.saves.slice(saves).filter(({ input }) => input.edit), world.of('fail')]).toEqual(['<p>Buying mine a house low</p>', [], []])
   })
 
   test('a keep naming text with deletes the room never had puts the window\'s whole text back', async () => {

@@ -8,16 +8,14 @@ const SCOPE: GrantScope = { site: 'site.test', iri: '/_api/component/html_conten
 const NOW = 1_800_000_000_000
 
 describe('an editor ID the server issues', () => {
-  test('is a whole number from 1 to 2^53 - 1, different each time', () => {
+  test('is a whole number from 2^52 to 2^53 - 1, different each time', () => {
     const ids = Array.from({ length: 200 }, () => newClientId())
 
-    expect([ids.every(id => Number.isSafeInteger(id) && id >= 1), new Set(ids).size, ids.some(id => id > 2 ** 32)]).toEqual([true, 200, true])
+    expect([ids.every(id => Number.isSafeInteger(id) && id >= 2 ** 52), new Set(ids).size]).toEqual([true, 200])
   })
 
-  test('is never 0, drawn again when the random bits would make it so', () => {
-    const draws = [Buffer.alloc(8), Buffer.from([0, 0, 0, 0, 0, 0, 0x08, 0])]
-
-    expect(newClientId(() => draws.shift()!)).toBe(1)
+  test('spans its whole range, its lowest and highest drawn from all-clear and all-set random bits', () => {
+    expect([newClientId(() => Buffer.alloc(8)), newClientId(() => Buffer.alloc(8, 0xFF))]).toEqual([2 ** 52, Number.MAX_SAFE_INTEGER])
   })
 
   test('verifies for the site, published IRI, field, gen and user it was issued for, as its whole 53 bits', () => {

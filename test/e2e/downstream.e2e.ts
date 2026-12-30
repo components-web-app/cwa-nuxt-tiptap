@@ -709,6 +709,37 @@ for (const answer of Object.keys(SBP_DELETE) as (keyof typeof SBP_DELETE)[]) {
   })
 }
 
+test('sbp delete, Keep mine after the deleter typed at the held caret: keys held at a caret while another window deletes its draft go in before a word the deleter then types at that caret starting with the letter after it, so after Keep mine each person\'s words are whole, once each', async ({ site, open }) => {
+  await control({ reset: { drafts: true, live: { html: APART } }, set: { reword: 'none' } })
+  const [a, b] = [await open(site, { path: `${STATES}&removaldeselects` }), await open(site, { path: STATES })]
+  const errors = [...problems(a, DELETED_DRAFT), ...problems(b, DELETED_DRAFT)]
+  await draftWith(b, 'warm')
+  await expect(version(a)).toHaveText('Draft', { timeout: 20_000 })
+  await typeAtEnd(a, ' go')
+  await expect.poll(stored, { timeout: 20_000 }).toContain(' go')
+  await a.keyboard.press('Home')
+  await a.keyboard.press('ArrowRight')
+  await holdActions(b)
+  await deleteDraft(b)
+  await expect(held(a)).toBeVisible({ timeout: 10_000 })
+  const during = ['d01z', 'd02z', 'd03z']
+  await a.keyboard.type(during.map(word => ` ${word}`).join(''), { delay: 40 })
+  await releaseActions(b)
+  await expect(conflict(a)).toBeVisible({ timeout: 20_000 })
+  await b.locator('.ProseMirror p').last().click()
+  await b.keyboard.press('Home')
+  await b.keyboard.press('ArrowRight')
+  await b.keyboard.type('qa01z', { delay: 40 })
+  await expect.poll(stored, { timeout: 20_000 }).toContain('qa01z')
+  await a.getByRole('button', { name: 'Keep mine' }).click()
+
+  const words = [...during.map(word => ` ${word}`), 'qa01z']
+  const onceEach = words.map(() => 1)
+  await expect.poll(async () => counted(plain(await stored()), words), { timeout: 20_000 }).toEqual(onceEach)
+  await a.waitForTimeout(2_000)
+  expect([plain(await stored()), counted(await text(a), words), counted(await text(b), words), await conflict(a).count(), errors]).toEqual(['First line L d01z d02z d03zqa01zast', onceEach, onceEach, 0, []])
+})
+
 test('sbp restore: a restore from a window whose editor on the text has closed, while the same admin types in another window, saves the typist\'s words first, says "Restored by admin", asks nothing, and every key pressed during and after it is stored once', async ({ site, open }) => {
   const [a, b] = [await open(site, { path: STATES }), await open(site, { path: STATES })]
   const errors = [...problems(a), ...problems(b)]

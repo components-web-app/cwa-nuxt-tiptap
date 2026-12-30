@@ -1,21 +1,26 @@
-// Puts the keys a window typed onto an earlier state of a text's room onto the room as it is now: the change from that state to the window's HTML, made in a copy of the room at that state under an editor ID no grant names, the same ID for the same state and HTML so a repeat is no change, or nothing when the room doesn't hold that state whole or the change would go in with any of its words deleted.
+// Puts the keys a window typed onto an earlier state of a text's room onto the room as it is now: the change from that state to the window's HTML, made in a copy of the room at that state under an editor ID below every issued one and above every seed's, so the keys go in before anything typed at their place since rather than inside it, the same ID for the same state and HTML so a repeat is no change, or nothing when the room doesn't hold that state whole or the change would go in with any of its words deleted.
 import { createHash } from 'node:crypto'
 import * as Y from 'yjs'
 import { copyOf } from '../../co-editing/copy'
 import type { Html, OwnerTexts } from '../owner/core'
-import { newClientId } from '../access/grants'
+import { ISSUED_FROM } from '../access/grants'
 import { forkAt } from './fork'
 import { holdsAll } from './holds'
 
 export type KeysOnto = { update: Uint8Array } | 'held' | undefined
 
-function idFor(onto: Uint8Array, html: Html) {
-  let digest = createHash('sha256').update('cwa:keys-onto:v1').update(onto).update(JSON.stringify(html)).digest()
-  return newClientId(() => {
-    const drawn = new Uint8Array(digest.subarray(0, 8))
+const ABOVE_SEEDS = 2 ** 32
+const SPAN = BigInt(ISSUED_FROM - ABOVE_SEEDS)
+
+function idFor(onto: Uint8Array, snapshot: Y.Snapshot, html: Html) {
+  let digest = createHash('sha256').update('cwa:keys-onto:v2').update(onto).update(JSON.stringify(html)).digest()
+  for (;;) {
+    const id = ABOVE_SEEDS + Number(digest.readBigUInt64BE(0) % SPAN)
+    if (!snapshot.sv.has(id)) {
+      return id
+    }
     digest = createHash('sha256').update(digest).digest()
-    return drawn
-  })
+  }
 }
 
 function deletedIn(ds: Y.Snapshot['ds'], client: number, clock: number, len: number) {
@@ -43,7 +48,7 @@ function typedOn(room: Y.Doc, onto: Uint8Array, html: Html) {
     if (!holdsState(room, snapshot)) {
       return undefined
     }
-    const at = forkAt(room, snapshot, idFor(onto, html))
+    const at = forkAt(room, snapshot, idFor(onto, snapshot, html))
     return at.store.pendingStructs || at.store.pendingDs ? (at.destroy(), undefined) : at
   }
   catch {

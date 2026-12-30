@@ -1,4 +1,4 @@
-// Issues the editor IDs a window may write a text under, each with a grant signed for the site, published IRI, field, gen and user and good for a week, and reads a join's token as the pairs it names and the IDs among them whose grant verifies.
+// Issues the editor IDs a window may write a text under, from 2^52 up so the server's copy that puts held keys in can sort below them, each with a grant signed for the site, published IRI, field, gen and user and good for a week, and reads a join's token as the pairs it names and the IDs among them whose grant verifies.
 import { createHmac, timingSafeEqual, webcrypto } from 'node:crypto'
 import { MAX_EDITOR_IDS, PAIR } from '../../co-editing/shared-text'
 import type { Issued } from '../../co-editing/shared-text'
@@ -11,14 +11,11 @@ export interface Pair { clientId: number, issuedAt: number, signature: string }
 
 const isClientId = (id: number) => Number.isSafeInteger(id) && id >= 1
 
+export const ISSUED_FROM = 2 ** 52
+
 export function newClientId(bytes = () => webcrypto.getRandomValues(new Uint8Array(8))) {
-  for (;;) {
-    const drawn = bytes()
-    const id = Number(new DataView(drawn.buffer, drawn.byteOffset, 8).getBigUint64(0) >> 11n)
-    if (id) {
-      return id
-    }
-  }
+  const drawn = bytes()
+  return Number((new DataView(drawn.buffer, drawn.byteOffset, 8).getBigUint64(0) >> 12n) | BigInt(ISSUED_FROM))
 }
 
 export function pairsIn(token: string): Pair[] | undefined {
