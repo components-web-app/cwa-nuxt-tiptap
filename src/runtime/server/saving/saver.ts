@@ -1,4 +1,4 @@
-// Runs a text's saves one at a time, each with only the cookie it was given and on the room it began with, stopping with nothing more sent, put in or reported once the owner's term ends at any await: sends its write through the API writes, follows the API's answer to its one next step, and puts what the API stored into the room through its room entry, with the op's edit a save carries, in one change once it lands; a save carrying an edit writes its HTML alone, then its row with the state it saved, and puts the edit in only once that row write wasn't refused; a state written alone and read back as landed keeps the target it was written for; a write whose outcome stays unknown is judged by what the API holds, and left to be tried again later when nothing there moved; a write found landed late that isn't the save's own is taken as the room's saved past only when the room holds all of it, and the save's words are then written over it; a save its queue calls stale, or whose target moved, once its write is out goes no further, and is tried again later from the room; a content write names whom it changes the text for, worked out once, a background one waiting a little for them, and the cleaning rule's change is the server's own.
+// Runs a text's saves one at a time, each with only the cookie it was given and on the room it began with, stopping with nothing more sent, put in or reported once the owner's term ends at any await: sends its write through the API writes, follows the API's answer to its one next step, and puts what the API stored into the room through its room entry, with the op's edit a save carries, in one change once it lands; a save carrying an edit writes its HTML alone, then its row with the state it saved, and puts the edit in only once that row write wasn't refused; a state written alone and read back as landed keeps the target it was written for; a write whose outcome stays unknown is judged by what the API holds, and left to be tried again later when nothing there moved; a write found landed late that isn't the save's own is taken as the room's saved past only when the room holds all of it, and the save's words are then written over it; a save its queue calls stale, or whose target moved, once its write is out goes no further, and is tried again later from the room; a content write names whom it changes the text for, worked out once, a background one waiting a little for them, and the cleaning rule's change, made only when the API stored another text than was sent and not just another form of it, is the server's own.
 import * as Y from 'yjs'
 import { StateTooLarge } from '../text/state-blob'
 import { readRow } from '../text/state-row'
@@ -59,7 +59,7 @@ export function createSaver(deps: SaverDeps): Saver {
     let row = at.row === 'read' ? await readRowOf(at.iri, holder) : at.row
     let saved: Saved = { y: write.input.y, snapshot: Y.decodeSnapshot(write.input.snapshot), html: at.html }
     uncleaned = undefined
-    const clean = write.request.kind === 'write' && at.html !== write.input.html ? cleaned(Y.mergeUpdates([room.saved.y, write.input.y]), at.html, deps.texts) : undefined
+    const clean = write.request.kind === 'write' && !deps.texts.same(at.html, write.input.html) ? cleaned(Y.mergeUpdates([room.saved.y, write.input.y]), at.html, deps.texts) : undefined
     clean && deps.credit(clean.change)
     const into = [write.input.edit, clean?.update].filter((update): update is Uint8Array => !!update)
     const next: Target = { iri: at.iri, draft: at.draft, publishable: target.publishable, version: at.version, html: at.html, row }
@@ -134,7 +134,7 @@ export function createSaver(deps: SaverDeps): Saver {
       }
       let write: Write
       try {
-        write = buildWrite({ input, target, field, blob: blob(room), blobs: deps.blobs, hash: deps.texts.hash, background, readBack })
+        write = buildWrite({ input, target, field, blob: blob(room), blobs: deps.blobs, texts: deps.texts, background, readBack })
       }
       catch (error) {
         if (!(error instanceof StateTooLarge)) {

@@ -1,4 +1,4 @@
-// Outside: a write that landed elsewhere, already in the API, becomes the room's text and its target, with "Changed outside the editor"; one that left the text as the room holds it only moves the target and its row, the room's state counting as saved only once that row is written.
+// Outside: a write that landed elsewhere, already in the API, becomes the room's text and its target, with "Changed outside the editor"; one that left the text as the room holds it, in whatever form the API stored it, only moves the target and its row, the room's state counting as saved only once that row is written.
 import * as Y from 'yjs'
 import type { Fresh, OwnerCore } from '../../owner/core'
 import { lastSaved } from '../../saving/adopt'
@@ -9,7 +9,7 @@ import { nameFor, noticeOf } from '../notice'
 export async function movedOnly(core: OwnerCore, fresh: Extract<Fresh, { gone: false }>) {
   const { doc, saved, target: known } = core.room()
   const stored = fresh.html === lastSaved(saved.html, known)
-  if (!stored && fresh.html !== core.texts.toHtml(doc)) {
+  if (!stored && !core.texts.same(fresh.html, core.texts.toHtml(doc))) {
     return false
   }
   const target = targetOf(core, fresh)

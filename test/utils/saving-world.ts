@@ -158,7 +158,7 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
   const owner = { get term() {
     return world.term
   }, check: term.check, answer: term.answer }
-  const requests = createRequests({ server: 'a', proxy, people: { readers, heardFrom: () => {}, unheard: () => {} }, closed: () => {}, term: owner })
+  const requests = createRequests({ server: 'a', proxy, people: { readers, heardFrom: () => {}, unheard: () => {} }, closed: () => {}, term: owner, same: texts.same })
   const { writes } = requests
   const request = (build: Parameters<SaverDeps['request']>[0], _iri: string, holder: Holder): Promise<Answer> => requests.as(build, holder)
 
