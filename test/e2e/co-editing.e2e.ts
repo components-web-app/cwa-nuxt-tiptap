@@ -312,6 +312,8 @@ test('one socket per tab, and none for a visitor, who loads no editor code or st
   admin.on('websocket', () => adminSockets++)
   await admin.goto(`${site.origin}/editor?two`)
   await expect(editor(admin)).toHaveCount(2, { timeout: 20_000 })
+  await expect(editor(admin).first()).not.toHaveAttribute('aria-readonly', 'true', { timeout: 20_000 })
+  await expect(editor(admin).last()).not.toHaveAttribute('aria-readonly', 'true', { timeout: 20_000 })
   expect(adminSockets).toBe(1)
 })
 
