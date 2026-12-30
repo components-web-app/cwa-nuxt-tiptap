@@ -106,9 +106,23 @@ describe('delete draft', () => {
     const { world, unlocked } = deleting()
     world.start(deleteDraft(), { opId: 'tab-op' })
     await world.advance(2000)
-    const kept = [{ ops: unlocked()!.ops, opId: 'tab-op', notice: 'Deleted by Ann', saved: expect.any(Uint8Array) }]
+    const kept = { ops: unlocked()!.ops, opId: 'tab-op', saved: expect.any(Uint8Array) }
 
-    expect(world.writes.map(({ deletes }) => deletes)).toEqual([kept, kept])
+    expect(world.writes.map(({ deletes }) => deletes)).toEqual([[{ ...kept, notice: 'Deleted' }], [{ ...kept, notice: 'Deleted by Ann' }]])
+  })
+
+  test('is named by the person the history names once the draft is deleted, never the last one to save it', async () => {
+    const { world, unlocked } = onDraft()
+    world.state.history = 'Ben'
+    world.onGo = (opId, person) => {
+      world.api.delete(DRAFT)
+      world.state.history = 'Ann'
+      world.done(opId, true, person)
+    }
+    world.start(deleteDraft(), { opId: 'tab-op' })
+    await world.advance(2000)
+
+    expect([unlocked()?.notice, world.core.deletes().map(({ notice }) => notice), world.writes.map(({ deletes }) => deletes?.map(({ notice }) => notice))]).toEqual(['Deleted by Ann', ['Deleted by Ann'], [['Deleted'], ['Deleted by Ann']]])
   })
 
   test.each([
