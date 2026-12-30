@@ -8,8 +8,16 @@ export type OwnOnto = { update: Uint8Array } | 'held' | undefined
 function lostIn(after: Y.Doc, own: Uint8Array) {
   const { structs, ds } = Y.decodeUpdate(own)
   const now = Y.snapshot(after).ds
-  const lost = (id: Y.ID) => Y.isDeleted(now, id) && !Y.isDeleted(ds, id)
-  return structs.some(struct => struct instanceof Y.Item && Array.from({ length: struct.length }, (_, at) => Y.createID(struct.id.client, struct.id.clock + at)).some(lost))
+  const lost = (struct: (typeof structs)[number]) => {
+    for (let clock = struct.id.clock; struct instanceof Y.Item && clock < struct.id.clock + struct.length; clock++) {
+      const id = Y.createID(struct.id.client, clock)
+      if (Y.isDeleted(now, id) && !Y.isDeleted(ds, id)) {
+        return true
+      }
+    }
+    return false
+  }
+  return structs.some(lost)
 }
 
 export function ownOnto(room: Y.Doc, own: Uint8Array): OwnOnto {
