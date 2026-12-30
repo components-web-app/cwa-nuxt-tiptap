@@ -10,7 +10,7 @@ import { NEW_RESOURCE_IRI } from '#cwa/storage/stores/resources/state'
 import CwaTipTapEditor from './CwaTipTapEditor.vue'
 import { decodeMessage } from '../co-editing/protocol'
 import { editorSessions as sessions } from '../../../test/utils/editor-session'
-import { editorOf, isShared, readOnly, wait } from '../../../test/utils/editor-field'
+import { editorOf, isShared, readOnly, unmountAll, wait } from '../../../test/utils/editor-field'
 
 vi.mock('#build/cwa-tiptap-config', () => ({ default: [] }))
 vi.mock('../co-editing/text-session', async original => ({ ...await original<typeof import('../co-editing/text-session')>(), useTextSession: (await import('../../../test/utils/editor-session')).editorSessions.useTextSession }))
@@ -56,7 +56,7 @@ async function editing(iri: string, html = '<p>Hello there</p>') {
 afterEach(() => {
   writes.length = 0
   useCwa().admin.resourceStackManager.forcePublishedVersion.value = undefined
-  mounted.splice(0).forEach(wrapper => wrapper.unmount())
+  unmountAll(mounted)
   ;[DRAFT, LIVE, NEW_RESOURCE_IRI].forEach(iri => useCwa().resourcesManager.removeResource({ resource: iri } as never))
   sessions.reset()
   document.body.innerHTML = ''
@@ -128,6 +128,21 @@ describe('CwaTipTapEditor: one room per text', () => {
     await wait(20)
 
     expect([isShared(editor()), sessions.open()]).toEqual([true, [TEXT]])
+  })
+
+  test('the first save into the live version shown with Edit live on, storing its draft and turning Edit live off at once, never takes the field off the text', async () => {
+    store(live())
+    const { editor, fake } = await editing(LIVE)
+    const built = editor()
+    const force = useCwa().admin.resourceStackManager.forcePublishedVersion
+    force.value = true
+    await wait(20)
+
+    store(draft())
+    force.value = false
+    await wait(20)
+
+    expect([editor() === built, fake.builds.length, fake.joins.map(join => join.ended), sessions.open()]).toEqual([true, 1, [false], [TEXT]])
   })
 })
 

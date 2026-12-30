@@ -4,10 +4,6 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
-### Added
-
-- An edge build of `main`, `@cwa/nuxt-tiptap-edge`, published by CI on every push that passes, to try fixes before a release [#34](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/34)
-
 ### Fixed
 
 - Keep mine after someone else's Delete puts in only your own words, whether your window stayed connected or saw the Delete on rejoining, so the deleted draft never comes back and words others typed since stay; when some of them can't go in as typed, the message offers Use theirs and Copy only. A Delete from another tab or browser counts as someone else's, even when it is yours; after a Delete from the same tab, Keep mine puts back your whole text, which makes the draft again ([#TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
@@ -19,12 +15,37 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 - Words typed just before a Delete whose end the window missed are shown in the conflict message, rather than going into the live text or being lost without one ([#TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
 - A deploy or a takeover between a Delete and a rejoin no longer lets Keep mine bring the deleted draft back: the next server still knows of the Delete ([#TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
 - Keep mine sends its words without their history, so a long-edited text is no longer refused as over 1 MB ([#TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
+- On a site with several servers, a window joining a server still waiting for part of someone else's typing from another one is no longer turned away, and shown the conflict message, on every try until that part arrives: a window keeps nothing it can't place yet ([#54](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/54)).
+- Once a save holds everything someone typed, the next save of others' words or an op's change is no longer made with their sign-in, even when the save took its text before the server heard they had typed ([#54](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/54)).
+- A window whose words were all saved by the time it rejoined is told so at once instead of after up to 8 seconds, and the words it typed since that a save holds stay in the text if its person is refused ([#54](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/54)).
+- Typing not yet sent when a field remounts or is selected again merges into the text once it rejoins, instead of opening a conflict message, and words a save already holds stay in the text when someone is refused after rejoining ([#54](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/54)).
+- Typing as a window's connection comes back, with every word saved, no longer opens a conflict message, and keys pressed before the text was ready go in when the editor is rebuilt as the window rejoins ([#54](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/54)).
+- F6 to the manager bar, like a click or Tab, moves away from a text taken off the page, which then leaves the focus where it went ([#54](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/54)).
+- A text stays co-edited, with its editor, its caret and its focus, when the first save after a Publish with Edit live version on makes its draft ([#55](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/55)).
+- A text taken off the page and put back within 2 s, as a site does when its own Publish moves it from the draft to the live version, keeps the keys held for it and those pressed meanwhile, types them once each at its caret, and takes the focus back unless it moved to another field ([#55](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/55)).
+- A text off the page while the module's bar takes the empty focus, or put back but not yet editable, keeps the keys pressed meanwhile from the bar and takes the focus back from it, unless you clicked or tabbed elsewhere ([#56](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/56)).
 - A `class` or `title` the API stored on a paragraph, heading, list item, link or mark is kept when the text is edited, and none comes in from a paste ([#52](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/52)).
 - Keys held while a text is locked go in at the caret where they were pressed when the window rejoins as the lock ends, instead of at the start of the text ([#51](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/51)).
 - Keep mine and Use theirs give the focus back to the text at its caret, so keys typed straight after go in without clicking back first; focus moved elsewhere meanwhile stays there ([#50](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/50)).
 - A window whose connection drops during its own Delete puts the keys it held into the text, with no conflict message, and no window shows a notice for its own tab's Publish, Delete, Restore or Keep mine, across a rejoin too ([#47](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/47)).
 - A window that missed another tab's Delete while it was away shows its held keys with that Delete's notice, even when later ops ran ([#47](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/47)).
 - A Publish, Delete or Restore whose window drops after the server says go still finishes, without everyone waiting 30 s ([#47](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/47)).
+- A text just put on the page, by a page load or its own Publish, takes a click and the focus before it has joined its shared text, read-only, and types the keys pressed then at the click once it has ([#58](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/58)).
+- The arrows and Escape pressed while a text off the page holds the keys for it no longer reach the page control holding the focus meanwhile, such as the module's bar ([#58](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/58)).
+- A text deselected before it has joined keeps the keys typed into it until they are in, and shows no formatting menus or text panel until it can apply them ([#58](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/58)).
+
+## [0.1.0-beta.1] - 2026-12-30
+
+### Changed
+
+- Needs `@cwa/nuxt` 2.0.0-beta.3 or later, whose selection follows to the live version when someone else deletes the draft you have selected. History needs the API Components Bundle 2.0.0-beta.5 [#49](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/49)
+
+### Added
+
+- An edge build of `main`, `@cwa/nuxt-tiptap-edge`, published by CI on every push that passes, to try fixes before a release [#34](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/34)
+
+### Fixed
+
 - A text is read-only while its conflict message is open, so keys pressed then are no longer silently refused; the focus moves to the message and the touch panel closes ([#46](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/46)).
 - Keys held through someone else's Delete and kept with Keep mine go in before a word someone has since typed where they were pressed, never inside it ([#44](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/44)).
 - Typing that ends as a text was stored, such as a word typed then erased, saves only its state, so a published text gets no draft identical to its live version when the API stores HTML in its own form ([#43](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/43)).

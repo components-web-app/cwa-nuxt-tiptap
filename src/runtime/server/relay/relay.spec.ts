@@ -164,7 +164,7 @@ describe('typing and leaving', () => {
     expect(world.of('typed').map(({ conn, room, server }) => ({ conn, room, server }))).toEqual([{ conn: alice.id, room: alice.room, server: 'a' }])
   })
 
-  test('a save covering a window\'s typing ends its claim, and typing after it claims again', async () => {
+  test('a save covering a window\'s typing ends its claim, telling the owner it typed nothing since, and typing after it claims again', async () => {
     const world = await createRelayWorld()
     const alice = await world.open()
     alice.type('one')
@@ -175,7 +175,7 @@ describe('typing and leaving', () => {
     alice.type('two')
     await world.advance(0)
 
-    expect([claimed, world.relay().claimed(alice.id), world.of('typed').length]).toEqual([false, true, 2])
+    expect([claimed, world.relay().claimed(alice.id), world.of('typed').map(({ credit }) => Y.decodeSnapshot(credit).sv.size)]).toEqual([false, true, [1, 0, 1]])
   })
 
   test('a save tells each window in its room the save\'s snapshot as its base, and none in another room', async () => {
@@ -304,6 +304,29 @@ describe('typing and leaving', () => {
     const doc = new Y.Doc()
     Y.applyUpdate(doc, left!.update)
     expect([left?.conn, left?.room, doc.getXmlFragment('default').toString().includes('unsaved')]).toEqual([alice.id, alice.room, true])
+  })
+
+  test('a rejoined window whose words the base in its hello holds is answered its flush at once, having told the owner it typed nothing', async () => {
+    const world = await createRelayWorld()
+    await world.open()
+    await world.say({ type: 'saved', room: roomAt(), version: 2, snapshot: Y.encodeSnapshot(Y.emptySnapshot) })
+    const alice = await world.open()
+    alice.type('typed')
+    await world.advance(0)
+    alice.close()
+    await world.advance(0)
+    const back = await world.open({ doc: alice.doc })
+    const claimed = world.relay().claimed(back.id)
+    back.send({ type: 'hello' })
+    await world.advance(0)
+    const ask = world.of('ask').at(-1)!
+    await world.say({ type: 'hello', id: ask.id, gen: 0, ops: 1, base: Y.encodeSnapshot(Y.snapshot(world.roomDoc())), holds: Y.encodeSnapshot(Y.emptySnapshot) })
+    let answer: unknown = 'waiting'
+    world.relay().flush(back.id).then(item => answer = item)
+    await world.advance(0)
+    const credit = world.of('typed').filter(({ conn }) => conn === back.id).at(-1)!.credit
+
+    expect([claimed, answer, Y.decodeSnapshot(credit).sv.size]).toEqual([true, {}, 0])
   })
 
   test('a new owner is told again what each window has typed', async () => {

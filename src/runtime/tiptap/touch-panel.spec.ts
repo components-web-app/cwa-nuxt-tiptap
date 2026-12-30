@@ -16,6 +16,7 @@ import { axe } from '../../../test/utils/axe'
 import CwaTipTapEditor from './CwaTipTapEditor.vue'
 import TextPanel from './TextPanel.vue'
 import { editorSessions as sessions } from '../../../test/utils/editor-session'
+import { unmountAll } from '../../../test/utils/editor-field'
 
 vi.mock('../co-editing/text-session', async original => ({ ...await original<typeof import('../co-editing/text-session')>(), useTextSession: (await import('../../../test/utils/editor-session')).editorSessions.useTextSession }))
 
@@ -86,7 +87,7 @@ beforeEach(() => {
   document.body.innerHTML = ''
 })
 afterEach(() => {
-  mounted.splice(0).reverse().forEach(wrapper => wrapper.unmount())
+  unmountAll(mounted.reverse())
   sessions.reset()
 })
 
@@ -100,6 +101,19 @@ describe('the text panel: when it shows', () => {
     await tap()
 
     expect([title(), menus(wrapper)]).toEqual(['Text', [false, false]])
+  })
+
+  test('the text tapped before its join opens no panel, whose buttons its lock would drop, and opens it once joined, with the focus kept', async () => {
+    sessions.timing.joinMs = 100
+    const { editor, title, tap } = await show(undefined, { shared: true })
+    const alone = editor()
+    await tap({ from: 1, to: 6 })
+    const before = title()
+
+    await vi.waitFor(() => expect(editor() !== alone && editor().isFocused).toBe(true))
+    await settled()
+
+    expect([before, title()]).toEqual([undefined, 'Text'])
   })
 
   test('with a mouse the menus stay and no panel opens', async () => {

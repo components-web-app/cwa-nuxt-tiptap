@@ -1,4 +1,4 @@
-// A site of servers that co-edit one text through its owner: the fake Redis on a fake clock, the fake API, each server's rooms, watched for changes outside room entry, each owner's opening of its room held when a test asks, relay and owner, and windows that type into the text's one room under their doc's ID and any others they name, keeping what is deleted from their docs as the browser's do.
+// A site of servers that co-edit one text through its owner: the fake Redis on a fake clock, the fake API, each server's rooms, watched for changes outside room entry, each owner's opening of its room held when a test asks, relay and owner, and windows that type into the text's one room under their doc's ID and any others they name, closed as unapplied when they send an update that isn't whole or items under any other, keeping what is deleted from their docs as the browser's do.
 import { createPrivateKey } from 'node:crypto'
 import { personKey } from '../../src/runtime/server/access/access'
 import * as Y from 'yjs'
@@ -30,6 +30,8 @@ type Fault = 'lost' | 'hang' | 'lands-late' | number | { delay: number, landsAt?
 
 type ToWindow = Messages['toWindow']
 
+export type WindowEnd = CloseWhy | 'unapplied'
+
 export interface Window {
   id: string
   inbox: ToWindow[]
@@ -37,11 +39,12 @@ export interface Window {
   heard?: (message: ToWindow) => void
   send: (message: Messages['fromWindow']) => void
   cut: boolean
-  closed?: CloseWhy
+  closed?: WindowEnd
   server: string
   cookie: string
   room: string
   doc: Y.Doc
+  roomDoc: () => Y.Doc
   type: (word: string) => void
   erase: (count: number) => void
   html: () => string | null
@@ -244,6 +247,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
         cookie,
         room,
         doc,
+        roomDoc: () => seat.document,
         type: word => typeInto(doc, word),
         erase: count => eraseFrom(doc, count),
         html: () => texts.toHtml(doc),
@@ -261,9 +265,14 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
         reconnect: (to = at) => site.open(to, cookie, { iri, canWrite, doc }),
       }
       stories.set(id, window)
-      const joined = window.joined = seat.ready.then((): Promise<{ lineage?: number }> | { lineage?: number } => unlinked ? {} : hosted.owning.relay.join({ id, text, iri, room, doc: seat.document, ids: new Set([doc.clientID, ...ids]), cookie, user: userOf(cookie), canWrite }))
+      const named = new Set([doc.clientID, ...ids])
+      const joined = window.joined = seat.ready.then((): Promise<{ lineage?: number }> | { lineage?: number } => unlinked ? {} : hosted.owning.relay.join({ id, text, iri, room, doc: seat.document, ids: named, cookie, user: userOf(cookie), canWrite }))
+      const unapplied = () => {
+        window.closed = 'unapplied'
+        window.close()
+      }
       prepare?.(window)
-      joined.then(({ lineage }) => lineage === undefined && !unlinked && (link = connectWindow(doc, seat.document, id)))
+      joined.then(({ lineage }) => lineage === undefined && !unlinked && (link = connectWindow(doc, seat.document, id, { ids: named, unapplied })))
       await settled()
       return window as Window
     },

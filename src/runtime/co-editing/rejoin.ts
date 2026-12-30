@@ -1,9 +1,10 @@
-// Decides what a window does with its old doc once a fresh join has synced: build on the fresh doc, merge only its own changes into it, or show its words in the conflict message, judging a new gen only against the window's own last base, and counting own words the last unlock's take-out removed and own words ops the window never checked removed that each op's save lacked.
+// Decides what a window does with its old doc once a fresh join has synced: build on the fresh doc, merge only its own changes into it, never what the old doc can't place, or show its words in the conflict message, judging a new gen only against the window's own last base, and counting own words the last unlock's take-out removed and own words ops the window never checked removed that each op's save lacked.
 import * as Y from 'yjs'
 import type { Hello, Rejoined, Seen } from './contracts'
 import { anyDeleted } from './delete-sets'
 import type { OpChange } from './delete-sets'
 import type { OwnChanges } from './own-changes'
+import { dropWaiting } from './waiting'
 
 export interface RejoinInput {
   old: Y.Doc
@@ -36,6 +37,7 @@ export function rejoin({ old, own, seen, base, fresh, hello, changed = false, ta
     return { kind: 'build' }
   }
   if (!changed && unchanged(seen, hello) && covers(fresh, old, own) && !own.removedIn(fresh, old)) {
+    dropWaiting(old)
     return { kind: 'merge', update: Y.encodeStateAsUpdate(old, Y.encodeStateVector(fresh)) }
   }
   return { kind: 'conflict', text: textOf(old), ...(hello?.notice && { notice: hello.notice }) }

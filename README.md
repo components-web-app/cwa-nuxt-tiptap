@@ -2,11 +2,11 @@
 
 The rich-text editor for [Components Web App](https://github.com/components-web-app/components-web-app) sites: [TipTap](https://tiptap.dev), edited on the page, with live co-editing. Visitors get plain HTML and never load the editor.
 
-It needs [`@cwa/nuxt`](https://github.com/components-web-app/cwa-nuxt-module) 2.0.0-beta.2 or later, and an API on the [API Components Bundle](https://github.com/components-web-app/api-components-bundle) 2.0.0-beta.3 or later.
+It needs [`@cwa/nuxt`](https://github.com/components-web-app/cwa-nuxt-module) 2.0.0-beta.3 or later, and an API on the [API Components Bundle](https://github.com/components-web-app/api-components-bundle) 2.0.0-beta.3 or later.
 
 ## Install
 
-It needs `@cwa/nuxt` 2.0.0-beta.2 or later, and an API on the API Components Bundle 2.0.0-beta.3 or later. The build refuses an older `@cwa/nuxt`, but nothing can check the API: on an older bundle every save fails, and the field shows *failed*.
+It needs `@cwa/nuxt` 2.0.0-beta.3 or later, and an API on the API Components Bundle 2.0.0-beta.3 or later. The build refuses an older `@cwa/nuxt`, but nothing can check the API: on an older bundle every save fails, and the field shows *failed*.
 
 ```sh
 pnpm add @cwa/nuxt-tiptap
@@ -220,6 +220,8 @@ The text stays read-only in your window until you choose. Anyone who had nothing
 - Two people editing the same spot in the same instant can garble a word: one erasing a word while the other types right beside it, or one turning a paragraph into a heading while the other types in it. Nothing is doubled, but if one removes a whole paragraph while the other types in it, that typing goes with the paragraph. This is a limit of TipTap's co-editing.
 - Leaving the page before your words show as saved can lose the ones that hadn't reached the server yet, and during a Publish or Restore any not saved yet. Wait for *saved*.
 - A server that crashes can lose the typing on it that wasn't saved yet: usually only the last moments, but longer if Redis or another server failed just before. A normal stop or deploy saves first, and anyone who typed while it was away has their words put back with no message when nothing else changed. If two people both had unsaved words when it crashed, each is shown theirs in the conflict message. On a site run on several servers, typing pauses for up to 15 seconds while another server takes over the text.
+- If your connection dropped more than 63 times with words still unsaved, as while the API is down, keys you press just as it comes back can be shown in the conflict message instead of going in.
+- If your connection drops during a Delete and another server takes over the text before you are back, the keys you pressed meanwhile go in instead of being shown in the conflict message, which makes a new draft.
 - A server that crashes during a Restore leaves the restore to the next server to take the text. If another server can't be reached meanwhile, what is typed isn't saved for up to about a minute while the restore is tried again, and nothing shows the wait.
 - A server that stops being the text's owner just after the API went quiet or failed on saving a Publish, Restore, Keep mine or a change from outside, before its next save, can leave that change to be made again by the next server; if the text was changed from outside in those seconds too, one of the two can be lost or appear twice. History keeps both.
 - A draft deleted outside the editor while the server holding the text is down, before that server has shown the delete, or in the seconds after a save made it before the server heard that save's answer, can leave its words to be saved again by the next server; History keeps them.
@@ -230,6 +232,7 @@ The text stays read-only in your window until you choose. Anyone who had nothing
 - If the server can't record that a Delete didn't go through, because the API refuses or fails that write or the server stops first, people who rejoin the text can still be told it was *Deleted by…* though the draft is there. No words are lost, and the draft is never brought back.
 - A server holding the text that stalls for longer than a takeover (about 15 s) and then comes back can remove words typed meanwhile inside paragraphs it had removed, or a change made outside meanwhile, without a message.
 - Someone who leaves just as Redis drops messages between servers can have their last typing saved late, or not at all if the draft is deleted outside meanwhile.
+- On a site run on several servers, if Redis drops typing between them and your connection then moves to a server that missed words of yours already saved, you're shown your unsaved words in the conflict message and it joins again until that server catches up. Nothing is lost.
 - A save the API stores only after the server stopped waiting for it, on an API more than 10 seconds slow, can bring back words a Publish, Delete or Restore removed after it was sent, or a deleted draft. They come back as a change from outside, and History keeps them.
 - **Keep mine** replaces what others typed since the change, and they are told who kept their version. History keeps both. After someone else's Delete it puts in only your own words and the keys you pressed, unless someone else since removed the paragraph your keys went into, turned it into a heading or the like, or the server holding the text crashed or rebuilt its history; then it replaces what others typed since, as after any other change.
 - After someone else's Delete, **Keep mine** puts in only what you typed and erased that the server never had, whether your window stayed connected or learnt of the Delete only when its connection came back. When any of it can't go in as you typed it, such as typing in a paragraph the Delete removed, splitting a paragraph of the draft or an undo, the message offers only **Use theirs** and **Copy**, for all of it.

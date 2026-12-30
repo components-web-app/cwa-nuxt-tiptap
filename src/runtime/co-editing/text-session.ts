@@ -1,4 +1,4 @@
-// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, locks and unlocks with each op, takes no notice or Delete from an op its tab started, checks its words at an unlock whose lock never came without unlocking anything, and shows the conflict message when a change lost a window's own words or the room would not take them, or, in place of putting them in, when keys held through a Delete type something, with the text they were typed onto, and, after a Delete, at its unlock or one learned of only at a rejoin, only its own changes go in by Keep mine, so a deleted draft never comes back, and leaves the field saying it was refused or can't reach the server when a message closes.
+// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under and, while there is room, of the one its editor still types under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, locks and unlocks with each op, takes no notice or Delete from an op its tab started, checks its words at an unlock whose lock never came without unlocking anything, and shows the conflict message when a change lost a window's own words or the room would not take them, or, in place of putting them in, when keys held through a Delete type something, with the text they were typed onto, and, after a Delete, at its unlock or one learned of only at a rejoin, only its own changes go in by Keep mine, so a deleted draft never comes back, and leaves the field saying it was refused or can't reach the server when a message closes.
 import { ref, shallowRef, watch } from 'vue'
 import { WebSocketStatus } from '@hocuspocus/provider'
 import * as Y from 'yjs'
@@ -15,12 +15,13 @@ import { heldOpen } from './held-open'
 import { openJoin } from './join'
 import type { JoinHandlers, OpenJoin } from './join'
 import { requestLadder } from './ladder'
+import { writtenUnder } from './own-changes'
 import { windowLock } from './lock'
 import { encodeMessage, MISSED_AN_OP } from './protocol'
 import type { Messages } from './protocol'
 import { serverSaves } from './saves'
 import { pairOf } from './shared-text'
-import { askEditorId, connected, genOf, JOIN_MS, noteGen, onSocket, startedHere } from './socket'
+import { askEditorId, connected, genOf, grantOf, JOIN_MS, keepGrant, noteGen, onSocket, startedHere } from './socket'
 import type { IdAnswer } from './socket'
 
 export { HELLO_MS } from './fence'
@@ -79,7 +80,6 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
   let closes = 0
   let lastClose = 0
   let rejoining: (() => void) | undefined
-  const grants = new Map<number, string>()
   let unissued: ReturnType<typeof setTimeout> | undefined
 
   function askedHeld(replay: boolean) {
@@ -260,11 +260,9 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
   }
 
   function joinAs(text: string, gen: number, issued: IdAnswer, wasLocked: boolean) {
-    grants.set(issued.clientId, pairOf(issued))
-    const next = openJoin(text, gen, deps.baseURL, handlers, issued, () => {
-      const built = fence.built()
-      return built ? built.own.unsaved(fence.base()).flatMap(id => grants.get(id) ?? []) : []
-    })
+    keepGrant(issued.user, issued.clientId, pairOf(issued))
+    fence.meet(text, issued.user)
+    const next = openJoin(text, gen, deps.baseURL, handlers, issued, () => namedIds().flatMap(id => grantOf(issued.user, id) ?? []))
     locks.set(next, windowLock({
       doc: next.doc,
       ports,
@@ -279,7 +277,12 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
       unheld: (unlock, copy) => checkUnheld(next, unlock, copy),
     }))
     joined.value = next
-    fence.expect(next, wasLocked, issued.user)
+    fence.expect(next, wasLocked)
+  }
+
+  function namedIds() {
+    const built = fence.built()
+    return built ? writtenUnder(built.own, built.doc, fence.base()) : []
   }
 
   function roomAt(doc: Y.Doc, unlock: Unlock) {

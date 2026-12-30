@@ -1,4 +1,4 @@
-// Records what a window's own transactions did to a text's document, every clientID it typed under, every delete it made and the inserts of its undos and of its rewrites that deleted words too, takes on another join's as its own, keeping only the deletes its document holds, and tells which of those IDs hold words a save lacks, the newest that one join may name beside its fresh one, whether a save's snapshot lacks any of it, deletes words it had not saved before the op, holds words an op's take-out removed, whether it inserted words past a fresh doc by an undo or by rewriting words that doc holds deleted, or holds words that ops removed, by their own deletes or inside what those deleted, that the window hadn't erased itself, no check had judged already, and that each op's save lacked or its take-out removed, in that document or a copy of it, and gives that document as it was before those ops, keeping what each check judged, a rejoin's message judging every word of it a fresh join had deleted.
+// Records what a window's own transactions did to a text's document, every clientID it typed under, every delete it made and the inserts of its undos and of its rewrites that deleted words too, takes on another join's as its own, keeping only the deletes its document holds, and tells which of those IDs hold words a save lacks, the newest that one join may name beside its fresh one, with the ID the document is typed under while there is room, whether a save's snapshot lacks any of it, deletes words it had not saved before the op, holds words an op's take-out removed, whether it inserted words past a fresh doc by an undo or by rewriting words that doc holds deleted, or holds words that ops removed, by their own deletes or inside what those deleted, that the window hadn't erased itself, no check had judged already, and that each op's save lacked or its take-out removed, in that document or a copy of it, and gives that document as it was before those ops, keeping what each check judged, a rejoin's message judging every word of it a fresh join had deleted.
 import * as Y from 'yjs'
 import { copyOf } from './copy'
 import { MAX_EDITOR_IDS } from './shared-text'
@@ -34,6 +34,11 @@ export interface OwnChanges {
   adopt: (from: OwnChanges) => void
   judgedSet: () => DeleteSet
   stop: () => void
+}
+
+export function writtenUnder(own: Pick<OwnChanges, 'unsaved'>, doc: Y.Doc, base?: Uint8Array) {
+  const unsaved = own.unsaved(base)
+  return unsaved.includes(doc.clientID) || unsaved.length >= MAX_EDITOR_IDS - 1 ? unsaved : [...unsaved, doc.clientID]
 }
 
 export function ownChanges(doc: Y.Doc, fromRoom: (origin: unknown) => boolean): OwnChanges {

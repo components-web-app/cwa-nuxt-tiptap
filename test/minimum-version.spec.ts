@@ -22,12 +22,12 @@ function withCwaNuxt(name: string, version: string) {
   return loadNuxt({ cwd: app, ready: true, overrides: { modules: ['@cwa/nuxt', join(root, 'src/module')] } })
 }
 
-test.each(['2.0.0-alpha.88', '2.0.0-beta.1'])('@cwa/nuxt %s, without the action events, stops the build, naming the version found and the one needed', async (version) => {
-  await expect(withCwaNuxt('@cwa/nuxt', version)).rejects.toThrow(`\`${version}\`) does not satisfy \`>=2.0.0-beta.2`)
+test.each(['2.0.0-alpha.88', '2.0.0-beta.1', '2.0.0-beta.2'])('@cwa/nuxt %s, without the action events or a selection that follows to the live version after someone else deletes its draft, stops the build, naming the version found and the one needed', async (version) => {
+  await expect(withCwaNuxt('@cwa/nuxt', version)).rejects.toThrow(`\`${version}\`) does not satisfy \`>=2.0.0-beta.3`)
 })
 
-test('@cwa/nuxt 2.0.0-beta.2 builds', async () => {
-  const nuxt = await withCwaNuxt('@cwa/nuxt', '2.0.0-beta.2')
+test('@cwa/nuxt 2.0.0-beta.3 builds', async () => {
+  const nuxt = await withCwaNuxt('@cwa/nuxt', '2.0.0-beta.3')
 
   await nuxt.close()
 })

@@ -3,6 +3,7 @@ import { computed, reactive, ref } from 'vue'
 import { vi } from 'vitest'
 import type { VueWrapper } from '@vue/test-utils'
 import type { Editor } from '@tiptap/core'
+import { takeOver } from '../../src/runtime/tiptap/held-over'
 import type { FocusedPeer } from '#cwa/composables/cwa-resource-model'
 import { NEW_RESOURCE_IRI } from '#cwa/storage/stores/resources/state'
 import { CwaServices } from '#cwa/cwa-services'
@@ -72,4 +73,9 @@ export function pressKey(key: string, options: KeyboardEventInit = {}, target: E
   const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options })
   target.dispatchEvent(event)
   return event
+}
+
+export function unmountAll(wrappers: VueWrapper[], texts = [TEXT]) {
+  wrappers.splice(0).forEach(wrapper => wrapper.unmount())
+  texts.forEach(text => takeOver(text, () => false, () => false, () => {})?.keys.stop())
 }
