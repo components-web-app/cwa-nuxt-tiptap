@@ -1,4 +1,4 @@
-// Delete draft: keeps the Delete and the state its cut save held for the text's rows, then writes the live version's row from the room before the module deletes the draft, then settles the target on the live version and puts the live version's text into the room, the Delete's notice naming whoever the history names by then.
+// Delete draft: keeps the Delete and the state its cut save held for the text's rows, kept undone if the module refuses it or the live version's row goes unwritten, then writes the live version's row from the room before the module deletes the draft, then settles the target on the live version and puts the live version's text into the room, the Delete's notice naming whoever the history names by then.
 import * as Y from 'yjs'
 import type { DeletedAt } from '../../../co-editing/protocol'
 import type { OpDescription } from '../op'
