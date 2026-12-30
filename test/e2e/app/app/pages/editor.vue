@@ -1,6 +1,9 @@
 <template>
   <ClientOnly>
-    <div @click="clickSelect">
+    <div
+      :tabindex="selectOnClick ? 0 : undefined"
+      @click="clickSelect"
+    >
       <CwaHtmlField
         v-if="asSite && !trashed && fieldShown"
         :key="fieldKey"
@@ -16,6 +19,12 @@
         :disabled="deselected"
       />
     </div>
+    <button
+      v-if="selectOnClick"
+      @click="$cwa.admin.toggleEdit(true)"
+    >
+      Edit
+    </button>
     <button @click="deselected = !deselected">
       {{ deselected ? 'Select' : 'Deselect' }}
     </button>
@@ -91,6 +100,7 @@ const trashed = ref(false)
 const outcome = ref('')
 const states = route.query.states !== undefined
 const asSite = route.query.site !== undefined
+const selectOnClick = asSite && route.query.selectonclick !== undefined
 const fieldKey = ref(0)
 watch(current, (now, was) => route.query.remountonlive !== undefined && was !== iri && now === iri && fieldKey.value++, { flush: 'sync' })
 const gapOnLive = route.query.gaponlive !== undefined
@@ -162,7 +172,7 @@ const restore = (html: string) => run({ name: 'restore', iri, targetIri: iri, fr
 })
 const trash = () => run({ name: 'delete', iri, targetIri: current.value, recoverable: true }, async () => trashed.value = true)
 const signOut = () => $cwa.auth.signOut()
-const clickSelect = () => route.query.clickselect === undefined || (deselected.value = false)
+const clickSelect = () => selectOnClick ? selectText() : route.query.clickselect === undefined || (deselected.value = false)
 
 function selectText() {
   const stack = $cwa.admin.resourceStackManager as unknown as { currentResourceStack: Ref<Item[]>, showManager: Ref<boolean> }
@@ -172,8 +182,8 @@ function selectText() {
 
 onMounted(() => {
   read()
-  asSite && $cwa.admin.toggleEdit(true)
-  ;(asSite || route.query.panel !== undefined) && selectText()
+  asSite && !selectOnClick && $cwa.admin.toggleEdit(true)
+  ;((asSite && !selectOnClick) || route.query.panel !== undefined) && selectText()
   const events = new EventSource(route.query.static === undefined ? '/fake/events' : 'data:text/event-stream,')
   events.onmessage = (event) => {
     const { resource: changed, text: of } = JSON.parse(event.data)

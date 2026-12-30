@@ -1060,6 +1060,27 @@ test('themes pre-join deselect: a click into the text of a page just loaded, typ
   expect([early, stillJoining, inOrder(kept, words), kept.includes('Last d0z'), await a.locator('.ProseMirror').getAttribute('contenteditable'), errors]).toEqual([true, true, [], true, 'false', []])
 })
 
+test('themes plain load: Edit, then a click into the text that selects its component, before its editor has joined, and End and typing at once, keeps every word once each and in order where clicked, with the focus', async ({ site, open }) => {
+  const a = await open(site, { path: `${STATES}&site&selectonclick`, ready: false })
+  const errors = problems(a)
+  const joining = await slowEditorIds(a)
+  const words = Array.from({ length: 15 }, (_, index) => `p${String(index).padStart(2, '0')}z`)
+
+  await a.getByRole('button', { name: 'Edit', exact: true }).click()
+  await expect(a.locator('.ProseMirror p').first()).toBeVisible({ timeout: 20_000 })
+  await a.locator('.ProseMirror p').first().click({ force: true })
+  const early = joining()
+  await a.keyboard.press('End')
+  for (const word of words) {
+    await a.keyboard.type(` ${word}`, { delay: 30 })
+    await a.waitForTimeout(150)
+  }
+
+  await expect.poll(async () => counted(plain(await stored()), words), { timeout: 20_000 }).toEqual(words.map(() => 1))
+  const shown = await text(a)
+  expect([early, counted(shown, words), inOrder(shown, words), shown.startsWith('First p00z'), await field(a).evaluate(dom => dom.contains(document.activeElement)), errors]).toEqual([true, words.map(() => 1), [], true, true, []])
+})
+
 for (const before of ['from the Publish button', 'typing into the text as the Publish lands']) {
   test(`themes pre-join remount, ${before}: a click into the text put back after its own Publish, before its editor has joined, and typing at once, keeps every word once each and in order in both windows and the store, with the focus`, async ({ site, open }) => {
     const [a, b] = [await open(site, { path: `${STATES}&site&gaponlive` }), await open(site, { path: `${STATES}&site` })]
