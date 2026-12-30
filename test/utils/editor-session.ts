@@ -1,4 +1,4 @@
-// A stand-in for co-editing's useTextSession, as contracts.ts gives it to the editor: rooms by name, joins on fresh copies that sync with their room, each under the editor ID the test gives or a random one, input held from each build until a hello the test can time, a step the test gives run as each build is made, and the lock, conflict and notices driven by the test.
+// A stand-in for co-editing's useTextSession, as contracts.ts gives it to the editor: rooms by name, joins on fresh copies that sync with their room, each under the editor ID the test gives or a random one, input held from each build until a hello the test can time or give as the editor is built, a step the test gives run as each build is made, and the lock, conflict and notices driven by the test.
 import { ref, shallowRef, watch } from 'vue'
 import { vi } from 'vitest'
 import * as Y from 'yjs'

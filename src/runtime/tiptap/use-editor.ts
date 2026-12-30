@@ -1,4 +1,4 @@
-// Builds the field's TipTap editor, on a join's copy of the text or alone on the field's model, keeping the focus, and the caret after the same characters, put there once, when it is built again, and at once when asked before it is ready, so keys typed or replayed before it is ready stay where they went, counting the field focused while a build that takes the focus is not ready yet and the focus has not gone elsewhere, and reading the browser's caret before each message from the room.
+// Builds the field's TipTap editor, on a join's copy of the text or alone on the field's model, keeping the focus, and the caret after the same characters, put there once, when it is built again, and at once when asked before it is ready, or at the caret carried from an editor taken off the page, where the keys held for that one go in even without the focus and the focus it was handed goes back even from where the page moved it, so keys typed or replayed before it is ready stay where they went, counting the field focused while a build that takes the focus is not ready yet and the focus has not gone elsewhere, and reading the browser's caret before each message from the room.
 import { Placeholder } from '@tiptap/extensions'
 import { Collaboration } from '@tiptap/extension-collaboration'
 import { CollaborationCaret } from '@tiptap/extension-collaboration-caret'
@@ -69,8 +69,8 @@ export function useEditorBuild({ html, site, classes, editable, locked, shownLoc
     at && made.commands.setTextSelection({ from: Math.min(at.from, size), to: Math.min(at.to, size) })
   }
 
-  function settle(made: Editor, caret: Caret, focus: boolean) {
-    if (made.isDestroyed || (focus && focusTaken(made.view.dom))) {
+  function settle(made: Editor, caret: Caret, focus: boolean, takesBack: boolean) {
+    if (made.isDestroyed || (focus && !takesBack && focusTaken(made.view.dom))) {
       return false
     }
     place(made, caret)
@@ -78,14 +78,14 @@ export function useEditorBuild({ html, site, classes, editable, locked, shownLoc
     return !focus || made.view.hasFocus()
   }
 
-  function build(join?: Join, wantsFocus = false, keys?: HeldKeys) {
+  function build(join?: Join, wantsFocus = false, keys?: HeldKeys, carried?: Caret) {
     const previous = live()
-    const focus = (wantsFocus || !!previous?.view.hasFocus()) && !focusTaken(element()) && !besideClicked(element())
-    let caret = caretKept(previous, focus)
+    const focus = carried ? wantsFocus : (wantsFocus || !!previous?.view.hasFocus()) && !focusTaken(element()) && !besideClicked(element())
+    let caret = carried ?? caretKept(previous, focus)
     let rendered = !join
     let settled = false
     let unreadCaret: (() => void) | undefined
-    const settleOnce = (on: Editor) => settled ||= settle(on, caret, focus)
+    const settleOnce = (on: Editor) => settled ||= settle(on, caret, focus, !!carried)
     builtOn.value = join
     const made = new Editor({
       ...(join ? {} : { content: html.value }),
@@ -97,7 +97,7 @@ export function useEditorBuild({ html, site, classes, editable, locked, shownLoc
         rendered = true
         unreadCaret = join && readCaretBeforeMessages(join.provider, created as Editor)
         settleOnce(created as Editor)
-        created.view.hasFocus() ? keys?.typeInto(created.view) : keys?.stop()
+        created.view.hasFocus() || carried ? keys?.typeInto(created.view) : keys?.stop()
       },
       onDestroy: () => {
         keys?.stop()
