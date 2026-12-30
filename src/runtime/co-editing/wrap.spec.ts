@@ -27,14 +27,16 @@ afterEach(() => {
 function room() {
   const sent: Messages['fromWindow'][] = []
   const listeners = new Set<(message: Messages['toWindow']) => void>()
+  const state = { ended: false }
   const shared: Room = {
+    ended: () => state.ended,
     send: message => sent.push(message),
     heard: (listener) => {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
   }
-  return { shared, sent, tell: (message: Messages['toWindow']) => [...listeners].forEach(listener => listener(message)) }
+  return { shared, sent, tell: (message: Messages['toWindow']) => [...listeners].forEach(listener => listener(message)), end: () => state.ended = true }
 }
 
 function wrapper(targets: Target[], answers: OpAnswer[] = []) {
@@ -122,6 +124,24 @@ describe('the action wrapper', () => {
     await new Promise(resolve => setTimeout(resolve, 0))
 
     expect([result, afterDone, afterOther, release.mock.calls.length]).toEqual(['published', ['done', 0], 0, 1])
+  })
+
+  test.each([['locked', true], ['never locked', false]])('a done for a room %s whose join ended after go, as when its connection dropped, goes as a plain request, so the owner hears it and every window is unlocked', async (_, locks) => {
+    const open = room()
+    const release = vi.fn()
+    const { wrapped, posted } = wrapper([{ iri: DRAFT, field: 'html', gen: 2, room: open.shared, release }])
+    const running = wrapped(publish, async () => {
+      open.end()
+      return 'published'
+    })
+    await Promise.resolve()
+    const opId = startOf(open.sent).opId
+    locks && open.tell({ type: 'lock', opId, until: Date.now() + 20_000 })
+    open.tell({ type: 'go', opId })
+    const result = await running
+    await new Promise(resolve => setTimeout(resolve, 0))
+
+    expect([result, open.sent.map(({ type }) => type), posted.map(({ iri, field, gen, body }) => [iri, field, gen, body]), release.mock.calls.length]).toEqual(['published', ['start'], [[DRAFT, 'html', 2, { type: 'done', opId, ok: true }]], 1])
   })
 
   test('a room the action never locked, as an older room of the text, is let go as soon as the action is done, so nothing keeps it open', async () => {

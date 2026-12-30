@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { API, LOCKED, START, conflict, control, count, editor, expect, field, fieldState, held, holdActions, notice, outcome, plain, releaseActions, restore, stored, test, text, version } from './fixtures'
+import { API, LOCKED, START, conflict, control, count, editor, expect, field, fieldState, held, holdActions, networkOf, notice, outcome, plain, releaseActions, restore, stored, test, text, version } from './fixtures'
 import { hashText } from '../../src/runtime/server/text/hash'
 import { DELETED_DRAFT, deleteDraft, done, edit, everyStored, expectEditable, inOrder, problems, publishNow, typeAtEnd, watch } from './scenarios'
 
@@ -739,6 +739,31 @@ test('sbp delete, Keep mine after the deleter typed at the held caret: keys held
   await a.waitForTimeout(2_000)
   expect([plain(await stored()), counted(await text(a), words), counted(await text(b), words), await conflict(a).count(), errors]).toEqual(['First line L d01z d02z d03zqa01zast', onceEach, onceEach, 0, []])
 })
+
+const OWN_DROPS = [['it says the Delete is done', '"type":"done"', false], ['it is told to go', '"type":"go"', true]] as const
+
+for (const [when, passed, first] of OWN_DROPS) {
+  test(`sbp delete, own after a drop: keys the deleter types while its own Delete runs, its connection dropping once ${when}, go into the live text and are stored once each, with no conflict message and no notice, while another tab keeps the text open`, async ({ site, open }) => {
+    const [a, b] = [await open(site, { path: STATES, cuttable: true }), await open(site, { path: STATES })]
+    const errors = [...problems(a, DELETED_DRAFT), ...problems(b, DELETED_DRAFT)]
+    await draftWith(b, 'warm')
+    await expect(version(a)).toHaveText('Draft', { timeout: 20_000 })
+    const states = await watch(a)
+    first && networkOf(a).dropAfter(passed)
+    await holdActions(a)
+    await deleteDraft(a)
+    await expect(held(a)).toBeVisible({ timeout: 10_000 })
+    const during = ['d01z', 'd02z', 'd03z']
+    await typeAtEnd(a, during.map(word => ` ${word}`).join(''))
+    first || networkOf(a).dropAfter(passed)
+    await releaseActions(a)
+
+    await expect.poll(() => once(during), { timeout: 20_000 }).toEqual(during.map(() => 1))
+    await a.waitForTimeout(2_000)
+    const seen = await states()
+    expect([seen.some(state => state.conflict), seen.filter(state => /(Deleted|Published|Restored) by/.test(state.notices)).length, plain(await stored()).includes('warm'), inOrder(plain(await stored()), during), await conflict(a).count(), errors]).toEqual([false, 0, false, [], 0, []])
+  })
+}
 
 test('sbp restore: a restore from a window whose editor on the text has closed, while the same admin types in another window, saves the typist\'s words first, says "Restored by admin", asks nothing, and every key pressed during and after it is stored once', async ({ site, open }) => {
   const [a, b] = [await open(site, { path: STATES }), await open(site, { path: STATES })]

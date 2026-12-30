@@ -1,4 +1,4 @@
-// The tab's one WebSocket to the site's server, how long a join or the ask before it may take, the editor ID it asks the server for before each join, answered with the user the server found the cookie names, a session-aware provider with a fresh document for each join, keeping what is deleted from it, that writes under that ID and names it and the pairs it kept, the same at every sign-in, the joins an action may hold open, every text the tab has opened since it signed in, the gen the server last named to the tab for each text, and each ended session's record of its person's unsaved words on its text, until a session builds on it, a session of someone else joins, or the tab signs out.
+// The tab's one WebSocket to the site's server, how long a join or the ask before it may take, the editor ID it asks the server for before each join, answered with the user the server found the cookie names, a session-aware provider with a fresh document for each join, keeping what is deleted from it, that writes under that ID and names it and the pairs it kept, the same at every sign-in, the joins an action may hold open, every text the tab has opened since it signed in, the ops it has started since then, the gen the server last named to the tab for each text, and each ended session's record of its person's unsaved words on its text, until a session builds on it, a session of someone else joins, or the tab signs out.
 import { HocuspocusProvider, HocuspocusProviderWebsocket, WebSocketStatus } from '@hocuspocus/provider'
 import * as Y from 'yjs'
 import type { Seen } from './contracts'
@@ -50,6 +50,8 @@ function createTab() {
   const gens = new Map<string, number>()
   const joined = new Set<string>()
   const records = new Map<string, Map<string, WindowRecord[]>>()
+  const started = new Set<string>()
+  let ops = 0
 
   function tabSocket(baseURL: string) {
     return socket ??= new HocuspocusProviderWebsocket({
@@ -109,6 +111,12 @@ function createTab() {
       const release = holding(held)
       return { provider: held.provider, release: () => release(false) }
     },
+    newOpId() {
+      const opId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}-${++ops}`
+      started.add(opId)
+      return opId
+    },
+    startedHere: (opId: string | undefined) => opId !== undefined && started.has(opId),
     genOf: (text: string) => gens.get(text) ?? 0,
     noteGen: (text: string, gen: number) => gens.set(text, gen),
     knownTexts: () => [...new Set([...gens.keys(), ...joined])],
@@ -128,10 +136,11 @@ function createTab() {
       gens.clear()
       joined.clear()
       records.clear()
+      started.clear()
       socket?.destroy()
       socket = undefined
     },
   }
 }
 
-export const { open, connected, onSocket, holdSynced, genOf, noteGen, knownTexts, keepRecord, keepRecordsOf, takeRecord, closeTabSocket } = createTab()
+export const { open, connected, onSocket, holdSynced, newOpId, startedHere, genOf, noteGen, knownTexts, keepRecord, keepRecordsOf, takeRecord, closeTabSocket } = createTab()

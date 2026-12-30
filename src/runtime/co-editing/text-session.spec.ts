@@ -2,12 +2,14 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { freshServer } from '../../../test/utils/session-server'
 import type { SessionServer } from '../../../test/utils/session-server'
-import { ANN, BOB, room, sessionWindow, stubPage, TEXT, textOf, typeInto } from '../../../test/utils/session-window'
+import { ANN, BOB, LIVE, room, sessionWindow, stubPage, TEXT, textOf, typeInto } from '../../../test/utils/session-window'
 import type { SessionWindow } from '../../../test/utils/session-window'
 import { MISSED_AN_OP } from './protocol'
 import { REDIS_REASON, UNAPPLIED_REASON } from './shared-text'
 import { closeTabSocket, holdSynced } from './socket'
 import { COVER_MS, HELLO_MS, JOIN_MS, LOCK_EXPIRES_MS, REFUSED_MESSAGE, UNREACHABLE_MESSAGE } from './text-session'
+import { wrapperFor } from './wrap'
+import type { Action } from './wrap'
 
 vi.mock('@hocuspocus/provider', async () => (await import('../../../test/utils/session-server')).hocuspocusDouble)
 
@@ -25,6 +27,17 @@ afterEach(() => {
 })
 
 const sent = (window: SessionWindow, type: string) => server.heardFrom(window.provider()).filter(message => message.type === type)
+
+async function startedHere(window: SessionWindow, name: 'publish' | 'delete' | 'restore') {
+  const actions: Record<typeof name, Action> = {
+    publish: { name: 'publish', iri: LIVE, targetIri: LIVE },
+    delete: { name: 'delete', iri: LIVE, targetIri: LIVE, recoverable: false },
+    restore: { name: 'restore', iri: LIVE, targetIri: LIVE, from: 'history' },
+  }
+  void wrapperFor(iri => iri, '/')(actions[name], async () => {}).catch(() => {})
+  await window.settle()
+  return (sent(window, 'start').at(-1) as { opId: string }).opId
+}
 
 async function savedAndLocked(window: SessionWindow, opId = 'op-1') {
   const prior = server.save(room())
@@ -269,6 +282,52 @@ describe('a dropped socket', () => {
     await window.settle()
 
     expect([window.session.conflict.value, window.session.notice.value, window.text()]).toEqual([undefined, 'Restored by Ann', 'Restored'])
+  })
+
+  test('29: a window with nothing unsaved that drops while its own tab\'s Publish runs gets no notice of it on rejoin', async () => {
+    const window = await sessionWindow()
+    const opId = await startedHere(window, 'publish')
+    server.lock(room(), opId)
+    await window.settle()
+    server.socket().drop()
+    Object.assign(server.state, { notice: 'Published by Ann', noticeOp: opId })
+
+    server.socket().back()
+    await window.settle()
+
+    expect([window.session.conflict.value, window.session.notice.value]).toEqual([undefined, undefined])
+  })
+
+  test('29: a window that drops while its own tab\'s Restore runs shows its words on rejoin, without the notice', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    const opId = await startedHere(window, 'restore')
+    server.socket().drop()
+    server.state.ops++
+    Object.assign(server.state, { notice: 'Restored by Ann', noticeOp: opId })
+    server.set(room(), 'Restored')
+
+    server.socket().back()
+    await window.settle()
+
+    expect([window.session.conflict.value, window.text(), window.session.notice.value]).toEqual([{ text: 'mine Hello' }, 'Restored', undefined])
+  })
+
+  test('29: a window that drops while someone else\'s op runs gets its notice, though its own tab started an op before', async () => {
+    const window = await sessionWindow()
+    const opId = await startedHere(window, 'publish')
+    server.lock(room(), opId)
+    server.unlock(room(), { opId, saved: server.save(room()) })
+    await window.settle()
+    server.socket().drop()
+    server.state.ops++
+    Object.assign(server.state, { notice: 'Restored by Ann', noticeOp: 'op-other' })
+
+    server.socket().back()
+    await window.settle()
+
+    expect(window.session.notice.value).toBe('Restored by Ann')
   })
 
   test('30: a rejoin never merges a stale copy of others\' words the room no longer has', async () => {
@@ -1803,7 +1862,7 @@ describe('keys held through a Delete', () => {
   test('whose unlock the window missed while its connection dropped are shown once the owner\'s hello says the Delete ran', async () => {
     const { window } = await deleting()
     server.socket().drop()
-    server.state.deleted = server.state.ops
+    server.state.deletes = [{ ops: server.state.ops, opId: 'op-1', notice: DELETED }]
     server.state.notice = DELETED
     server.state.base = server.save(room())
 
@@ -1813,11 +1872,41 @@ describe('keys held through a Delete', () => {
     expect([window.session.conflict.value, window.text(), server.text(room())]).toEqual([{ text: 'held Live', notice: DELETED }, 'Live', 'Live'])
   })
 
+  test('whose unlock the window missed show the conflict message with the Delete\'s notice, though an op after it left another', async () => {
+    const { window } = await deleting()
+    server.socket().drop()
+    server.state.deletes = [{ ops: server.state.ops, opId: 'op-1', notice: DELETED }]
+    server.state.ops++
+    Object.assign(server.state, { notice: 'Published by Bob', noticeOp: 'op-2', base: server.save(room()) })
+
+    server.socket().back()
+    await window.settle(HELLO_MS)
+
+    expect([window.session.conflict.value, window.text()]).toEqual([{ text: 'held Live', notice: DELETED }, 'Live'])
+  })
+
+  test('whose unlock the window missed show the conflict message for another tab\'s Delete, though its own tab\'s Delete ran after it', async () => {
+    const window = await sessionWindow()
+    const own = await startedHere(window, 'delete')
+    await savedAndLocked(window, 'op-other')
+    window.type('held ')
+    server.set(room(), 'Live')
+    server.socket().drop()
+    server.state.ops++
+    server.state.deletes = [{ ops: server.state.ops - 1, opId: 'op-other', notice: DELETED }, { ops: server.state.ops, opId: own, notice: 'Deleted by Ann' }]
+    Object.assign(server.state, { notice: 'Deleted by Ann', noticeOp: own, base: server.save(room()) })
+
+    server.socket().back()
+    await window.settle(HELLO_MS)
+
+    expect([window.session.conflict.value, window.text()]).toEqual([{ text: 'held Live', notice: DELETED }, 'Live'])
+  })
+
   test('whose unlock the window missed go in once the owner\'s hello says the last Delete is one the window already saw', async () => {
     const { window, prior } = await deleting('')
     server.unlock(room(), { saved: prior, notice: DELETED, deleted: true })
     await window.settle()
-    server.state.deleted = server.state.ops
+    server.state.deletes = [{ ops: server.state.ops, opId: 'op-1', notice: DELETED }]
     server.lock(room(), 'op-2')
     await window.settle()
     window.type('held ')
@@ -1828,6 +1917,74 @@ describe('keys held through a Delete', () => {
     await window.settle(HELLO_MS)
 
     expect([window.session.conflict.value, window.text()]).toEqual([undefined, 'held Live'])
+  })
+
+  test('that the deleter typed, whose unlock its window missed while its connection dropped, go into the live text once the owner\'s hello says its own tab\'s Delete ran, with no conflict message and no notice', async () => {
+    const window = await sessionWindow()
+    const opId = await startedHere(window, 'delete')
+    await savedAndLocked(window, opId)
+    window.type('held ')
+    server.set(room(), 'Live')
+    server.socket().drop()
+    Object.assign(server.state, { deletes: [{ ops: server.state.ops, opId, notice: DELETED }], notice: DELETED, noticeOp: opId, base: server.save(room()) })
+
+    server.socket().back()
+    await window.settle(HELLO_MS)
+
+    expect([window.session.conflict.value, window.session.notice.value, window.text(), server.text(room())]).toEqual([undefined, undefined, 'held Live', 'held Live'])
+  })
+
+  test('that the deleter typed go into the live text when an unlock of its own tab\'s Delete names the Delete and its notice, as it does to every connection but the one that started it, with no conflict message and no notice', async () => {
+    const window = await sessionWindow()
+    const opId = await startedHere(window, 'delete')
+    const prior = await savedAndLocked(window, opId)
+    window.type('held ')
+    server.set(room(), 'Live')
+
+    server.unlock(room(), { opId, saved: prior, notice: DELETED, deleted: true })
+    await window.settle()
+
+    expect([window.session.conflict.value, window.session.notice.value, window.text(), server.text(room())]).toEqual([undefined, undefined, 'held Live', 'held Live'])
+  })
+
+  test('that the deleter typed go into the live text when its own tab\'s Delete unlocks the join it rejoined on while that join waits for the owner\'s hello', async () => {
+    const window = await sessionWindow()
+    window.type('saved ')
+    await window.settle()
+    server.state.base = server.save(room())
+    const opId = await startedHere(window, 'delete')
+    await savedAndLocked(window, opId)
+    window.type('held ')
+    server.socket().drop()
+    server.answer.holdJoins = true
+    server.socket().back()
+    await window.settle()
+    server.tell(room(), { type: 'lock', opId, until: Date.now() + 5000 })
+    server.answer.holdJoins = false
+    server.releaseJoins()
+    await window.settle()
+    server.set(room(), 'saved Live')
+    server.state.base = server.save(room())
+
+    server.unlock(room(), { opId, saved: server.state.base, notice: DELETED, deleted: true })
+    await window.settle(HELLO_MS)
+
+    expect([window.session.conflict.value, window.session.notice.value, window.text(), server.text(room())]).toEqual([undefined, undefined, 'held saved Live', 'held saved Live'])
+  })
+
+  test('that someone else typed still show the conflict message when the owner\'s hello names another tab\'s Delete', async () => {
+    const window = await sessionWindow()
+    await startedHere(window, 'publish')
+    await savedAndLocked(window, 'op-other')
+    window.type('held ')
+    server.set(room(), 'Live')
+    server.socket().drop()
+    Object.assign(server.state, { deletes: [{ ops: server.state.ops, opId: 'op-other', notice: DELETED }], notice: DELETED, noticeOp: 'op-other', base: server.save(room()) })
+
+    server.socket().back()
+    await window.settle(HELLO_MS)
+
+    expect([window.session.conflict.value, window.text()]).toEqual([{ text: 'held Live', notice: DELETED }, 'Live'])
   })
 
   test('whose unlock\'s edit doesn\'t arrive in 2 s are shown once the window rejoins', async () => {
@@ -1892,6 +2049,23 @@ describe('the conflict message', () => {
     start.op.kind === 'keep' && Y.applyUpdate(kept, start.op.update)
 
     expect([start.op.kind, start.op.kind === 'keep' && start.op.room, (await import('../../../test/utils/session-window')).textOf(kept), window.session.conflict.value, window.calls.at(-1)]).toEqual(['keep', room(), 'mine Hello', undefined, ['resolved']])
+  })
+
+  test('Keep mine whose unlock the window missed while its connection dropped leaves no notice of it once the owner\'s hello says it ran', async () => {
+    const window = await conflicted()
+    await window.session.keepMine()
+    await window.settle()
+    const { opId } = sent(window, 'start').at(-1) as { opId: string }
+    server.lock(room(), opId)
+    await window.settle()
+    server.socket().drop()
+    server.set(room(), 'mine Hello')
+    Object.assign(server.state, { notice: 'Ann kept their version', noticeOp: opId, base: server.save(room()) })
+
+    server.socket().back()
+    await window.settle(HELLO_MS)
+
+    expect([window.session.conflict.value, window.session.notice.value, window.text()]).toEqual([undefined, undefined, 'mine Hello'])
   })
 
   test('Keep mine sends what its join had of the room when it was decided, so a later op is never overwritten', async () => {
