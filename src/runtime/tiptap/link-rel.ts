@@ -1,6 +1,8 @@
-// Gives a link that opens in a new tab the rel the API stores for it.
+// Gives a link that opens in a new tab the rel the API stores for it, and keeps its class and title as written.
 import { getMarkAttributes } from '@tiptap/core'
+import type { Attributes } from '@tiptap/core'
 import { Link } from '@tiptap/extension-link'
+import { asWritten } from './class-title'
 
 const NEW_TAB = ['noopener', 'noreferrer']
 
@@ -14,12 +16,15 @@ function linkRel(target: string | null | undefined, rel: string | null) {
 
 export const LinkWithRel = Link.extend({
   addAttributes() {
+    const parent = this.parent!() as Attributes
     return {
-      ...this.parent?.(),
+      ...parent,
       rel: {
         default: null,
         parseHTML: element => linkRel(element.getAttribute('target'), element.getAttribute('rel')),
       },
+      class: { ...parent.class, parseHTML: asWritten('class') },
+      title: { ...parent.title, parseHTML: asWritten('title') },
     }
   },
   addCommands() {

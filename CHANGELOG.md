@@ -10,6 +10,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
+- A `class` or `title` the API stored on a paragraph, heading, list item, link or mark is kept when the text is edited, and none comes in from a paste ([#52](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/52)).
 - Keys held while a text is locked go in at the caret where they were pressed when the window rejoins as the lock ends, instead of at the start of the text ([#51](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/51)).
 - Keep mine and Use theirs give the focus back to the text at its caret, so keys typed straight after go in without clicking back first; focus moved elsewhere meanwhile stays there ([#50](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/50)).
 - A window whose connection drops during its own Delete puts the keys it held into the text, with no conflict message, and no window shows a notice for its own tab's Publish, Delete, Restore or Keep mine, across a rejoin too ([#47](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/47)).
