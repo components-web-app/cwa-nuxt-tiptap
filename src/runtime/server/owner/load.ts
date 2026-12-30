@@ -1,11 +1,11 @@
-// Loads a text for a new term: reads what the API stores, with a row on a gen below the one Redis remembers read as unusable, takes a term above every row's, fences each row, seeds a row when none can be used or loads the row another created first, compacts a history over 1 MB, remembers its gen in Redis, and opens the text's one room with it, put in through its room entry, going no further once its term ends and closing a room it opened.
+// Loads a text for a new term: reads what the API stores, with a row on a gen below the one Redis remembers read as unusable, takes a term above every row's, fences each row, seeds a row when none can be used or loads the row another created first, compacts a history over 1 MB, remembers its gen in Redis, and opens the text's one room with it, put in through its room entry, its saved HTML the target's in whatever form the API stored it when the room holds that text, going no further once its term ends and closing a room it opened.
 import * as Y from 'yjs'
 import { roomName } from '../../co-editing/room-name'
 import type { Written } from '../saving/api-writes'
 import { forkOf } from '../text/fork'
 import type { RoomEntry } from '../text/room-entry'
 import type { Row, Unread } from '../text/state-row'
-import type { Fresh, OwnerTexts, Saved, Target, TextRoom } from './core'
+import type { Fresh, Html, OwnerTexts, Saved, Target, TextRoom } from './core'
 import type { Fenced } from './fence'
 import { planLoad } from './load-rule'
 import type { Found } from './load-rule'
@@ -34,9 +34,10 @@ export interface LoadDeps {
   term: Pick<Term, 'check'>
 }
 
-export function savedOf(y: Uint8Array, texts: OwnerTexts): Saved {
+export function savedOf(y: Uint8Array, texts: OwnerTexts, stored?: Html): Saved {
   const doc = forkOf(y)
-  const saved = { y, snapshot: Y.snapshot(doc), html: texts.toHtml(doc) }
+  const html = texts.toHtml(doc)
+  const saved = { y, snapshot: Y.snapshot(doc), html: stored !== undefined && texts.same(html, stored) ? stored : html }
   doc.destroy()
   return saved
 }
@@ -110,6 +111,6 @@ export async function loadText(deps: LoadDeps): Promise<Loaded | NotLoaded> {
     direct.disconnect().catch(() => {})
     throw error
   }
-  const room: TextRoom = { text, name, gen, lineage, doc: direct.document!, target: plan.target, saved: savedOf(y, texts) }
+  const room: TextRoom = { text, name, gen, lineage, doc: direct.document!, target: plan.target, saved: savedOf(y, texts, plan.target.html) }
   return { room, direct, outside: plan.outside ? { ...(drafted ?? live), row: plan.target.row } : undefined, compactedFrom }
 }

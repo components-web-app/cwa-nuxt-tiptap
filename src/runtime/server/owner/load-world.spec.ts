@@ -108,3 +108,32 @@ describe('the load rule', () => {
     expect([site.owners(), site.writes().filter(({ request }) => JSON.stringify(request.body).includes('outside')), site.stored()]).toEqual([['a'], [], '<p>Start more</p>'])
   })
 })
+
+describe('a load of a text the API stores in its own form', () => {
+  const ownForm = () => ({ live: { html: '<p>First<br />line</p>', version: 1 }, stores: (html: string) => html.replaceAll('<br>', '<br />') })
+
+  test('holds what the API stored as saved, so a refresh finding nothing changed outside runs no op and the typing since the load is saved', async () => {
+    const site = await createOwnerSite(ownForm())
+    const heard = heardOn(site)
+    const bob = await site.open('b', 'bob', { prepare: answersLocks })
+    await site.advance(1000)
+    bob.type('unsaved')
+    await site.advance(10)
+    bob.send({ type: 'refresh' })
+    await site.advance(5000)
+
+    expect([heard.of('lock').length, site.stored(), bob.html()]).toEqual([0, '<p>First unsaved<br />line</p>', '<p>First unsaved<br>line</p>'])
+  })
+
+  test('takes up a version moved on with its HTML unchanged at the first save, which saves the typing with no op', async () => {
+    const site = await createOwnerSite(ownForm())
+    const heard = heardOn(site)
+    const bob = await site.open('b', 'bob', { prepare: answersLocks })
+    await site.advance(1000)
+    site.api.live = { ...site.api.live, version: site.api.live.version + 1 }
+    bob.type('unsaved')
+    await site.advance(5000)
+
+    expect([heard.of('lock').length, site.stored(), bob.html()]).toEqual([0, '<p>First unsaved<br />line</p>', '<p>First unsaved<br>line</p>'])
+  })
+})
