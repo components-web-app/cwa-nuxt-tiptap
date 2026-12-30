@@ -413,6 +413,23 @@ describe('refusals', () => {
 
     expect([alice.closed, world.of('refused').map(({ conn, clientIds }) => [conn, clientIds]), again]).toEqual(['refused', [[alice.id, [alice.doc.clientID]], [alice.id, [alice.doc.clientID]]], 2])
   })
+  test('a typist the API could not confirm has its unsaved typing, and that of its person\'s connections still leaving the text, sent to the owner to take back out, with nobody barred', async () => {
+    const world = await createRelayWorld()
+    const earlier = await world.open({ cookie: 'session=alice' })
+    const tab = await world.open({ cookie: 'session=alice' })
+    await world.open({ cookie: 'session=bob' })
+    earlier.type('before ')
+    await world.advance(0)
+    earlier.close()
+    await world.advance(0)
+    tab.type('after ')
+    await world.advance(0)
+
+    world.relay().unconfirmed(tab.id)
+    await world.advance(0)
+
+    expect([world.of('refused').map(({ conn }) => conn).sort(), world.of('barred'), tab.closed]).toEqual([[earlier.id, tab.id].sort(), [], undefined])
+  })
 })
 
 describe('a window\'s other messages', () => {

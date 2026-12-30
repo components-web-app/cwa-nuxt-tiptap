@@ -283,7 +283,7 @@ describe('the site\'s Hocuspocus, on the owner, relay and pipeline', { timeout: 
     }
     const barred = () => told.filter((message): message is Extract<Messages['op'], { type: 'barred' }> => message.type === 'barred')
     const ask = () => world.collaboration.issue({ site: HOST, cookie: 'session=a', iri: LIVE, field: 'html', gen: 0, address: '127.0.0.1' })
-    return { world, barred, ask }
+    return { world, barred, ask, told }
   }
 
   test('someone signed out who asks for an editor ID again is told to the text\'s relays, so their windows still leaving the text save nothing more as them', async () => {
@@ -349,6 +349,32 @@ describe('the site\'s Hocuspocus, on the owner, relay and pipeline', { timeout: 
       joining.resolve()
 
       expect(barred()).toEqual([{ type: 'barred', term: 0, person: personKey(HOST, 'session=a') }])
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('a window the API cannot confirm for two rechecks in a row has its unsaved typing sent to be taken out, then is closed to join again, with nobody refused or barred', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'Date'] })
+    try {
+      const { world, barred, told } = await barring()
+      const window = await world.open('session=a')
+      await world.synced(window)
+      site.fake.api.down = true
+      type(window, '<p>Start mine</p>')
+      await until(() => told.some(message => message.type === 'typed'))
+      const asks = () => site.fake.api.requests.filter(({ request }) => request.includes('collaboration_states')).length
+      const before = asks()
+      let takenOutFirst: boolean | undefined
+      window.on('close', () => takenOutFirst ??= told.some(message => message.type === 'refused'))
+
+      vi.advanceTimersByTime(RECHECK_MS)
+      await until(() => asks() > before)
+      vi.advanceTimersByTime(RECHECK_MS)
+      await until(() => !!window.closedWith)
+
+      expect([window.refused, window.closedWith, takenOutFirst, told.filter(message => message.type === 'left'), barred()]).toEqual([false, 'cwa:closed', true, [], []])
     }
     finally {
       vi.useRealTimers()

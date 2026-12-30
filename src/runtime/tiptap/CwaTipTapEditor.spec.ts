@@ -19,6 +19,7 @@ import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from 'y-protoc
 import type { CwaTipTapConfig } from './config'
 import CwaTipTapEditor from './CwaTipTapEditor.vue'
 import { closeTabSocket } from '../co-editing/socket'
+import { REFUSED_MESSAGE } from '../co-editing/text-session'
 import { axe } from '../../../test/utils/axe'
 import { FRAGMENT, editorSessions as sessions } from '../../../test/utils/editor-session'
 import { LIVE, TEXT, editorOf, endOf, isShared, pageOf, pressKey as press, resourceModel, unmountAll, wait } from '../../../test/utils/editor-field'
@@ -765,12 +766,12 @@ describe('CwaTipTapEditor: its saver and signing in and out', () => {
     expect(vi.mocked(closeTabSocket)).toHaveBeenCalledTimes(1)
   })
 
-  test('a text the session refused goes read-only, and the saver keeps its place', async () => {
-    const { editor, session } = await mountEditor()
+  test('a text the session refused goes read-only with the reason shown in it, and the saver keeps its place', async () => {
+    const { editor, session, wrapper } = await mountEditor()
 
     session.refuse()
 
-    await vi.waitFor(() => expect([editor().isEditable, saver.iri!()]).toEqual([false, LIVE]))
+    await vi.waitFor(() => expect([editor().isEditable, saver.iri!(), wrapper.find('.cwa-tiptap-held[role=status]').text()]).toEqual([false, LIVE, REFUSED_MESSAGE]))
   })
 
   test('signing in again after the session refused the text asks it to connect again, and the text is editable once rejoined', async () => {

@@ -1001,6 +1001,44 @@ describe('a server closing one session', () => {
     expect([server.providers.length, server.asks.length, server.open(), window.session.refused.value, window.calls.filter(([call]) => call === 'failed')]).toEqual([2, 2, [room()], false, []])
   })
 
+  test('a window closed to join again, whose unsaved words were taken out while it was away, shows them once it is let in again', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    server.issuing.hold = true
+    server.close(window.provider(), 'cwa:closed')
+    await window.settle()
+    server.set(room(), 'Hello')
+    server.releaseIds()
+    await window.settle()
+
+    expect([window.text(), window.session.conflict.value, window.session.refused.value, server.open()]).toEqual(['Hello', { text: 'mine Hello' }, false, [room()]])
+  })
+
+  test('a refused window is editable again, its message cleared, once its text\'s name changes and that join is let in', async () => {
+    const window = await sessionWindow()
+    server.refuse(window.provider())
+    await window.settle()
+    const refused = [window.session.refused.value, server.open()]
+
+    window.name.value = '/component/2#html'
+    await window.settle()
+
+    expect([refused, window.session.refused.value, server.open(), window.calls.filter(([call]) => call === 'resolved')]).toEqual([[true, []], false, [room(0, '/component/2#html')], [['resolved']]])
+  })
+
+  test('a refused window whose next join is refused too stays refused', async () => {
+    const window = await sessionWindow()
+    server.refuse(window.provider())
+    await window.settle()
+    server.answer.deny.push('permission-denied')
+
+    window.name.value = '/component/2#html'
+    await window.settle()
+
+    expect([window.session.refused.value, window.calls.filter(([call]) => call === 'resolved')]).toEqual([true, []])
+  })
+
   test('a refused window that typed nothing shows no message', async () => {
     const window = await sessionWindow()
 

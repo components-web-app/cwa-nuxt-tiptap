@@ -8,6 +8,7 @@ function setUp(answers: Record<string, number>) {
   let now = 0
   const asked: string[] = []
   const sentAway: string[] = []
+  const closed: string[] = []
   const access = createAccess<{ key: string }>({
     check: async ({ key }) => {
       asked.push(key)
@@ -16,9 +17,10 @@ function setUp(answers: Record<string, number>) {
       }
     },
     refuse: key => sentAway.push(key),
+    unconfirmed: async key => closed.push(key),
     now: () => now,
   })
-  return { access, asked, sentAway, later: (ms: number) => now += ms, answers }
+  return { access, asked, sentAway, closed, later: (ms: number) => now += ms, answers }
 }
 
 describe('access to a shared text, checked again while connected', () => {
@@ -69,14 +71,16 @@ describe('access to a shared text, checked again while connected', () => {
     expect([during, soon, after, asked, sentAway]).toEqual([true, true, true, ['user=admin', 'user=admin'], []])
   })
 
-  test('a person the API could not confirm for two periods in a row is sent away', async () => {
-    const { access, sentAway, later } = setUp({ 'user=admin': 503 })
+  test('a person the API could not confirm for two periods in a row is closed, never refused, and let through again once the API confirms them', async () => {
+    const { access, sentAway, closed, later, answers } = setUp({ 'user=admin': 503 })
     access.letIn(who('user=admin'))
     later(RECHECK_MS)
     const first = await access.confirm(who('user=admin'))
     later(RECHECK_MS)
+    const second = await access.confirm(who('user=admin'))
+    delete answers['user=admin']
 
-    expect([first, await access.confirm(who('user=admin')), sentAway]).toEqual([true, false, ['user=admin']])
+    expect([first, second, await access.confirm(who('user=admin')), sentAway, closed]).toEqual([true, false, true, [], ['user=admin']])
   })
 
   test('an answer between two failures starts the two periods again', async () => {
@@ -134,7 +138,17 @@ describe('access to a shared text, checked again while connected', () => {
     later(RECHECK_MS)
     const close = vi.fn()
 
-    await expect(access.extension.beforeHandleMessage!({ context: who('user=other'), connection: { close } } as never)).rejects.toMatchObject({ code: 4403 })
+    await expect(access.extension.beforeHandleMessage!({ context: who('user=other'), connection: { close } } as never)).rejects.toMatchObject({ code: 4403, reason: 'Forbidden' })
+  })
+
+  test('a message from a person the API could not confirm for two periods closes that connection to join again, not as refused', async () => {
+    const { access, later } = setUp({ 'user=admin': 503 })
+    access.letIn(who('user=admin'))
+    later(RECHECK_MS)
+    await access.confirm(who('user=admin'))
+    later(RECHECK_MS)
+
+    await expect(access.extension.beforeHandleMessage!({ context: who('user=admin') } as never)).rejects.toMatchObject({ code: 4403, reason: 'cwa:closed' })
   })
 
   test('a message from a person still let in reaches the text', async () => {
@@ -144,35 +158,12 @@ describe('access to a shared text, checked again while connected', () => {
     await expect(access.extension.beforeHandleMessage!({ context: who('user=admin') } as never)).resolves.toBeUndefined()
   })
 
-  test('before a save, everyone it may carry the typing of is asked about again, even within the period, and those refused are sent away', async () => {
-    const { access, asked, sentAway, answers } = setUp({})
-    access.letIn(who('user=admin'))
-    access.letIn(who('user=other'))
-    answers['user=other'] = 403
-
-    await access.confirmAll([who('user=other'), who('user=admin'), who('user=other')])
-    expect([asked.sort(), sentAway]).toEqual([['user=admin', 'user=other'], ['user=other']])
-  })
-
-  test('a save waits while the API cannot confirm somebody it carries the typing of, sending nobody away', async () => {
-    const { access, asked, sentAway, answers, later } = setUp({})
-    access.letIn(who('user=admin'))
-    answers['user=admin'] = 503
-    later(3 * RECHECK_MS)
-
-    await expect(access.confirmAll([who('user=admin')])).rejects.toThrow()
-    delete answers['user=admin']
-    await expect(access.confirmAll([who('user=admin')])).resolves.toBeUndefined()
-    expect([asked, sentAway]).toEqual([['user=admin', 'user=admin'], []])
-  })
-
   test('nothing is kept of the people who came and went', async () => {
     const { access, answers } = setUp({})
     for (let index = 0; index < 100; index++) {
       const person = who(`user=${index}`)
       answers[person.key] = index % 2 ? 403 : 0
       access.letIn(person)
-      await access.confirmAll([person])
       await access.confirm(person, true)
       access.forget(person.key)
     }
