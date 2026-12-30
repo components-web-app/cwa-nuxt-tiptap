@@ -489,6 +489,37 @@ describe('CwaTipTapEditor: keys pressed before the shared text arrives', () => {
     expect([text, editor().getHTML()]).toEqual(['Hellomy! there', '<p>Hello there</p>'])
   })
 
+  test('keys pressed before the shared text arrives go in once, where the text was clicked, when its join drops before the owner\'s hello and the rejoin\'s hello comes as the editor is rebuilt', async () => {
+    sessions.timing.helloMs = 60_000
+    const { editor, ready, session: fake } = await selecting()
+    press('m')
+    await ready()
+    sessions.timing.afterBuild = () => fake.deps.ports.unlockInput(true)
+
+    fake.drop()
+
+    await vi.waitFor(() => expect([fake.builds.length, editor().isFocused]).toEqual([2, true]))
+    expect([editor().getHTML(), sessions.text(TEXT), editor().state.selection.from]).toEqual(['<p>Hellom there</p>', 'Hellom there', 7])
+  })
+
+  test('keys pressed before the shared text arrives are never typed here when the focus has moved to another field as the rejoin\'s hello comes with the editor rebuilt', async () => {
+    sessions.timing.helloMs = 60_000
+    const { editor, ready, session: fake } = await selecting()
+    const other = document.body.appendChild(document.createElement('input'))
+    press('m')
+    await ready()
+    sessions.timing.afterBuild = () => {
+      other.focus()
+      fake.deps.ports.unlockInput(true)
+    }
+
+    fake.drop()
+
+    await vi.waitFor(() => expect(fake.builds.length).toBe(2))
+    await wait(20)
+    expect([document.activeElement, editor().getHTML(), sessions.text(TEXT)]).toEqual([other, '<p>Hello there</p>', 'Hello there'])
+  })
+
   test('keys pressed before the shared text arrives are never typed here at the owner\'s hello once the focus has moved to another field', async () => {
     sessions.timing.helloMs = 30
     const { editor } = await selecting()

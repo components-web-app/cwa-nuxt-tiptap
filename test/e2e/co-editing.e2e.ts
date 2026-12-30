@@ -81,6 +81,23 @@ test('keys typed as a window rejoins a restarted server, while its timers run la
   await expect.poll(async () => [await text(a), plain(await stored())].map(found => found.endsWith('Last one. two. xthree.')), { timeout: 20_000 }).toEqual([true, true])
 })
 
+test('keys typed as a window\'s connection comes back, once it has asked to join with every word saved and before its join syncs, go in once each, asking nothing', async ({ site, open }) => {
+  const a = await open(site, { cuttable: true })
+  let sockets = 0
+  a.on('websocket', () => sockets++)
+  const asked = a.waitForResponse(response => response.url().endsWith('/_cwa/collaboration/id'))
+  networkOf(a).dropAfter('"type":"saved"', true)
+  const before = await typeWords(a, 'a', 1, 'end')
+  await asked
+  await expect.poll(() => sockets, { timeout: 15_000 }).toBeGreaterThan(0)
+  await a.waitForTimeout(300)
+  await a.keyboard.type(' late', { delay: 25 })
+  networkOf(a).on()
+
+  await expectEverywhere([a], [...before, 'late'])
+  await expect(conflict(a)).toHaveCount(0)
+})
+
 test('a server stopped with typing not yet saved saves it before it exits, and names no text as unsaved', async ({ site, open }) => {
   await site.restart({ NITRO_SHUTDOWN_TIMEOUT: '6000' })
   const a = await open(site)

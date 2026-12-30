@@ -92,7 +92,7 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
       }
     },
     clearUndo: editor.clearUndo,
-    focused: () => !!editor.live()?.view.hasFocus(),
+    focused: editor.focused,
   }
 
   const saver = useCwaFieldSaver(() => aloneByDesign.value || signedOut.value ? undefined : iri(), field, { flush: () => session.flush(), label })

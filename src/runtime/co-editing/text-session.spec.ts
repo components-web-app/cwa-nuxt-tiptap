@@ -1021,7 +1021,7 @@ describe('the editor IDs a join names', () => {
     expect([server.asks, window.doc().clientID, window.join().provider.awareness?.clientID, window.provider().tokens]).toEqual([[{ text: TEXT, gen: 0, credentials: 'same-origin' }], FIRST, FIRST, [pairFor(FIRST)]])
   })
 
-  test('a rejoin asks for a new ID, and names it and the pair of every ID its unsaved words were typed under, and merges those words', async () => {
+  test('a rejoin asks for a new ID, and names it, the pair of every ID its unsaved words were typed under and the one its editor types under, and merges those words', async () => {
     const window = await sessionWindow()
     const first = window.doc().clientID
     server.socket().drop()
@@ -1033,10 +1033,10 @@ describe('the editor IDs a join names', () => {
     server.socket().back()
     await window.settle()
 
-    expect([[first, second], window.provider().tokens.at(-1), window.text(), server.asks.length]).toEqual([[FIRST, FIRST + 1], [pairFor(FIRST + 2), pairFor(FIRST)].join(','), 'one Hello', 3])
+    expect([[first, second], window.provider().tokens.at(-1), window.text(), server.asks.length]).toEqual([[FIRST, FIRST + 1], [pairFor(FIRST + 2), pairFor(FIRST), pairFor(FIRST + 1)].join(','), 'one Hello', 3])
   })
 
-  test('a rejoin names no ID whose words a save already holds', async () => {
+  test('a rejoin names no ID whose words a save already holds but the one its editor types under', async () => {
     const window = await sessionWindow()
     window.type('mine ')
     await window.settle()
@@ -1045,8 +1045,31 @@ describe('the editor IDs a join names', () => {
     server.socket().drop()
     server.socket().back()
     await window.settle()
+    const typing = window.doc().clientID
+    server.socket().drop()
+    server.socket().back()
+    await window.settle()
 
-    expect([named(window), window.text()]).toEqual([[window.doc().clientID], 'mine Hello'])
+    expect([named(window), window.text()]).toEqual([[typing, window.doc().clientID].sort(), 'mine Hello'])
+  })
+
+  test('a rejoin with every word saved names the ID its editor still types under, so what is typed there after the join is asked for is the window\'s own once it syncs', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    server.tell(room(), { type: 'saved', base: server.save(room()) })
+    await window.settle()
+    const typing = window.doc().clientID
+    server.socket().drop()
+    server.answer.holdJoins = true
+    server.socket().back()
+    await window.settle()
+    window.type('late ')
+    server.answer.holdJoins = false
+    server.releaseJoins()
+    await window.settle()
+
+    expect([named(window), window.text(), server.text(room())]).toEqual([[typing, window.doc().clientID].sort(), 'late mine Hello', 'late mine Hello'])
   })
 
   test('a window that rejoins 70 times, typing and saving between each, never names more than 64 IDs and is never refused', async () => {

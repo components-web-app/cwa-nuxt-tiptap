@@ -1,4 +1,4 @@
-// Builds the field's TipTap editor, on a join's copy of the text or alone on the field's model, keeping the focus, and the caret after the same characters, put there once, when it is built again, and at once when asked before it is ready, so keys typed or replayed before it is ready stay where they went, and reading the browser's caret before each message from the room.
+// Builds the field's TipTap editor, on a join's copy of the text or alone on the field's model, keeping the focus, and the caret after the same characters, put there once, when it is built again, and at once when asked before it is ready, so keys typed or replayed before it is ready stay where they went, counting the field focused while a build that takes the focus is not ready yet and the focus has not gone elsewhere, and reading the browser's caret before each message from the room.
 import { Placeholder } from '@tiptap/extensions'
 import { Collaboration } from '@tiptap/extension-collaboration'
 import { CollaborationCaret } from '@tiptap/extension-collaboration-caret'
@@ -36,6 +36,7 @@ export function useEditorBuild({ html, site, classes, editable, locked, shownLoc
   const editorKey = ref(0)
   const builtOn = shallowRef<Join>()
   let placeNow = () => {}
+  let taking = () => false
   const textSchema = getSchema([...textExtensions(true), ...site.extensions])
   const aloneExtensions = [...textExtensions(false), ...site.extensions]
 
@@ -111,6 +112,7 @@ export function useEditorBuild({ html, site, classes, editable, locked, shownLoc
     })
     editor.value = made
     editorKey.value++
+    taking = () => focus && !made.isInitialized && [made, previous].some(on => !!on && !on.isDestroyed && !focusTaken(on.view.dom))
     placeNow = () => {
       if (!made.isInitialized) {
         place(made, caret)
@@ -137,6 +139,7 @@ export function useEditorBuild({ html, site, classes, editable, locked, shownLoc
     live,
     build,
     placeCaret: () => placeNow(),
+    focused: () => !!live()?.view.hasFocus() || taking(),
     textOf: (doc: Y.Doc) => textOfNode(yXmlFragmentToProseMirrorRootNode(doc.getXmlFragment('default'), textSchema)),
     clearUndo: () => live() && yUndoPluginKey.getState(live()!.state)?.undoManager.clear(),
     setEditable: () => {

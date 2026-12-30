@@ -453,6 +453,19 @@ describe('CwaTipTapEditor rebuilt on a new join', () => {
     expect(editor().state.selection.from).toBe(11)
   })
 
+  test('a key pressed through a lock with the focus on the page, once a rebuild that took the focus is ready, is the page\'s own', async () => {
+    const { editor, fake, lock } = await locked('<p>Hello there</p>', 6)
+    await rejoined(editor, fake, () => {})
+    editor().view.dom.blur()
+    await lock()
+
+    const pressed = pressKey('a', {}, document.body)
+    fake.unlock()
+    await wait(20)
+
+    expect([pressed.defaultPrevented, editor().getText(), sessions.text(TEXT)]).toEqual([false, 'Hello there', 'Hello there'])
+  })
+
   test('keys held through a lock long after a rebuild that could not take the focus back go in at the caret placed since', async () => {
     const { editor, fake, lock, press } = await locked('<p>Hello there</p>', 6)
     const bar = document.body.appendChild(document.createElement('button'))
