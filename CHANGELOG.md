@@ -6,6 +6,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
+- Keys typed straight after a click that selects a text's component are kept for the text through End, Home or the arrow keys pressed before it is ready, instead of going to the page ([#59](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/59)).
 - On a site with several servers, a window joining a server still waiting for part of someone else's typing from another one is no longer turned away, and shown the conflict message, on every try until that part arrives: a window keeps nothing it can't place yet ([#54](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/54)).
 - Once a save holds everything someone typed, the next save of others' words or an op's change is no longer made with their sign-in, even when the save took its text before the server heard they had typed ([#54](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/54)).
 - A window whose words were all saved by the time it rejoined is told so at once instead of after up to 8 seconds, and the words it typed since that a save holds stay in the text if its person is refused ([#54](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/54)).
