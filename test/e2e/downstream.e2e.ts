@@ -216,10 +216,10 @@ test('keep mine after a Delete by another person, in a window that stayed connec
   await expect(editor(a)).toContainText('DR4567')
   networkOf(b).mute()
   await typeAtEnd(b, ' mine4567', 40, 0)
+  networkOf(b).on()
   await deleteDraft(a)
   await expect(version(a)).toHaveText('Live', { timeout: 20_000 })
   await expect.poll(() => text(a), { timeout: 20_000 }).toBe('FirstLast')
-  networkOf(b).on()
 
   await expect(conflict(b)).toContainText('Deleted by other', { timeout: 40_000 })
   const buttons = (await conflict(b).getByRole('button').allTextContents()).map(name => name.trim())
