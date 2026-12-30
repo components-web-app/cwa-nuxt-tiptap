@@ -79,7 +79,7 @@ describe('taking a text', () => {
     again.send({ type: 'hello' })
     await site.advance(1000)
 
-    expect([site.api.draft, again.inbox.filter(({ type }) => type === 'hello').map(hello => 'deletes' in hello && hello.deletes)]).toEqual([undefined, [[{ ops: 1, opId: 'op-del', notice: 'Deleted' }]]])
+    expect([site.api.draft, again.inbox.filter(({ type }) => type === 'hello').map(hello => 'deletes' in hello && hello.deletes)]).toEqual([undefined, [[{ ops: 1, opId: 'op-del', notice: 'Deleted', saved: expect.any(Uint8Array) }]]])
   })
 
   test('the rows a new owner fences, and each save after, still record the Deletes before it', async () => {

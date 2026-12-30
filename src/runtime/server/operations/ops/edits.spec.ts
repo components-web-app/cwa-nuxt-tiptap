@@ -99,15 +99,31 @@ describe('delete draft', () => {
     world.start(deleteDraft(), { opId: 'tab-op' })
     await world.advance(2000)
 
-    expect([unlocked()?.deleted, world.core.deletes(), unlocked()?.ops]).toEqual([true, [{ ops: unlocked()!.ops, opId: 'tab-op', notice: 'Deleted by Ann' }], 1])
+    expect([unlocked()?.deleted, world.core.deletes(), unlocked()?.ops]).toEqual([true, [{ ops: unlocked()!.ops, opId: 'tab-op', notice: 'Deleted by Ann', saved: expect.any(Uint8Array) }], 1])
   })
 
-  test('is kept, with its notice, before the save that writes the live version\'s row, so that row holds it for a server that takes the text next', async () => {
+  test('is kept, with its notice, before it writes the live version\'s row and asks for the delete, so every row after holds it for a server that takes the text next', async () => {
     const { world, unlocked } = deleting()
     world.start(deleteDraft(), { opId: 'tab-op' })
     await world.advance(2000)
+    const kept = [{ ops: unlocked()!.ops, opId: 'tab-op', notice: 'Deleted by Ann', saved: expect.any(Uint8Array) }]
 
-    expect(world.writes.map(({ deletes }) => deletes)).toEqual([[], [{ ops: unlocked()!.ops, opId: 'tab-op', notice: 'Deleted by Ann' }]])
+    expect(world.writes.map(({ deletes }) => deletes)).toEqual([kept, kept])
+  })
+
+  test.each([
+    ['that holds the typing', false],
+    ['that changed nothing, though the room holds typing past it', true],
+  ])('is kept with the state its cut save held, %s, so a window that never heard it end can find its own words it removed', async (_case, nothing) => {
+    const { world } = deleting()
+    const before = Y.encodeStateVector(world.room.saved.snapshot.sv)
+    world.peers.get('a')!.type('<p>Draft words typed</p>')
+    nothing && (world.saving = async () => 'nothing')
+    world.start(deleteDraft())
+    await world.advance(2000)
+    const cut = world.saves.find(({ input }) => input.html?.includes('typed'))
+
+    expect(world.core.deletes().map(({ saved }) => saved)).toEqual([nothing ? before : Y.encodeStateVector(Y.decodeSnapshot(cut!.input.snapshot).sv)])
   })
 
   test.each([
@@ -121,13 +137,13 @@ describe('delete draft', () => {
         world.done(opId, true, person)
       }
     }],
-  ])('%s never says it deleted the draft', async (_case, arrange) => {
+  ])('%s never says it deleted the draft, though its rows still name it, which only makes a window rejoining stricter', async (_case, arrange) => {
     const { world, unlocked } = onDraft()
     arrange(world)
     world.start(deleteDraft())
     await world.advance(2000)
 
-    expect([world.of('unlock').length, unlocked()?.deleted, world.core.deletes()]).toEqual([1, undefined, []])
+    expect([world.of('unlock').length, unlocked()?.deleted, world.core.deletes().map(({ opId }) => opId)]).toEqual([1, undefined, ['op-1']])
   })
 
   test('a Publish or Restore after it keeps the op the draft was deleted at', async () => {
@@ -139,7 +155,7 @@ describe('delete draft', () => {
     world.start(restore(), { opId: 'op-2' })
     await world.advance(2000)
 
-    expect([unlocked()?.deleted, world.core.deletes(), unlocked()!.ops > at!.ops]).toEqual([undefined, [{ ops: at!.ops, opId: 'op-1', notice: 'Deleted by Ann' }], true])
+    expect([unlocked()?.deleted, world.core.deletes(), unlocked()!.ops > at!.ops]).toEqual([undefined, [{ ops: at!.ops, opId: 'op-1', notice: 'Deleted by Ann', saved: expect.any(Uint8Array) }], true])
   })
 
   test('the pipeline keeps the latest eight Deletes, oldest first, for the hellos after, so a window that missed a few hears of each', async () => {

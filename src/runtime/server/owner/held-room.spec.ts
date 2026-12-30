@@ -368,3 +368,35 @@ describe('Keep mine after a Delete seen on rejoining', () => {
     expect([site.api.draft?.html, bob.inbox.filter(({ type }) => type === 'fail').map(message => 'reason' in message && message.reason)]).toEqual([undefined, ['refused']])
   })
 })
+
+describe('a Delete whose owner loses the text', () => {
+  test('between the module deleting the draft and the edit\'s save is still named by the owner that takes the text next', async () => {
+    const site = await createOwnerSite({ publishable: true })
+    const alice = await site.open('a', 'alice', { prepare: answersLocks })
+    await site.advance(1000)
+    alice.type('drafted')
+    await site.advance(3000)
+    const request = await startOp(site, 'a', deleteDraft(), 'op-del')
+    await untilGo(site, request)
+    site.api.discard()
+    site.fault((call) => {
+      if (!isEditRow(call) && !isSave(call)) {
+        return false
+      }
+      site.clock.pause('a')
+      site.redis.client('test:lease').del(LEASE)
+      return true
+    }, { delay: 30_000, status: 503 })
+    request.send({ type: 'done', opId: 'op-del', ok: true })
+    await site.open('b', 'bob', { prepare: answersLocks })
+    await until(site, () => site.owners().includes('b'))
+    await site.advance(10_000)
+    const carol = await site.open('b', 'carol', { prepare: answersLocks })
+    await site.advance(1000)
+    carol.send({ type: 'hello' })
+    await site.advance(1000)
+    await site.clock.resume('a')
+
+    expect(carol.inbox.filter(({ type }) => type === 'hello').map(hello => 'deletes' in hello && hello.deletes?.map(({ opId }) => opId))).toEqual([['op-del']])
+  })
+})

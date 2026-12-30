@@ -1,4 +1,4 @@
-// The contract every operation is written to: whether it saves first, the module request it runs, the text it puts into the room, whether that only takes typing out and so goes in before it is saved, the rows it writes, the notice it leaves, and whether it deleted the draft.
+// The contract every operation is written to, run at its op count: whether it saves first, the module request it runs, the text it puts into the room, whether that only takes typing out and so goes in before it is saved, the rows it writes, the notice it leaves, and whether it deleted the draft.
 import type { Operation } from '../../co-editing/protocol'
 import type { Fresh, Html, OwnerCore } from '../owner/core'
 import type { Change } from './edit'
@@ -21,6 +21,7 @@ export interface Started {
 export interface OpContext {
   core: OwnerCore
   started: Started
+  ops: number
   cut: { landed: boolean, stored: Html }
   go: () => Promise<boolean>
 }

@@ -1,4 +1,5 @@
-// Delete draft: writes the live version's row from the room before the module deletes the draft, then settles the target on the live version and puts the live version's text into the room, its notice known by then so the row its save writes can name it.
+// Delete draft: keeps the Delete, its notice and the state its cut save held for the text's rows, then writes the live version's row from the room before the module deletes the draft, then settles the target on the live version and puts the live version's text into the room.
+import * as Y from 'yjs'
 import type { OpDescription } from '../op'
 import { stateOf, targetOf } from '../edit'
 import { nameFor, noticeOf } from '../notice'
@@ -10,11 +11,14 @@ export function deleteDraftOp(): OpDescription {
     kind: 'delete',
     saveFirst: true,
     action: 'go',
-    async before({ core }) {
+    async before({ core, started, ops }) {
       const live = await core.fresh(core.text.iri)
       if (live.gone) {
         throw new Error('gone')
       }
+      name = await nameFor(core)
+      core.term.check()
+      core.deleted({ ops, opId: started.opId, notice: noticeOf('delete', name), saved: Y.encodeStateVector(core.room().saved.snapshot.sv) })
       const state = stateOf(core)
       const written = await core.writeRow(targetOf(core, live), state.y, state.html)
       if (typeof written === 'string') {
@@ -28,7 +32,6 @@ export function deleteDraftOp(): OpDescription {
       }
       deleted = true
       core.retarget({ ...targetOf(core, fresh), draft: false })
-      name = await nameFor(core)
       return { html: fresh.html }
     },
     notice: () => deleted ? noticeOf('delete', name) : undefined,

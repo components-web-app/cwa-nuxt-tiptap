@@ -186,7 +186,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
       if (takenIn.starter) {
         throw new Aborted('refused')
       }
-      const ctx: OpContext = { core, started, cut: await cutSave(core, current, desc, addGone), go: goOnce(current) }
+      const ctx: OpContext = { core, started, ops, cut: await cutSave(core, current, desc, addGone), go: goOnce(current) }
       const settled = core.room().target
       base = Y.encodeSnapshot(core.room().saved.snapshot)
       await desc.before?.(ctx)
@@ -198,7 +198,6 @@ export function createPipeline(core: OwnerCore): Pipeline {
       }
       const untouched = core.room().target
       const own: Change = ok ? await desc.edit(ctx) : undefined
-      desc.deletedDraft?.() && core.deleted({ ops, opId: started.opId, ...(desc.notice(ctx) && { notice: desc.notice(ctx) }) })
       const moved = core.room().target
       const folded = !own && current.folded && core.room().target === current.folded.target ? current.folded.fresh : undefined
       core.term.check()
