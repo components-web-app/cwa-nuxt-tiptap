@@ -1,5 +1,7 @@
-// Closes a join whose first message shows its doc lacks words the room already holds under its fresh editor ID, and takes a window's update only if it applies whole in its own transaction: items only under the editor IDs its join's grants name as its own, none waiting for items the room lacks, for a later item of its own ID or in a ring across IDs, and deletes only of items the room holds or the update brings, with what it took kept on the connection for the typing it credits, and whether it came as the sync of a join, whose deletes name all the window knew of, not only its own.
+// Closes a join whose first message shows its doc lacks words the room already holds under its fresh editor ID, and takes a window's update only if it applies whole in its own transaction: items only under the editor IDs its join's grants name as its own, none waiting for items the room lacks, for a later item of its own ID or in a ring across IDs, and deletes only of items the room holds or the update brings, a sync's sending back of what the room itself waits to place, item for item as the room holds it, taken as no item of its own, with what it took kept on the connection for the typing it credits, and whether it came as the sync of a join, whose deletes name all the window knew of, not only its own.
 import * as Y from 'yjs'
+import { holds } from '../../co-editing/delete-sets'
+import type { DeleteSet } from '../../co-editing/delete-sets'
 import type { Extension } from '@hocuspocus/server'
 import { closeError, SESSION_CLOSES } from '../hooks/closes'
 import { isPerson } from '../hooks/sessions'
@@ -37,7 +39,54 @@ function inRing(waits: Map<number, Set<number>>) {
 
 export interface Accepted { clients: number[], deletes: ReturnType<typeof Y.decodeUpdate>['ds'], synced: boolean }
 
-export function acceptedIfWhole(doc: Y.Doc, update: Uint8Array): Accepted | undefined {
+interface Waiting { units: Map<string, string>, deletes: DeleteSet }
+
+type Struct = ReturnType<typeof Y.decodeUpdate>['structs'][number]
+
+const idOf = (id: Y.ID | null) => id ? `${id.client}:${id.clock}` : ''
+
+function contentAt(content: Y.Item['content'], at: number) {
+  if (content instanceof Y.ContentDeleted) {
+    return 'deleted'
+  }
+  if (content instanceof Y.ContentString || content instanceof Y.ContentAny || content instanceof Y.ContentJSON) {
+    return JSON.stringify(content.getContent()[at])
+  }
+  const encoder = new Y.UpdateEncoderV1()
+  content.write(encoder, 0)
+  return String(encoder.toUint8Array())
+}
+
+function unitsOf(struct: Struct) {
+  if (struct instanceof Y.GC) {
+    return Array.from({ length: struct.length }, () => 'gc')
+  }
+  if (!(struct instanceof Y.Item)) {
+    return []
+  }
+  const { id, origin, rightOrigin, parent, parentSub, content } = struct
+  const placed = !origin && !rightOrigin ? `${typeof parent === 'string' ? parent : idOf(parent as Y.ID | null)}/${parentSub ?? ''}` : ''
+  return Array.from({ length: struct.length }, (_, at) => JSON.stringify([content.getRef(), at ? `${id.client}:${id.clock + at - 1}` : idOf(origin), idOf(rightOrigin), at ? '' : placed, contentAt(content, at)]))
+}
+
+function waitingIn(doc: Y.Doc): Waiting | undefined {
+  const { pendingStructs, pendingDs } = doc.store
+  if (!pendingStructs && !pendingDs) {
+    return undefined
+  }
+  const units = new Map<string, string>()
+  for (const struct of pendingStructs ? Y.decodeUpdateV2(pendingStructs.update).structs : []) {
+    unitsOf(struct).forEach((unit, at) => units.set(`${struct.id.client}:${struct.id.clock + at}`, unit))
+  }
+  return { units, deletes: pendingDs ? Y.decodeUpdateV2(pendingDs).ds : Y.createDeleteSet() }
+}
+
+function sentBack(waiting: Waiting, struct: Struct) {
+  const units = unitsOf(struct)
+  return units.length > 0 && units.every((unit, at) => waiting.units.get(`${struct.id.client}:${struct.id.clock + at}`) === unit)
+}
+
+export function acceptedIfWhole(doc: Y.Doc, update: Uint8Array, waiting?: Waiting): Accepted | undefined {
   let decoded: ReturnType<typeof Y.decodeUpdate>
   try {
     decoded = Y.decodeUpdate(update)
@@ -51,11 +100,9 @@ export function acceptedIfWhole(doc: Y.Doc, update: Uint8Array): Accepted | unde
   if (new Set(structs.map(struct => struct.id.client)).size !== groupsIn(update)) {
     return undefined
   }
-  for (const struct of structs) {
+  const own = structs.filter(struct => !(struct instanceof Y.Skip) && !(waiting && sentBack(waiting, struct)))
+  for (const struct of own) {
     const { client, clock } = struct.id
-    if (struct instanceof Y.Skip) {
-      continue
-    }
     const at = reachOf(client)
     if (clock > at) {
       return undefined
@@ -73,9 +120,18 @@ export function acceptedIfWhole(doc: Y.Doc, update: Uint8Array): Accepted | unde
     waits.set(item.id.client, (waits.get(item.id.client) ?? new Set()).add(id.client))
     return true
   }
-  const missing = structs.some(struct => struct instanceof Y.Item && !(found(struct, struct.origin) && found(struct, struct.rightOrigin) && (!(struct.parent instanceof Y.ID) || found(struct, struct.parent))))
-  const deletesAhead = [...ds.clients].some(([client, ranges]) => ranges.some(({ clock, len }) => clock + len > reachOf(client)))
-  return missing || inRing(waits) || deletesAhead ? undefined : { clients: [...new Set(structs.map(struct => struct.id.client))], deletes: ds, synced: false }
+  const missing = own.some(struct => struct instanceof Y.Item && !(found(struct, struct.origin) && found(struct, struct.rightOrigin) && (!(struct.parent instanceof Y.ID) || found(struct, struct.parent))))
+  const ahead = (client: number, clock: number, len: number) => {
+    const from = Math.max(clock, reachOf(client))
+    return clock + len > from && !(waiting && holds(waiting.deletes, client, { clock: from, len: clock + len - from }))
+  }
+  const deletesAhead = [...ds.clients].some(([client, ranges]) => ranges.some(({ clock, len }) => ahead(client, clock, len)))
+  return missing || inRing(waits) || deletesAhead ? undefined : { clients: [...new Set(own.map(struct => struct.id.client))], deletes: ds, synced: false }
+}
+
+export function acceptedSync(doc: Y.Doc, update: Uint8Array): Accepted | undefined {
+  const accepted = acceptedIfWhole(doc, update, waitingIn(doc))
+  return accepted && { ...accepted, synced: true }
 }
 
 function knownUnder(type: number, payload: Uint8Array, client: number) {
@@ -100,7 +156,7 @@ export function guardUpdates(): Extension {
       if (type !== SYNC_STEP_2 && type !== UPDATE) {
         return
       }
-      const accepted = acceptedIfWhole(document, payload)
+      const accepted = type === SYNC_STEP_2 ? acceptedSync(document, payload) : acceptedIfWhole(document, payload)
       if (!accepted || !isPerson(context) || !accepted.clients.every(client => context.ids.has(client))) {
         throw closeError(SESSION_CLOSES.unapplied)
       }
