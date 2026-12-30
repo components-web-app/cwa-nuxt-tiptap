@@ -1,4 +1,4 @@
-// Keeps the class and title the API stored on a text's blocks and marks, and never takes them from a paste.
+// Keeps the class and title the API stored on a text's StarterKit blocks and marks, and never takes them, or a link's, from a paste.
 import { Extension } from '@tiptap/core'
 import { Fragment, Slice } from '@tiptap/pm/model'
 import type { Attrs, Mark, Node } from '@tiptap/pm/model'
@@ -6,28 +6,31 @@ import { Plugin } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
 
 const KEPT = ['class', 'title'] as const
+const TYPES = ['paragraph', 'heading', 'blockquote', 'codeBlock', 'bulletList', 'orderedList', 'listItem', 'horizontalRule', 'bold', 'italic', 'strike', 'code', 'underline']
+const PASTED = [...TYPES, 'link']
+
+export const asWritten = (name: string) => (element: HTMLElement) => element.getAttribute(name)
 
 function storedAttribute(name: string) {
-  return {
-    default: null,
-    keepOnSplit: false,
-    parseHTML: (element: HTMLElement) => element.getAttribute(name),
-  }
+  return { default: null, keepOnSplit: false, parseHTML: asWritten(name) }
 }
 
-function withoutKept(attrs: Attrs) {
+function withoutKept(type: string, attrs: Attrs) {
+  if (!PASTED.includes(type)) {
+    return attrs
+  }
   const rest = { ...attrs }
   KEPT.forEach(name => delete rest[name])
   return rest
 }
 
 function unkeptMark(mark: Mark) {
-  return mark.type.create(withoutKept(mark.attrs))
+  return mark.type.create(withoutKept(mark.type.name, mark.attrs))
 }
 
 function unkeptNode(node: Node): Node {
   const marks = node.marks.map(unkeptMark)
-  return node.isText ? node.mark(marks) : node.type.create(withoutKept(node.attrs), unkept(node.content), marks)
+  return node.isText ? node.mark(marks) : node.type.create(withoutKept(node.type.name, node.attrs), unkept(node.content), marks)
 }
 
 function unkept(fragment: Fragment) {
@@ -44,7 +47,7 @@ export const ClassAndTitle = Extension.create({
   name: 'classAndTitle',
   addGlobalAttributes() {
     return [{
-      types: '*',
+      types: TYPES,
       attributes: { class: storedAttribute('class'), title: storedAttribute('title') },
     }]
   },

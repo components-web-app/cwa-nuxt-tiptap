@@ -230,7 +230,7 @@ describe('CwaTipTapEditor: stored HTML as it comes and goes', () => {
   })
 
   test('the class and title the API stored are saved with what is typed, and a paste brings none in', async () => {
-    const { editor, stored } = await mountEditor('<p class="lead" title="P">Hello <a class="l" title="L" href="/a">there</a></p>', { iri: NEW_RESOURCE_IRI })
+    const { editor, stored } = await mountEditor('<p class="lead" title="P">Hello <a class="l" href="/a" title="L">there</a></p>', { iri: NEW_RESOURCE_IRI })
 
     editor().commands.insertContentAt(6, ' world')
     const typed = stored.value
@@ -238,8 +238,8 @@ describe('CwaTipTapEditor: stored HTML as it comes and goes', () => {
     editor().view.pasteHTML('<p class="x" title="X"><strong class="s" title="S">Pasted</strong></p>')
 
     expect([typed, stored.value]).toEqual([
-      '<p class="lead" title="P">Hello world <a class="l" title="L" href="/a">there</a></p>',
-      '<p class="lead" title="P">Hello world <a class="l" title="L" href="/a">there</a><strong>Pasted</strong></p>',
+      '<p class="lead" title="P">Hello world <a class="l" href="/a" title="L">there</a></p>',
+      '<p class="lead" title="P">Hello world <a class="l" href="/a" title="L">there</a><strong>Pasted</strong></p>',
     ])
   })
 

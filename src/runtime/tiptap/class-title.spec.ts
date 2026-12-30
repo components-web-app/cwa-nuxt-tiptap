@@ -1,12 +1,22 @@
 import { afterEach, describe, expect, test } from 'vitest'
-import { Editor } from '@tiptap/core'
+import { Editor, Node } from '@tiptap/core'
+import type { Extensions } from '@tiptap/core'
 import type { Slice } from '@tiptap/pm/model'
 import { parseOptions, textExtensions } from './extensions'
 
 let editor: Editor | undefined
 
-function edited(content: string) {
-  editor = new Editor({ element: document.body.appendChild(document.createElement('div')), content, parseOptions, extensions: textExtensions(false) })
+const Callout = Node.create({
+  name: 'callout',
+  group: 'block',
+  content: 'inline*',
+  addAttributes: () => ({ class: { default: null }, title: { default: null } }),
+  parseHTML: () => [{ tag: 'aside' }],
+  renderHTML: ({ HTMLAttributes }) => ['aside', HTMLAttributes, 0],
+})
+
+function edited(content: string, site: Extensions = []) {
+  editor = new Editor({ element: document.body.appendChild(document.createElement('div')), content, parseOptions, extensions: textExtensions(false, site) })
   return editor
 }
 
@@ -32,6 +42,12 @@ describe('the class and title the API stored on a text', () => {
     edited('<p></p>').view.pasteHTML('<h2 class="a" title="b">H</h2><ul class="c"><li class="d" title="e"><p>i</p></li></ul><p class="f" title="g"><strong class="h" title="i">s</strong> <a class="j" title="k" href="/x">l</a></p>')
 
     expect(editor!.getHTML()).toBe('<h2>H</h2><ul><li><p>i</p></li></ul><p><strong>s</strong> <a href="/x">l</a></p>')
+  })
+
+  test('a paste keeps the class and title of a site\'s own node that holds them', () => {
+    edited('<p></p>', [Callout]).view.pasteHTML('<p>a</p><aside class="warning" title="Careful">c</aside><p>d</p>')
+
+    expect(editor!.getHTML()).toBe('<p>a</p><aside class="warning" title="Careful">c</aside><p>d</p>')
   })
 
   test('content dragged within the text keeps both, as it is only moved', () => {
