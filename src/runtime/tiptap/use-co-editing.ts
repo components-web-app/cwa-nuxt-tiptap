@@ -1,4 +1,4 @@
-// Joins the field's shared text through co-editing's session, lends it the editor's lock, and says when the field edits alone, through its model, instead: a field made read-only while an operation holds its text, or while its conflict message is open or the Keep mine chosen there runs, leaves the text only once it is done.
+// Joins the field's shared text through co-editing's session, lends it the editor's lock, keeps the field read-only while its conflict message is open, and says when the field edits alone, through its model, instead: a field made read-only while an operation holds its text, or while its conflict message is open or the Keep mine chosen there runs, leaves the text only once it is done.
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import type { EditorView } from '@tiptap/pm/view'
 import type { LockPorts } from '../co-editing/contracts'
@@ -139,7 +139,7 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
 
   const shownLocked = () => session.locked.value || !!session.conflict.value || session.unreachable.value
   const locked = () => !replaying && (inputLocked || shownLocked())
-  const editable = computed(() => !offline.value && !session.refused.value && !session.gone.value && (aloneByDesign.value ? !editor.builtOn.value : !!editor.builtOn.value))
+  const editable = computed(() => !offline.value && !session.refused.value && !session.gone.value && !session.conflict.value && (aloneByDesign.value ? !editor.builtOn.value : !!editor.builtOn.value))
 
   watch(() => session.locked.value || !!session.conflict.value || session.keeping.value, (held) => {
     holdsText.value = held

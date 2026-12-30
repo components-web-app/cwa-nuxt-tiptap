@@ -461,14 +461,14 @@ describe('CwaTipTapEditor: keys pressed before the shared text arrives', () => {
     expect([editor().getHTML(), sessions.text(TEXT)]).toEqual(['<p>Hellomz there</p>', 'Hellomz there'])
   })
 
-  test('keys pressed before the shared text arrives are in the conflict message\'s text when the owner\'s hello shows one before the shared editor is ready', async () => {
+  test('keys pressed before the shared text arrives are in the conflict message\'s text, which takes the focus, when the owner\'s hello shows one before the shared editor is ready', async () => {
     sessions.timing.helloMs = 60_000
-    const { editor, ready, session: fake } = await selecting()
+    const { editor, session: fake } = await selecting()
     let text: string | undefined
     onSharedFocus(editor, () => fake.unlock({ conflict: (_, copy) => ({ text: text = fake.deps.ports.held(copy).text }) }))
 
     press('m')
-    await ready()
+    await vi.waitFor(() => expect([isShared(editor()), editor().isInitialized, document.activeElement?.className]).toEqual([true, true, 'cwa-tiptap-conflict']))
     await wait(20)
 
     expect([text, editor().getHTML()]).toEqual(['Hellom there', '<p>Hello there</p>'])

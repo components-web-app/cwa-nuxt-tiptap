@@ -12,6 +12,7 @@ import { CWA_EVENTS } from '#cwa/events/event-map'
 import * as Y from 'yjs'
 import CwaTipTapEditor from './CwaTipTapEditor.vue'
 import { editorSessions as sessions } from '../../../test/utils/editor-session'
+import { axe } from '../../../test/utils/axe'
 import { LIVE, TEXT, editorOf, isShared, pageOf, pressKey, readOnly, resourceModel, wait } from '../../../test/utils/editor-field'
 
 vi.mock('#build/cwa-tiptap-config', () => ({ default: [] }))
@@ -562,6 +563,54 @@ describe('CwaTipTapEditor: the conflict message', () => {
     await nextTick()
 
     expect([wrapper.find('.cwa-tiptap-conflict-text').text(), buttons(), readOnly(editor()), editor().getText()]).toEqual(['This text was changed (Restored by Ann) before your last edits were saved.', ['Keep mine', 'Use theirs', 'Copy'], true, 'Theirs'])
+  })
+
+  test.each([
+    ['at an op\'s unlock', false],
+    ['by the session with no lock, as for keys held through a Delete', true],
+  ])('shown %s, it leaves the text not editable until it is closed, so no key pressed meanwhile seems taken, while others\' typing still shows', async (_, alone) => {
+    const { editor, wrapper, fake, session, lock } = await locked()
+    if (alone) {
+      session.conflict.value = { text: 'Hello mine', notice: 'Deleted by Ann' }
+    }
+    else {
+      await lock()
+      fake.unlock({ edit: sessions.replace('<p>Theirs</p>'), conflict: conflictOf() })
+    }
+    await nextTick()
+    const shown = [editor().isEditable, editor().view.dom.getAttribute('contenteditable')]
+    sessions.typeElsewhere(TEXT, 'Oh ', 0)
+    await nextTick()
+    const theirs = editor().getText()
+
+    session.conflict.value = undefined
+    await nextTick()
+
+    expect([shown, theirs, wrapper.find('.cwa-tiptap-conflict').exists(), editor().isEditable]).toEqual([[false, 'false'], alone ? 'Oh Hello' : 'Oh Theirs', false, true])
+  })
+
+  test('while it is open the text is still a textbox, read-only, with no accessibility faults, and the focus the text had is on the message', async () => {
+    const { editor, wrapper, fake, lock } = await locked()
+    await lock()
+
+    fake.unlock({ edit: sessions.replace('<p>Theirs</p>'), conflict: conflictOf() })
+    await nextTick()
+    await nextTick()
+
+    expect([editor().view.dom.getAttribute('role'), readOnly(editor()), document.activeElement === wrapper.find('.cwa-tiptap-conflict').element]).toEqual(['textbox', true, true])
+    expect(await axe(document.body)).toHaveNoViolations()
+  })
+
+  test('opened while the focus is in another field, it leaves the focus there', async () => {
+    const { editor, wrapper, session } = await locked()
+    const other = document.body.appendChild(document.createElement('input'))
+    other.focus()
+
+    session.conflict.value = { text: 'Hello mine' }
+    await nextTick()
+    await nextTick()
+
+    expect([document.activeElement === other, editor().isEditable, wrapper.find('.cwa-tiptap-conflict').exists()]).toEqual([true, false, true])
   })
 
   test.each([[0, 'keepMine'], [1, 'useTheirs'], [2, 'copy']] as const)('button %i calls the session\'s %s', async (index, call) => {

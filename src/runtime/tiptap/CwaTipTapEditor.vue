@@ -100,8 +100,10 @@
     />
     <div
       v-if="conflict"
+      ref="conflictBox"
       class="cwa-tiptap-conflict"
       role="group"
+      tabindex="-1"
       :aria-label="conflictText"
     >
       <p class="cwa-tiptap-conflict-text">
@@ -189,7 +191,7 @@
 // A field's rich-text editor: its menus, popovers, touch panel and co-editing messages, wired to the editor it builds and the text it co-edits.
 import { EditorContent } from '@tiptap/vue-3'
 import { BubbleMenu, FloatingMenu } from '@tiptap/vue-3/menus'
-import { computed, nextTick, onBeforeUnmount, onMounted, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue'
 import { BLOCKS, SELECTION_MENU, STYLES, press, shown, shows } from './buttons'
 import type { EditorButtons } from './buttons'
 import { mergeConfigs } from './config'
@@ -242,6 +244,14 @@ const { session, disabled } = coEditing
 const { conflict, notice, gone, unreachable, ladder } = session
 const locked = session.locked
 const conflictText = computed(() => conflictMessage(conflict.value?.notice))
+const conflictBox = useTemplateRef<HTMLElement>('conflictBox')
+
+function focusConflict(open: unknown, was: unknown) {
+  const active = document.activeElement
+  const fromText = !active || active === document.body || !!editorElement()?.contains(active)
+  open && !was && fromText && conflictBox.value?.focus({ preventScroll: true })
+}
+watch(conflict, focusConflict, { flush: 'post' })
 
 function reloadPage() {
   location.reload()
@@ -250,6 +260,7 @@ function reloadPage() {
 const { touch, open: openPanel } = useTouchPanel(editor, {
   text: editorElement,
   enabled: () => !props.noMenu && STYLES.some(style => shows(style, props.config)),
+  editable: () => coEditing.editable.value,
   config: () => props.config,
 })
 
