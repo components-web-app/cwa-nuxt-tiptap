@@ -1,4 +1,4 @@
-// Reads and combines Yjs delete sets, range by range: their ranges, size, overlaps, unions, differences, coverage, the part of them a state vector holds, the parts another delete set holds or lacks, the copies an undo made of a part of them, the deleted items of a doc that lie inside items a delete set deletes, an op's own deletes and inserts beside the room it changed with the save and take-out its unlock carried, or, for an op whose unlock never came, what a fresh doc deleted that an old one hadn't, with the state its save held, the deletes one save made past another as an op saved by the first, and a doc as it was without some deletes and inserts, keeping inserts that its kept items stand on.
+// Reads and combines Yjs delete sets, range by range: their ranges, size, overlaps, unions, differences, coverage, the part of them a state vector holds, the parts another delete set holds or lacks, the copies an undo made of a part of them, the deleted items of a doc that lie inside items a delete set deletes, an op's own deletes and inserts beside the room it changed with the save and take-out its unlock carried, or, for an op whose unlock never came, what its edit removed with what went into what it removed since, or without that what a fresh doc deleted that an old one hadn't, with the state its save held, the deletes one save made past another as an op saved by the first, and a doc as it was without some deletes and inserts, keeping inserts that its kept items stand on.
 import * as Y from 'yjs'
 import { copyAt, copyOf } from './copy'
 
@@ -175,9 +175,11 @@ function stateVectorOf(bytes: Uint8Array) {
   }
 }
 
-export function opUnheard(old: Y.Doc, fresh: Y.Doc, saved: Uint8Array): OpChange {
+export function opUnheard(old: Y.Doc, fresh: Y.Doc, { saved, removed }: { saved: Uint8Array, removed?: Uint8Array }): OpChange {
   const was = Y.snapshot(old).ds
-  return { ds: minus(Y.snapshot(fresh).ds, was), before: was, upTo: new Map(), saved: stateVectorOf(saved), takeOut: Y.createDeleteSet() }
+  const own = removed && snapshotOf(removed).ds
+  const ds = own ? union([own, minus(deletedUnder(fresh, own), was)]) : minus(Y.snapshot(fresh).ds, was)
+  return { ds, before: was, upTo: new Map(), saved: stateVectorOf(saved), takeOut: Y.createDeleteSet() }
 }
 
 export function opBetween(was: Uint8Array | undefined, now: Uint8Array): OpChange {

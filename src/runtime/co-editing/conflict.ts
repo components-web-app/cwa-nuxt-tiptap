@@ -12,7 +12,7 @@ export const KEEPLESS_MESSAGE = 'Some of your words can\'t go back in where you 
 export interface Offer { shown: Conflict, words: Y.Doc, onto?: Uint8Array, own?: Uint8Array }
 
 export interface ConflictDeps {
-  saver: () => Pick<CwaFieldSaver, 'conflict' | 'resolved' | 'failed'>
+  saver: () => Pick<CwaFieldSaver, 'conflict' | 'resolved' | 'failed' | 'saved'>
   room: () => { name: string, seen: () => Uint8Array, send: (message: Messages['fromWindow']) => void } | undefined
   ops: () => number | undefined
   bare: (words: Y.Doc) => Y.Doc
@@ -44,6 +44,7 @@ export function useConflict({ saver, room, ops, bare, rework, copy, tookTheirs, 
     conflict.value = undefined
     open = undefined
     shown && saver().resolved()
+    shown?.keepless && saver().saved()
   }
 
   async function keepMine() {

@@ -99,7 +99,7 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps, deleted
     const own = built!.own
     const last = held ? copyOf(lockedCopy ?? built!.doc) : built!.doc
     const before = seen?.gen === hello?.gen ? seen?.ops : undefined
-    const unheard = before === undefined ? [] : (hello?.deletes ?? []).flatMap(one => one.ops > before && one.saved ? [opUnheard(last, join.doc, one.saved)] : [])
+    const unheard = before === undefined ? [] : (hello?.deletes ?? []).flatMap(one => one.ops > before && one.saved ? [opUnheard(last, join.doc, { saved: one.saved, removed: one.removed })] : [])
     const offer = offerOf({ last, fresh: join.doc, own, ops: [...missed, ...unheard], held, notice: by.notice })
     offer && own.shownIn(join.doc, last)
     missed = []
@@ -155,6 +155,7 @@ export function useFence({ deps, show, notice, release, lockedOn, keeps, deleted
   }
 
   return {
+    offer: offerOf,
     built: () => built,
     base: () => base,
     ops: () => seen?.ops,

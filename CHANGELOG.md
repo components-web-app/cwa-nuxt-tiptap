@@ -10,7 +10,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
-- Keep mine after a Delete seen on rejoining puts in only your own typing, so the deleted draft never comes back and words others typed since stay; when some of it can't go in as typed, the message offers Use theirs and Copy only ([#TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
+- Keep mine after someone else's Delete puts in only your own words, whether your window stayed connected or saw the Delete on rejoining, so the deleted draft never comes back and words others typed since stay; when some of them can't go in as typed, the message offers Use theirs and Copy only ([#TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
 - Words typed just before a Delete whose end the window missed are shown in the conflict message, rather than going into the live text or being lost without one ([#TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
 - A deploy or a takeover between a Delete and a rejoin no longer lets Keep mine bring the deleted draft back: the next server still knows of the Delete ([#TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
 - Keep mine sends its words without their history, so a long-edited text is no longer refused as over 1 MB ([#TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).

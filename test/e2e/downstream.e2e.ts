@@ -209,6 +209,26 @@ for (const [who, user] of [['another person', 'other'], ['the same person in ano
   })
 }
 
+test('keep mine after a Delete by another person, in a window that stayed connected while its typing never reached the server, puts in only its own typing: the deleted draft\'s words never come back', async ({ site, open }) => {
+  const [a, b] = [await open(site, { path: STATES, user: 'other' }), await open(site, { path: STATES, cuttable: true })]
+  const errors = [...problems(a, DELETED_DRAFT), ...problems(b, DELETED_DRAFT)]
+  await draftWith(b, 'DR4567')
+  await expect(editor(a)).toContainText('DR4567')
+  networkOf(b).mute()
+  await typeAtEnd(b, ' mine4567', 40, 0)
+  await deleteDraft(a)
+  await expect(version(a)).toHaveText('Live', { timeout: 20_000 })
+  await expect.poll(() => text(a), { timeout: 20_000 }).toBe('FirstLast')
+  networkOf(b).on()
+
+  await expect(conflict(b)).toContainText('Deleted by other', { timeout: 40_000 })
+  const buttons = (await conflict(b).getByRole('button').allTextContents()).map(name => name.trim())
+  await b.getByRole('button', { name: 'Keep mine' }).click()
+  await expect.poll(() => Promise.all([text(a), text(b)]), { timeout: 20_000 }).toEqual(['First mine4567Last', 'First mine4567Last'])
+  await expect.poll(stored, { timeout: 20_000 }).toContain('mine4567')
+  expect([buttons, count(await stored(), 'mine4567'), (await everyStored()).includes('DR4567'), errors]).toEqual([['Keep mine', 'Use theirs', 'Copy'], 1, false, []])
+})
+
 test('keep mine after a Delete seen on rejoining, with some own typing in a paragraph the Delete removed, offers only Use theirs and Copy, and Use theirs leaves the live text with no draft', async ({ site, open }) => {
   const [a, b] = [await open(site, { path: STATES }), await open(site, { path: STATES })]
   const errors = [...problems(a, DELETED_DRAFT), ...problems(b, DELETED_DRAFT)]

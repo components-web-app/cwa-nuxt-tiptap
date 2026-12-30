@@ -5,7 +5,8 @@ import * as Y from 'yjs'
 import type { TextSession, TextSessionDeps } from './contracts'
 import { afterOp, afterUnheld } from './after-op'
 import { useConflict } from './conflict'
-import { copyOf } from './copy'
+import { copyAt, copyOf } from './copy'
+import { opChangeOf } from './delete-sets'
 import type { OpChange } from './delete-sets'
 import { EMPTY, useFence } from './fence'
 import { awaitHello } from './greeting'
@@ -265,6 +266,10 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     fence.expect(next, wasLocked, issued.user)
   }
 
+  function roomAt(doc: Y.Doc, unlock: Unlock) {
+    return copyAt(copyOf(doc), Y.createSnapshot(Y.decodeUpdate(unlock.edit).ds, Y.decodeStateVector(unlock.sv)))
+  }
+
   function afterUnlock(join: OpenJoin, unlock: Unlock, copy: Y.Doc, also: readonly OpChange[]) {
     ladder.end(`start:${unlock.opId}`)
     deleting(unlock)
@@ -275,9 +280,15 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     fence.saved(unlock.base)
     locked.value = false
     ladder.end('locked')
+    const offer = unlock.deleted ? fence.offer({ last: copy, fresh: roomAt(join.doc, unlock), own: join.own, ops: [...also, opChangeOf(unlock)], held: true, notice: unlock.notice }) : undefined
     const shown = afterOp({ copy, own: join.own, changed: unlock.changed, sv: unlock.sv, edit: unlock.edit, base: unlock.base, prior: unlock.prior, takeOut: unlock.takeOut, also, ports, ...(unlock.notice && { notice: unlock.notice }) })
     fence.checked()
-    shown ? conflicts.show(shown.conflict, shown.words) : notice.value = unlock.notice
+    if (offer && shown) {
+      conflicts.show(offer.shown, offer.words, offer)
+    }
+    else {
+      shown ? conflicts.show(shown.conflict, shown.words) : notice.value = unlock.notice
+    }
     conflicts.unlocked(unlock.opId, deps.textOf(join.doc))
   }
 

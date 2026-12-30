@@ -7,6 +7,7 @@ import type { SessionWindow } from '../../../test/utils/session-window'
 import { D, H, P } from '../../../test/utils/y-peers'
 import type { Node } from '@tiptap/pm/model'
 import { KEEPLESS_MESSAGE } from './conflict'
+import { minus } from './delete-sets'
 import { DELETED_SINCE, MISSED_AN_OP, UNPLACED } from './protocol'
 import { REDIS_REASON, UNAPPLIED_REASON } from './shared-text'
 import { closeTabSocket, holdSynced } from './socket'
@@ -2123,6 +2124,54 @@ describe('Keep mine after a Delete seen on rejoining', () => {
     expect([shown, Y.decodeUpdate(op.own!).structs.length, server.text(room())]).toEqual([{ text: 'llo there', notice: DELETED }, 0, 'llo there'])
   })
 
+  async function deletedWhileConnected(type: (window: SessionWindow) => void, live: string[] = ['Live'], held = '') {
+    const window = await sessionWindow()
+    const socket = server.socket()
+    socket.status = 'disconnected'
+    type(window)
+    socket.queue.length = 0
+    socket.status = 'connected'
+    const prior = await savedAndLocked(window)
+    held && window.type(held)
+    server.set(room(), ...live)
+    server.unlock(room(), { saved: prior, notice: 'Deleted by Bob', deleted: true })
+    await window.settle()
+    return window
+  }
+
+  test('for a window that stayed connected through the Delete, Keep mine sends only its own typing, so the room ends with the live text and only that window\'s words', async () => {
+    const window = await deletedWhileConnected(typing => typing.type(' mine', 5))
+    const shown = window.session.conflict.value
+
+    await window.session.keepMine()
+    const { op } = keepSent(window)
+    Y.applyUpdate(owner(), op.own!)
+
+    expect([shown, new Set(Y.decodeUpdate(op.own!).structs.map(struct => struct.id.client)), server.text(room())]).toEqual([{ text: 'Live mine', notice: 'Deleted by Bob' }, new Set([window.doc().clientID]), 'Live mine'])
+  })
+
+  test('for a window that stayed connected through the Delete, keys it held through the lock go with its own typing, Keep mine sending both its own update and the text the keys were typed onto', async () => {
+    const window = await deletedWhileConnected(typing => typing.type(' mine', 5), ['Live'], 'held ')
+    const shown = window.session.conflict.value
+
+    await window.session.keepMine()
+    const { op } = keepSent(window)
+
+    expect([shown, !!op.own, !!op.onto]).toEqual([{ text: 'held Live mine', notice: 'Deleted by Bob' }, true, true])
+  })
+
+  test('for a window that stayed connected through the Delete, with some of its typing in a paragraph the Delete removed, offers Use theirs and Copy only', async () => {
+    server.room(room()).owner.set(D(P('Hello'), P('Second')), 'seed')
+    const window = await deletedWhileConnected((typing) => {
+      lineIn(typing.doc()).insert(5, ' mine')
+      lineIn(typing.doc(), 1).insert(6, ' more')
+    }, ['Hello'])
+
+    await window.session.keepMine()
+
+    expect([window.session.conflict.value, sent(window, 'start')]).toEqual([{ text: 'Hello mine Second more', notice: 'Deleted by Bob', keepless: true }, []])
+  })
+
   test('with some own typing in a paragraph the Delete removed, shows the window\'s own version with Use theirs and Copy only, and Keep mine sends nothing', async () => {
     server.room(room()).owner.set(D(P('Hello'), P('Second')), 'seed')
     const window = await away({
@@ -2278,6 +2327,121 @@ describe('Keep mine after a Delete seen on rejoining', () => {
     await window.settle(HELLO_MS)
 
     expect([window.session.conflict.value, window.text()]).toEqual([{ text: 'Hello mine', notice: DELETED, keepless: true }, 'Live'])
+  })
+
+  function removedBy(edit: () => void) {
+    const owner = server.room(room()).owner
+    const was = Y.snapshot(owner.doc).ds
+    edit()
+    return Y.encodeSnapshot(Y.createSnapshot(minus(Y.snapshot(owner.doc).ds, was), new Map()))
+  }
+
+  function unheardDeletes(...deletes: { saved: Uint8Array, removed: Uint8Array }[]) {
+    server.state.deletes = deletes.map((one, at) => ({ ops: server.state.ops + at, opId: `op-${at + 1}`, notice: DELETED, saved: Y.encodeStateVector(Y.decodeSnapshot(one.saved).sv), removed: one.removed }))
+    server.state.ops += deletes.length - 1
+    Object.assign(server.state, { notice: DELETED, noticeOp: `op-${deletes.length}`, base: server.save(room()) })
+  }
+
+  async function typedThenDropped(type: (window: SessionWindow) => void) {
+    const window = await sessionWindow()
+    const cut = server.save(room())
+    const socket = server.socket()
+    socket.status = 'disconnected'
+    type(window)
+    socket.queue.length = 0
+    socket.status = 'connected'
+    server.lock(room())
+    await window.settle()
+    socket.drop()
+    const landed = () => Y.applyUpdate(server.room(room()).owner.doc, Y.encodeStateAsUpdate(window.doc(), Y.encodeStateVector(server.room(room()).owner.doc)), 'late')
+    return { window, cut, landed }
+  }
+
+  const intoSecond = (window: SessionWindow) => ((window.doc().getXmlFragment('default').get(1) as Y.XmlElement).get(0) as Y.XmlText).insert(6, ' mine')
+
+  test('own words that went into the live text after the Delete\'s edit, and that someone else erased, never withdraw Keep mine for the window\'s words still to go in', async () => {
+    const { window, cut, landed } = await typedThenDropped(typing => typing.type(' mine', 5))
+    const removed = removedBy(() => server.set(room(), 'Hello', 'There'))
+    landed()
+    server.set(room(), 'Hello', 'There')
+    window.type('More ', 0)
+    unheardDeletes({ saved: cut, removed })
+
+    server.socket().back()
+    await window.settle(HELLO_MS)
+
+    expect([server.text(room()), window.session.conflict.value]).toEqual(['Hello There', { text: 'More Hello There', notice: DELETED }])
+  })
+
+  test('own words that went into a paragraph the Delete\'s edit removed, after it, are offered with Use theirs and Copy only', async () => {
+    server.set(room(), 'Hello', 'Second')
+    const { window, cut, landed } = await typedThenDropped(intoSecond)
+    const removed = removedBy(() => server.set(room(), 'Hello'))
+    landed()
+    unheardDeletes({ saved: cut, removed })
+
+    server.socket().back()
+    await window.settle(HELLO_MS)
+
+    expect([server.text(room()), window.session.conflict.value]).toEqual(['Hello', { text: 'Hello Second mine', notice: DELETED, keepless: true }])
+  })
+
+  test('with two Deletes unheard, own words the second one\'s edit removed before any save held them are offered with Use theirs and Copy only', async () => {
+    server.set(room(), 'Hello', 'Second')
+    const { window, cut, landed } = await typedThenDropped(intoSecond)
+    const first = removedBy(() => server.set(room(), 'Hello', 'Second', 'There'))
+    const second = server.save(room())
+    landed()
+    const removed = removedBy(() => server.set(room(), 'Live'))
+    unheardDeletes({ saved: cut, removed: first }, { saved: second, removed })
+
+    server.socket().back()
+    await window.settle(HELLO_MS)
+
+    expect(window.session.conflict.value?.keepless).toBe(true)
+  })
+
+  test('with two Deletes unheard, own words the second one\'s cut save held go with its draft, though the first one\'s save never held them', async () => {
+    server.set(room(), 'Hello', 'Second')
+    const { window, cut, landed } = await typedThenDropped(intoSecond)
+    const first = removedBy(() => server.set(room(), 'Hello', 'Second', 'There'))
+    landed()
+    const second = server.save(room())
+    const removed = removedBy(() => server.set(room(), 'Live'))
+    unheardDeletes({ saved: cut, removed: first }, { saved: second, removed })
+
+    server.socket().back()
+    await window.settle(HELLO_MS)
+
+    expect([window.session.conflict.value, window.text()]).toEqual([undefined, 'Live'])
+  })
+
+  test('a rejoin whose owner\'s hello names no Delete, as after one the module refused, offers the window\'s unsent typing as after any op it never heard end, with Keep mine of the whole text', async () => {
+    const window = await sessionWindow()
+    unsent(window, ' mine', 5)
+    server.lock(room())
+    await window.settle()
+    server.socket().drop()
+    Object.assign(server.state, { base: server.save(room()) })
+
+    server.socket().back()
+    await window.settle(COVER_MS + HELLO_MS)
+    const shown = window.session.conflict.value
+    await window.session.keepMine()
+
+    expect([shown, window.text(), keepSent(window).op.own]).toEqual([{ text: 'Hello mine' }, 'Hello', undefined])
+  })
+
+  test.each([
+    ['Use theirs', (window: SessionWindow) => window.session.useTheirs()],
+    ['closing the editor', (window: SessionWindow) => window.session.disconnect()],
+  ])('%s on a message offering only Use theirs and Copy leaves the field\'s status saved', async (_case, close) => {
+    server.room(room()).owner.set(D(P('Hello')), 'seed')
+    const window = await away({ live: D(H('Live')) })
+
+    await close(window)
+
+    expect(window.calls.at(-1)).toEqual(['saved'])
   })
 
   test('own typing the Delete\'s cut save held goes with the deleted draft, with only the Delete\'s notice, though the window never heard that save', async () => {
