@@ -240,6 +240,24 @@ describe('while a Keep mine chosen on a rejoin\'s conflict waits for its lock', 
     expect([held, editor().getText().split('six').length - 1, sessions.text(TEXT), session.conflict.value]).toEqual([[true, true, true, true], 1, editor().getText(), undefined])
   })
 
+  test('keys typed before another op\'s lock, with Keep mine waiting behind it, stay out of the room through that op\'s unlock and go in once after Keep mine', async () => {
+    const { editor, fake, session, type } = await keeping()
+
+    const held = type('six ')
+    fake.lock()
+    await nextTick()
+    fake.unlock()
+    await wait(10)
+    const between = sessions.text(TEXT)
+    fake.lock()
+    await nextTick()
+    fake.unlock({ edit: sessions.replace('<p>one two three four five Hello mine</p>') })
+    session.keeping.value = false
+    await wait(10)
+
+    expect([held, between, editor().getText().split('six').length - 1, sessions.text(TEXT), session.conflict.value]).toEqual([[true, true, true, true], 'one two three four five Hello', 1, editor().getText(), undefined])
+  })
+
   test('nothing else changes the text before the keys held go in', async () => {
     const { editor, fake, session, type } = await keeping()
 
