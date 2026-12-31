@@ -1210,7 +1210,7 @@ describe('a server closing one session', () => {
     window.session.connect()
     await window.settle()
 
-    expect([window.session.refused.value, window.text(), window.failure(), window.calls.slice(window.calls.findLastIndex(([call]) => call === 'failed') + 1)]).toEqual([false, 'mine Hello', undefined, [['pending']]])
+    expect([window.session.refused.value, window.text(), window.failure(), window.calls.slice(window.calls.findLastIndex(([call]) => call === 'failed') + 1)]).toEqual([false, 'mine Hello', undefined, [['resolved'], ['pending']]])
   })
 
   test('a window that rejoins with typing pending, never refused, is never marked saved', async () => {
