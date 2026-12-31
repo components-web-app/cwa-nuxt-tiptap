@@ -980,6 +980,19 @@ describe('the owner\'s hello', () => {
     expect([before, after, window.session.unreachable.value, window.input.locked, window.keys, window.text(), server.text(room()), window.failure()]).toEqual([[false, false], [true, true, 2, true], false, false, [], 'early Hello', 'early Hello', undefined])
   })
 
+  test('a join closed before its 20 s, whose next join is still syncing at 20 s, never says the server can\'t be reached', async () => {
+    server.answer.hello = () => undefined
+    const window = await sessionWindow()
+    const first = window.join()
+    await window.settle(2 * JOIN_MS - 500)
+    server.answer.holdJoins = true
+    server.close(window.provider())
+    await window.settle(1000)
+    const syncing = [first.ended, window.join() !== first, window.join().synced]
+
+    expect([syncing, window.session.unreachable.value, window.failure()]).toEqual([[true, true, false], false, undefined])
+  })
+
   test('a text whose hello never comes is joined again each 20 s, saying all the while that the server can\'t be reached', async () => {
     server.answer.hello = () => undefined
     const window = await sessionWindow()

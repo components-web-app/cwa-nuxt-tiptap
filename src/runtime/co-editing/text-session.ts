@@ -152,6 +152,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
       fromRoom ? join.synced && join === fence.built() && !locked.value && saves.typedElsewhere() : saves.typed()
     },
     ended(join, reason, isGone) {
+      greeting.ended(join)
       fence.ended(join, locks.get(join)?.unfinished(), locks.get(join)?.missed())
       locks.get(join)?.end()
       if (join !== joined.value) {

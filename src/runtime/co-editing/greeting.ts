@@ -1,4 +1,4 @@
-// Holds a window's typing from the moment a join is built until the owner's hello for the join it is built on comes, through every lock and unlock meanwhile and every join after it, dropping only the keys an unlock gives up and putting the rest in then unless the session takes them instead, or, for a join built after its hello, at the session's next release, says it holds the text once it has waited 2 s, and says the server can't be reached and ends a join that has gone 20 s without it.
+// Holds a window's typing from the moment a join is built until the owner's hello for the join it is built on comes, through every lock and unlock meanwhile and every join after it, dropping only the keys an unlock gives up and putting the rest in then unless the session takes them instead, or, for a join built after its hello, at the session's next release, says it holds the text once it has waited 2 s, and says the server can't be reached and ends a join that has gone 20 s without it, unless that join ended first.
 import { ref } from 'vue'
 import type { LockPorts } from './contracts'
 
@@ -74,6 +74,12 @@ export function awaitHello({ ports, ms, shownAfter, unreachable, expired = () =>
           expired(join)
         }
       }, ms)
+    },
+    ended(join: object) {
+      if (waitingOn === join) {
+        clearTimeout(timer)
+        timer = undefined
+      }
     },
     hello(join: object) {
       greeted.add(join)
