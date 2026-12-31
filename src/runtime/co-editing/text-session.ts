@@ -64,6 +64,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     copy: deps.copy ?? (text => navigator.clipboard?.writeText(text)),
     tookTheirs: saves.tookTheirs,
     started: opId => ladder.begin(`start:${opId}`),
+    settled: opId => ladder.end(`start:${opId}`),
   })
   const fence = useFence({ deps: { textOf: deps.textOf, ports, build: (join, focus) => {
     deps.build(join, focus)
