@@ -4,6 +4,7 @@ import type { VueWrapper } from '@vue/test-utils'
 import { computed, defineComponent, h, nextTick, ref } from 'vue'
 import type { Ref } from 'vue'
 import type { Editor } from '@tiptap/core'
+import { TextSelection } from '@tiptap/pm/state'
 import { BubbleMenu } from '@tiptap/vue-3/menus'
 import { CwaUiLinkPopover } from '#components'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
@@ -1286,9 +1287,9 @@ describe('Keep mine on keys held through someone else\'s Delete', () => {
   test.each([
     ['up to', 6, 16],
     ['back from', 16, 6],
-  ])('a selection made %s the caret while it runs is kept', async (_, from, to) => {
+  ])('a selection made %s the caret while it runs is kept', async (_, anchor, head) => {
     const { editor, settle } = await kept()
-    editor().commands.setTextSelection({ from, to })
+    editor().view.dispatch(editor().state.tr.setSelection(TextSelection.create(editor().state.doc, anchor, head)))
 
     await settle()
     type(editor, 'z')
