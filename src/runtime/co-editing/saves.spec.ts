@@ -3,7 +3,7 @@ import { freshServer } from '../../../test/utils/session-server'
 import type { FakeProvider, SessionServer } from '../../../test/utils/session-server'
 import { room, sessionWindow, stubPage } from '../../../test/utils/session-window'
 import type { SessionWindow } from '../../../test/utils/session-window'
-import { FLUSH_MS, SAVING_MS } from './saves'
+import { FLUSH_MS, SAVING_MS, serverSaves } from './saves'
 import { closeTabSocket } from './socket'
 
 vi.mock('@hocuspocus/provider', async () => (await import('../../../test/utils/session-server')).hocuspocusDouble)
@@ -269,5 +269,30 @@ describe('typing still waiting for the server when the window lets the text go',
     window.session.disconnect()
 
     expect(provider.destroyed).toBe(true)
+  })
+})
+
+describe('a failure the field showed, cleared', () => {
+  function saves() {
+    const calls: string[] = []
+    const record = (call: string) => () => {
+      calls.push(call)
+    }
+    const reporting = serverSaves({ saver: () => ({ pending: record('pending'), saving: record('saving'), saved: record('saved'), failed: record('failed') }), provider: () => undefined, reach: () => () => {} })
+    return { reporting, calls }
+  }
+
+  test.each([
+    ['nothing waits', () => {}, ['saved']],
+    ['typing waits', (reporting: ReturnType<typeof serverSaves>) => reporting.typed(), ['pending', 'saved', 'pending']],
+    ['a save is out', (reporting: ReturnType<typeof serverSaves>) => reporting.heard(JSON.stringify({ saving: true })), ['saving', 'saved', 'saving']],
+    ['only a flush is out, whose Publish reports itself', (reporting: ReturnType<typeof serverSaves>) => void reporting.flush(), ['saved']],
+  ])('shows saved only when %s, and otherwise what still waits', (_, given, called) => {
+    const { reporting, calls } = saves()
+    given(reporting)
+
+    reporting.cleared()
+
+    expect(calls).toEqual(called)
   })
 })

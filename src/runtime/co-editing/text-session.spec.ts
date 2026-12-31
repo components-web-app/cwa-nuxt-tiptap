@@ -148,7 +148,22 @@ describe('the join deadline', () => {
     server.releaseJoins()
     await window.settle()
 
-    expect([window.session.unreachable.value, window.calls.at(-1), window.builds.length]).toEqual([false, ['resolved'], 1])
+    expect([window.session.unreachable.value, window.failure(), window.builds.length]).toEqual([false, undefined, 1])
+  })
+
+  test('a rejoin that can\'t reach the server while words wait clears the message once it does, and stays pending', async () => {
+    const window = await sessionWindow()
+    window.type('waiting ')
+    await window.settle()
+    server.issuing.answers.push(...Array(6).fill(503))
+    server.socket().drop()
+    server.socket().back()
+    await window.settle(2 * JOIN_MS)
+    const shown = window.failure()
+
+    await window.settle(60_000)
+
+    expect([shown, window.session.unreachable.value, window.failure(), window.calls.slice(-2)]).toEqual([UNREACHABLE_MESSAGE, false, undefined, [['saved'], ['pending']]])
   })
 
   test('a join that syncs in time joins once, with no loader', async () => {
@@ -869,6 +884,60 @@ describe('the owner\'s hello', () => {
     expect([greeted, window.input.locked, window.text()]).toEqual([[true, 'Hello'], false, 'early Hello'])
   })
 
+  test('a rejoin that can\'t reach the server while its conflict message is up leaves that message up, Keep mine still working from it, and never marks the field saved once it does', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    server.close(window.provider(), UNAPPLIED_REASON)
+    await window.settle()
+    const from = window.calls.length
+    server.issuing.answers.push(...Array(6).fill(503))
+    server.socket().drop()
+    server.socket().back()
+    await window.settle(2 * JOIN_MS)
+    const shown = window.session.unreachable.value
+
+    await window.settle(60_000)
+
+    const popover = window.popover()
+    const heard = window.calls.slice(from).filter(([call]) => ['failed', 'saved', 'resolved'].includes(call as string))
+    await popover?.keepMine()
+    await window.settle()
+
+    expect([shown, popover?.value, heard, sent(window, 'start').length]).toEqual([true, 'mine Hello', [], 1])
+  })
+
+  test('a window whose server can\'t be reached through a late hello, a conflict and an outage of its IDs has that message cleared once it is reached', async () => {
+    const hello = server.answer.hello
+    server.answer.hello = () => undefined
+    const window = await sessionWindow()
+    await window.settle(2 * JOIN_MS)
+    const shown = window.failure()
+    server.answer.hello = hello
+    server.tell(room(), { type: 'hello', gen: server.state.gen, ops: server.state.ops, base: server.save(room()) })
+    await window.settle()
+    window.type('mine ')
+    await window.settle()
+    server.close(window.provider(), UNAPPLIED_REASON)
+    server.issuing.answers.push(...Array(6).fill(503))
+
+    await window.settle(60_000)
+
+    expect([shown, !!window.session.conflict.value, window.session.unreachable.value, window.failure()]).toEqual([UNREACHABLE_MESSAGE, true, false, undefined])
+  })
+
+  test('a window whose IDs couldn\'t be had and are then refused shows the refusal with no saved before it', async () => {
+    server.issuing.answers.push(...Array(6).fill(503), 403)
+    const window = await sessionWindow()
+    await window.settle(2 * JOIN_MS)
+    const shown = window.failure()
+    const from = window.calls.length
+
+    await window.settle(60_000)
+
+    expect([shown, window.session.refused.value, window.session.unreachable.value, window.failure(), window.calls.slice(from).filter(([call]) => call === 'saved')]).toEqual([UNREACHABLE_MESSAGE, true, false, REFUSED_MESSAGE, []])
+  })
+
   test('a join whose hello doesn\'t come for 20 s says the server can\'t be reached and keeps typing held, until it comes', async () => {
     server.answer.hello = () => undefined
     const window = await sessionWindow()
@@ -880,7 +949,7 @@ describe('the owner\'s hello', () => {
     server.tell(room(), { type: 'hello', gen: server.state.gen, ops: server.state.ops, base: server.save(room()) })
     await window.settle()
 
-    expect([before, after, window.session.unreachable.value, window.input.locked, window.calls.at(-1)]).toEqual([false, [true, true, ['failed', UNREACHABLE_MESSAGE]], false, false, ['resolved']])
+    expect([before, after, window.session.unreachable.value, window.input.locked, window.failure()]).toEqual([false, [true, true, ['failed', UNREACHABLE_MESSAGE]], false, false, undefined])
   })
 })
 
@@ -1024,7 +1093,47 @@ describe('a server closing one session', () => {
     window.name.value = '/component/2#html'
     await window.settle()
 
-    expect([refused, window.session.refused.value, server.open(), window.calls.filter(([call]) => call === 'resolved')]).toEqual([[true, []], false, [room(0, '/component/2#html')], [['resolved']]])
+    expect([refused, window.session.refused.value, server.open(), window.failure(), window.calls.at(-1)]).toEqual([[true, []], false, [room(0, '/component/2#html')], undefined, ['saved']])
+  })
+
+  test('a refused window connected again is editable at once, and its message cleared once that join is let in', async () => {
+    const window = await sessionWindow()
+    server.refuse(window.provider())
+    await window.settle()
+    window.session.disconnect()
+    await window.settle()
+    const refused = [window.session.refused.value, window.failure()]
+
+    window.session.connect()
+    await window.settle()
+
+    expect([refused, window.session.refused.value, window.failure(), window.calls.at(-1)]).toEqual([[true, REFUSED_MESSAGE], false, undefined, ['saved']])
+  })
+
+  test('a refused window connected again with its own words still unsaved stays pending once its message is cleared', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    server.refuse(window.provider())
+    await window.settle()
+    window.session.disconnect()
+    await window.settle()
+
+    window.session.connect()
+    await window.settle()
+
+    expect([window.session.refused.value, window.text(), window.failure(), window.calls.at(-1)]).toEqual([false, 'mine Hello', undefined, ['pending']])
+  })
+
+  test('a window that rejoins with typing pending, never refused, is never marked saved', async () => {
+    const window = await sessionWindow()
+    window.type('waiting ')
+    await window.settle()
+    server.socket().drop()
+    server.socket().back()
+    await window.settle()
+
+    expect([window.calls.filter(([call]) => call === 'saved'), window.calls.filter(([call]) => call === 'pending').length]).toEqual([[], 1])
   })
 
   test('a refused window whose next join is refused too stays refused', async () => {
@@ -1036,7 +1145,7 @@ describe('a server closing one session', () => {
     window.name.value = '/component/2#html'
     await window.settle()
 
-    expect([window.session.refused.value, window.calls.filter(([call]) => call === 'resolved')]).toEqual([true, []])
+    expect([window.session.refused.value, window.failure(), window.calls.filter(([call]) => call === 'saved')]).toEqual([true, REFUSED_MESSAGE, []])
   })
 
   test('a refused window that typed nothing shows no message', async () => {
@@ -1254,7 +1363,7 @@ describe('the editor IDs a join names', () => {
 
     await window.settle(60_000)
 
-    expect([waiting, unreachable, [window.session.ladder.value, window.session.unreachable.value, window.calls.at(-1), window.builds.length]]).toEqual([['waiting', false], ['waiting', true, [['failed', UNREACHABLE_MESSAGE]]], [undefined, false, ['resolved'], 1]])
+    expect([waiting, unreachable, [window.session.ladder.value, window.session.unreachable.value, window.failure(), window.builds.length]]).toEqual([['waiting', false], ['waiting', true, [['failed', UNREACHABLE_MESSAGE]]], [undefined, false, undefined, 1]])
   })
 
   test('a rejoin whose ID can\'t be had for 20 s says the server can\'t be reached, though the first ID came at once', async () => {
