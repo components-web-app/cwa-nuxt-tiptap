@@ -96,6 +96,63 @@ describe.each([true, false])('Keep mine on the conflict a rejoin shows after a t
   })
 })
 
+describe.each([['Keep mine', 'keepMine', 0], ['Use theirs', 'useTheirs', 1]] as const)('%s on the conflict a rejoin shows as it rebuilds the editor that had the focus', (_, call, index) => {
+  test('the message takes the focus from the editor taken out, gives it back to the text at its caret when closed, and keys typed straight after go in there, in the doc and the room', async () => {
+    const { wrapper, editor, fake, session } = await locked('<p>one two three four five Hello</p>', 25)
+    const first = editor()
+    sessions.timing.afterBuild = () => {
+      sessions.timing.afterBuild = undefined
+      fake.deps.ports.lockInput()
+      session.conflict.value = { text: 'one two three four five Hello mine', notice: 'taken out' }
+      fake.deps.ports.unlockInput(false)
+    }
+    fake.drop()
+    await vi.waitFor(() => expect(editor()).not.toBe(first))
+    await wait(10)
+    const atConflict = document.activeElement === wrapper.find('.cwa-tiptap-conflict').element
+    vi.mocked(session[call]).mockImplementation(async () => {
+      session.keeping.value = call === 'keepMine'
+      session.conflict.value = undefined
+    })
+
+    await wrapper.findAll('.cwa-tiptap-conflict-button')[index]!.trigger('click')
+    await nextTick()
+    const typed = document.activeElement
+    const key = pressKey('s', {}, typed!)
+    editor().view.dom.contains(typed) && !key.defaultPrevented && editor().commands.insertContent('six ')
+    fake.lock()
+    await nextTick()
+    fake.unlock()
+    session.keeping.value = false
+    await wait(10)
+
+    expect([atConflict, typed === editor().view.dom, editor().getText(), sessions.text(TEXT)]).toEqual([true, true, 'one two three four five six Hello', 'one two three four five six Hello'])
+  })
+
+  test('the message opened while the focus is in another field leaves it there, and closing it leaves it there too', async () => {
+    const { wrapper, editor, fake, session } = await locked('<p>one two three four five Hello</p>', 25)
+    const other = document.body.appendChild(document.createElement('input'))
+    other.focus()
+    const first = editor()
+    sessions.timing.afterBuild = () => {
+      sessions.timing.afterBuild = undefined
+      session.conflict.value = { text: 'one two three four five Hello mine', notice: 'taken out' }
+    }
+    fake.drop()
+    await vi.waitFor(() => expect(editor()).not.toBe(first))
+    await wait(10)
+    const atConflict = document.activeElement === other
+    vi.mocked(session[call]).mockImplementation(async () => {
+      session.conflict.value = undefined
+    })
+
+    await wrapper.findAll('.cwa-tiptap-conflict-button')[index]!.trigger('click')
+    await nextTick()
+
+    expect([atConflict, document.activeElement === other, editor().view.hasFocus()]).toEqual([true, true, false])
+  })
+})
+
 test('a Keep mine the server never answers leaves the text taking clicks and typing, in the doc and the room', async () => {
   const { wrapper, editor, fake, session } = await locked('<p>one two three four five Hello</p>', 25)
   const first = fake.current()!

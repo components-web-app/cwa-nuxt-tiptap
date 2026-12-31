@@ -70,10 +70,13 @@ export function useEditorBuild({ html, site, classes, editable, locked, shownLoc
   }
 
   function settle(made: Editor, caret: Caret, focus: boolean, takesBack: boolean) {
-    if (made.isDestroyed || (focus && !takesBack && focusTaken(made.view.dom))) {
+    if (made.isDestroyed) {
       return false
     }
     place(made, caret)
+    if (focus && !takesBack && focusTaken(made.view.dom)) {
+      return false
+    }
     focus && made.view.focus()
     return !focus || made.view.hasFocus()
   }
