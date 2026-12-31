@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { createLease, LEASE_MS } from '../owner/lease'
+import { createTerm, RAISE } from '../owner/term'
 import { createLoneRedis } from './lone-redis'
 
 function lone() {
@@ -99,5 +100,36 @@ describe('the Redis of a lone server', () => {
     await new Promise(resolve => setTimeout(resolve, 0))
 
     expect(ready).toEqual([])
+  })
+  test('the term counter is raised to a term above it, never lowered, and set when it is missing', async () => {
+    const { redis } = lone()
+    await redis.set('site:term:text', '2')
+    const answers = [await redis.eval(RAISE, 1, 'site:term:text', 55), await redis.eval(RAISE, 1, 'site:term:text', 10)]
+    const raised = await redis.get('site:term:text')
+    await redis.eval(RAISE, 1, 'site:term:other', 9)
+    await redis.eval(RAISE, 1, 'site:term:other', 10)
+
+    expect([answers, raised, await redis.get('site:term:other')]).toEqual([['OK', 0], '55', '10'])
+  })
+
+  test('a script it doesn\'t run is refused, even for a key it doesn\'t hold', async () => {
+    const { redis } = lone()
+
+    await expect(redis.eval('return 1', 1, 'site:missing', 'x')).rejects.toThrow()
+  })
+
+  test('an owner outranked on a lone server takes the text again above the term it heard, after a raise from a row too', async () => {
+    const { redis, clock } = lone()
+    const names = { lease: 'site:owner:text', term: 'site:term:text' }
+    const first = createTerm({ redis, clock, names, server: 'one', lost: () => {} })
+    await first.take()
+    const loaded = await first.raise([55])
+    await first.release()
+    const second = createTerm({ redis, clock, names, server: 'one', lost: () => {} })
+    const next = await second.take()
+    const raised = await second.outranked(90)
+    const third = createTerm({ redis, clock, names, server: 'one', lost: () => {} })
+
+    expect([loaded, next, raised, await third.take()]).toEqual([56, 57, true, 91])
   })
 })
