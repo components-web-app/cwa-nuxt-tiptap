@@ -267,16 +267,18 @@ describe('while a Keep mine chosen on a rejoin\'s conflict waits for its lock', 
     expect([held, whileShown, editor().getText().split('six').length - 1, sessions.text(TEXT)]).toEqual([[true, true, true], 'one two three four five Hello', 1, editor().getText()])
   })
 
-  test('a field taken off the page stops holding keys for it', async () => {
-    const { wrapper, type } = await keeping()
+  test('keys typed before Keep mine\'s lock and during it go in once each, in order', async () => {
+    const { editor, fake, session, type } = await keeping()
 
-    type('six')
-    wrapper.unmount()
-    mounted.splice(mounted.indexOf(wrapper), 1)
-    await wait(2100)
-    const key = pressKey('x', {}, document.body)
+    const before = type('si')
+    fake.lock()
+    await nextTick()
+    const during = type('x ')
+    fake.unlock({ edit: sessions.replace('<p>one two three four five Hello mine</p>') })
+    session.keeping.value = false
+    await wait(10)
 
-    expect(key.defaultPrevented).toBe(false)
+    expect([before, during, editor().getText(), sessions.text(TEXT)]).toEqual([[true, true], [true, true], 'one two three four five six Hello mine', 'one two three four five six Hello mine'])
   })
 })
 

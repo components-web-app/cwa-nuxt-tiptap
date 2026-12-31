@@ -286,6 +286,19 @@ describe('CwaTipTapEditor taken off the page and put back on the same text', () 
     expect([between, back.view.hasFocus(), back.state.selection.from]).toEqual([true, true, 7])
   })
 
+  test('keys held while a Keep mine waits for its lock go to the editor put back, once each, in order, at the caret', async () => {
+    const { session, press, takeOff, putBack, ready } = await onAndOff()
+    session.keeping.value = true
+    await nextTick()
+    ;['a', 'b'].forEach(key => press(key))
+
+    await takeOff()
+    await putBack()
+    const back = await ready()
+
+    await vi.waitFor(() => expect(back.getText()).toBe('Helablo'))
+  })
+
   test('keys carried to an editor put back whose hello lets typing in as it is built, before it is ready, go in at the caret once it is', async () => {
     const { lock, press, takeOff, putBack, ready } = await onAndOff()
     await lock()
