@@ -5,7 +5,7 @@ import type { SessionServer } from '../../../test/utils/session-server'
 import { ANN, BOB, LIVE, room, sessionWindow, stubPage, TEXT, textOf, typeInto } from '../../../test/utils/session-window'
 import type { SessionWindow } from '../../../test/utils/session-window'
 import { peer } from '../../../test/utils/y-peers'
-import { MISSED_AN_OP } from './protocol'
+import { encodeMessage, MISSED_AN_OP } from './protocol'
 import { REDIS_REASON, UNAPPLIED_REASON } from './shared-text'
 import { closeTabSocket, holdSynced } from './socket'
 import { COVER_MS, HELLO_MS, JOIN_MS, LOCK_EXPIRES_MS, REFUSED_MESSAGE, UNREACHABLE_MESSAGE } from './text-session'
@@ -938,18 +938,69 @@ describe('the owner\'s hello', () => {
     expect([shown, window.session.refused.value, window.session.unreachable.value, window.failure(), window.calls.slice(from).filter(([call]) => call === 'saved')]).toEqual([UNREACHABLE_MESSAGE, true, false, REFUSED_MESSAGE, []])
   })
 
-  test('a join whose hello doesn\'t come for 20 s says the server can\'t be reached and keeps typing held, until it comes', async () => {
+  const greet = () => server.tell(room(), { type: 'hello', gen: server.state.gen, ops: server.state.ops, base: server.save(room()) })
+
+  test('a join whose hello doesn\'t come for 20 s says the server can\'t be reached, is ended, not as a close, and joined again at once, keeping typing held until the new join is greeted', async () => {
+    const hello = server.answer.hello
     server.answer.hello = () => undefined
     const window = await sessionWindow()
+    const first = window.join()
+    window.type('early ')
     await window.settle(2 * JOIN_MS - 1)
-    const before = window.session.unreachable.value
+    const before = [window.session.unreachable.value, first.ended]
+    server.answer.hello = hello
     await window.settle(1)
-    const after = [window.session.unreachable.value, window.input.locked, window.calls.at(-1)]
-
-    server.tell(room(), { type: 'hello', gen: server.state.gen, ops: server.state.ops, base: server.save(room()) })
+    const after = [first.ended, window.join() !== first, server.asks.length, window.calls.some(call => call[0] === 'failed' && call[1] === UNREACHABLE_MESSAGE)]
     await window.settle()
 
-    expect([before, after, window.session.unreachable.value, window.input.locked, window.failure()]).toEqual([false, [true, true, ['failed', UNREACHABLE_MESSAGE]], false, false, undefined])
+    expect([before, after, window.session.unreachable.value, window.input.locked, window.keys, window.text(), server.text(room()), window.failure()]).toEqual([[false, false], [true, true, 2, true], false, false, [], 'early Hello', 'early Hello', undefined])
+  })
+
+  test('a text whose hello never comes is joined again each 20 s, saying all the while that the server can\'t be reached', async () => {
+    server.answer.hello = () => undefined
+    const window = await sessionWindow()
+
+    await window.settle(4 * JOIN_MS)
+
+    expect([server.asks.length, window.session.unreachable.value, window.failure()]).toEqual([3, true, UNREACHABLE_MESSAGE])
+  })
+
+  test.each([[-1, false], [1, true]])('a hello %i ms from the 20 s limit ends the join only once the limit has passed, and the keys held are typed once', async (offset, ends) => {
+    const hello = server.answer.hello
+    server.answer.hello = () => undefined
+    const window = await sessionWindow()
+    const first = window.join()
+    const old = window.provider()
+    window.type('early ')
+    await window.settle(2 * JOIN_MS + offset)
+    server.answer.hello = hello
+    server.raw(old, encodeMessage('toWindow', { type: 'hello', gen: server.state.gen, ops: server.state.ops, base: server.save(room()) }))
+    greet()
+    await window.settle(HELLO_MS)
+
+    expect([first.ended, window.input.locked, window.text(), server.text(room())]).toEqual([ends, false, 'early Hello', 'early Hello'])
+  })
+
+  test('a join whose hello never comes while an op holds the text is ended at 20 s and joined again, and the keys held through both go in once, at the new join\'s hello', async () => {
+    const hello = server.answer.hello
+    server.answer.hello = () => undefined
+    const window = await sessionWindow()
+    const first = window.join()
+    window.type('early ')
+    await window.settle(5000)
+    const prior = server.save(room())
+    server.lock(room())
+    await window.settle(2 * JOIN_MS - 5001)
+    server.answer.hello = hello
+    await window.settle(1)
+    const ended = first.ended
+    server.tell(room(), { type: 'lock', opId: 'op-1', until: Date.now() + 5000 })
+    await window.settle()
+    const held = [window.input.locked, window.text()]
+    server.unlock(room(), { saved: prior })
+    await window.settle(HELLO_MS)
+
+    expect([ended, window.join() !== first, held, window.input.locked, window.text(), server.text(room())]).toEqual([true, true, [true, 'early Hello'], false, 'early Hello', 'early Hello'])
   })
 })
 

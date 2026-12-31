@@ -4,7 +4,7 @@ import type { SessionServer } from '../../../test/utils/session-server'
 import { room, sessionWindow, stubPage } from '../../../test/utils/session-window'
 import type { SessionWindow } from '../../../test/utils/session-window'
 import { closeTabSocket } from './socket'
-import { HELLO_MS } from './text-session'
+import { HELLO_MS, JOIN_MS } from './text-session'
 
 vi.mock('@hocuspocus/provider', async () => (await import('../../../test/utils/session-server')).hocuspocusDouble)
 
@@ -102,19 +102,6 @@ describe('Keep mine after the rejoin\'s take-out, variants', () => {
     return window
   }
 
-  test.each([false, true])('a keep the server never answers (hello late: %s) leaves the text unlocked, and typing reaches the room', async (helloLate) => {
-    const window = await rejoined({ helloLate })
-    const shown = window.session.conflict.value?.text
-    await window.session.keepMine()
-    await window.settle(12_000)
-    const state = { locked: window.session.locked.value, keeping: window.session.keeping.value, input: window.input.locked, ladder: window.session.ladder.value, unreachable: window.session.unreachable.value }
-
-    window.type('six ', 0)
-    await window.settle(1000)
-
-    expect([shown, state, window.keys, server.text(room())]).toEqual(['one two three four five Hello', { locked: false, keeping: false, input: false, ladder: undefined, unreachable: false }, [], 'six Hello'])
-  })
-
   test.each([false, true])('a keep through the module\'s popover (hello late: %s), locked and unlocked, leaves typing reaching the room', async (helloLate) => {
     const window = await rejoined({ helloLate })
     const shown = window.session.conflict.value?.text
@@ -135,7 +122,7 @@ describe('Keep mine after the rejoin\'s take-out, variants', () => {
 })
 
 describe('Keep mine after the rejoin\'s take-out, the owner never answering the rejoin', () => {
-  test('the conflict decided without a hello, then Keep mine: typing is held unseen, never reaching the room', async () => {
+  test('the conflict decided without a hello, then Keep mine and keys typed: past 20 s the join is ended and joined again, the conflict comes back with its words, nothing says it waits, and the keys go in once', async () => {
     const window = await sessionWindow()
     server.state.base = server.save(room())
     window.type('one two three four five ')
@@ -146,41 +133,31 @@ describe('Keep mine after the rejoin\'s take-out, the owner never answering the 
     server.set(room(), 'Hello')
     server.state.ops++
     Object.assign(server.state, { notice: 'taken out', noticeOp: 'refuse-1', base: server.save(room()) })
+    const hello = server.answer.hello
     server.answer.hello = () => undefined
     await window.settle(6000)
     server.releaseIds()
     await window.settle(HELLO_MS + 10)
     const shown = window.session.conflict.value
+    const stuck = window.join()
     await window.session.keepMine()
-    await window.settle(10_000)
-    const after = { locked: window.session.locked.value, keeping: window.session.keeping.value, input: window.input.locked, ladder: window.session.ladder.value, unreachable: window.session.unreachable.value }
-
+    await window.settle()
     window.type('six ', 0)
-    await window.settle(1000)
+    const held = [...window.keys]
+    server.answer.hello = hello
 
-    expect([shown, after, window.keys, server.text(room())]).toEqual([{ text: 'one two three four five Hello' }, { locked: false, keeping: false, input: false, ladder: undefined, unreachable: false }, [], 'six Hello'])
-  })
-})
+    await window.settle(2 * JOIN_MS)
+    const after = { ended: stuck.ended, rejoined: window.join() !== stuck, conflict: window.session.conflict.value?.text, keeping: window.session.keeping.value, ladder: window.session.ladder.value, unreachable: window.session.unreachable.value, input: window.input.locked }
+    window.session.useTheirs()
+    await window.settle()
 
-describe('a Keep mine whose start is never answered', () => {
-  test('gives the conflict message back, with its words, once its limit passes, and stops saying it waits', async () => {
-    const window = await sessionWindow()
-    const prior = server.save(room())
-    window.type('mine ')
-    await window.settle()
-    server.lock(room())
-    await window.settle()
-    server.set(room(), 'Restored')
-    server.unlock(room(), { saved: prior, notice: 'Restored by Ann' })
-    await window.settle()
-    const shown = window.session.conflict.value
-
-    await window.session.keepMine()
-    await window.settle()
-    const waiting = [window.session.conflict.value, window.session.keeping.value, sent(window, 'start').length]
-    await window.settle(60_000)
-
-    expect([waiting, window.session.conflict.value, window.session.keeping.value, window.session.ladder.value, window.builds.length]).toEqual([[undefined, true, 1], { text: 'mine Hello', notice: 'Restored by Ann' }, false, undefined, 1])
+    expect([shown, held, after, window.keys, server.text(room())]).toEqual([
+      { text: 'one two three four five Hello' },
+      ['six '],
+      { ended: true, rejoined: true, conflict: 'one two three four five Hello', keeping: false, ladder: undefined, unreachable: false, input: false },
+      [],
+      'six Hello',
+    ])
   })
 })
 

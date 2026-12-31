@@ -1,7 +1,7 @@
-// Holds a window's typing from the moment a join is built until the owner's hello for the join it is built on comes, through every lock and unlock meanwhile, dropping only the keys an unlock gives up and putting the rest in then unless the session takes them instead, or, for a join built after its hello, at the session's next release, and says the server can't be reached after 20 s without it.
+// Holds a window's typing from the moment a join is built until the owner's hello for the join it is built on comes, through every lock and unlock meanwhile and every join after it, dropping only the keys an unlock gives up and putting the rest in then unless the session takes them instead, or, for a join built after its hello, at the session's next release, and says the server can't be reached and ends a join that has gone 20 s without it.
 import type { LockPorts } from './contracts'
 
-export function awaitHello({ ports, ms, unreachable, takes = () => false }: { ports: LockPorts, ms: number, unreachable: (on: boolean) => void, takes?: (keys: boolean) => boolean }) {
+export function awaitHello({ ports, ms, unreachable, expired = () => {}, takes = () => false }: { ports: LockPorts, ms: number, unreachable: (on: boolean) => void, expired?: (join: object) => void, takes?: (keys: boolean) => boolean }) {
   let waitingOn: object | undefined
   let held = false
   let opHeld = false
@@ -50,6 +50,7 @@ export function awaitHello({ ports, ms, unreachable, takes = () => false }: { po
 
   return {
     ports: gated,
+    late: () => late,
     built(join: object) {
       if (greeted.has(join)) {
         stopWaiting()
@@ -57,9 +58,13 @@ export function awaitHello({ ports, ms, unreachable, takes = () => false }: { po
       }
       waitingOn = join
       held || lock()
-      timer ??= setTimeout(() => {
-        late = true
-        unreachable(true)
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        if (waitingOn === join) {
+          late = true
+          unreachable(true)
+          expired(join)
+        }
       }, ms)
     },
     hello(join: object) {
