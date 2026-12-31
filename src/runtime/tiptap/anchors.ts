@@ -21,10 +21,9 @@ function past(relative: Y.RelativePosition, doc: Y.Doc) {
   return at && Y.createRelativePositionFromTypeIndex(at.type, at.index, 0)
 }
 
-export function anchorsPast(state: EditorState, anchor: number, head: number): Anchors | undefined {
+export function anchorsPast(state: EditorState, before: Anchors): Anchors | undefined {
   const binding = ySyncPluginKey.getState(state)?.binding
-  const before = anchorsIn(state, anchor, head)
-  const [from, to] = binding && before ? [past(before.anchor, binding.doc), past(before.head, binding.doc)] : []
+  const [from, to] = binding ? [past(before.anchor, binding.doc), past(before.head, binding.doc)] : []
   return from && to ? { anchor: from, head: to } : undefined
 }
 

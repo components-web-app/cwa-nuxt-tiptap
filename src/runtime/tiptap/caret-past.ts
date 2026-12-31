@@ -10,7 +10,7 @@ export function holdCaretPast(held: Editor | undefined): CaretPast {
   }
   const { anchor, head } = held.state.selection
   const before = anchorsIn(held.state, anchor, head)
-  const past = anchorsPast(held.state, anchor, head)
+  const past = before && anchorsPast(held.state, before)
   return (editor) => {
     if (!before || !past || !editor || editor.isDestroyed) {
       return
