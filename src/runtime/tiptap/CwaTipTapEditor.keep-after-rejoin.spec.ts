@@ -1,16 +1,11 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
-import { computed, defineComponent, h, nextTick, ref } from 'vue'
-import type { Ref } from 'vue'
-import type { Editor } from '@tiptap/core'
-import { BubbleMenu } from '@tiptap/vue-3/menus'
-import { CwaUiLinkPopover } from '#components'
+import { computed, nextTick } from 'vue'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
 import type { useCwaRealtime } from '#imports'
 import { CwaEvents } from '#cwa/events/cwa-events'
 import { CWA_EVENTS } from '#cwa/events/event-map'
-import * as Y from 'yjs'
 import CwaTipTapEditor from './CwaTipTapEditor.vue'
 import { editorSessions as sessions } from '../../../test/utils/editor-session'
 import { LIVE, TEXT, editorOf, endOf, isShared, pageOf, pressKey, readOnly, resourceModel, unmountAll, wait } from '../../../test/utils/editor-field'
@@ -24,15 +19,14 @@ mockNuxtImport('useCwa', () => () => current.cwa)
 mockNuxtImport<typeof useCwaRealtime>('useCwaRealtime', () => () => ({ peers: computed(() => []), send: () => true, on: () => () => {} }))
 const mounted: VueWrapper[] = []
 
-
-async function locked(html = '<p>Hello</p>', at = 4, shown?: Ref<boolean>) {
+async function locked(html = '<p>Hello</p>', at = 4) {
   const model = resourceModel(html)
   sessions.seeds[TEXT] = html
   current.cwa = pageOf(events, () => model.stored.value).cwa
   const props = { model: model.field as any, iri: LIVE, field: 'html' }
-  const wrapper = shown ? mount(pageShowing(shown, props), { attachTo: document.body }) : mount(CwaTipTapEditor, { props, attachTo: document.body })
+  const wrapper = mount(CwaTipTapEditor, { props, attachTo: document.body })
   mounted.push(wrapper)
-  const editor = () => editorOf(shown ? wrapper.findComponent(CwaTipTapEditor) : wrapper)!
+  const editor = () => editorOf(wrapper)!
   await vi.waitFor(() => expect([isShared(editor()), editor().isEditable]).toEqual([true, true]))
   const fake = sessions.last()
   editor().commands.setTextSelection(at)

@@ -50,7 +50,7 @@ async function world({ taken = true } = {}) {
   let open = true
   const connection = { socketId: 'socket', sessionId: 'tab', document: { name: roomOf(), hasConnection: () => open }, context, close: (close: unknown) => void closes.push(close), sendStateless: (answer: string) => void answers.push(answer) } as unknown as Connection
   const sessions = createSessions()
-  const logged: unknown[] = []
+  const logged: [string, unknown][] = []
   const join = createJoin({ refusal: () => refused.promise, sessions, siteOf, log: (event, fields) => void logged.push([event, fields]) })
   const leave = createLeave({ sessions, siteOf, forget: () => {}, log: () => {} })
   const stateless = createStateless()

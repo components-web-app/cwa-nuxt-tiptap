@@ -2617,6 +2617,13 @@ describe('the conflict message', () => {
     expect([shown, window.session.conflict.value]).toEqual(['late Again', undefined])
   })
 
+  async function keptThenClosed() {
+    const window = await conflicted()
+    await window.session.keepMine()
+    await window.settle()
+    return { window, first: window.join() }
+  }
+
   async function keptThenLockExpired() {
     const window = await conflicted()
     await window.session.keepMine()
@@ -2636,12 +2643,7 @@ describe('the conflict message', () => {
   })
 
   test.each([['its lock expired', true], ['it was closed before any lock', false]])('a Keep mine pending when its join ends, %s, and judged by a rejoin whose text lacks its words, shows them again and stops saying it waits', async (_, lockedFirst) => {
-    const { window, first } = lockedFirst ? await keptThenLockExpired() : await (async () => {
-      const window = await conflicted()
-      await window.session.keepMine()
-      await window.settle()
-      return { window, first: window.join() }
-    })()
+    const { window, first } = lockedFirst ? await keptThenLockExpired() : await keptThenClosed()
     lockedFirst || server.close(window.provider())
 
     await window.settle(lockedFirst ? LOCK_EXPIRES_MS : 0)
