@@ -1,4 +1,4 @@
-// The typed messages between a window, its relay and a text's owner, why a typist's typing is taken out, the reason a Keep mine that missed an op fails with, the record a hello keeps of each recent Delete, their encoding as text with Yjs bytes in base64, and what a count in one is.
+// The typed messages between a window, its relay and a text's owner, why a typist's typing is taken out, the reasons a Keep mine that missed an op or started late fails with, the record a hello keeps of each recent Delete, their encoding as text with Yjs bytes in base64, and what a count in one is.
 export type Operation
   = | { kind: 'publish', iri: string, targetIri: string, at?: string }
     | { kind: 'delete', iri: string, targetIri: string }
@@ -6,6 +6,7 @@ export type Operation
     | { kind: 'keep', room: string, update: Uint8Array, seen: Uint8Array, onto?: Uint8Array }
 
 export const MISSED_AN_OP = 'missed an op'
+export const LATE = 'late'
 
 export type RefuseWhy = 'refused' | 'unconfirmed'
 
