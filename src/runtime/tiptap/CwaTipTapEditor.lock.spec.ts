@@ -4,6 +4,7 @@ import type { VueWrapper } from '@vue/test-utils'
 import { computed, defineComponent, h, nextTick, ref } from 'vue'
 import type { Ref } from 'vue'
 import type { Editor } from '@tiptap/core'
+import { TextSelection } from '@tiptap/pm/state'
 import { BubbleMenu } from '@tiptap/vue-3/menus'
 import { CwaUiLinkPopover } from '#components'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
@@ -1215,4 +1216,106 @@ describe('CwaTipTapEditor: a text gone or out of reach', () => {
 
     expect([before, loading, shown()]).toEqual([[false, undefined], [true, ''], [true, 'Waiting for the server…']])
   })
+})
+
+describe('Keep mine on keys held through someone else\'s Delete', () => {
+  const firstText = (room: Y.Doc) => (room.getXmlFragment('default').get(0) as Y.XmlElement).get(0) as Y.XmlText
+  const type = (editor: () => Editor, text: string) => [...text].map((key) => {
+    const event = pressKey(key, {}, document.activeElement!)
+    event.defaultPrevented || editor().commands.insertContent(key)
+    return event.defaultPrevented
+  })
+
+  async function kept() {
+    const field = await locked('<p>Intro below it. bravo1</p><p>alpha1</p>', 23)
+    const { wrapper, fake, session, lock, press } = field
+    await lock()
+    ;['x', 'y'].forEach(key => press(key))
+    fake.unlock({
+      edit: room => firstText(room).delete(15, 7),
+      conflict: (on) => {
+        const copy = new Y.Doc()
+        Y.applyUpdate(copy, Y.encodeStateAsUpdate(on.doc))
+        return { text: fake.deps.ports.held(copy).text, notice: 'Deleted by Ann' }
+      },
+    })
+    await wait(10)
+    vi.mocked(session.keepMine).mockImplementation(async () => {
+      session.keeping.value = true
+      session.conflict.value = undefined
+    })
+    await wrapper.findAll('.cwa-tiptap-conflict-button')[0]!.trigger('click')
+    await nextTick()
+    const settle = async () => {
+      fake.lock()
+      await nextTick()
+      fake.unlock({ edit: room => firstText(room).insert(15, 'xy') })
+      session.keeping.value = false
+      await wait(10)
+    }
+    return { ...field, settle }
+  }
+
+  test('a key typed once it settles goes after the keys it put back, in the doc and the room', async () => {
+    const { editor, settle } = await kept()
+    await settle()
+
+    type(editor, 'z')
+
+    expect([editor().getText(), sessions.text(TEXT)]).toEqual(['Intro below it.xyz\n\nalpha1', 'Intro below it.xyz\n\nalpha1'])
+  })
+
+  test('keys typed while it runs go in after the keys it put back', async () => {
+    const { editor, settle } = await kept()
+    const held = type(editor, 'zw')
+
+    await settle()
+
+    expect([held, editor().getText(), sessions.text(TEXT)]).toEqual([[true, true], 'Intro below it.xyzw\n\nalpha1', 'Intro below it.xyzw\n\nalpha1'])
+  })
+
+  test('a click made while it runs keeps its caret', async () => {
+    const { editor, settle } = await kept()
+    editor().commands.setTextSelection(6)
+
+    await settle()
+    type(editor, 'z')
+
+    expect(sessions.text(TEXT)).toBe('Introz below it.xy\n\nalpha1')
+  })
+
+  test.each([
+    ['up to', 6, 16, 'Introzxy\n\nalpha1'],
+    ['on from', 16, 20, 'Intro below it.zpha1'],
+  ])('a selection made %s the caret while it runs is kept', async (_, anchor, head, typed) => {
+    const { editor, settle } = await kept()
+    editor().view.dispatch(editor().state.tr.setSelection(TextSelection.create(editor().state.doc, anchor, head)))
+
+    await settle()
+    type(editor, 'z')
+
+    expect(sessions.text(TEXT)).toBe(typed)
+  })
+})
+
+test('a key typed once Keep mine puts back the words a change took out goes after them, in the doc and the room', async () => {
+  const { editor, wrapper, fake, session, lock } = await locked('<p>Hello mine</p>', 11)
+  const text = (room: Y.Doc) => (room.getXmlFragment('default').get(0) as Y.XmlElement).get(0) as Y.XmlText
+  await lock()
+  fake.unlock({ edit: room => text(room).delete(5, 5), conflict: () => ({ text: 'Hello mine', notice: 'Published by Ann' }) })
+  await wait(10)
+  vi.mocked(session.keepMine).mockImplementation(async () => {
+    session.keeping.value = true
+    session.conflict.value = undefined
+  })
+  await wrapper.findAll('.cwa-tiptap-conflict-button')[0]!.trigger('click')
+  await nextTick()
+  await lock()
+  fake.unlock({ edit: room => text(room).insert(5, ' mine') })
+  session.keeping.value = false
+  await wait(10)
+
+  editor().commands.insertContent('z')
+
+  expect([editor().getText(), sessions.text(TEXT)]).toEqual(['Hello minez', 'Hello minez'])
 })
