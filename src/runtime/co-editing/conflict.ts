@@ -93,7 +93,7 @@ export function useConflict({ saver, room, copy, tookTheirs, started, settled }:
   }
 
   function keepless(kept: Kept) {
-    kept.shown = { ...kept.shown, keepless: true }
+    kept.shown = { ...kept.shown, keepless: true, unkept: undefined }
   }
 
   function next() {
