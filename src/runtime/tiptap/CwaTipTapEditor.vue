@@ -252,7 +252,7 @@ const coEditing = useCoEditing({ iri: () => props.iri, field: props.field, label
 const { session, disabled, joining } = coEditing
 const { conflict, notice, refused, gone, unreachable, ladder, awaiting, keeping } = session
 const locked = session.locked
-const conflictText = computed(() => conflictMessage(conflict.value?.notice))
+const conflictText = computed(() => conflictMessage(conflict.value?.notice, conflict.value?.unkept))
 const conflictBox = useTemplateRef<HTMLElement>('conflictBox')
 const content = useTemplateRef<{ $el?: HTMLElement }>('content')
 

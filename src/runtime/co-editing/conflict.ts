@@ -1,4 +1,4 @@
-// The conflict message a session shows through the field saver: Keep mine starts a `keep` op with the window's words, what its join holds of the room and any text they were typed onto, says while any it started is unanswered and settles each one however it ends, giving one up whose lock doesn't come within 10 s and telling the owner it is done with it, and shows them again, one message at a time, as it does, once no Keep mine runs, a conflict that came while one was open, if it fails, or if its unlock, for words with no text they were typed onto, or a rejoin leaves theirs, Use theirs drops them, and Copy copies them, a message that waited while a Keep mine settled offering only Copy and Use theirs.
+// The conflict message a session shows through the field saver: Keep mine starts a `keep` op with the window's words, what its join holds of the room and any text they were typed onto, says while any it started is unanswered and settles each one however it ends, giving one up whose lock doesn't come within 10 s and telling the owner it is done with it, saying when one wasn't kept for that or for starting late, and shows them again, one message at a time, as it does, once no Keep mine runs, a conflict that came while one was open, if it fails, or if its unlock, for words with no text they were typed onto, or a rejoin leaves theirs, Use theirs drops them, and Copy copies them, a message that waited while a Keep mine settled offering only Copy and Use theirs.
 import { ref, shallowRef } from 'vue'
 import * as Y from 'yjs'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
@@ -81,7 +81,7 @@ export function useConflict({ saver, room, copy, tookTheirs, started, settled }:
 
   function giveUp(opId: string) {
     room()?.send({ type: 'done', opId, ok: false })
-    failed(opId)
+    failed(opId, undefined, true)
   }
 
   function useTheirs() {
@@ -101,12 +101,12 @@ export function useConflict({ saver, room, copy, tookTheirs, started, settled }:
     kept && show(kept.shown, kept.words, kept.onto)
   }
 
-  function failed(opId: string, notice?: string) {
+  function failed(opId: string, notice?: string, unkept?: boolean) {
     const kept = keeping.get(opId)
     if (kept) {
       settle(opId)
       counted()
-      again.push(notice ? { ...kept, shown: { ...kept.shown, notice } } : kept)
+      again.push({ ...kept, shown: { ...kept.shown, ...(notice && { notice }), unkept: unkept || undefined } })
       next()
     }
   }

@@ -44,6 +44,7 @@ export interface Conflict {
   notice?: string
   copyOnly?: boolean
   keepless?: boolean
+  unkept?: boolean
 }
 
 export interface LockPorts {

@@ -15,7 +15,7 @@ import type { JoinHandlers, OpenJoin } from './join'
 import { requestLadder } from './ladder'
 import { writtenUnder } from './own-changes'
 import { windowLock } from './lock'
-import { encodeMessage, MISSED_AN_OP } from './protocol'
+import { encodeMessage, LATE, MISSED_AN_OP } from './protocol'
 import type { Messages } from './protocol'
 import { serverSaves } from './saves'
 import { pairOf } from './shared-text'
@@ -145,7 +145,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
           return ladder.end(`start:${message.opId}`)
         case 'fail':
           ladder.end(`start:${message.opId}`)
-          return conflicts.failed(message.opId, message.reason === MISSED_AN_OP ? notice.value : undefined)
+          return conflicts.failed(message.opId, message.reason === MISSED_AN_OP ? notice.value : undefined, message.reason === LATE)
       }
     },
     payload: (join, payload) => join === joined.value ? saves.heard(payload) : held.heard(join, payload),

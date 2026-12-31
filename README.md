@@ -213,7 +213,7 @@ A restore from History, or a write to the API by anything else, replaces the sha
 - **Use theirs** keeps the new text and drops yours.
 - **Copy** copies your version, so you can paste what you need.
 
-The text stays read-only in your window until you choose. Anyone who had nothing unsaved just sees the new text.
+The text stays read-only in your window until you choose. If **Keep mine** can't start within about 10 seconds, the message comes back saying your version wasn't kept, so you can choose again, and keys you typed meanwhile wait until you do. Anyone who had nothing unsaved just sees the new text.
 
 ### Known limits
 
