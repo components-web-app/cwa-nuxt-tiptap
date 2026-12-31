@@ -975,6 +975,28 @@ describe('CwaTipTapEditor: the conflict message', () => {
     expect([whileOpen, beforeUnlock, editor().getText()]).toEqual(['Hello', call === 'keepMine' ? 'Hello' : 'Helloxy', 'Helloxy'])
   })
 
+  test.each([['as it closes', false], ['at the next unlock', true]])('keys held for a hello that comes while a conflict message is open are dropped, never typed into another text, %s, when the field moves to it before the message closes', async (_, unlocks) => {
+    const other = '/component/html_contents/2'
+    sessions.seeds[`${other}#html`] = '<p>Other</p>'
+    const { editor, wrapper, fake, session, press } = await locked('<p>Hello</p>', 6)
+    fake.deps.ports.lockInput()
+    press('x')
+    press('y')
+    session.conflict.value = { text: 'Hello mine' }
+    await nextTick()
+    fake.deps.ports.unlockInput(true)
+    await nextTick()
+
+    await wrapper.setProps({ iri: other })
+    await vi.waitFor(() => expect(sessions.text(`${other}#html`)).toBe('Other'))
+    session.conflict.value = undefined
+    await wait(10)
+    unlocks && fake.deps.ports.unlockInput(true)
+    await wait(10)
+
+    expect([editor().getText(), sessions.text(`${other}#html`), sessions.text(TEXT)]).toEqual(['Other', 'Other', 'Hello'])
+  })
+
   test('with no keys held, the conflict message\'s text is the copy\'s own', async () => {
     const { fake, lock } = await locked('<p>Hello</p>', 6)
     await lock()

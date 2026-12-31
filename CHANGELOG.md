@@ -6,6 +6,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
+- Words a rejoin finds an op removed while another conflict message is open, with keys held meanwhile, are shown in the next conflict message once that one closes, instead of being dropped unseen, and keys held for a text are never typed into another one the field moved to ([#63](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/63)).
 - The collaboration log names the window each `ended` and `dropped` line is about by a short tag, so two windows' lines can be told apart ([#63](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/63)).
 - A text whose server never greets it after joining joins again within 20 seconds, and keys typed meanwhile are kept, never swallowed unseen ([#63](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/63)).
 - A slow or failing API no longer locks an editor out of a text for good: they join again once the API answers, and a text they are refused says so in the editor ([#61](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/61)).

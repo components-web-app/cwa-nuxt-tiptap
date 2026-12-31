@@ -2196,6 +2196,34 @@ describe('keys held through a Delete', () => {
     expect([window.session.conflict.value === open, window.ports.held.mock.calls.length]).toEqual([true, 1])
   })
 
+  test('that a hello shows an op the window missed removed, while another conflict message is open, are shown once it closes', async () => {
+    const window = await sessionWindow()
+    const prior = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    server.lock(room())
+    await window.settle()
+    server.set(room(), 'Outside')
+    server.unlock(room(), { saved: prior, notice: 'Changed outside the editor' })
+    await window.settle()
+    const open = window.session.conflict.value
+    window.type('own ')
+    await window.settle()
+    server.lock(room(), 'op-2')
+    await window.settle()
+    window.keys.push('held ')
+    server.socket().drop()
+    server.set(room(), 'Live')
+    server.state.base = server.save(room())
+    server.socket().back()
+    await window.settle(HELLO_MS)
+    const meanwhile = window.session.conflict.value === open
+    window.session.useTheirs()
+    await window.settle()
+
+    expect([meanwhile, window.session.conflict.value, window.text()]).toEqual([true, { text: 'held own Outside' }, 'Live'])
+  })
+
   test('whose unlock the window missed while its connection dropped are shown once the owner\'s hello says the Delete ran', async () => {
     const { window } = await deleting()
     server.socket().drop()
