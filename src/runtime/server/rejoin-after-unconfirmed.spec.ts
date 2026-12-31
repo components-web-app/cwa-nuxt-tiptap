@@ -113,3 +113,32 @@ describe('a window closed as unconfirmed while the API was down, rejoining once 
     }
   })
 })
+
+describe('the collaboration log', { timeout: 30_000 }, () => {
+  test('names each window it ends by a short tag of its own, never by its cookie', async () => {
+    const lines: string[] = []
+    vi.spyOn(console, 'info').mockImplementation((...given) => lines.push(given.join(' ')))
+    site.settings = { collaborationLog: true }
+    vi.useFakeTimers({ toFake: ['setInterval', 'Date'] })
+    try {
+      const world = await start()
+      const bob = await world.open('session=b')
+      await world.synced(bob)
+      const alice = await world.open('session=a')
+      await world.synced(alice)
+      site.fake.api.down = true
+      vi.advanceTimersByTime(RECHECK_MS)
+      await new Promise(resolve => setTimeout(resolve, 100))
+      vi.advanceTimersByTime(RECHECK_MS)
+      await until(() => !!alice.closedWith && !!bob.closedWith)
+      const ended = lines.filter(line => line.includes(' ended '))
+      const tags = ended.map(line => line.match(/ conn=(\S+)/)?.[1])
+
+      expect([ended.length, new Set(tags).size, tags.every(tag => /^[\w-]{8}$/.test(tag ?? '')), ended.some(line => line.includes('session='))]).toEqual([2, 2, true, false])
+    }
+    finally {
+      vi.useRealTimers()
+      vi.restoreAllMocks()
+    }
+  })
+})

@@ -15,6 +15,7 @@ import type { ApiFetch, Clock, Redis, Subscriber } from './owner/ports'
 import { createOpEntry } from './operations/entry'
 import { API_ORIGIN, createApiFetch } from './saving/api'
 import type { CwaCollaborationRequest } from './access/site-host'
+import { connTag } from './collaboration-log'
 import type { CollaborationLog } from './collaboration-log'
 import { isPerson } from './hooks/sessions'
 import type { Sessions } from './hooks/sessions'
@@ -82,11 +83,11 @@ export function createSites({ server, redis, subscriber, lone, clock, texts, blo
           stoodDown: () => owned.delete(id),
         }
       },
-      relayHooks: { refused: () => log('refused'), dropped: (conn, message) => log('dropped', { conn, message }) },
+      relayHooks: { refused: () => log('refused'), dropped: (conn, message) => log('dropped', { conn: connTag(conn), message }) },
       windows: {
         tell: (conn, message) => made.entry?.tell(conn, message) || sessions.connection(conn)?.sendStateless(encodeMessage('toWindow', message)),
         close: (conn, why) => {
-          log('ended', { why })
+          log('ended', { why, conn: connTag(conn) })
           sessions.close(conn, why)
         },
         flush: async (room) => {
