@@ -75,6 +75,7 @@
       </floating-menu>
     </div>
     <editor-content
+      ref="content"
       :editor="editor"
       data-cwa-edit-on-click
       @focusin="openPanel"
@@ -253,13 +254,14 @@ const { conflict, notice, refused, gone, unreachable, ladder, awaiting } = sessi
 const locked = session.locked
 const conflictText = computed(() => conflictMessage(conflict.value?.notice))
 const conflictBox = useTemplateRef<HTMLElement>('conflictBox')
+const content = useTemplateRef<{ $el?: HTMLElement }>('content')
 
 let focusedBox: HTMLElement | undefined
 const unfocused = (active: Element | null) => !active || active === document.body
 
 function focusConflict(open: unknown, was: unknown) {
   const active = document.activeElement
-  if (open && !was && (unfocused(active) || !!editorElement()?.contains(active))) {
+  if (open && !was && (unfocused(active) || !!content.value?.$el?.contains(active))) {
     focusedBox = conflictBox.value ?? undefined
     focusedBox?.focus({ preventScroll: true })
   }
