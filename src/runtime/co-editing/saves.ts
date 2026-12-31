@@ -1,4 +1,4 @@
-// Hears the site's server report each save of a text into the field's saver, fails a save it never answered after 15 s with a Retry, marks the text pending at the first typing since a save, and asks the server to save now, on the join or the next one, answering with the save or false after 10 s.
+// Hears the site's server report each save of a text into the field's saver, fails a save it never answered after 15 s with a Retry, marks the text pending at the first typing since a save, clears a failure the field showed, still pending if typing waits, and asks the server to save now, on the join or the next one, answering with the save or false after 10 s.
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
 import type { CwaResource } from './contracts'
 
@@ -124,6 +124,10 @@ export function serverSaves({ saver, provider, reach }: ServerSavesDeps) {
     tookTheirs() {
       unsaved = false
       othersUnsaved || flying || flushes.size || saver().saved()
+    },
+    cleared() {
+      saver().saved()
+      ;(unsaved || othersUnsaved) && saver().pending()
     },
     joined() {
       const waiting = [...unsent]

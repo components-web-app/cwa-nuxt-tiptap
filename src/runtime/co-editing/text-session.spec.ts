@@ -1024,7 +1024,47 @@ describe('a server closing one session', () => {
     window.name.value = '/component/2#html'
     await window.settle()
 
-    expect([refused, window.session.refused.value, server.open(), window.calls.filter(([call]) => call === 'resolved')]).toEqual([[true, []], false, [room(0, '/component/2#html')], [['resolved']]])
+    expect([refused, window.session.refused.value, server.open(), window.failure(), window.calls.at(-1)]).toEqual([[true, []], false, [room(0, '/component/2#html')], undefined, ['saved']])
+  })
+
+  test('a refused window connected again is editable at once, and its message cleared once that join is let in', async () => {
+    const window = await sessionWindow()
+    server.refuse(window.provider())
+    await window.settle()
+    window.session.disconnect()
+    await window.settle()
+    const refused = [window.session.refused.value, window.failure()]
+
+    window.session.connect()
+    await window.settle()
+
+    expect([refused, window.session.refused.value, window.failure(), window.calls.at(-1)]).toEqual([[true, REFUSED_MESSAGE], false, undefined, ['saved']])
+  })
+
+  test('a refused window connected again with its own words still unsaved stays pending once its message is cleared', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    server.refuse(window.provider())
+    await window.settle()
+    window.session.disconnect()
+    await window.settle()
+
+    window.session.connect()
+    await window.settle()
+
+    expect([window.session.refused.value, window.text(), window.failure(), window.calls.at(-1)]).toEqual([false, 'mine Hello', undefined, ['pending']])
+  })
+
+  test('a window that rejoins with typing pending, never refused, is never marked saved', async () => {
+    const window = await sessionWindow()
+    window.type('waiting ')
+    await window.settle()
+    server.socket().drop()
+    server.socket().back()
+    await window.settle()
+
+    expect([window.calls.filter(([call]) => call === 'saved'), window.calls.filter(([call]) => call === 'pending').length]).toEqual([[], 1])
   })
 
   test('a refused window whose next join is refused too stays refused', async () => {
@@ -1036,7 +1076,7 @@ describe('a server closing one session', () => {
     window.name.value = '/component/2#html'
     await window.settle()
 
-    expect([window.session.refused.value, window.calls.filter(([call]) => call === 'resolved')]).toEqual([true, []])
+    expect([window.session.refused.value, window.failure(), window.calls.filter(([call]) => call === 'saved')]).toEqual([true, REFUSED_MESSAGE, []])
   })
 
   test('a refused window that typed nothing shows no message', async () => {
