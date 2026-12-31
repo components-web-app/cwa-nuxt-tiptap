@@ -183,3 +183,32 @@ describe('a Keep mine whose start is never answered', () => {
     expect([waiting, window.session.conflict.value, window.session.keeping.value, window.session.ladder.value, window.builds.length]).toEqual([[undefined, true, 1], { text: 'mine Hello', notice: 'Restored by Ann' }, false, undefined, 1])
   })
 })
+
+describe('a window closed as unconfirmed as its tab\'s socket drops and comes back, rejoining', () => {
+  test.each([['the socket back before the ID', false], ['the socket back after the ID', true]])('%s says hello, is greeted, and its typing reaches the room', async (_, idFirst) => {
+    const window = await sessionWindow()
+    server.state.base = server.save(room())
+    window.type('one two three four five ')
+    await window.settle()
+    server.issuing.hold = true
+    const old = window.provider()
+    server.close(old, 'cwa:closed')
+    server.socket().drop()
+    await window.settle(3000)
+    server.set(room(), 'Hello')
+    server.state.ops++
+    Object.assign(server.state, { notice: 'taken out', noticeOp: 'refuse-1', base: server.save(room()) })
+    idFirst && server.releaseIds()
+    await window.settle()
+    server.socket().back()
+    await window.settle()
+    idFirst || server.releaseIds()
+    await window.settle(HELLO_MS + 10)
+    const state = { conflict: window.session.conflict.value, input: window.input.locked, hellos: window.session.joined.value ? sent(window, 'hello').length : -1, opens: server.providers.length }
+    window.session.conflict.value && await window.session.useTheirs()
+    window.type('six ', 0)
+    await window.settle(1000)
+
+    expect([state, window.input.locked, window.keys, server.text(room())]).toEqual([{ conflict: { text: 'one two three four five Hello', notice: 'taken out' }, input: false, hellos: 1, opens: 2 }, false, [], 'six Hello'])
+  })
+})
