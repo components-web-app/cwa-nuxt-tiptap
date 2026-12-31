@@ -6,6 +6,8 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
+- A text whose server lost what it kept in Redis no longer stays on "Waiting for the server…" until everyone leaves it: the server takes the text again at once ([#65](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/65)).
+- The README's Known limits says that leaving the page just before a change made outside the editor can lose words not saved yet, as during a Publish or Restore ([#65](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/65)).
 - Words a rejoin finds an op removed while another conflict message is open, with keys held meanwhile, are shown in the next conflict message once that one closes, instead of being dropped unseen, with only Copy and Use theirs if Keep mine was chosen on the first, and keys held for a text are never typed into another one the field moved to ([#63](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/63)).
 - The collaboration log names the window each `ended` and `dropped` line is about by a short tag, so two windows' lines can be told apart ([#63](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/63)).
 - A text whose server never greets it after joining joins again within 20 seconds, and keys typed meanwhile are kept, never swallowed unseen ([#63](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/63)).

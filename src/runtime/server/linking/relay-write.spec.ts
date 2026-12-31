@@ -45,6 +45,28 @@ async function ready() {
 }
 
 describe('writes through another server', () => {
+  test('a relay answers a request under a term below the one it heard with that term, and one for a text it doesn\'t hold as refused, naming no term', async () => {
+    const asked = (highestTerm: () => boolean | number) => createRelayWrites({ apiUrl: API_URL, fetch: vi.fn(), connection: () => held(), highestTerm }).run('conn-1', { kind: 'read', iri: LIVE, background: true }, 2)
+
+    expect([await asked(() => 9), await asked(() => false)]).toEqual([{ status: MISDIRECTED, body: { reason: 'outranked', term: 9 } }, { status: MISDIRECTED, body: { reason: 'refused' } }])
+  })
+
+  test('a read asked under a term below the highest the relay heard for its text is answered outranked with that term, which it keeps', async () => {
+    const { world, bob, heard, fetch } = await ready()
+    await world.say({ type: 'owner', server: 'c' }, 9)
+    const asked = async (term: number, id: string) => {
+      await world.redis.client('a:asks').publish(relayChannel(SITE, 'b'), compressRelay({ type: 'write', term, id, server: 'a', conn: bob.id, kind: 'read', iri: LIVE, background: true }))
+      await world.advance(0)
+      const raw = heard.filter(({ channel }) => channel === relayChannel(SITE, 'a')).at(-1)!.raw
+      const { status, body } = JSON.parse(gunzipSync(Buffer.from(raw, 'base64')).toString())
+      return { status, body }
+    }
+    const reads = fetch.mock.calls.length
+
+    expect([await asked(2, 'r-1'), await asked(5, 'r-2'), fetch.mock.calls.length - reads]).toEqual([{ status: MISDIRECTED, body: { reason: 'outranked', term: 9 } }, { status: MISDIRECTED, body: { reason: 'outranked', term: 9 } }, 0])
+    expect((await asked(9, 'r-3')).status).toBe(200)
+  })
+
   test('a write asked on a relay\'s own channel is run with its connection\'s cookie and answered on the asking server\'s channel only, gzip-compressed', async () => {
     const { heard, fetch, ask } = await ready()
 

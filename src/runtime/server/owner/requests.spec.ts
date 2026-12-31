@@ -6,7 +6,7 @@ import { createPeople } from './people'
 import { createRequests } from './requests'
 import { guardsOf, Stopped } from './term'
 
-function world(answers: Record<string, Answer>, acting = () => true) {
+function world(answers: Record<string, Answer>, acting = () => true, outranked: (heard: number) => void = () => {}, sent = () => {}) {
   const term = { ...guardsOf(acting), term: 4 }
   const people = createPeople({ server: 'a', clock: { now: () => 0 }, here: () => [{ server: 'a', conn: 'a1' }] })
   people.here('b', { b1: 'room' })
@@ -16,8 +16,9 @@ function world(answers: Record<string, Answer>, acting = () => true) {
   const requests = createRequests({ server: 'a', people, closed: (conn) => {
     closed.push(conn)
     people.closed(conn)
-  }, term, proxy: { send: async (holder: Holder, _build, term) => {
+  }, outranked, term, proxy: { send: async (holder: Holder, _build, term) => {
     tried.push(`${holder.conn}@${term}`)
+    sent()
     return answers[holder.conn] ?? { status: 200 }
   } }, same: (one, other) => one === other })
   return { requests, people, tried, closed }
@@ -26,6 +27,25 @@ function world(answers: Record<string, Answer>, acting = () => true) {
 const read = { kind: 'read' as const, iri: '/c/1', background: true }
 
 describe('the owner\'s requests', () => {
+  test('an answer outranking the owner\'s term stands it down with the term heard, only when that is a whole number above its own and its term still holds when the answer comes', async () => {
+    const heard = (term: unknown, endsWhileAsked = false) => {
+      const outranked: number[] = []
+      let acting = true
+      const { requests } = world({ a1: { status: MISDIRECTED, body: { reason: 'outranked', term } } }, () => acting, heard => outranked.push(heard), () => acting = !endsWhileAsked)
+      return requests.as(read, { server: 'a', conn: 'a1' }).catch(() => undefined).then(() => outranked)
+    }
+
+    expect(await Promise.all([heard(9), heard(4), heard(3), heard('9'), heard(2 ** 53), heard(9.5), heard(undefined), heard(9, true)])).toEqual([[9], [], [], [], [], [], [], []])
+  })
+
+  test('a refusal that names no term never stands the owner down', async () => {
+    const outranked: number[] = []
+    const { requests } = world({ a1: { status: MISDIRECTED, body: { reason: 'refused' } } }, () => true, heard => outranked.push(heard))
+    await requests.as(read, { server: 'a', conn: 'a1' })
+
+    expect(outranked).toEqual([])
+  })
+
   test('go through this server\'s connection first, with the owner\'s term', async () => {
     const { requests, tried } = world({})
 

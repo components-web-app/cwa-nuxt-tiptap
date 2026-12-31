@@ -256,7 +256,7 @@ describe('what a text\'s owner hears', () => {
     expect([deps.outranked.mock.calls, pipeline.start.mock.calls.map(([started]) => started.opId)]).toEqual([[[6]], ['older', 'same']])
   })
 
-  test('an owner outranked by a message stops, raises the term counter to that term and frees the lease, so the next owner\'s term is above it', async () => {
+  test('an owner outranked by a message stops, raises the term counter to that term, frees the lease and takes the text again at once above it', async () => {
     const stoodDown = vi.fn()
     const site = await createOwnerSite({ hooks: () => ({ stoodDown }) })
     await site.open('a')
@@ -264,10 +264,10 @@ describe('what a text\'s owner hears', () => {
     const names = namesOf(site.text)
     await site.redis.client('test:say').publish(names.op, encodeMessage('op', { type: 'here', server: 'c', conns: {}, term: 7 }))
     await site.settle()
-    const stopped = [stoodDown.mock.calls.length, site.owner('a'), await site.lease(), await site.redis.client('test:get').get(names.term)]
+    const stopped = [stoodDown.mock.calls.length, site.owner('a')?.term, await site.lease(), await site.redis.client('test:get').get(names.term)]
     await site.advance(5000)
 
-    expect([stopped, site.owners().map(name => site.owner(name)?.term)]).toEqual([[1, undefined, null, '7'], [8]])
+    expect([stopped, site.owners().map(name => site.owner(name)?.term)]).toEqual([[1, 8, 'a:8', '8'], [8]])
   })
 
   test('the same op message heard from this server\'s relay and over Redis counts once, and again after 5 s', () => {

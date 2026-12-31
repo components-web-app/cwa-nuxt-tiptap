@@ -1,4 +1,4 @@
-// One server of a site that co-edits: its relay for every text it holds connections to, whose writes it signs when the site has a key, its proxy for an owner's requests, and an owner for each text whose lease it holds, the text taken again at once if its lease is free when its owner stands down.
+// One server of a site that co-edits: its relay for every text it holds connections to, whose writes it signs when the site has a key, its proxy for an owner's requests, and an owner for each text whose lease it holds, the text taken again at once if its lease is free when its owner stands down, and when an outranked owner has raised the term counter and freed the lease, only above the term it heard.
 import type { KeyObject } from 'node:crypto'
 import { createProxy } from '../saving/proxy'
 import { createBus } from './bus'
@@ -38,12 +38,15 @@ export interface OwningServerDeps {
 export async function createOwningServer({ site, server, redis, subscriber, clock, apiUrl, fetch, contributorsKey, openRoom, texts, blobs, origin, lone, connectionOf, ownerHooks = () => ({}), relayHooks, windows }: OwningServerDeps) {
   const bus = createBus(redis, subscriber, clock)
   const owners = new Map<string, Owner>()
+  const floors = new Map<string, number>()
 
   function own(text: Text) {
     const id = namesOf(text).id
     if (owners.has(id)) {
       return
     }
+    const above = floors.get(id)
+    floors.delete(id)
     const hooks = ownerHooks(text)
     const forget = () => owners.get(id) === owner && owners.delete(id)
     const owner: Owner = createOwner({
@@ -60,6 +63,7 @@ export async function createOwningServer({ site, server, redis, subscriber, cloc
       lone,
       saver: createSaver,
       pipeline: createPipeline,
+      above,
       here: () => relay.holders(text),
       local: message => relay.heardLocal(text, message),
       hooks: {
@@ -68,9 +72,13 @@ export async function createOwningServer({ site, server, redis, subscriber, cloc
           forget()
           hooks.released?.()
         },
-        stoodDown: () => {
+        stoodDown: (outranked) => {
           forget()
-          hooks.stoodDown?.()
+          hooks.stoodDown?.(outranked)
+          outranked === undefined && relay.ownerGone(text)
+        },
+        retake: (heard) => {
+          floors.set(id, heard)
           relay.ownerGone(text)
         },
       },

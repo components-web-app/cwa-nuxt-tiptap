@@ -1,4 +1,4 @@
-// Runs one API request for a text's owner with the cookie of a connection this server holds, a write's body sent as the exact JSON it signs, with the people it names signed as that connection's user when this server has the key, only for that connection's own text and the draft and rows the API names for it read with that cookie, answering gone when that read finds the text gone or no longer names the address asked for, building the URL from the site's own config, giving each call only the time the owner left it and making none too late, and answers with only the status, ETag and body.
+// Runs one API request for a text's owner with the cookie of a connection this server holds, a write's body sent as the exact JSON it signs, with the people it names signed as that connection's user when this server has the key, only for that connection's own text and the draft and rows the API names for it read with that cookie, answering gone when that read finds the text gone or no longer names the address asked for, building the URL from the site's own config, giving each call only the time the owner left it and making none too late, answering an owner whose term is below the one heard for the text with that term, and answers with only the status, ETag and body.
 import type { KeyObject } from 'node:crypto'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
@@ -60,7 +60,7 @@ export function decompressRelay(text: string) {
   }
 }
 
-export function createRelayWrites({ apiUrl, fetch, contributorsKey, connection, highestTerm, now = Date.now }: { apiUrl: string, fetch: ApiFetch, contributorsKey?: KeyObject, connection: (id: string) => HeldConnection | undefined, highestTerm: (text: string, term: number) => boolean, now?: () => number }) {
+export function createRelayWrites({ apiUrl, fetch, contributorsKey, connection, highestTerm, now = Date.now }: { apiUrl: string, fetch: ApiFetch, contributorsKey?: KeyObject, connection: (id: string) => HeldConnection | undefined, highestTerm: (text: string, term: number) => boolean | number, now?: () => number }) {
   const api = new URL(apiUrl)
   const learned = new Map<string, Set<string>>()
 
@@ -150,8 +150,12 @@ export function createRelayWrites({ apiUrl, fetch, contributorsKey, connection, 
       if (!held || !usable(held)) {
         return closed
       }
-      if (!held.canWrite || !highestTerm(held.text, term) || !isPath(request.iri) || !listed(request.contributors)) {
+      if (!held.canWrite || !isPath(request.iri) || !listed(request.contributors)) {
         return misdirected
+      }
+      const heard = highestTerm(held.text, term)
+      if (heard !== true) {
+        return heard === false ? misdirected : { status: MISDIRECTED, body: { reason: 'outranked', term: heard } }
       }
       const vouchedFor = await vouched(held, request, usable, left)
       if (!usable()) {
