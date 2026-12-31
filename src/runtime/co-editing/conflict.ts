@@ -1,4 +1,4 @@
-// The conflict message a session shows through the field saver: Keep mine starts a `keep` op with the window's words, what its join holds of the room and any text they were typed onto, says while any it started is unanswered and settles each one however it ends, and shows them again, one message at a time, as it does, once no Keep mine runs, a conflict that came while one was open, whose Keep mine puts its words onto the text as it is by then from the text they were taken against, if it fails, or if its unlock, for words with no text they were typed onto, or a rejoin leaves theirs, Use theirs drops them, and Copy copies them.
+// The conflict message a session shows through the field saver: Keep mine starts a `keep` op with the window's words, what its join holds of the room and any text they were typed onto, says while any it started is unanswered and settles each one however it ends, and shows them again, one message at a time, as it does, once no Keep mine runs, a conflict that came while one was open, if it fails, or if its unlock, for words with no text they were typed onto, or a rejoin leaves theirs, Use theirs drops them, and Copy copies them, a message that waited while a Keep mine settled offering only Copy and Use theirs.
 import { ref, shallowRef } from 'vue'
 import * as Y from 'yjs'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
@@ -28,6 +28,7 @@ export function useConflict({ saver, room, copy, tookTheirs, started, settled }:
   const settle = (opId: string) => {
     keeping.delete(opId)
     settled(opId)
+    again.forEach(copyOnly)
     keeping.size || next()
   }
 
@@ -72,8 +73,8 @@ export function useConflict({ saver, room, copy, tookTheirs, started, settled }:
     }
   }
 
-  function queue(shown: Conflict, words: Y.Doc, typedOnto?: Uint8Array) {
-    again.push({ shown, words, ...(typedOnto && { onto: typedOnto }) })
+  function copyOnly(kept: Kept) {
+    kept.shown = { ...kept.shown, copyOnly: true }
   }
 
   function next() {
@@ -104,7 +105,7 @@ export function useConflict({ saver, room, copy, tookTheirs, started, settled }:
   return {
     conflict,
     show(shown: Conflict, from: Y.Doc, typedOnto?: Uint8Array) {
-      conflict.value ? queue(shown, from, typedOnto ?? room()?.seen()) : show(shown, from, typedOnto)
+      conflict.value ? again.push({ shown, words: from, ...(typedOnto && { onto: typedOnto }) }) : show(shown, from, typedOnto)
     },
     drop() {
       again.length = 0

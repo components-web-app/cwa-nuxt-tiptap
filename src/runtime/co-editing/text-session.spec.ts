@@ -10,8 +10,6 @@ import { REDIS_REASON, UNAPPLIED_REASON } from './shared-text'
 import { closeTabSocket, holdSynced } from './socket'
 import { COVER_MS, HELLO_MS, JOIN_MS, LOCK_EXPIRES_MS, REFUSED_MESSAGE, UNREACHABLE_MESSAGE } from './text-session'
 import { wrapperFor } from './wrap'
-import { keysOnto } from '../server/text/keys-onto'
-import { createTexts } from '../server/text/text'
 import type { Action } from './wrap'
 
 vi.mock('@hocuspocus/provider', async () => (await import('../../../test/utils/session-server')).hocuspocusDouble)
@@ -2232,35 +2230,32 @@ describe('keys held through a Delete', () => {
     server.lock(room(), start.opId)
     await window.settle()
     const meanwhile = window.session.conflict.value
-    const owner = server.room(room()).owner.doc
-    const onto = start.op.kind === 'keep' && start.op.onto && keysOnto(owner, start.op.onto, ownerTexts.toHtml(kept), ownerTexts)
-    typeof onto === 'object' ? Y.applyUpdate(owner, onto.update, 'owner') : server.set(room(), text)
+    server.set(room(), text)
     server.unlock(room(), { opId: start.opId, saved: server.save(room()) })
     await window.settle()
     return { text, meanwhile }
   }
 
-  const ownerTexts = createTexts([])
-  const count = (text: string, word: string) => text.split(word).length - 1
-
-  test('that a hello shows an op the window missed removed, while another conflict message is open, are shown as soon as Use theirs closes it', async () => {
+  test('that a hello shows an op the window missed removed, while another conflict message is open, are shown as soon as Use theirs closes it, with Keep mine', async () => {
     const { window, open } = await missedWhileOpen()
     const meanwhile = window.session.conflict.value === open
     window.session.useTheirs()
     const atOnce = window.session.conflict.value
     await window.settle()
+    const shown = window.session.conflict.value
+    await window.session.keepMine()
 
-    expect([meanwhile, atOnce, window.session.conflict.value, window.text()]).toEqual([true, { text: 'held own Outside' }, { text: 'held own Outside' }, 'Live'])
+    expect([meanwhile, atOnce, shown, window.text(), sent(window, 'start').length]).toEqual([true, { text: 'held own Outside' }, { text: 'held own Outside' }, 'Live', 1])
   })
 
-  test('that a hello shows an op the window missed removed, while another conflict message is open whose Keep mine is chosen, are shown only once that keep unlocks, and Keep mine on them puts their words onto what that keep put back, keeping both, each once', async () => {
+  test('that a hello shows an op the window missed removed, while another conflict message is open whose Keep mine is chosen, are shown only once that keep unlocks, offering only Copy and Use theirs, so nothing goes back in from before that keep', async () => {
     const { window } = await missedWhileOpen()
     const first = await keptAsSent(window)
-    const shown = window.session.conflict.value?.text ?? ''
-    const second = await keptAsSent(window)
-    const words = ['mine', 'own', 'held']
+    const shown = window.session.conflict.value
+    await window.session.keepMine()
+    await window.settle()
 
-    expect([first.meanwhile, second.meanwhile, words.map(word => count(shown, word)), words.map(word => count(server.text(room()), word)), window.session.conflict.value, window.session.keeping.value]).toEqual([undefined, undefined, [0, 1, 1], [1, 1, 1], undefined, false])
+    expect([first.meanwhile, shown, sent(window, 'start').length, server.text(room()), window.session.keeping.value]).toEqual([undefined, { text: 'held own Outside', copyOnly: true }, 1, 'mine Hello', false])
   })
 
   test('that a hello shows an op the window missed removed, queued behind a conflict message whose Keep mine runs, are never shown once the field leaves the text', async () => {
