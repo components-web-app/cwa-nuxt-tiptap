@@ -355,6 +355,15 @@ test('a key pressed straight after a Keep mine the server never answers stays ou
   expect([early.defaultPrevented, waiting, givenUp, key.defaultPrevented, readOnly(editor()), editor().getText(), sessions.text(TEXT)]).toEqual([true, 'Hello', 'Hello', false, false, 'Hello! six', 'Hello! six'])
 })
 
+test('a conflict message back after a Keep mine that wasn\'t kept says the server didn\'t answer in time, so the person chooses again', async () => {
+  const { wrapper, session } = await locked()
+
+  session.conflict.value = { text: 'Hello mine', notice: 'taken out', unkept: true }
+  await wait(10)
+
+  expect(wrapper.find('.cwa-tiptap-conflict').text()).toContain('The server didn\'t answer in time, so your version wasn\'t kept. Choose again.')
+})
+
 test('a long wait for the hello shows the text as locked, read-only with the held note, so nobody types into a text that looks editable', async () => {
   const { wrapper, editor, fake } = await locked()
 

@@ -167,8 +167,8 @@ describe('a Keep mine whose lock doesn\'t come', () => {
 
     expect([before, after, window.session.conflict.value, window.calls.filter(([call]) => call === 'conflict').length]).toEqual([
       { done: 0, keeping: true },
-      { done: [{ type: 'done', opId, ok: false }], conflict: shown, keeping: false, ladder: undefined },
-      shown,
+      { done: [{ type: 'done', opId, ok: false }], conflict: { ...shown, unkept: true }, keeping: false, ladder: undefined },
+      { ...shown, unkept: true },
       2,
     ])
   })
@@ -182,7 +182,20 @@ describe('a Keep mine whose lock doesn\'t come', () => {
     server.tell(room(), { type: 'fail', opId, reason: 'refused' })
     await window.settle(20_000)
 
-    expect([sent(window, 'done').length, window.calls.filter(([call]) => call === 'conflict').length]).toEqual([0, 2])
+    expect([sent(window, 'done').length, window.calls.filter(([call]) => call === 'conflict').length, window.session.conflict.value?.unkept]).toEqual([0, 2, undefined])
+  })
+
+  test('failed by the owner as late brings the conflict back saying the version wasn\'t kept', async () => {
+    const { window } = await takenOutWhileAway()
+    const shown = window.session.conflict.value
+    await window.session.keepMine()
+    await window.settle()
+    const { opId } = sent(window, 'start').at(-1) as { opId: string }
+
+    server.tell(room(), { type: 'fail', opId, reason: 'late' })
+    await window.settle()
+
+    expect([window.session.conflict.value, window.session.keeping.value]).toEqual([{ ...shown, unkept: true }, false])
   })
 
   test('within 10 s is not given up', async () => {
