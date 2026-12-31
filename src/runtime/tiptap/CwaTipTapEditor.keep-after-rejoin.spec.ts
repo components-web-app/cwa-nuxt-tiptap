@@ -193,6 +193,93 @@ test('keys typed straight after Keep mine, before its lock comes, are held throu
   ])
 })
 
+describe('while a Keep mine chosen on a rejoin\'s conflict waits for its lock', () => {
+  async function keeping() {
+    const field = await locked('<p>one two three four five Hello</p>', 25)
+    const { wrapper, editor, fake, session } = field
+    const first = editor()
+    sessions.timing.afterBuild = () => {
+      sessions.timing.afterBuild = undefined
+      fake.deps.ports.lockInput()
+      session.conflict.value = { text: 'one two three four five Hello mine', notice: 'taken out' }
+      fake.deps.ports.unlockInput(false)
+    }
+    fake.drop()
+    await vi.waitFor(() => expect(editor()).not.toBe(first))
+    await wait(10)
+    vi.mocked(session.keepMine).mockImplementation(async () => {
+      session.keeping.value = true
+      session.conflict.value = undefined
+    })
+    await wrapper.findAll('.cwa-tiptap-conflict-button')[0]!.trigger('click')
+    await nextTick()
+    const type = (text: string) => [...text].map((key) => {
+      const event = pressKey(key, {}, document.activeElement!)
+      event.defaultPrevented || editor().commands.insertContent(key)
+      return event.defaultPrevented
+    })
+    return { ...field, type }
+  }
+
+  test('keys typed after another op\'s unlock and before Keep mine\'s own lock are held through the kept text and go in once', async () => {
+    const { editor, fake, session, type } = await keeping()
+    fake.lock()
+    await nextTick()
+    fake.unlock()
+    await wait(10)
+
+    const held = type('six ')
+    fake.lock()
+    await nextTick()
+    fake.unlock({ edit: sessions.replace('<p>one two three four five Hello mine</p>') })
+    session.keeping.value = false
+    await wait(10)
+
+    expect([held, editor().getText().split('six').length - 1, sessions.text(TEXT), session.conflict.value]).toEqual([[true, true, true, true], 1, editor().getText(), undefined])
+  })
+
+  test('nothing else changes the text before the keys held go in', async () => {
+    const { editor, fake, session, type } = await keeping()
+
+    const held = type('six')
+    editor().commands.insertContent('pasted')
+    const meanwhile = editor().getText()
+    fake.lock()
+    await nextTick()
+    fake.unlock()
+    session.keeping.value = false
+    await wait(10)
+
+    expect([held, meanwhile, editor().getText().includes('pasted'), editor().getText().split('six').length - 1]).toEqual([[true, true, true], 'one two three four five Hello', false, 1])
+  })
+
+  test('keys typed before a Keep mine that fails wait while its conflict message is back, and go in once it closes', async () => {
+    const { editor, session, type } = await keeping()
+
+    const held = type('six')
+    session.conflict.value = { text: 'one two three four five Hello mine', notice: 'taken out' }
+    session.keeping.value = false
+    await wait(10)
+    const whileShown = editor().getText()
+    session.conflict.value = undefined
+    await wait(10)
+
+    expect([held, whileShown, editor().getText().split('six').length - 1, sessions.text(TEXT)]).toEqual([[true, true, true], 'one two three four five Hello', 1, editor().getText()])
+  })
+
+  test('a field taken off the page stops holding keys for it', async () => {
+    const { wrapper, type } = await keeping()
+
+    type('six')
+    wrapper.unmount()
+    mounted.splice(mounted.indexOf(wrapper), 1)
+    await wait(2100)
+    const key = pressKey('x', {}, document.body)
+
+    expect(key.defaultPrevented).toBe(false)
+  })
+})
+
 test('a Keep mine the server never answers leaves the text taking clicks and typing, in the doc and the room', async () => {
   const { wrapper, editor, fake, session } = await locked('<p>one two three four five Hello</p>', 25)
   const first = fake.current()!
