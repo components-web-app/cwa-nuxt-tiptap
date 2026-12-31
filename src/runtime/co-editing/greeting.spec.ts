@@ -23,7 +23,7 @@ function editor() {
 describe('a window awaiting the owner\'s hello', () => {
   test('drops the keys an op\'s unlock gives up, as the conflict message holds them, but keeps the keys pressed after it and puts them in at the hello', () => {
     const { ports, typed, press } = editor()
-    const greeting = awaitHello({ ports, ms: 20_000, unreachable: () => undefined })
+    const greeting = awaitHello({ ports, ms: 20_000, shownAfter: 2000, unreachable: () => undefined })
     const join = {}
     greeting.built(join)
     press('before')
@@ -39,7 +39,7 @@ describe('a window awaiting the owner\'s hello', () => {
   test('puts in no keys the session takes at the hello, and asks it once, for that unlock', () => {
     const { ports, typed, press } = editor()
     const takes = vi.fn((keys: boolean) => keys)
-    const greeting = awaitHello({ ports, ms: 20_000, unreachable: () => undefined, takes })
+    const greeting = awaitHello({ ports, ms: 20_000, shownAfter: 2000, unreachable: () => undefined, takes })
     const join = {}
     greeting.built(join)
     press('held')

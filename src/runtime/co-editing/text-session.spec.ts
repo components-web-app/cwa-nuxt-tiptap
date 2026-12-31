@@ -940,6 +940,30 @@ describe('the owner\'s hello', () => {
 
   const greet = () => server.tell(room(), { type: 'hello', gen: server.state.gen, ops: server.state.ops, base: server.save(room()) })
 
+  test('a join\'s wait for its hello says it holds the text only once it has lasted 2 s, until the hello comes', async () => {
+    server.answer.hello = () => undefined
+    const window = await sessionWindow()
+    await window.settle(HELLO_MS - 1)
+    const early = window.session.awaiting.value
+    await window.settle(1)
+    const late = window.session.awaiting.value
+
+    greet()
+    await window.settle()
+
+    expect([early, late, window.session.awaiting.value]).toEqual([false, true, false])
+  })
+
+  test('a join greeted at once never says it holds the text', async () => {
+    const window = await sessionWindow()
+    const seen: boolean[] = []
+    window.type('mine ')
+    await window.settle(HELLO_MS)
+    seen.push(window.session.awaiting.value)
+
+    expect(seen).toEqual([false])
+  })
+
   test('a join whose hello doesn\'t come for 20 s says the server can\'t be reached, is ended, not as a close, and joined again at once, keeping typing held until the new join is greeted', async () => {
     const hello = server.answer.hello
     server.answer.hello = () => undefined

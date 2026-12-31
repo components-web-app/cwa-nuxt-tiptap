@@ -7,7 +7,7 @@ import { afterOp, afterUnheld } from './after-op'
 import { useConflict } from './conflict'
 import { copyOf } from './copy'
 import type { OpChange } from './delete-sets'
-import { EMPTY, useFence } from './fence'
+import { EMPTY, HELLO_MS, useFence } from './fence'
 import { awaitHello } from './greeting'
 import { heldOpen } from './held-open'
 import { openJoin } from './join'
@@ -45,7 +45,7 @@ function fromOthers(message: ToWindow): ToWindow {
 
 export function useTextSession(deps: TextSessionDeps): TextSession {
   let deletedBy: { notice?: string } | undefined
-  const greeting = awaitHello({ ports: deps.ports, ms: 2 * JOIN_MS, unreachable: on => handlers.unreachable(on), expired: join => (join as OpenJoin).end('expired'), takes: askedHeld })
+  const greeting = awaitHello({ ports: deps.ports, ms: 2 * JOIN_MS, shownAfter: HELLO_MS, unreachable: on => handlers.unreachable(on), expired: join => (join as OpenJoin).end('expired'), takes: askedHeld })
   const ports = greeting.ports
   const joined = shallowRef<OpenJoin>()
   const locked = ref(false)
@@ -329,6 +329,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
   return {
     joined,
     locked,
+    awaiting: greeting.awaiting,
     conflict: conflicts.conflict,
     keeping: conflicts.running,
     notice,
