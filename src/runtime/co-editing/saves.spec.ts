@@ -284,10 +284,10 @@ describe('a failure the field showed, cleared', () => {
 
   test.each([
     ['nothing waits', () => {}, ['saved']],
-    ['typing waits', (reporting: ReturnType<typeof serverSaves>) => reporting.typed(), ['pending', 'saved', 'pending']],
-    ['a save is out', (reporting: ReturnType<typeof serverSaves>) => reporting.heard(JSON.stringify({ saving: true })), ['saving', 'saved', 'saving']],
+    ['typing waits', (reporting: ReturnType<typeof serverSaves>) => reporting.typed(), ['pending', 'pending']],
+    ['a save is out', (reporting: ReturnType<typeof serverSaves>) => reporting.heard(JSON.stringify({ saving: true })), ['saving', 'saving']],
     ['only a flush is out, whose Publish reports itself', (reporting: ReturnType<typeof serverSaves>) => void reporting.flush(), ['saved']],
-  ])('shows saved only when %s, and otherwise what still waits', (_, given, called) => {
+  ])('shows saved only when %s, and otherwise only what still waits, never saved first', (_, given, called) => {
     const { reporting, calls } = saves()
     given(reporting)
 
