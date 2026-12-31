@@ -82,7 +82,7 @@ export function createSites({ server, redis, subscriber, lone, clock, texts, blo
           stoodDown: () => owned.delete(id),
         }
       },
-      relayHooks: { refused: () => log('refused') },
+      relayHooks: { refused: () => log('refused'), dropped: (conn, message) => log('dropped', { conn, message }) },
       windows: {
         tell: (conn, message) => made.entry?.tell(conn, message) || sessions.connection(conn)?.sendStateless(encodeMessage('toWindow', message)),
         close: (conn, why) => {

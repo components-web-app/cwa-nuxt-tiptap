@@ -1,4 +1,4 @@
-// Hears one window's message on its relay: its lock answer at once, its hello, an action it starts, if it may, each after its connection's previous start's access check, or finishes, after that action's own check, and its hint that the page's stored text changed.
+// Hears one window's message on its relay: its lock answer at once, its hello, an action it starts, if it may, each after its connection's previous start's access check, telling of one dropped as its check failed or its connection closed meanwhile, or finishes, after that action's own check, and its hint that the page's stored text changed.
 import type { Messages } from '../../co-editing/protocol'
 import { parseRoom } from '../../co-editing/room-name'
 import type { OpConnection, RelayOps } from './ops'
@@ -14,12 +14,13 @@ function checksOf(conn: Window) {
   return known
 }
 
-export function hearWindow({ conn, ops, hellos, tell, allowed, refresh }: {
+export function hearWindow({ conn, ops, hellos, tell, allowed, dropped, refresh }: {
   conn: Window
   ops: RelayOps
   hellos: ReturnType<typeof createHellos>
   tell: (conn: string, message: Messages['toWindow']) => void
   allowed: (conn: string) => Promise<boolean>
+  dropped: () => void
   refresh: () => void
 }, message: Messages['fromWindow']) {
   switch (message.type) {
@@ -34,10 +35,11 @@ export function hearWindow({ conn, ops, hellos, tell, allowed, refresh }: {
       }
       const turn = checksOf(conn)
       turn.last = turn.last.then(() => allowed(conn.id)).then((yes) => {
-        if (conn.open) {
-          yes ? ops.start(conn, message.opId, message.op) : tell(conn.id, { type: 'fail', opId: message.opId, reason: 'refused' })
+        if (!conn.open) {
+          return dropped()
         }
-      }).catch(() => {})
+        yes ? ops.start(conn, message.opId, message.op) : tell(conn.id, { type: 'fail', opId: message.opId, reason: 'refused' })
+      }).catch(dropped)
       turn.of.set(message.opId, turn.last)
       return
     }
