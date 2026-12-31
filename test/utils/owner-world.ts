@@ -988,6 +988,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     if (goneAt !== undefined) {
       return
     }
+    leaversMeetOutside()
     const kind = choose.pick(['add', 'add', 'same', 'remove'] as const)
     const now = site.stored() ?? ''
     const last = now.lastIndexOf('<p>')
@@ -1065,7 +1066,6 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     if (!one) {
       return
     }
-    leaversMeetOutside()
     one.window.send({ type: 'refresh' })
     lastAct += ` HINT ${one.label}`
   }
