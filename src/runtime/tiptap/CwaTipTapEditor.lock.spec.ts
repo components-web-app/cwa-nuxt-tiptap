@@ -1285,15 +1285,15 @@ describe('Keep mine on keys held through someone else\'s Delete', () => {
   })
 
   test.each([
-    ['up to', 6, 16],
-    ['back from', 16, 6],
-  ])('a selection made %s the caret while it runs is kept', async (_, anchor, head) => {
+    ['up to', 6, 16, 'Introzxy\n\nalpha1'],
+    ['on from', 16, 20, 'Intro below it.zpha1'],
+  ])('a selection made %s the caret while it runs is kept', async (_, anchor, head, typed) => {
     const { editor, settle } = await kept()
     editor().view.dispatch(editor().state.tr.setSelection(TextSelection.create(editor().state.doc, anchor, head)))
 
     await settle()
     type(editor, 'z')
 
-    expect(sessions.text(TEXT)).toBe('Introzxy\n\nalpha1')
+    expect(sessions.text(TEXT)).toBe(typed)
   })
 })
