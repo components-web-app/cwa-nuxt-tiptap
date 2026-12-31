@@ -121,6 +121,33 @@ describe('Keep mine after the rejoin\'s take-out, variants', () => {
   })
 })
 
+describe('keys held through Keep mine\'s own lock after a take-out of an unconfirmed window', () => {
+  test('go in once at its unlock, with no second conflict, nothing locked, and typing after reaching the room', async () => {
+    const { window } = await takenOutWhileAway()
+    const shown = window.session.conflict.value?.text
+    await window.session.keepMine()
+    await window.settle()
+    const { opId } = sent(window, 'start').at(-1) as { opId: string }
+    server.lock(room(), opId)
+    await window.settle()
+    window.type('six ', 0)
+    const held = [...window.keys]
+    server.set(room(), shown!)
+    server.unlock(room(), { opId, saved: server.save(room()), notice: 'Ann kept their version' })
+    await window.settle()
+    const state = { conflict: window.session.conflict.value, keeping: window.session.keeping.value, locked: window.session.locked.value, input: window.input.locked, popovers: window.calls.filter(([call]) => call === 'conflict').length }
+
+    window.type('seven ', 0)
+    await window.settle(1000)
+
+    expect([held, state, server.text(room())]).toEqual([
+      ['six '],
+      { conflict: undefined, keeping: false, locked: false, input: false, popovers: 1 },
+      'seven six one two three four five Hello',
+    ])
+  })
+})
+
 describe('Keep mine after the rejoin\'s take-out, the owner never answering the rejoin', () => {
   test('the conflict decided without a hello, then Keep mine and keys typed: past 20 s the join is ended and joined again, the conflict comes back with its words, nothing says it waits, and the keys go in once', async () => {
     const window = await sessionWindow()

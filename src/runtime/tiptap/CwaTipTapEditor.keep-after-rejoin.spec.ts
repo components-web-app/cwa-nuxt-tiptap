@@ -153,6 +153,46 @@ describe.each([['Keep mine', 'keepMine', 0], ['Use theirs', 'useTheirs', 1]] as 
   })
 })
 
+test('keys typed straight after Keep mine, before its lock comes, are held through the kept text replacing the room and go in once at its unlock, editable and with no conflict', async () => {
+  const { wrapper, editor, fake, session } = await locked('<p>one two three four five Hello</p>', 25)
+  const first = editor()
+  sessions.timing.afterBuild = () => {
+    sessions.timing.afterBuild = undefined
+    fake.deps.ports.lockInput()
+    session.conflict.value = { text: 'one two three four five Hello mine', notice: 'taken out' }
+    fake.deps.ports.unlockInput(false)
+  }
+  fake.drop()
+  await vi.waitFor(() => expect(editor()).not.toBe(first))
+  await wait(10)
+  vi.mocked(session.keepMine).mockImplementation(async () => {
+    session.keeping.value = true
+    session.conflict.value = undefined
+  })
+
+  await wrapper.findAll('.cwa-tiptap-conflict-button')[0]!.trigger('click')
+  await nextTick()
+  const held = [...'six '].map((key) => {
+    const event = pressKey(key, {}, document.activeElement!)
+    event.defaultPrevented || editor().commands.insertContent(key)
+    return event.defaultPrevented
+  })
+  fake.lock()
+  await nextTick()
+  fake.unlock({ edit: sessions.replace('<p>one two three four five Hello mine</p>') })
+  session.keeping.value = false
+  await wait(10)
+
+  expect([held, editor().getText().split('six').length - 1, sessions.text(TEXT), editor().isEditable, readOnly(editor()), session.conflict.value]).toEqual([
+    [true, true, true, true],
+    1,
+    editor().getText(),
+    true,
+    false,
+    undefined,
+  ])
+})
+
 test('a Keep mine the server never answers leaves the text taking clicks and typing, in the doc and the room', async () => {
   const { wrapper, editor, fake, session } = await locked('<p>one two three four five Hello</p>', 25)
   const first = fake.current()!
