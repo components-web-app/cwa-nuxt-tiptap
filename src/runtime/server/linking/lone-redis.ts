@@ -1,5 +1,6 @@
-// The Redis a lone server uses when none is set: its keys with their expiry, swept of the expired at most once a minute, a scan of them by pattern, the two lease scripts and its channels, all in this process.
+// The Redis a lone server uses when none is set: its keys with their expiry, swept of the expired at most once a minute, a scan of them by pattern, the two lease scripts and the term counter's raise, refusing any other script, and its channels, all in this process.
 import { DELETE, EXPIRE } from '../owner/lease'
+import { RAISE } from '../owner/term'
 import type { Redis, Subscriber } from '../owner/ports'
 
 type Handler = (channel: string, message: string) => void
@@ -55,19 +56,22 @@ export function createLoneRedis(now = Date.now) {
       keys.set(key, { ...live(key), value: String(next) })
       return next
     },
-    async eval(script, _count, key, expected, ms) {
-      if (live(String(key))?.value !== String(expected)) {
+    async eval(script, _count, key, value, ms) {
+      if (script === RAISE) {
+        return Number(live(String(key))?.value ?? 0) < Number(value) ? redis.set(String(key), String(value)) : 0
+      }
+      if (script !== EXPIRE && script !== DELETE) {
+        throw new Error('The lone Redis runs only the two lease scripts and the term raise')
+      }
+      if (live(String(key))?.value !== String(value)) {
         return 0
       }
       if (script === EXPIRE) {
         keys.get(String(key))!.expires = now() + Number(ms)
         return 1
       }
-      if (script === DELETE) {
-        keys.delete(String(key))
-        return 1
-      }
-      throw new Error('The lone Redis runs only the two lease scripts')
+      keys.delete(String(key))
+      return 1
     },
     async publish(channel, message) {
       if (!channels.has(channel)) {
