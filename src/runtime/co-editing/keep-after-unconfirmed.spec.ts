@@ -121,6 +121,107 @@ describe('Keep mine after the rejoin\'s take-out, variants', () => {
   })
 })
 
+describe('keys held through Keep mine\'s own lock after a take-out of an unconfirmed window', () => {
+  test('go in once at its unlock, with no second conflict, nothing locked, and typing after reaching the room', async () => {
+    const { window } = await takenOutWhileAway()
+    const shown = window.session.conflict.value?.text
+    await window.session.keepMine()
+    await window.settle()
+    const { opId } = sent(window, 'start').at(-1) as { opId: string }
+    server.lock(room(), opId)
+    await window.settle()
+    window.type('six ', 0)
+    const held = [...window.keys]
+    server.set(room(), shown!)
+    server.unlock(room(), { opId, saved: server.save(room()), notice: 'Ann kept their version' })
+    await window.settle()
+    const state = { conflict: window.session.conflict.value, keeping: window.session.keeping.value, locked: window.session.locked.value, input: window.input.locked, popovers: window.calls.filter(([call]) => call === 'conflict').length }
+
+    window.type('seven ', 0)
+    await window.settle(1000)
+
+    expect([held, state, server.text(room())]).toEqual([
+      ['six '],
+      { conflict: undefined, keeping: false, locked: false, input: false, popovers: 1 },
+      'seven six one two three four five Hello',
+    ])
+  })
+})
+
+describe('a Keep mine whose lock doesn\'t come', () => {
+  test('is given up after 10 s: the window tells the owner it is done with it, the conflict comes back, nothing says it waits, and its lock and unlock coming later change nothing', async () => {
+    const { window } = await takenOutWhileAway()
+    const shown = window.session.conflict.value
+    await window.session.keepMine()
+    await window.settle()
+    const { opId } = sent(window, 'start').at(-1) as { opId: string }
+
+    await window.settle(9999)
+    const before = { done: sent(window, 'done').length, keeping: window.session.keeping.value }
+    await window.settle(1)
+    const after = { done: sent(window, 'done'), conflict: window.session.conflict.value, keeping: window.session.keeping.value, ladder: window.session.ladder.value }
+    server.lock(room(), opId)
+    await window.settle()
+    server.unlock(room(), { opId, saved: server.save(room()), changed: false })
+    await window.settle()
+
+    expect([before, after, window.session.conflict.value, window.calls.filter(([call]) => call === 'conflict').length]).toEqual([
+      { done: 0, keeping: true },
+      { done: [{ type: 'done', opId, ok: false }], conflict: { ...shown, unkept: true }, keeping: false, ladder: undefined },
+      { ...shown, unkept: true },
+      2,
+    ])
+  })
+
+  test('refused by the owner is not given up later', async () => {
+    const { window } = await takenOutWhileAway()
+    await window.session.keepMine()
+    await window.settle()
+    const { opId } = sent(window, 'start').at(-1) as { opId: string }
+
+    server.tell(room(), { type: 'fail', opId, reason: 'refused' })
+    await window.settle(20_000)
+
+    expect([sent(window, 'done').length, window.calls.filter(([call]) => call === 'conflict').length, window.session.conflict.value?.unkept]).toEqual([0, 2, undefined])
+  })
+
+  test('failed by the owner as late brings the conflict back saying the version wasn\'t kept', async () => {
+    const { window } = await takenOutWhileAway()
+    const shown = window.session.conflict.value
+    await window.session.keepMine()
+    await window.settle()
+    const { opId } = sent(window, 'start').at(-1) as { opId: string }
+
+    server.tell(room(), { type: 'fail', opId, reason: 'late' })
+    await window.settle()
+
+    expect([window.session.conflict.value, window.session.keeping.value]).toEqual([{ ...shown, unkept: true }, false])
+  })
+
+  test('within 10 s is not given up', async () => {
+    const { window } = await takenOutWhileAway()
+    const shown = window.session.conflict.value?.text
+    await window.session.keepMine()
+    await window.settle()
+    const { opId } = sent(window, 'start').at(-1) as { opId: string }
+
+    await window.settle(9000)
+    server.lock(room(), opId)
+    await window.settle(5000)
+    const locked = { done: sent(window, 'done').length, conflict: window.session.conflict.value, keeping: window.session.keeping.value }
+    server.set(room(), shown!)
+    server.unlock(room(), { opId, saved: server.save(room()) })
+    await window.settle()
+
+    expect([locked, window.session.conflict.value, window.session.keeping.value, server.text(room())]).toEqual([
+      { done: 0, conflict: undefined, keeping: true },
+      undefined,
+      false,
+      'one two three four five Hello',
+    ])
+  })
+})
+
 describe('Keep mine after the rejoin\'s take-out, the owner never answering the rejoin', () => {
   test('the conflict decided without a hello, then Keep mine and keys typed: past 20 s the join is ended and joined again, the conflict comes back with its words, nothing says it waits, and the keys go in once', async () => {
     const window = await sessionWindow()

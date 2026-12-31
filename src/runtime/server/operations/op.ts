@@ -16,6 +16,7 @@ export interface Started {
   outside?: Extract<Fresh, { gone: false }>
   refused?: { conn: string, clientIds: number[], undo: Uint8Array, seen: Uint8Array[], copies: number[], why: RefuseWhy }
   tries?: number
+  heard?: number
 }
 
 export interface OpContext {

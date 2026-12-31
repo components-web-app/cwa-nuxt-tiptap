@@ -287,6 +287,32 @@ describe('keep mine', () => {
   })
 })
 
+describe('a keep queued behind a slow op', () => {
+  function behind(ms: number) {
+    const made = ready({ servers: ['a', 'b'] })
+    made.world.onGo = (opId, person) => {
+      opId === 'slow' && made.world.clock.after(ms, () => made.world.done(opId, true, person))
+    }
+    made.world.start(restore(), { opId: 'slow' })
+    made.world.start(keepOf('<p>Mine</p>', made.world.room.saved.y), { opId: 'keep', server: 'b', conn: 'b-keeper' })
+    return made
+  }
+
+  test('not started within 8 s of being heard fails `late` to its starter, locks no window and makes no edit, so a window that gave up on it never has its typing replaced', async () => {
+    const { world } = behind(9000)
+    await world.advance(20_000)
+
+    expect([world.of('fail'), [...new Set(world.of('lock').map(({ opId }) => opId))], world.html()]).toEqual([[{ type: 'fail', opId: 'keep', reason: 'late' }], ['slow'], '<p>Start</p>'])
+  })
+
+  test('started within 8 s still runs', async () => {
+    const { world } = behind(5000)
+    await world.advance(20_000)
+
+    expect([world.of('fail'), world.html()]).toEqual([[], '<p>Mine</p>'])
+  })
+})
+
 describe('refuse', () => {
   function refusing(options: Parameters<typeof ready>[0] = {}) {
     const made = ready({ servers: ['a', 'b'], ...options })
