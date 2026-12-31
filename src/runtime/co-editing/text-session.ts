@@ -1,4 +1,4 @@
-// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one until a join is let in, which clears the refusal from its saver, and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, cleared from its saver once it is reached, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under and, while there is room, of the one its editor still types under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, ending a join that goes 20 s without it and joining again, locks and unlocks with each op, takes no notice or Delete from an op its tab started, checks its words at an unlock whose lock never came without unlocking anything, and shows the conflict message when a change lost a window's own words or the room would not take them, or, in place of putting them in, when keys held through a Delete type something, with the text they were typed onto, so a deleted draft comes back only by Keep mine and with the words typed since.
+// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one until a join is let in, which clears the refusal from its saver, and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, cleared from its saver once it is reached, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under and, while there is room, of the one its editor still types under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, ending a join that goes 20 s without it and joining again, locks and unlocks with each op, judges a Keep mine by the text its unlock left before the keys held through it go in, takes no notice or Delete from an op its tab started, checks its words at an unlock whose lock never came without unlocking anything, and shows the conflict message when a change lost a window's own words or the room would not take them, or, in place of putting them in, when keys held through a Delete type something, with the text they were typed onto, so a deleted draft comes back only by Keep mine and with the words typed since.
 import { ref, shallowRef, watch } from 'vue'
 import { WebSocketStatus } from '@hocuspocus/provider'
 import * as Y from 'yjs'
@@ -294,10 +294,11 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     fence.saved(unlock.base)
     locked.value = false
     ladder.end('locked')
+    const kept = deps.textOf(join.doc)
     const shown = afterOp({ copy, own: join.own, changed: unlock.changed, sv: unlock.sv, edit: unlock.edit, base: unlock.base, prior: unlock.prior, takeOut: unlock.takeOut, also, ports, ...(unlock.notice && { notice: unlock.notice }) })
     fence.checked()
     shown ? conflicts.show(shown.conflict, shown.words) : notice.value = unlock.notice
-    conflicts.unlocked(unlock.opId, deps.textOf(join.doc))
+    conflicts.unlocked(unlock.opId, kept)
   }
 
   function checkUnheld(join: OpenJoin, unlock: Unlock, copy: Y.Doc) {

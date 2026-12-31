@@ -118,8 +118,10 @@ describe.each([['Keep mine', 'keepMine', 0], ['Use theirs', 'useTheirs', 1]] as 
     await wrapper.findAll('.cwa-tiptap-conflict-button')[index]!.trigger('click')
     await nextTick()
     const typed = document.activeElement
-    const key = pressKey('s', {}, typed!)
-    editor().view.dom.contains(typed) && !key.defaultPrevented && editor().commands.insertContent('six ')
+    ;[...'six '].forEach((ch) => {
+      const key = pressKey(ch, {}, typed!)
+      editor().view.dom.contains(typed) && !key.defaultPrevented && editor().commands.insertContent(ch)
+    })
     fake.lock()
     await nextTick()
     fake.unlock()
@@ -282,7 +284,7 @@ describe('while a Keep mine chosen on a rejoin\'s conflict waits for its lock', 
   })
 })
 
-test('a Keep mine the server never answers leaves the text taking clicks and typing, in the doc and the room', async () => {
+test('a Keep mine the server never answers holds a key pressed straight after for 2 s, then puts it in and leaves the text taking clicks and typing, in the doc and the room', async () => {
   const { wrapper, editor, fake, session } = await locked('<p>one two three four five Hello</p>', 25)
   const first = fake.current()!
   fake.drop()
@@ -300,6 +302,10 @@ test('a Keep mine the server never answers leaves the text taking clicks and typ
   await wrapper.findAll('.cwa-tiptap-conflict-button')[0]!.trigger('click')
   session.ladder.value = 'waiting'
   await wait(10)
+  editor().commands.setTextSelection(endOf(editor()))
+  editor().view.focus()
+  const early = pressKey('!', {}, editor().view.dom)
+  await wait(2100)
 
   editor().commands.setTextSelection(endOf(editor()))
   editor().view.focus()
@@ -307,7 +313,7 @@ test('a Keep mine the server never answers leaves the text taking clicks and typ
   editor().commands.insertContent(' six')
   await wait(10)
 
-  expect([key.defaultPrevented, readOnly(editor()), editor().getText(), sessions.text(TEXT)]).toEqual([false, false, 'Hello six', 'Hello six'])
+  expect([early.defaultPrevented, key.defaultPrevented, readOnly(editor()), editor().getText(), sessions.text(TEXT)]).toEqual([true, false, false, 'Hello! six', 'Hello! six'])
 })
 
 test('a long wait for the hello shows the text as locked, read-only with the held note, so nobody types into a text that looks editable', async () => {
