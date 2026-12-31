@@ -1,4 +1,4 @@
-// A seeded world of three servers, their windows, the fake API and the fake Redis co-editing one text in its one room through its owner: a chooser picks typing, erasing, splits, closes, refusals, restores, publishes, deletes of the draft, deletes of the component, Keep mine, Use theirs, outside writes that add, remove or change nothing, mid-op and at a takeover, refresh hints, message delivery and gaps in which a connection to Redis loses what was on its way to it, time, pauses, crashes, Redis restarts and API faults; windows lock, unlock, end their joins and rejoin through the fence as the browser does, check a hello saying an op ran that they never heard the end of as the browser does, naming the IDs of their unsaved words and, while there is room, the one they type under, ending a join the room would not take as the browser does, and the invariants are checked after every step, a rejoin merged with nothing changed never then showing the conflict message for words typed while apart, no window rejoining more than 20 times at one moment, every connected window holding just what its room holds, and its own typing on its way, once everything settled, a window's writes after it closes allowed once for each of its connections that ended with typing past its base.
+// A seeded world of three servers, in a mode starting from a row of term 40 whose Redis loses only its term counter every 20 steps while the relays hold on, their windows, the fake API and the fake Redis co-editing one text in its one room through its owner: a chooser picks typing, erasing, splits, closes, refusals, restores, publishes, deletes of the draft, deletes of the component, Keep mine, Use theirs, outside writes that add, remove or change nothing, mid-op and at a takeover, refresh hints, message delivery and gaps in which a connection to Redis loses what was on its way to it, time, pauses, crashes, Redis restarts and API faults; windows lock, unlock, end their joins and rejoin through the fence as the browser does, check a hello saying an op ran that they never heard the end of as the browser does, naming the IDs of their unsaved words and, while there is room, the one they type under, ending a join the room would not take as the browser does, and the invariants are checked after every step, a rejoin merged with nothing changed never then showing the conflict message for words typed while apart, no window rejoining more than 20 times at one moment, every connected window holding just what its room holds, and its own typing on its way, once everything settled, a window's writes after it closes allowed once for each of its connections that ended with typing past its base.
 import { appendFileSync } from 'node:fs'
 import * as Y from 'yjs'
 import { decodeBlob } from './signed-blobs'
@@ -6,6 +6,7 @@ import { afterHello, afterOp, afterUnheld } from '../../src/runtime/co-editing/a
 import { EMPTY, HELLO_MS } from '../../src/runtime/co-editing/fence'
 import { COVER_MS, holds, LOCK_EXPIRES_MS } from '../../src/runtime/co-editing/lock'
 import { LEASE_MS } from '../../src/runtime/server/owner/lease'
+import { namesOf } from '../../src/runtime/server/owner/names'
 import { covers, deletedIn, opChangeOf } from '../../src/runtime/co-editing/delete-sets'
 import type { OpChange } from '../../src/runtime/co-editing/delete-sets'
 import { ownChanges, writtenUnder } from '../../src/runtime/co-editing/own-changes'
@@ -16,7 +17,7 @@ import type { Hello, LockPorts, Seen as OwnerSeen } from '../../src/runtime/co-e
 import { decodeMessage } from '../../src/runtime/co-editing/protocol'
 import type { Messages } from '../../src/runtime/co-editing/protocol'
 import { seedRandom } from './seeded-random'
-import { createOwnerSite, LIVE, typeInto } from './owner-site'
+import { createOwnerSite, LIVE, rowFor, typeInto } from './owner-site'
 import type { Call, OwnerSite, Window, WindowEnd } from './owner-site'
 import { userOf } from './fake-cwa-api'
 
@@ -103,7 +104,10 @@ function chooser(seed: number) {
   }
 }
 
-export async function runOwnerWorld(seed: number, steps = 120, { ops = true, versions = true } = {}) {
+const TERM_RESET_EVERY = 20
+const TERM_RESET_ROW = 40
+
+export async function runOwnerWorld(seed: number, steps = 120, { ops = true, versions = true, termResets = false } = {}) {
   seedRandom(seed)
   const choose = chooser(seed)
   const hooked: string[] = []
@@ -119,6 +123,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   const site: OwnerSite = await createOwnerSite({
     servers: SERVERS,
     publishable: versions,
+    ...(termResets && { state: rowFor(['Start'], { term: TERM_RESET_ROW }) }),
     saved: (html) => {
       wordsOf(html).forEach(word => everStored.add(word))
       ownerWrites.push(html)
@@ -1407,6 +1412,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
 
   for (step = 0; step < steps && broken.length === 0; step++) {
     const before = site.calls.length
+    termResets && step % TERM_RESET_EVERY === TERM_RESET_EVERY / 2 && await site.redis.client('test:term').del(namesOf(site.text).term).catch(() => 0)
     await step1()
     traceWrites(before)
     trace?.(`${step} t=${site.clock.now()} ${lastAct} ${hooked.splice(0).join(';')} owners=${owners()} calls=${site.calls.slice(before).map(call => `${call.server}:${call.request.method}:${call.url.replace(/.*\/_api/, '')}:${call.request.headers.cookie ?? ''}`).join(' ')} wins=${windows()}`)
