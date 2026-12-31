@@ -130,7 +130,7 @@ export function serverSaves({ saver, provider, reach }: ServerSavesDeps) {
       if (unsaved || othersUnsaved) {
         saver().pending()
       }
-      else if (flying || flushes.size) {
+      else if (flying) {
         saver().saving()
       }
     },
