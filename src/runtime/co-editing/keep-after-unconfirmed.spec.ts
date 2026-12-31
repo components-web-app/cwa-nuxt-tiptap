@@ -161,3 +161,25 @@ describe('Keep mine after the rejoin\'s take-out, the owner never answering the 
     expect([shown, after, window.keys, server.text(room())]).toEqual([{ text: 'one two three four five Hello' }, { locked: false, keeping: false, input: false, ladder: undefined, unreachable: false }, [], 'six Hello'])
   })
 })
+
+describe('a Keep mine whose start is never answered', () => {
+  test('gives the conflict message back, with its words, once its limit passes, and stops saying it waits', async () => {
+    const window = await sessionWindow()
+    const prior = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    server.lock(room())
+    await window.settle()
+    server.set(room(), 'Restored')
+    server.unlock(room(), { saved: prior, notice: 'Restored by Ann' })
+    await window.settle()
+    const shown = window.session.conflict.value
+
+    await window.session.keepMine()
+    await window.settle()
+    const waiting = [window.session.conflict.value, window.session.keeping.value, sent(window, 'start').length]
+    await window.settle(60_000)
+
+    expect([waiting, window.session.conflict.value, window.session.keeping.value, window.session.ladder.value, window.builds.length]).toEqual([[undefined, true, 1], { text: 'mine Hello', notice: 'Restored by Ann' }, false, undefined, 1])
+  })
+})

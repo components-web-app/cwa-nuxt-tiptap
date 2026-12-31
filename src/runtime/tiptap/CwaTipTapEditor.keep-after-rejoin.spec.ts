@@ -129,3 +129,12 @@ test('a Keep mine the server never answers leaves the text taking clicks and typ
 
   expect([key.defaultPrevented, readOnly(editor()), editor().getText(), sessions.text(TEXT)]).toEqual([false, false, 'Hello six', 'Hello six'])
 })
+
+test('input held for a hello that has not come shows as locked, read-only with the held note, so nobody types into a text that looks editable', async () => {
+  const { wrapper, editor, fake } = await locked()
+
+  fake.deps.ports.lockInput()
+  await wait(10)
+
+  expect([fake.session.locked.value, readOnly(editor()), wrapper.find('.cwa-tiptap-held').exists()]).toEqual([false, true, true])
+})
