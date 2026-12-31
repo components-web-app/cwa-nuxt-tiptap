@@ -151,7 +151,7 @@ describe('the join deadline', () => {
     expect([window.session.unreachable.value, window.failure(), window.builds.length]).toEqual([false, undefined, 1])
   })
 
-  test('a rejoin that can\'t reach the server while words wait clears the message once it does, and stays pending', async () => {
+  test('a rejoin that can\'t reach the server while words wait clears the message once it does, and stays pending without showing saved first', async () => {
     const window = await sessionWindow()
     window.type('waiting ')
     await window.settle()
@@ -163,7 +163,7 @@ describe('the join deadline', () => {
 
     await window.settle(60_000)
 
-    expect([shown, window.session.unreachable.value, window.failure(), window.calls.slice(-2)]).toEqual([UNREACHABLE_MESSAGE, false, undefined, [['saved'], ['pending']]])
+    expect([shown, window.session.unreachable.value, window.failure(), window.calls.slice(window.calls.findLastIndex(([call]) => call === 'failed') + 1)]).toEqual([UNREACHABLE_MESSAGE, false, undefined, [['pending']]])
   })
 
   test('a join that syncs in time joins once, with no loader', async () => {
@@ -1198,7 +1198,7 @@ describe('a server closing one session', () => {
     expect([refused, window.session.refused.value, window.failure(), window.calls.at(-1)]).toEqual([[true, REFUSED_MESSAGE], false, undefined, ['saved']])
   })
 
-  test('a refused window connected again with its own words still unsaved stays pending once its message is cleared', async () => {
+  test('a refused window connected again with its own words still unsaved stays pending once its message is cleared, without showing saved first', async () => {
     const window = await sessionWindow()
     window.type('mine ')
     await window.settle()
@@ -1210,7 +1210,7 @@ describe('a server closing one session', () => {
     window.session.connect()
     await window.settle()
 
-    expect([window.session.refused.value, window.text(), window.failure(), window.calls.at(-1)]).toEqual([false, 'mine Hello', undefined, ['pending']])
+    expect([window.session.refused.value, window.text(), window.failure(), window.calls.slice(window.calls.findLastIndex(([call]) => call === 'failed') + 1)]).toEqual([false, 'mine Hello', undefined, [['pending']]])
   })
 
   test('a window that rejoins with typing pending, never refused, is never marked saved', async () => {
