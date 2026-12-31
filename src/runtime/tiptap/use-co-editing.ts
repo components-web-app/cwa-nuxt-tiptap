@@ -1,4 +1,4 @@
-// Joins the field's shared text through co-editing's session, lends it the editor's lock, keeps the field read-only while its conflict message is open, through a long wait for its hello and before its first join, holding the keys typed into it before that join for it, and on its text through a deselect until they are in, keeping keys held for a hello that comes while its conflict message is open until that message closes, or until the unlock of the Keep mine chosen there, holding the keys typed while that Keep mine runs, through the unlock of any op ahead of it and for up to 2 s without a lock, so they go in after it, and dropping them if the field moves to another text first, with no menus until then, carries the keys it holds, its caret and its focus to the next field put on the same text when it is taken off the page, and says, once a change to the page has settled, when the field edits alone, through its model, instead: a field made read-only while an operation holds its text, or while its conflict message is open or the Keep mine chosen there runs, leaves the text only once it is done.
+// Joins the field's shared text through co-editing's session, lends it the editor's lock, keeps the field read-only while its conflict message is open, through a long wait for its hello and before its first join, holding the keys typed into it before that join for it, and on its text through a deselect until they are in, keeping keys held for a hello that comes while its conflict message is open until that message closes, or until the unlock of the Keep mine chosen there, holding the keys typed while that Keep mine runs, through the unlock of any op ahead of it and of its own, so they go in once it settles, and dropping them if the field moves to another text first, with no menus until then, carries the keys it holds, its caret and its focus to the next field put on the same text when it is taken off the page, and says, once a change to the page has settled, when the field edits alone, through its model, instead: a field made read-only while an operation holds its text, or while its conflict message is open or the Keep mine chosen there runs, leaves the text only once it is done.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { EditorView } from '@tiptap/pm/view'
 import type { LockPorts } from '../co-editing/contracts'
@@ -15,8 +15,6 @@ import type { HeldCaret } from './held-text'
 import { showLock } from './input-lock'
 import type { useEditorBuild } from './use-editor'
 import { useCwa, useCwaEvents, useCwaFieldSaver, useRuntimeConfig } from '#imports'
-
-const KEEP_LOCK_MS = 2000
 
 export interface CoEditingDeps {
   iri: () => string
@@ -61,7 +59,6 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
   let carried: ReturnType<typeof takeOver>
   let focusNext = false
   let keepKeys: HeldKeys | undefined
-  let keepWait: ReturnType<typeof setTimeout> | undefined
   function carriedCaret() {
     if (!editor.live()?.view.hasFocus()) {
       return carried?.caret ?? (keysToJoin.value ? caretKept(editor.live(), false) : undefined)
@@ -146,7 +143,6 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
   }
 
   function takeKeepKeys() {
-    clearTimeout(keepWait)
     const keys = keepKeys?.held() ?? []
     keepKeys?.stop()
     keepKeys = undefined
@@ -159,7 +155,6 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
     }
     const keys = [...takeKeepKeys(), ...after]
     keepKeys = holdKeys(ports.focused, { limitMs: null, throughShortcuts: true, after: keys })
-    keepWait = setTimeout(releaseKeep, KEEP_LOCK_MS)
   }
 
   function releaseKeep() {

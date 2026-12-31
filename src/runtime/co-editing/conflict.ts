@@ -1,10 +1,12 @@
-// The conflict message a session shows through the field saver: Keep mine starts a `keep` op with the window's words, what its join holds of the room and any text they were typed onto, says while any it started is unanswered and settles each one however it ends, and shows them again, one message at a time, as it does, once no Keep mine runs, a conflict that came while one was open, if it fails, or if its unlock, for words with no text they were typed onto, or a rejoin leaves theirs, Use theirs drops them, and Copy copies them, a message that waited while a Keep mine settled offering only Copy and Use theirs.
+// The conflict message a session shows through the field saver: Keep mine starts a `keep` op with the window's words, what its join holds of the room and any text they were typed onto, says while any it started is unanswered and settles each one however it ends, giving one up whose lock doesn't come within 10 s and telling the owner it is done with it, and shows them again, one message at a time, as it does, once no Keep mine runs, a conflict that came while one was open, if it fails, or if its unlock, for words with no text they were typed onto, or a rejoin leaves theirs, Use theirs drops them, and Copy copies them, a message that waited while a Keep mine settled offering only Copy and Use theirs.
 import { ref, shallowRef } from 'vue'
 import * as Y from 'yjs'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
 import type { Conflict } from './contracts'
 import type { Messages } from './protocol'
 import { newOpId } from './socket'
+
+const KEEP_LOCK_MS = 10_000
 
 export interface ConflictDeps {
   saver: () => Pick<CwaFieldSaver, 'conflict' | 'resolved'>
@@ -22,10 +24,12 @@ export function useConflict({ saver, room, copy, tookTheirs, started, settled }:
   let words: Y.Doc | undefined
   let onto: Uint8Array | undefined
   const keeping = new Map<string, Kept>()
+  const awaitingLock = new Map<string, ReturnType<typeof setTimeout>>()
   const running = ref(false)
   const again: Kept[] = []
   const counted = () => running.value = keeping.size > 0
   const settle = (opId: string) => {
+    lockCame(opId)
     keeping.delete(opId)
     settled(opId)
     again.forEach(keepless)
@@ -67,6 +71,17 @@ export function useConflict({ saver, room, copy, tookTheirs, started, settled }:
     drop()
     started(opId)
     into.send({ type: 'start', opId, op: { kind: 'keep', room: into.name, update: Y.encodeStateAsUpdate(kept.words), seen: into.seen(), ...(kept.onto && { onto: kept.onto }) } })
+    awaitingLock.set(opId, setTimeout(() => giveUp(opId), KEEP_LOCK_MS))
+  }
+
+  function lockCame(opId: string) {
+    clearTimeout(awaitingLock.get(opId))
+    awaitingLock.delete(opId)
+  }
+
+  function giveUp(opId: string) {
+    room()?.send({ type: 'done', opId, ok: false })
+    failed(opId)
   }
 
   function useTheirs() {
@@ -122,6 +137,7 @@ export function useConflict({ saver, room, copy, tookTheirs, started, settled }:
     copy: () => Promise.resolve(conflict.value && copy(conflict.value.text)),
     failed,
     unlocked,
+    locked: lockCame,
     keeping: () => keeping.size > 0,
     running,
     rejoined: (text: string) => [...keeping.keys()].forEach(opId => judged(opId, text)),

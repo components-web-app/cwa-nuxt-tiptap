@@ -129,6 +129,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
           notice.value = undefined
           locked.value = true
           ladder.begin('locked')
+          conflicts.locked(message.opId)
           return locks.get(join)!.heard(message.opId)
         case 'unlock':
           return locks.get(join)!.unlock(message)

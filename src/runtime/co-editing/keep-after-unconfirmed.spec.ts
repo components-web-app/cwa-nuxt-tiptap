@@ -173,6 +173,18 @@ describe('a Keep mine whose lock doesn\'t come', () => {
     ])
   })
 
+  test('refused by the owner is not given up later', async () => {
+    const { window } = await takenOutWhileAway()
+    await window.session.keepMine()
+    await window.settle()
+    const { opId } = sent(window, 'start').at(-1) as { opId: string }
+
+    server.tell(room(), { type: 'fail', opId, reason: 'refused' })
+    await window.settle(20_000)
+
+    expect([sent(window, 'done').length, window.calls.filter(([call]) => call === 'conflict').length]).toEqual([0, 2])
+  })
+
   test('within 10 s is not given up', async () => {
     const { window } = await takenOutWhileAway()
     const shown = window.session.conflict.value?.text
