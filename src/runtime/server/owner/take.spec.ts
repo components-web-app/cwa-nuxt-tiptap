@@ -42,6 +42,14 @@ describe('taking a text', () => {
     expect(logged.filter(({ event }) => ['lease', 'loaded'].includes(event)).map(({ server, event, fields }) => [server, event, fields?.term])).toEqual([['a', 'lease', 1], ['a', 'loaded', 5]])
   })
 
+  test('a loaded owner raises Redis\'s term counter to its term above the rows\'', async () => {
+    const site = await createOwnerSite({ state: row(7) })
+    await site.open('a')
+    await site.advance(1000)
+
+    expect([site.owner('a')?.term, Number(await site.redis.client('test').get(namesOf(site.text).term))]).toEqual([8, 8])
+  })
+
   test('a new owner\'s next save records the op count Redis holds when it is above every row\'s', async () => {
     const site = await createOwnerSite({ state: rowFor(['Start'], { term: 4, ops: 2 }) })
     await site.redis.client('test').set(`${SITE}:ops:${LIVE}#html`, '9')
