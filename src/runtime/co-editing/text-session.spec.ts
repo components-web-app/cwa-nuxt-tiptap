@@ -148,7 +148,22 @@ describe('the join deadline', () => {
     server.releaseJoins()
     await window.settle()
 
-    expect([window.session.unreachable.value, window.calls.at(-1), window.builds.length]).toEqual([false, ['resolved'], 1])
+    expect([window.session.unreachable.value, window.failure(), window.builds.length]).toEqual([false, undefined, 1])
+  })
+
+  test('a rejoin that can\'t reach the server while words wait clears the message once it does, and stays pending', async () => {
+    const window = await sessionWindow()
+    window.type('waiting ')
+    await window.settle()
+    server.issuing.answers.push(...Array(6).fill(503))
+    server.socket().drop()
+    server.socket().back()
+    await window.settle(2 * JOIN_MS)
+    const shown = window.failure()
+
+    await window.settle(60_000)
+
+    expect([shown, window.session.unreachable.value, window.failure(), window.calls.slice(-3)]).toEqual([UNREACHABLE_MESSAGE, false, undefined, [['saved'], ['pending'], ['resolved']]])
   })
 
   test('a join that syncs in time joins once, with no loader', async () => {
@@ -867,6 +882,24 @@ describe('the owner\'s hello', () => {
     await window.settle()
 
     expect([greeted, window.input.locked, window.text()]).toEqual([[true, 'Hello'], false, 'early Hello'])
+  })
+
+  test('a rejoin that can\'t reach the server while its conflict message is up leaves the saver to that message, and never marks it saved once it does', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    server.close(window.provider(), UNAPPLIED_REASON)
+    await window.settle()
+    const from = window.calls.length
+    server.issuing.answers.push(...Array(6).fill(503))
+    server.socket().drop()
+    server.socket().back()
+    await window.settle(2 * JOIN_MS)
+    const shown = window.session.unreachable.value
+
+    await window.settle(60_000)
+
+    expect([shown, window.session.conflict.value, window.calls.slice(from).filter(([call]) => call === 'failed' || call === 'saved')]).toEqual([true, { text: 'mine Hello' }, []])
   })
 
   test('a join whose hello doesn\'t come for 20 s says the server can\'t be reached and keeps typing held, until it comes', async () => {

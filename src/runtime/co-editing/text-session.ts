@@ -1,4 +1,4 @@
-// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one until a join is let in, which clears the refusal from its saver, and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under and, while there is room, of the one its editor still types under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, locks and unlocks with each op, takes no notice or Delete from an op its tab started, checks its words at an unlock whose lock never came without unlocking anything, and shows the conflict message when a change lost a window's own words or the room would not take them, or, in place of putting them in, when keys held through a Delete type something, with the text they were typed onto, so a deleted draft comes back only by Keep mine and with the words typed since.
+// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one until a join is let in, which clears the refusal from its saver, and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, cleared from its saver once it is reached, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under and, while there is room, of the one its editor still types under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, locks and unlocks with each op, takes no notice or Delete from an op its tab started, checks its words at an unlock whose lock never came without unlocking anything, and shows the conflict message when a change lost a window's own words or the room would not take them, or, in place of putting them in, when keys held through a Delete type something, with the text they were typed onto, so a deleted draft comes back only by Keep mine and with the words typed since.
 import { ref, shallowRef, watch } from 'vue'
 import { WebSocketStatus } from '@hocuspocus/provider'
 import * as Y from 'yjs'
@@ -71,6 +71,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
   } }, show: conflicts.show, notice: text => notice.value = text, release, lockedOn: join => !!locks.get(join)?.current.value, keeps: { any: conflicts.keeping, rejoined: doc => conflicts.rejoined(deps.textOf(doc)) }, deleted: deletedWith })
   let wanted = false
   let refusalShown = false
+  let unreachableShown = false
   let closes = 0
   let lastClose = 0
   let rejoining: (() => void) | undefined
@@ -175,7 +176,14 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     waiting: on => on ? ladder.begin('join') : ladder.end('join'),
     unreachable(on) {
       unreachable.value = on
-      on ? conflicts.conflict.value || deps.saver().failed(UNREACHABLE_MESSAGE) : deps.saver().resolved()
+      if (on) {
+        unreachableShown = !conflicts.conflict.value
+        unreachableShown && deps.saver().failed(UNREACHABLE_MESSAGE)
+        return
+      }
+      unreachableShown && saves.cleared()
+      unreachableShown = false
+      deps.saver().resolved()
     },
   }
 
