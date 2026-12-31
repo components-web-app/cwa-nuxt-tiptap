@@ -1282,4 +1282,17 @@ describe('Keep mine on keys held through someone else\'s Delete', () => {
 
     expect(sessions.text(TEXT)).toBe('Introz below it.xy\n\nalpha1')
   })
+
+  test.each([
+    ['up to', 6, 16],
+    ['back from', 16, 6],
+  ])('a selection made %s the caret while it runs is kept', async (_, from, to) => {
+    const { editor, settle } = await kept()
+    editor().commands.setTextSelection({ from, to })
+
+    await settle()
+    type(editor, 'z')
+
+    expect(sessions.text(TEXT)).toBe('Introzxy\n\nalpha1')
+  })
 })
