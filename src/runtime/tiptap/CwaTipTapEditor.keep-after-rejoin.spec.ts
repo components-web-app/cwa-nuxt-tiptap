@@ -302,7 +302,7 @@ describe('while a Keep mine chosen on a rejoin\'s conflict waits for its lock', 
   })
 })
 
-test('a Keep mine the server never answers holds a key pressed straight after for 2 s, then puts it in and leaves the text taking clicks and typing, in the doc and the room', async () => {
+test('a key pressed straight after a Keep mine the server never answers stays out of the text until it is given up, waits behind the conflict message that comes back, and goes in once the person chooses, the text then taking clicks and typing, in the doc and the room', async () => {
   const { wrapper, editor, fake, session } = await locked('<p>one two three four five Hello</p>', 25)
   const first = fake.current()!
   fake.drop()
@@ -324,6 +324,14 @@ test('a Keep mine the server never answers holds a key pressed straight after fo
   editor().view.focus()
   const early = pressKey('!', {}, editor().view.dom)
   await wait(2100)
+  const waiting = editor().getText()
+  session.conflict.value = { text: 'one two three four five Hello', notice: 'taken out' }
+  session.keeping.value = false
+  session.ladder.value = undefined
+  await wait(10)
+  const givenUp = editor().getText()
+  session.conflict.value = undefined
+  await wait(10)
 
   editor().commands.setTextSelection(endOf(editor()))
   editor().view.focus()
@@ -331,7 +339,7 @@ test('a Keep mine the server never answers holds a key pressed straight after fo
   editor().commands.insertContent(' six')
   await wait(10)
 
-  expect([early.defaultPrevented, key.defaultPrevented, readOnly(editor()), editor().getText(), sessions.text(TEXT)]).toEqual([true, false, false, 'Hello! six', 'Hello! six'])
+  expect([early.defaultPrevented, waiting, givenUp, key.defaultPrevented, readOnly(editor()), editor().getText(), sessions.text(TEXT)]).toEqual([true, 'Hello', 'Hello', false, false, 'Hello! six', 'Hello! six'])
 })
 
 test('a long wait for the hello shows the text as locked, read-only with the held note, so nobody types into a text that looks editable', async () => {
