@@ -4,6 +4,8 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
+## [0.1.0-beta.2] - 2026-12-31
+
 ### Fixed
 
 - After Keep mine puts back the keys held through someone else's Delete, or the words a change took out, the caret is after them, so the next keys go on from there instead of in front of them, unless you moved the caret while it ran ([#71](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/71)).
