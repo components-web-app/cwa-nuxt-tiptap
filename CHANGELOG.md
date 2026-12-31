@@ -4,6 +4,8 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
+## [0.1.0-beta.2] - 2026-12-31
+
 ### Fixed
 
 - Keys typed straight after Keep mine, even while it waits behind another change, go in once it is done, instead of being replaced by it or bringing the conflict message back with the text left read-only; the text reads as locked meanwhile, and a Keep mine the server doesn't start in time is never run late: within about 10 seconds the message comes back saying your version wasn't kept, with those keys going in once you choose again ([#69](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/69)).
