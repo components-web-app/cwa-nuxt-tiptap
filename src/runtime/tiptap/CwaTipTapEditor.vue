@@ -110,7 +110,7 @@
         {{ conflictText }}
       </p>
       <button
-        v-if="!conflict.copyOnly"
+        v-if="!conflict.copyOnly && !conflict.keepless"
         type="button"
         class="cwa-tiptap-conflict-button"
         @click="session.keepMine()"
@@ -167,7 +167,7 @@
       </button>
     </p>
     <p
-      v-else-if="locked"
+      v-else-if="locked || awaiting"
       class="cwa-tiptap-held"
       role="status"
     >
@@ -249,7 +249,7 @@ const built = useEditorBuild({
 const { editor, editorKey, element: editorElement } = built
 const coEditing = useCoEditing({ iri: () => props.iri, field: props.field, label: props.label ?? 'Content', disabled: () => !!props.disabled, readOnly: () => readOnly.value, editor: built })
 const { session, disabled, joining } = coEditing
-const { conflict, notice, refused, gone, unreachable, ladder } = session
+const { conflict, notice, refused, gone, unreachable, ladder, awaiting } = session
 const locked = session.locked
 const conflictText = computed(() => conflictMessage(conflict.value?.notice))
 const conflictBox = useTemplateRef<HTMLElement>('conflictBox')

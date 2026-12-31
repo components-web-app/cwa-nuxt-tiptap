@@ -568,6 +568,7 @@ describe('a window\'s starts and their access checks', () => {
         checks.push(check)
         return check.promise
       },
+      dropped: () => {},
       refresh: () => {},
     }, message)
     return { checks, heard, hear }

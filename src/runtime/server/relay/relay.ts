@@ -30,6 +30,7 @@ type Op = Messages['op']
 
 export interface RelayHooks {
   refused?: (conn: string) => void
+  dropped?: (conn: string, message: string) => void
 }
 
 export interface WindowPorts {
@@ -207,7 +208,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
 
   const relay = {
     run,
-    async join({ id, text, iri, room, doc, ids, cookie, user, canWrite, ended }: Joining): Promise<{ lineage?: number }> {
+    async join({ id, text, iri, room, doc, ids, cookie, user, canWrite, ended }: Joining): Promise<{ joined: boolean, lineage?: number }> {
       const key = namesOf(text).id
       joining.add(id)
       joins.set(key, (joins.get(key) ?? 0) + 1)
@@ -215,12 +216,12 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
         const held = await hold(text)
         doc && await held.recheckLock()
         if (!joining.delete(id)) {
-          return {}
+          return { joined: false }
         }
         const newer = doc ? held.lineage.newerThan(room) ?? held.lineage.awayFrom(room) : undefined
         if (newer !== undefined) {
           endLineage(id, newer)
-          return { lineage: newer }
+          return { joined: false, lineage: newer }
         }
         const conn: Connection = { id, text: key, published: text.iri, iri, field: text.field, cookie, user, canWrite, open: true, leaving: false, room, key, person: personKey(site, cookie), doc, ended }
         conns.set(id, conn)
@@ -228,7 +229,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
         doc && typists.watch(id, { room, doc, ids: ids! }, held.bases.get(room))
         held.ops.joined(conn)
         await held.presence.renew()
-        return {}
+        return { joined: true }
       }
       finally {
         const left = joins.get(key)! - 1
@@ -240,9 +241,11 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
     heard(id: string, message: Messages['fromWindow']) {
       const conn = conns.get(id)
       const held = heldOf(id)
-      if (conn?.open && held && !closing.has(id)) {
-        hearWindow({ conn, ops: held.ops, hellos: held.hellos, tell: windows.tell, allowed: windows.allowed, refresh: () => send(held, { type: 'refresh', term: held.highest, server, iri: conn.iri }) }, message)
+      if (!conn?.open || !held || closing.has(id)) {
+        hooks.dropped?.(id, message.type)
+        return
       }
+      hearWindow({ conn, ops: held.ops, hellos: held.hellos, tell: windows.tell, allowed: windows.allowed, dropped: () => hooks.dropped?.(id, message.type), refresh: () => send(held, { type: 'refresh', term: held.highest, server, iri: conn.iri }) }, message)
     },
     async flush(id: string) {
       const until = clock.now() + FLUSH_WAIT_MS

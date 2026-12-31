@@ -247,6 +247,7 @@ The text stays read-only in your window until you choose. Anyone who had nothing
 - When two people erase the same words at once and the one whose erase took them out is then refused, the other isn't named for it.
 - During a rolling deploy that adds `NUXT_CWA_CONTRIBUTORS_KEY`, saves sent through a server that doesn't have it yet name only who saved.
 - Closing the page, or moving away, before you answer **Keep mine** or **Use theirs** loses your unsaved words.
+- When a second conflict message is waiting behind the first and you choose **Keep mine** on the first, the second offers only **Copy** and **Use theirs**: copy what you need from it and paste it back in.
 - Typing pauses while a Publish, Delete, Restore or Keep mine runs: about 2 seconds, and longer on a slow API. Keys you press meanwhile are kept and go in once it is done, except during a Delete started in another tab or browser, when they are shown in the conflict message.
 - A tab knows its own Publish, Delete, Restore and Keep mine by the ID it gave them. Another editor of the text who starts one under an ID the tab used before a new server took the text over makes the tab take it as its own: it shows no notice for it, and keys it held through a Delete go into the text instead of the conflict message.
 - Keys pressed while a Publish or Restore is starting go in at the nearest place in the new text, which can be inside a word.

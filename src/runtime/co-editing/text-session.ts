@@ -1,4 +1,4 @@
-// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one until a join is let in, which clears the refusal from its saver, and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, cleared from its saver once it is reached, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under and, while there is room, of the one its editor still types under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, locks and unlocks with each op, takes no notice or Delete from an op its tab started, checks its words at an unlock whose lock never came without unlocking anything, and shows the conflict message when a change lost a window's own words or the room would not take them, or, in place of putting them in, when keys held through a Delete type something, with the text they were typed onto, so a deleted draft comes back only by Keep mine and with the words typed since.
+// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one until a join is let in, which clears the refusal from its saver, and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, cleared from its saver once it is reached, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under and, while there is room, of the one its editor still types under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, ending a join that goes 20 s without it and joining again, locks and unlocks with each op, takes no notice or Delete from an op its tab started, checks its words at an unlock whose lock never came without unlocking anything, and shows the conflict message when a change lost a window's own words or the room would not take them, or, in place of putting them in, when keys held through a Delete type something, with the text they were typed onto, so a deleted draft comes back only by Keep mine and with the words typed since.
 import { ref, shallowRef, watch } from 'vue'
 import { WebSocketStatus } from '@hocuspocus/provider'
 import * as Y from 'yjs'
@@ -7,7 +7,7 @@ import { afterOp, afterUnheld } from './after-op'
 import { useConflict } from './conflict'
 import { copyOf } from './copy'
 import type { OpChange } from './delete-sets'
-import { EMPTY, useFence } from './fence'
+import { EMPTY, HELLO_MS, useFence } from './fence'
 import { awaitHello } from './greeting'
 import { heldOpen } from './held-open'
 import { openJoin } from './join'
@@ -45,7 +45,7 @@ function fromOthers(message: ToWindow): ToWindow {
 
 export function useTextSession(deps: TextSessionDeps): TextSession {
   let deletedBy: { notice?: string } | undefined
-  const greeting = awaitHello({ ports: deps.ports, ms: 2 * JOIN_MS, unreachable: on => handlers.unreachable(on), takes: askedHeld })
+  const greeting = awaitHello({ ports: deps.ports, ms: 2 * JOIN_MS, shownAfter: HELLO_MS, unreachable: on => handlers.unreachable(on), expired: join => (join as OpenJoin).end('expired'), takes: askedHeld })
   const ports = greeting.ports
   const joined = shallowRef<OpenJoin>()
   const locked = ref(false)
@@ -64,6 +64,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     copy: deps.copy ?? (text => navigator.clipboard?.writeText(text)),
     tookTheirs: saves.tookTheirs,
     started: opId => ladder.begin(`start:${opId}`),
+    settled: opId => ladder.end(`start:${opId}`),
   })
   const fence = useFence({ deps: { textOf: deps.textOf, ports, build: (join, focus) => {
     deps.build(join, focus)
@@ -151,6 +152,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
       fromRoom ? join.synced && join === fence.built() && !locked.value && saves.typedElsewhere() : saves.typed()
     },
     ended(join, reason, isGone) {
+      greeting.ended(join)
       fence.ended(join, locks.get(join)?.unfinished(), locks.get(join)?.missed())
       locks.get(join)?.end()
       if (join !== joined.value) {
@@ -253,7 +255,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     clearTimeout(unissued)
     unissued = undefined
     unreachableShown &&= !refusing
-    unreachable.value && handlers.unreachable(false)
+    unreachable.value && !greeting.late() && handlers.unreachable(false)
   }
 
   function joinAs(text: string, gen: number, issued: IdAnswer, wasLocked: boolean) {
@@ -328,6 +330,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
   return {
     joined,
     locked,
+    awaiting: greeting.awaiting,
     conflict: conflicts.conflict,
     keeping: conflicts.running,
     notice,
