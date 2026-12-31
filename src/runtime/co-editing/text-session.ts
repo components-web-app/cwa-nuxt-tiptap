@@ -177,13 +177,14 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     unreachable(on) {
       unreachable.value = on
       if (on) {
-        unreachableShown = !conflicts.conflict.value
-        unreachableShown && deps.saver().failed(UNREACHABLE_MESSAGE)
+        if (!unreachableShown && !conflicts.conflict.value) {
+          unreachableShown = true
+          deps.saver().failed(UNREACHABLE_MESSAGE)
+        }
         return
       }
       unreachableShown && saves.cleared()
       unreachableShown = false
-      deps.saver().resolved()
     },
   }
 
@@ -242,15 +243,16 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
         return
       }
       rejoining = undefined
-      issued && issuedNow()
+      issued && issuedNow(issued === 'refused')
       issued === 'refused' ? refuse() : issued ? joinAs(text, gen, issued, wasLocked) : rejoinAfter(true, wasLocked)
     })
   }
 
-  function issuedNow() {
+  function issuedNow(refusing = false) {
     ladder.end('issue')
     clearTimeout(unissued)
     unissued = undefined
+    unreachableShown &&= !refusing
     unreachable.value && handlers.unreachable(false)
   }
 

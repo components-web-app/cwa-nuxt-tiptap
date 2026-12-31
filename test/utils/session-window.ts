@@ -1,4 +1,4 @@
-// One window's text session over the fake server, signing the page's cookie in as someone else when told, the page's requests for editor IDs answered by it, with a recording saver whose failure only a pending, saving or saved clears, as the module's does, a stand-in editor whose ports lock input and hold keys as the real one does, and typing into whichever doc the editor was last built on.
+// One window's text session over the fake server, signing the page's cookie in as someone else when told, the page's requests for editor IDs answered by it, with a recording saver whose failure only a pending, saving or saved clears and whose conflict popover a resolved closes, as the module's do, a stand-in editor whose ports lock input and hold keys as the real one does, and typing into whichever doc the editor was last built on.
 import { vi } from 'vitest'
 import { ref } from 'vue'
 import * as Y from 'yjs'
@@ -58,10 +58,14 @@ export async function sessionWindow({ text = TEXT, alone = false, connect = true
     },
     conflict: (change: { keepMine: () => unknown, loadNew: () => void, value?: unknown }) => {
       conflicts.push(change)
+      saver.remoteChange.value = change
       calls.push(['conflict', change.value])
     },
-    resolved: () => calls.push(['resolved']),
-    remoteChange: ref(undefined),
+    resolved: () => {
+      saver.remoteChange.value = undefined
+      calls.push(['resolved'])
+    },
+    remoteChange: ref<{ keepMine: () => unknown, loadNew: () => void, value?: unknown }>(),
   }
   const ports = {
     lockInput: vi.fn(() => {
@@ -106,6 +110,7 @@ export async function sessionWindow({ text = TEXT, alone = false, connect = true
     alone: isAlone,
     calls,
     failure: () => saver.failure,
+    popover: () => saver.remoteChange.value,
     builds,
     copied,
     conflicts,
