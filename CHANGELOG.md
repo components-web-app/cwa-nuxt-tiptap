@@ -6,6 +6,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
+- Keep mine and Use theirs on the conflict message shown when a text rejoins after its server was away give the focus back to the text at its caret, so keys typed straight after go in instead of being lost ([#67](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/67)).
 - A site on one server without Redis no longer leaves a text on "Waiting for the server…" after a restart, losing the keys typed meanwhile: the server takes the text again at once above the term its saves were made with ([#66](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/66)).
 - A text whose server lost what it kept in Redis no longer stays on "Waiting for the server…" until everyone leaves it: the server takes the text again at once ([#65](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/65)).
 - The README's Known limits says that leaving the page just before a change made outside the editor can lose words not saved yet, as during a Publish or Restore ([#65](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/65)).
