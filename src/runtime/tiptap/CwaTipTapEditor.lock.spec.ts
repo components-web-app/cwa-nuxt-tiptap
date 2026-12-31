@@ -1297,3 +1297,25 @@ describe('Keep mine on keys held through someone else\'s Delete', () => {
     expect(sessions.text(TEXT)).toBe(typed)
   })
 })
+
+test('a key typed once Keep mine puts back the words a change took out goes after them, in the doc and the room', async () => {
+  const { editor, wrapper, fake, session, lock } = await locked('<p>Hello mine</p>', 11)
+  const text = (room: Y.Doc) => (room.getXmlFragment('default').get(0) as Y.XmlElement).get(0) as Y.XmlText
+  await lock()
+  fake.unlock({ edit: room => text(room).delete(5, 5), conflict: () => ({ text: 'Hello mine', notice: 'Published by Ann' }) })
+  await wait(10)
+  vi.mocked(session.keepMine).mockImplementation(async () => {
+    session.keeping.value = true
+    session.conflict.value = undefined
+  })
+  await wrapper.findAll('.cwa-tiptap-conflict-button')[0]!.trigger('click')
+  await nextTick()
+  await lock()
+  fake.unlock({ edit: room => text(room).insert(5, ' mine') })
+  session.keeping.value = false
+  await wait(10)
+
+  editor().commands.insertContent('z')
+
+  expect([editor().getText(), sessions.text(TEXT)]).toEqual(['Hello minez', 'Hello minez'])
+})
