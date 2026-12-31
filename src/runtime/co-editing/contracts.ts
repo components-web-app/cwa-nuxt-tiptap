@@ -43,6 +43,7 @@ export interface Conflict {
   text: string
   notice?: string
   copyOnly?: boolean
+  keepless?: boolean
 }
 
 export interface LockPorts {

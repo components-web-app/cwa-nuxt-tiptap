@@ -28,7 +28,7 @@ export function useConflict({ saver, room, copy, tookTheirs, started, settled }:
   const settle = (opId: string) => {
     keeping.delete(opId)
     settled(opId)
-    again.forEach(copyOnly)
+    again.forEach(keepless)
     keeping.size || next()
   }
 
@@ -50,6 +50,10 @@ export function useConflict({ saver, room, copy, tookTheirs, started, settled }:
   async function keepMine() {
     const open = conflict.value
     const into = room()
+    if (open?.keepless) {
+      saver().conflict({ value: open.text, keepMine, loadNew: useTheirs })
+      return
+    }
     if (!open || open.copyOnly || !words) {
       return
     }
@@ -73,8 +77,8 @@ export function useConflict({ saver, room, copy, tookTheirs, started, settled }:
     }
   }
 
-  function copyOnly(kept: Kept) {
-    kept.shown = { ...kept.shown, copyOnly: true }
+  function keepless(kept: Kept) {
+    kept.shown = { ...kept.shown, keepless: true }
   }
 
   function next() {

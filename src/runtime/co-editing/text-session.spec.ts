@@ -2248,14 +2248,41 @@ describe('keys held through a Delete', () => {
     expect([meanwhile, atOnce, shown, window.text(), sent(window, 'start').length]).toEqual([true, { text: 'held own Outside' }, { text: 'held own Outside' }, 'Live', 1])
   })
 
-  test('that a hello shows an op the window missed removed, while another conflict message is open whose Keep mine is chosen, are shown only once that keep unlocks, offering only Copy and Use theirs, so nothing goes back in from before that keep', async () => {
+  test('that a hello shows an op the window missed removed, while another conflict message is open whose Keep mine is chosen, are shown only once that keep unlocks, with Copy and Use theirs, and the field\'s Keep mine only showing it again, so nothing goes back in from before that keep', async () => {
     const { window } = await missedWhileOpen()
     const first = await keptAsSent(window)
     const shown = window.session.conflict.value
-    await window.session.keepMine()
+    const popover = window.popover()?.value
+    const raised = () => window.calls.filter(([call, value]) => call === 'conflict' && value === 'held own Outside').length
+    const before = raised()
+    await window.popover()?.keepMine()
     await window.settle()
 
-    expect([first.meanwhile, shown, sent(window, 'start').length, server.text(room()), window.session.keeping.value]).toEqual([undefined, { text: 'held own Outside', copyOnly: true }, 1, 'mine Hello', false])
+    expect([first.meanwhile, shown, popover, raised() - before, window.session.conflict.value, sent(window, 'start').length, server.text(room()), window.session.keeping.value]).toEqual([undefined, { text: 'held own Outside', keepless: true }, 'held own Outside', 1, shown, 1, 'mine Hello', false])
+  })
+
+  test('a message waiting behind one whose Keep mine is chosen closes with Use theirs, opening the one after it', async () => {
+    const { window } = await missedWhileOpen()
+    window.type('also ')
+    await window.settle()
+    server.lock(room(), 'op-3')
+    await window.settle()
+    window.keys.push('more ')
+    server.socket().drop()
+    server.set(room(), 'Again')
+    server.state.base = server.save(room())
+    server.socket().back()
+    await window.settle(HELLO_MS)
+    await keptAsSent(window)
+    const second = window.session.conflict.value
+
+    window.popover()!.loadNew()
+    await window.settle()
+    const third = window.session.conflict.value
+    window.session.useTheirs()
+    await window.settle()
+
+    expect([second?.keepless, third?.keepless, third?.text.includes('more also'), window.session.conflict.value, window.popover(), window.session.locked.value]).toEqual([true, true, true, undefined, undefined, false])
   })
 
   test('that a hello shows an op the window missed removed, queued behind a conflict message whose Keep mine runs, are never shown once the field leaves the text', async () => {

@@ -945,6 +945,24 @@ describe('CwaTipTapEditor: the conflict message', () => {
     expect(editor().getText()).toBe('Hello')
   })
 
+  test('a message with no Keep mine offers Use theirs and Copy, and Use theirs closes it and makes the text editable again', async () => {
+    const { editor, fake, session, buttons, wrapper } = await locked('<p>Hello</p>', 6)
+    await fake.lock()
+    session.conflict.value = { text: 'Hello mine', keepless: true }
+    fake.unlock()
+    await wait(10)
+    const offered = buttons()
+    const whileOpen = [editor().isEditable, readOnly(editor())]
+    vi.mocked(session.useTheirs).mockImplementation(() => {
+      session.conflict.value = undefined
+    })
+
+    await wrapper.findAll('.cwa-tiptap-conflict-button').find(button => button.text() === 'Use theirs')!.trigger('click')
+    await wait(10)
+
+    expect([offered, whileOpen, buttons(), editor().isEditable, readOnly(editor())]).toEqual([['Use theirs', 'Copy'], [false, true], [], true, false])
+  })
+
   test.each([['Use theirs', 'useTheirs'], ['Keep mine, at its unlock', 'keepMine']] as const)('keys held for a hello that comes while a conflict message is open are kept, and go in once after %s', async (_, call) => {
     const { editor, wrapper, fake, session, press } = await locked('<p>Hello</p>', 6)
     fake.deps.ports.lockInput()
