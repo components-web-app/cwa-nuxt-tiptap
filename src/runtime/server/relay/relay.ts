@@ -1,10 +1,10 @@
-// One server's side of every shared text it holds windows on: each window's session and its messages, heard once its join is in, each text kept held while a join to it is in progress, each change a window makes sent to the owner as its credit, and a window that came back credited with its words already in the room past the last save heard of that room, every message for the owner handed straight to an owner on this server as well as sent through Redis, in the order sent, the cookies and users kept for the owner's writes, a refused typist's undo, and that of its person's connections still leaving the text on every server, that of a typist the API could not confirm, taken before its session is closed to join again, and of its person's connections still leaving the text here once their leave save shows anything but stored, or of someone the API refused as they came back, and of their window whose save was out once its answer shows anything but stored, sent to each new owner until an op after it unlocks, each window's closing told to whoever joined it, the end of a leaving grace taken as no answer to a save as it that is still out, unless a save already holds its typing, each window's flush answered once a save holds its typing, every session closed, and every lock checked against Redis, when Redis is lost or may have dropped what was sent to this server, and a text's lease taken if it is free when this server's owner of that text stands down.
+// One server's side of every shared text it holds windows on: each window's session and its messages, heard once its join is in, each text kept held while a join to it is in progress, each change a window makes sent to the owner as its credit, and a window that came back credited with its words already in the room past the last save heard of that room, every message for the owner handed straight to an owner on this server as well as sent through Redis, in the order sent, the cookies and users kept for the owner's writes, a refused typist's undo, and that of its person's connections still leaving the text on every server, that of a typist the API could not confirm, taken before its session is closed to join again, and of its person's connections still leaving the text here once their leave save shows anything but stored, or of someone the API refused as they came back, and of their window whose save was out once its answer shows anything but stored, a window refused or not confirmed while a write as it is out closed with its typing kept until that answer shows anything but stored, or until a save heard after it is stored, or the leaving grace after it, shows what is still unsaved, sent to each new owner until an op after it unlocks, each window's closing told to whoever joined it, the end of a leaving grace taken as no answer to a save as it that is still out, unless a save already holds its typing, each window's flush answered once a save holds its typing, every session closed, and every lock checked against Redis, when Redis is lost or may have dropped what was sent to this server, and a text's lease taken if it is free when this server's owner of that text stands down.
 import type { KeyObject } from 'node:crypto'
 import type * as Y from 'yjs'
 import { encodeMessage } from '../../co-editing/protocol'
 import type { Messages, RefuseWhy } from '../../co-editing/protocol'
 import { personKey } from '../access/access'
-import { createRelayWrites, serveRelayWrites } from '../linking/relay-write'
+import { createRelayWrites, isWrite, serveRelayWrites } from '../linking/relay-write'
 import type { Answer, HeldConnection, OwnerRequest } from '../linking/relay-write'
 import { createTypists } from '../saving/unsaved'
 import type { ConnectionOf } from '../saving/unsaved'
@@ -50,6 +50,8 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
   const joining = new Set<string>()
   const joins = new Map<string, number>()
   const closing = new Set<string>()
+  const writing = new Map<string, number>()
+  const aside = new WeakSet<Connection>()
   const learned = new Map<string, number>()
 
   const heldOf = (conn: string) => texts.get(conns.get(conn)?.key ?? '')
@@ -98,17 +100,29 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
     },
   })
 
+  function wrote(id: string) {
+    const left = (writing.get(id) ?? 1) - 1
+    left ? writing.set(id, left) : writing.delete(id)
+  }
+
   async function run(id: string, request: OwnerRequest, term: number): Promise<Answer> {
-    const answer = await writes.run(id, request, term)
+    const write = isWrite(request.kind)
+    write && writing.set(id, (writing.get(id) ?? 0) + 1)
+    const answer = await writes.run(id, request, term).finally(() => write && wrote(id))
     const conn = conns.get(id)
     const held = heldOf(id)
-    const unsure = conn && held?.refusals.answered(conn, answer.status)
+    const stored = !!conn && aside.has(conn) && answer.status >= 200 && answer.status < 300
+    const unsure = conn && !stored && held?.refusals.answered(conn, answer.status)
     if (conn && [401, 403].includes(answer.status) && typists.claimed(id)) {
       conn.open && close(id, 'refused')
       relay.refuse(id)
       return answer
     }
     unsure && turnAway(held!, [conn!], unsure)
+    if (stored) {
+      writing.has(id) || clock.after(LEAVING_MS, () => conns.get(id) === conn && endGrace(held!, conn))
+      return answer
+    }
     conn && !conn.open && !conn.leaving && drop(id)
     return answer
   }
@@ -133,7 +147,11 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
       close,
       endLineage,
       claims: held => typists.claims().filter(({ conn }) => held.has(conn)).forEach(({ conn, room }) => claim(conn, room)),
-      saved: (held, room, snapshot) => typists.saved(room, snapshot).filter(conn => held.has(conn)).forEach(conn => claim(conn, room)),
+      saved(ids, room, snapshot) {
+        const told = typists.saved(room, snapshot).filter(conn => ids.has(conn))
+        settleAside(held, ids)
+        told.forEach(conn => claim(conn, room))
+      },
       based: (room, base) => typists.based(room, base),
       own: () => texts.get(id) === held && own(text),
       lost: () => relay.lost(),
@@ -174,8 +192,23 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
   function barIn(held: Held, person: string, refused: Connection[] = [], why: RefuseWhy = 'refused') {
     const closed = [...held.conns].flatMap(other => conns.get(other) ?? []).filter(other => !other.open && other.person === person && !refused.includes(other))
     const leaving = why === 'refused' ? closed.filter(other => other.leaving) : []
-    turnAway(held, [...refused, ...leaving], why)
+    const saving = refused.filter(one => writing.has(one.id))
+    turnAway(held, [...refused.filter(one => !saving.includes(one)), ...leaving], why)
+    saving.forEach(one => setAside(held, one, why))
     closed.filter(other => !leaving.includes(other)).forEach(other => held.refusals.whileSaving(other, why))
+  }
+
+  function setAside(held: Held, one: Connection, why: RefuseWhy) {
+    held.ops.leaving(one)
+    one.open = false
+    aside.add(one)
+    held.refusals.whileSaving(one, why)
+    held.presence.renew()
+  }
+
+  function settleAside(held: Held, ids: Set<string>) {
+    const settled = [...ids].flatMap(id => conns.get(id) ?? []).filter(conn => aside.has(conn) && !writing.has(conn.id))
+    settled.forEach(conn => endGrace(held, conn))
   }
 
   function turnAway(held: Held, refused: Connection[], why: RefuseWhy) {

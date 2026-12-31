@@ -459,6 +459,74 @@ describe('refusals', () => {
     expect([world.of('left').length, world.of('refused').map(({ conn }) => conn), world.relay().holds(leaving.id)]).toEqual([1, [tab.id], false])
   })
 
+  test.each([
+    ['a save holding their typing is heard', true, []],
+    ['no save is heard', false, ['tab']],
+  ])('a typist the API could not confirm while a save as them is out, which is stored, has nothing taken out in their leaving grace, and once %s is let go with %j taken out', async (_, heard, takenOut) => {
+    let land: (answer: Awaited<ReturnType<ApiFetch>>) => void = () => {}
+    const fetch = vi.fn<ApiFetch>(() => new Promise(resolve => land = resolve))
+    const world = await createRelayWorld({ fetch })
+    const tab = await world.open({ cookie: 'session=alice' })
+    await world.open({ cookie: 'session=bob' })
+    await world.say({ type: 'owner', server: 'owner' }, 1)
+    tab.type('stored ')
+    await world.advance(0)
+    const saving = world.relay().run(tab.id, { kind: 'write', iri: LIVE, background: false, body: {} }, 1)
+    await world.advance(0)
+
+    world.relay().unconfirmed(tab.id)
+    await world.advance(0)
+    land({ status: 200, headers: {}, body: {} })
+    await saving
+    heard && await world.say({ type: 'saved', room: tab.room, version: 2, snapshot: Y.encodeSnapshot(Y.snapshot(world.roomDoc())) })
+    const held = world.relay().holds(tab.id)
+    await world.advance(LEAVING_MS - 1)
+    const inGrace = world.of('refused').length
+    await world.advance(1)
+
+    expect([held, inGrace, world.of('refused').map(({ conn }) => conn === tab.id ? 'tab' : conn), world.relay().holds(tab.id), tab.closed]).toEqual([!heard, 0, takenOut, false, 'closed'])
+  })
+
+  test('a typist the API could not confirm while a save as them is out keeps their typing through a save heard before that one answers', async () => {
+    let land: (answer: Awaited<ReturnType<ApiFetch>>) => void = () => {}
+    const fetch = vi.fn<ApiFetch>(() => new Promise(resolve => land = resolve))
+    const world = await createRelayWorld({ fetch })
+    const tab = await world.open({ cookie: 'session=alice' })
+    await world.open({ cookie: 'session=bob' })
+    await world.say({ type: 'owner', server: 'owner' }, 1)
+    const before = Y.encodeSnapshot(Y.snapshot(world.roomDoc()))
+    tab.type('stored ')
+    await world.advance(0)
+    const saving = world.relay().run(tab.id, { kind: 'write', iri: LIVE, background: false, body: {} }, 1)
+    await world.advance(0)
+
+    world.relay().unconfirmed(tab.id)
+    await world.say({ type: 'saved', room: tab.room, version: 2, snapshot: before })
+    const meanwhile = world.of('refused').length
+    land({ status: 200, headers: {}, body: {} })
+    await saving
+    await world.say({ type: 'saved', room: tab.room, version: 3, snapshot: Y.encodeSnapshot(Y.snapshot(world.roomDoc())) })
+
+    expect([meanwhile, world.of('refused').length, world.relay().holds(tab.id)]).toEqual([0, 0, false])
+  })
+
+  test('a typist the API could not confirm while only a read as them is out has their typing sent to take out at once', async () => {
+    const fetch = vi.fn<ApiFetch>(() => new Promise(() => {}))
+    const world = await createRelayWorld({ fetch })
+    const tab = await world.open({ cookie: 'session=alice' })
+    await world.open({ cookie: 'session=bob' })
+    await world.say({ type: 'owner', server: 'owner' }, 1)
+    tab.type('unsure ')
+    await world.advance(0)
+    void world.relay().run(tab.id, { kind: 'read', iri: LIVE, background: true }, 1)
+    await world.advance(0)
+
+    world.relay().unconfirmed(tab.id)
+    await world.advance(0)
+
+    expect([fetch.mock.calls.length, world.of('refused').map(({ conn }) => conn === tab.id)]).toEqual([1, [true]])
+  })
+
   test('a typist the API could not confirm is closed only once their unsaved typing is on its way to be taken out, so a leave as the session closes sends nothing of theirs', async () => {
     const world = await createRelayWorld({ leaves: 'on-close' })
     const alice = await world.open({ cookie: 'session=alice' })

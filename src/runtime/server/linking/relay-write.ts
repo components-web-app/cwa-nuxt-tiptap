@@ -18,6 +18,8 @@ export type WriteKind = Extract<RequestKind, 'write' | 'writeRow' | 'createRow'>
 
 const WRITES: readonly RequestKind[] = ['write', 'writeRow', 'createRow'] satisfies readonly WriteKind[]
 
+export const isWrite = (kind: RequestKind) => WRITES.includes(kind)
+
 export interface OwnerRequest { kind: RequestKind, iri: string, row?: string, published?: boolean, ifMatch?: string, background: boolean, body?: Record<string, unknown>, within?: number, contributors?: string[] }
 
 export type ReadRequest = OwnerRequest & { kind: Exclude<RequestKind, WriteKind> }
@@ -143,7 +145,7 @@ export function createRelayWrites({ apiUrl, fetch, contributorsKey, connection, 
 
   return {
     async run(id: string, request: OwnerRequest, term: number): Promise<Answer> {
-      const usable = (conn = connection(id)) => !!conn && (conn.open || (conn.leaving && WRITES.includes(request.kind)))
+      const usable = (conn = connection(id)) => !!conn && (conn.open || (conn.leaving && isWrite(request.kind)))
       const until = request.within === undefined ? Infinity : now() + request.within
       const left = () => until - now()
       const held = connection(id)
