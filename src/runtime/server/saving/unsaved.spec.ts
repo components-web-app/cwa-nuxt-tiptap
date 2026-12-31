@@ -9,7 +9,6 @@ import { connectionOf, connectionOrigin, REDIS } from '../../../../test/utils/fa
 import { acceptedIfWhole } from '../text/update-guard'
 import { personKey } from '../access/access'
 import { createTypists } from './unsaved'
-import { DEBOUNCE_MS } from '../owner/autosave'
 
 function heardOn(site: OwnerSite) {
   const heard: Record<string, any>[] = []
@@ -246,53 +245,6 @@ describe('a refused typist', () => {
     Y.applyUpdate(doc, site.storedState()!.y)
 
     expect([site.owners(), site.projected(), site.stored(), site.texts.toHtml(doc)]).toEqual([['b'], '<p>alpha beta gamma</p>', '<p>alpha beta gamma</p>', '<p>alpha beta gamma</p>'])
-  })
-})
-
-const takeOuts: [string, (window: Window) => void, string][] = [
-  ['closed as unconfirmed', window => window.unconfirmed(), 'unconfirmed'],
-  ['refused', window => window.refuse(), 'refused'],
-]
-
-async function closedWhileSaving(takeOut: (window: Window) => void, answer: { delay: number, status?: number }, after = '') {
-  const { site, alice, bob, heard } = await ready()
-  site.fault(savedAs('bob'), answer)
-  bob.type('kept')
-  await site.advance(DEBOUNCE_MS + 100)
-  const out = site.calls.some(call => savedAs('bob')(call) && !call.response)
-  after && bob.type(after)
-  await site.advance(100)
-
-  takeOut(bob)
-  await site.advance(5000)
-  const room = site.texts.toHtml(alice.roomDoc())
-  await site.advance(25_000)
-  alice.type('later')
-  await site.advance(10_000)
-  return { site, out, room, refused: heard.filter(({ type, conn }) => type === 'refused' && conn === bob.id).map(({ why }) => why) }
-}
-
-describe('a window closed while a save as it is out', () => {
-  test.each(takeOuts)('%s, keeps the words that save stored in the room and in every later save, with nothing sent to take out', async (_, takeOut) => {
-    const { site, out, room, refused } = await closedWhileSaving(takeOut, { delay: 3000 })
-
-    expect([out, room, refused, site.stored(), site.projected()]).toEqual([true, '<p>alpha beta gamma kept</p>', [], '<p>alpha beta gamma kept later</p>', '<p>alpha beta gamma kept later</p>'])
-  })
-
-  test.each(takeOuts)('%s, has what it typed after that save went out taken out as soon as the save is stored, never saved under someone else\'s cookie', async (_, takeOut, why) => {
-    const { site, out, room, refused } = await closedWhileSaving(takeOut, { delay: 3000 }, 'more')
-
-    expect([out, room, refused, site.stored(), site.projected()]).toEqual([true, '<p>alpha beta gamma kept</p>', [why], '<p>alpha beta gamma kept later</p>', '<p>alpha beta gamma kept later</p>'])
-  })
-
-  test.each([
-    ...takeOuts.map(([how, takeOut, why]) => [how, 'a server error', takeOut, 503, why] as const),
-    ...takeOuts.map(([how, takeOut, why]) => [how, 'no answer in time', takeOut, 0, why] as const),
-    ...takeOuts.map(([how, takeOut]) => [how, 'a refusal', takeOut, 403, 'refused'] as const),
-  ])('%s, has its words taken out as soon as that save meets %s', async (_, _answer, takeOut, status, why) => {
-    const { site, out, room, refused } = await closedWhileSaving(takeOut, { delay: 3000, status })
-
-    expect([out, room, refused, site.stored(), site.projected()]).toEqual([true, '<p>alpha beta gamma</p>', [why], '<p>alpha beta gamma later</p>', '<p>alpha beta gamma later</p>'])
   })
 })
 

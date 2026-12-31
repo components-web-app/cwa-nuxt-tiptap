@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
-import { encodeMessage } from '../co-editing/protocol'
+import { decodeMessage, encodeMessage } from '../co-editing/protocol'
 import type { Messages } from '../co-editing/protocol'
-import { answersLocks, fakeApi, roomOf, serve, texts, type, until } from '../../../test/utils/site-collaboration'
+import { fakeApi, roomOf, serve, texts, type, until } from '../../../test/utils/site-collaboration'
 import type { FakeCwaApi } from '../../../test/utils/fake-cwa-api'
 import { TEST_SECRET } from '../../../test/utils/signed-blobs'
 import type { HocuspocusProvider } from '@hocuspocus/provider'
@@ -73,6 +73,14 @@ function keepFrom(window: HocuspocusProvider, opId: string) {
   return encodeMessage('fromWindow', { type: 'start', opId, op: { kind: 'keep', room: roomOf(), update: Y.encodeStateAsUpdate(window.document), seen: Y.encodeSnapshot(Y.snapshot(window.document)) } })
 }
 
+async function answersLocks<W extends HocuspocusProvider>(window: W) {
+  window.on('stateless', ({ payload }: { payload: string }) => {
+    const message = decodeMessage('toWindow', payload)
+    message?.type === 'lock' && window.sendStateless(encodeMessage('fromWindow', { type: 'locked', opId: message.opId, seen: Y.encodeSnapshot(Y.snapshot(window.document)), sv: Y.encodeStateVector(window.document) }))
+  })
+  return window
+}
+
 describe('a window closed as unconfirmed while the API was down, rejoining once it is back', { timeout: 30_000 }, () => {
   test.each([['with the other window closed as unconfirmed too', true]])('%s gets its hello, its Keep mine answered, and its typing into the room', async (_, bothDown) => {
     vi.useFakeTimers({ toFake: ['setInterval', 'Date'] })
@@ -91,9 +99,9 @@ describe('a window closed as unconfirmed while the API was down, rejoining once 
       await until(() => !!alice.closedWith)
       await until(() => !(texts.toHtml(bob.document) ?? '').includes('five') || !!bob.closedWith)
       site.fake.api.down = false
-      const back = answersLocks(await world.open('session=a'))
+      const back = await answersLocks(await world.open('session=a'))
       await world.synced(back)
-      const bobBack = bob.closedWith ? answersLocks(await world.open('session=b')) : bob
+      const bobBack = bob.closedWith ? await answersLocks(await world.open('session=b')) : bob
       await world.synced(bobBack)
 
       back.sendStateless(encodeMessage('fromWindow', { type: 'hello' }))

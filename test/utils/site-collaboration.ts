@@ -5,7 +5,7 @@ import { WebSocket, WebSocketServer } from 'ws'
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/provider'
 import * as Y from 'yjs'
 import type { Collaboration } from '../../src/runtime/server/collaboration'
-import { decodeMessage, encodeMessage } from '../../src/runtime/co-editing/protocol'
+import { decodeMessage } from '../../src/runtime/co-editing/protocol'
 import type { Messages } from '../../src/runtime/co-editing/protocol'
 import { createTexts } from '../../src/runtime/server/text/text'
 import { parseRoom } from '../../src/runtime/co-editing/room-name'
@@ -102,14 +102,6 @@ export async function serve(collaboration: Collaboration) {
       await new Promise(resolve => http.close(resolve))
     },
   }
-}
-
-export function answersLocks<W extends HocuspocusProvider>(window: W) {
-  window.on('stateless', ({ payload }: { payload: string }) => {
-    const message = decodeMessage('toWindow', payload)
-    message?.type === 'lock' && window.sendStateless(encodeMessage('fromWindow', { type: 'locked', opId: message.opId, seen: Y.encodeSnapshot(Y.snapshot(window.document)), sv: Y.encodeStateVector(window.document) }))
-  })
-  return window
 }
 
 export function type(window: HocuspocusProvider, html: string) {
