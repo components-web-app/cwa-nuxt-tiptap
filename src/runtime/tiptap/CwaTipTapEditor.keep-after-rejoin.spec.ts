@@ -101,3 +101,31 @@ describe.each([true, false])('Keep mine on the conflict a rejoin shows after a t
     ])
   })
 })
+
+test('a Keep mine the server never answers leaves the text taking clicks and typing, in the doc and the room', async () => {
+  const { wrapper, editor, fake, session } = await locked('<p>one two three four five Hello</p>', 25)
+  const first = fake.current()!
+  fake.drop()
+  await vi.waitFor(() => expect(fake.current() !== first && !!fake.current()).toBe(true))
+  await nextTick()
+  fake.deps.ports.lockInput()
+  sessions.replace('<p>Hello</p>')(fake.current()!.doc)
+  session.conflict.value = { text: 'one two three four five Hello', notice: 'taken out' }
+  fake.deps.ports.unlockInput(true)
+  await wait(10)
+  vi.mocked(session.keepMine).mockImplementation(async () => {
+    session.keeping.value = true
+    session.conflict.value = undefined
+  })
+  await wrapper.findAll('.cwa-tiptap-conflict-button')[0]!.trigger('click')
+  session.ladder.value = 'waiting'
+  await wait(10)
+
+  editor().commands.setTextSelection(endOf(editor()))
+  editor().view.focus()
+  const key = pressKey('s', {}, editor().view.dom)
+  editor().commands.insertContent(' six')
+  await wait(10)
+
+  expect([key.defaultPrevented, readOnly(editor()), editor().getText(), sessions.text(TEXT)]).toEqual([false, false, 'Hello six', 'Hello six'])
+})
