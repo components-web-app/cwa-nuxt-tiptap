@@ -6,6 +6,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
+- After Keep mine puts back the keys held through someone else's Delete, or the words a change took out, the caret is after them, so the next keys go on from there instead of in front of them, unless you moved the caret while it ran ([#71](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/71)).
 - Keys typed straight after Keep mine, even while it waits behind another change, go in once it is done, instead of being replaced by it or bringing the conflict message back with the text left read-only; the text reads as locked meanwhile, and a Keep mine the server doesn't start in time is never run late: within about 10 seconds the message comes back saying your version wasn't kept, with those keys going in once you choose again ([#69](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/69)).
 - A field whose "can't be reached" or refused message clears goes straight to pending while typing waits, or saving while a save is out, and no longer counts a save still out as done before it lands ([#68](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/68)).
 - Keep mine and Use theirs on the conflict message shown when a text rejoins after its server was away give the focus back to the text at its caret, so keys typed straight after go in instead of being lost ([#67](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/67)).
