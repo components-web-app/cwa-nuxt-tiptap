@@ -988,9 +988,9 @@ describe('the owner\'s hello', () => {
     server.answer.holdJoins = true
     server.close(window.provider())
     await window.settle(1000)
-    const syncing = [first.ended, window.join() !== first, window.join().synced]
+    const syncing = [first.ended, window.join() !== first, window.builds.length]
 
-    expect([syncing, window.session.unreachable.value, window.failure()]).toEqual([[true, true, false], false, undefined])
+    expect([syncing, window.session.unreachable.value, window.failure()]).toEqual([[true, true, 1], false, undefined])
   })
 
   test('a text whose hello never comes is joined again each 20 s, saying all the while that the server can\'t be reached', async () => {
