@@ -6,9 +6,9 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
-- Words someone typed stay in the text when they are refused, or their access can't be checked, while a save of them is with the API and that save is stored; only what the save doesn't hold is taken out.
-- The collaboration log names the window each `ended` and `dropped` line is about by a short tag, so two windows' lines can be told apart.
-- A text whose server never greets it after joining joins again within 20 seconds, and keys typed meanwhile are kept, never swallowed unseen.
+- Words someone typed stay in the text when they are refused, or their access can't be checked, while a save of them is with the API and that save is stored; only what the save doesn't hold is taken out ([#63](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/63)).
+- The collaboration log names the window each `ended` and `dropped` line is about by a short tag, so two windows' lines can be told apart ([#63](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/63)).
+- A text whose server never greets it after joining joins again within 20 seconds, and keys typed meanwhile are kept, never swallowed unseen ([#63](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/63)).
 - A slow or failing API no longer locks an editor out of a text for good: they join again once the API answers, and a text they are refused says so in the editor ([#61](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/61)).
 - Keys typed straight after a click that selects a text's component are kept for the text through End, Home or the arrow keys pressed before it is ready, instead of going to the page ([#59](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/59)).
 - On a site with several servers, a window joining a server still waiting for part of someone else's typing from another one is no longer turned away, and shown the conflict message, on every try until that part arrives: a window keeps nothing it can't place yet ([#54](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/54)).
