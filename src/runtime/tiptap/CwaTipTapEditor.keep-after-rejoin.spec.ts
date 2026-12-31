@@ -258,6 +258,19 @@ describe('while a Keep mine chosen on a rejoin\'s conflict waits for its lock', 
     expect([held, between, editor().getText().split('six').length - 1, sessions.text(TEXT), session.conflict.value]).toEqual([[true, true, true, true], 'one two three four five Hello', 1, editor().getText(), undefined])
   })
 
+  test('the text reads as locked, read-only with the held note, until Keep mine settles', async () => {
+    const { wrapper, editor, fake, session } = await keeping()
+    await wait(10)
+    const waiting = { readOnly: readOnly(editor()), held: wrapper.find('.cwa-tiptap-held').exists() }
+    fake.lock()
+    await nextTick()
+    fake.unlock()
+    session.keeping.value = false
+    await wait(10)
+
+    expect([waiting, { readOnly: readOnly(editor()), held: wrapper.find('.cwa-tiptap-held').exists() }]).toEqual([{ readOnly: true, held: true }, { readOnly: false, held: false }])
+  })
+
   test('nothing else changes the text before the keys held go in', async () => {
     const { editor, fake, session, type } = await keeping()
 
