@@ -10,6 +10,8 @@ import { REDIS_REASON, UNAPPLIED_REASON } from './shared-text'
 import { closeTabSocket, holdSynced } from './socket'
 import { COVER_MS, HELLO_MS, JOIN_MS, LOCK_EXPIRES_MS, REFUSED_MESSAGE, UNREACHABLE_MESSAGE } from './text-session'
 import { wrapperFor } from './wrap'
+import { keysOnto } from '../server/text/keys-onto'
+import { createTexts } from '../server/text/text'
 import type { Action } from './wrap'
 
 vi.mock('@hocuspocus/provider', async () => (await import('../../../test/utils/session-server')).hocuspocusDouble)
@@ -2196,7 +2198,7 @@ describe('keys held through a Delete', () => {
     expect([window.session.conflict.value === open, window.ports.held.mock.calls.length]).toEqual([true, 1])
   })
 
-  test('that a hello shows an op the window missed removed, while another conflict message is open, are shown once it closes', async () => {
+  async function missedWhileOpen() {
     const window = await sessionWindow()
     const prior = server.save(room())
     window.type('mine ')
@@ -2217,11 +2219,60 @@ describe('keys held through a Delete', () => {
     server.state.base = server.save(room())
     server.socket().back()
     await window.settle(HELLO_MS)
+    return { window, open }
+  }
+
+  async function keptAsSent(window: Awaited<ReturnType<typeof sessionWindow>>) {
+    await window.session.keepMine()
+    await window.settle()
+    const start = sent(window, 'start').at(-1) as Extract<ReturnType<typeof server.heard>[number], { type: 'start' }>
+    const kept = new Y.Doc()
+    start.op.kind === 'keep' && Y.applyUpdate(kept, start.op.update)
+    const text = textOf(kept)
+    server.lock(room(), start.opId)
+    await window.settle()
+    const meanwhile = window.session.conflict.value
+    const owner = server.room(room()).owner.doc
+    const onto = start.op.kind === 'keep' && start.op.onto && keysOnto(owner, start.op.onto, ownerTexts.toHtml(kept), ownerTexts)
+    typeof onto === 'object' ? Y.applyUpdate(owner, onto.update, 'owner') : server.set(room(), text)
+    server.unlock(room(), { opId: start.opId, saved: server.save(room()) })
+    await window.settle()
+    return { text, meanwhile }
+  }
+
+  const ownerTexts = createTexts([])
+  const count = (text: string, word: string) => text.split(word).length - 1
+
+  test('that a hello shows an op the window missed removed, while another conflict message is open, are shown as soon as Use theirs closes it', async () => {
+    const { window, open } = await missedWhileOpen()
     const meanwhile = window.session.conflict.value === open
     window.session.useTheirs()
+    const atOnce = window.session.conflict.value
     await window.settle()
 
-    expect([meanwhile, window.session.conflict.value, window.text()]).toEqual([true, { text: 'held own Outside' }, 'Live'])
+    expect([meanwhile, atOnce, window.session.conflict.value, window.text()]).toEqual([true, { text: 'held own Outside' }, { text: 'held own Outside' }, 'Live'])
+  })
+
+  test('that a hello shows an op the window missed removed, while another conflict message is open whose Keep mine is chosen, are shown only once that keep unlocks, and Keep mine on them puts their words onto what that keep put back, keeping both, each once', async () => {
+    const { window } = await missedWhileOpen()
+    const first = await keptAsSent(window)
+    const shown = window.session.conflict.value?.text ?? ''
+    const second = await keptAsSent(window)
+    const words = ['mine', 'own', 'held']
+
+    expect([first.meanwhile, second.meanwhile, words.map(word => count(shown, word)), words.map(word => count(server.text(room()), word)), window.session.conflict.value, window.session.keeping.value]).toEqual([undefined, undefined, [0, 1, 1], [1, 1, 1], undefined, false])
+  })
+
+  test('that a hello shows an op the window missed removed, queued behind a conflict message whose Keep mine runs, are never shown once the field leaves the text', async () => {
+    const { window } = await missedWhileOpen()
+    await window.session.keepMine()
+    await window.settle()
+    const from = window.calls.length
+
+    window.session.disconnect()
+    await window.settle()
+
+    expect([window.calls.slice(from).filter(([call]) => call === 'conflict'), window.session.conflict.value, window.session.keeping.value]).toEqual([[], undefined, false])
   })
 
   test('whose unlock the window missed while its connection dropped are shown once the owner\'s hello says the Delete ran', async () => {
