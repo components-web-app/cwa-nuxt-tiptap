@@ -945,6 +945,36 @@ describe('CwaTipTapEditor: the conflict message', () => {
     expect(editor().getText()).toBe('Hello')
   })
 
+  test.each([['Use theirs', 'useTheirs'], ['Keep mine, at its unlock', 'keepMine']] as const)('keys held for a hello that comes while a conflict message is open are kept, and go in once after %s', async (_, call) => {
+    const { editor, wrapper, fake, session, press } = await locked('<p>Hello</p>', 6)
+    fake.deps.ports.lockInput()
+    press('x')
+    press('y')
+    session.conflict.value = { text: 'Hello mine' }
+    await nextTick()
+    fake.deps.ports.unlockInput(true)
+    await nextTick()
+    const whileOpen = editor().getText()
+    vi.mocked(session[call]).mockImplementation(async () => {
+      call === 'keepMine' && (session.keeping.value = true)
+      session.conflict.value = undefined
+    })
+
+    await wrapper.findAll('.cwa-tiptap-conflict-button')[call === 'keepMine' ? 0 : 1]!.trigger('click')
+    await wait(10)
+    const beforeUnlock = editor().getText()
+    if (call === 'keepMine') {
+      await fake.lock()
+      fake.unlock()
+      session.keeping.value = false
+    }
+    await wait(10)
+    fake.deps.ports.unlockInput(true)
+    await wait(10)
+
+    expect([whileOpen, beforeUnlock, editor().getText()]).toEqual(['Hello', call === 'keepMine' ? 'Hello' : 'Helloxy', 'Helloxy'])
+  })
+
   test('with no keys held, the conflict message\'s text is the copy\'s own', async () => {
     const { fake, lock } = await locked('<p>Hello</p>', 6)
     await lock()
