@@ -162,7 +162,7 @@ describe('taking a text', () => {
     expect([site.owners(), site.storedState()?.term]).toEqual([['a'], 2])
   })
 
-  test('a fence that finds a higher term stops, and the server owns nothing', async () => {
+  test('a fence that finds a higher term stops, and the server takes the text again at once above that term', async () => {
     const site = await createOwnerSite({ state: row(1) })
     site.fault(call => isState(call) && call.request.method === 'PATCH', () => {
       site.api.state = { ...row(99), version: 7 }
@@ -171,7 +171,7 @@ describe('taking a text', () => {
     await site.open('a')
     await site.advance(1000)
 
-    expect([site.owners(), site.owner('a'), site.storedState()?.term, stateCalls(site).filter(({ method }) => method === 'PATCH').length]).toEqual([[], undefined, 99, 1])
+    expect([site.owners(), site.owner('a')?.term, site.storedState()?.term, stateCalls(site).filter(({ method }) => method === 'PATCH').length]).toEqual([['a'], 100, 100, 2])
   })
 
   test('a paused old owner\'s late fence fails If-Match and never lowers the term', async () => {

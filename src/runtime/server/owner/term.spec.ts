@@ -157,6 +157,65 @@ describe('the term', () => {
     expect(atFree).toEqual(['5'])
   })
 
+  test('a raise writes the raised term to Redis\'s counter before it is used, so a take that races it gets a term above it', async () => {
+    const { fake, clock, term } = termWorld()
+    await term.take()
+    const raised = await term.raise([7])
+    await term.release()
+    const racing = createTerm({ redis: fake.client('b'), clock, names: { lease: KEY, term: 'site:term:text' }, server: 'b', lost: () => {} })
+
+    expect([raised, term.term, await racing.take()]).toEqual([8, 8, 9])
+  })
+
+  test('a raise whose write to Redis\'s counter fails stops the term and never uses the raised term', async () => {
+    const fake = createFakeRedis()
+    const clock = createFakeClock(fake)
+    const client = fake.client('a')
+    const redis: Redis = { ...client, eval: (script, keys, ...args) => script === RAISE ? Promise.reject(new Error('Command timed out')) : client.eval(script, keys, ...args) }
+    const term = createTerm({ redis, clock, names: { lease: KEY, term: 'site:term:text' }, server: 'a', lost: () => {} })
+    await term.take()
+
+    expect([await outcome(term.raise([7])), term.term, await client.get('site:term:text')]).toEqual([['stopped', undefined], 1, '1'])
+  })
+
+  test('a raise whose term ends while its write to Redis\'s counter is out stops and never uses the raised term', async () => {
+    const { term } = termWorld()
+    await term.take()
+    const raising = outcome(term.raise([7]))
+    term.standDown()
+
+    expect([await raising, term.term]).toEqual([['stopped', undefined], 1])
+  })
+
+  test('a raise that finds the term already above every row\'s writes nothing to Redis', async () => {
+    const fake = createFakeRedis()
+    const clock = createFakeClock(fake)
+    const client = fake.client('a')
+    const evals: string[] = []
+    const redis: Redis = { ...client, eval: (script, keys, ...args) => {
+      evals.push(script)
+      return client.eval(script, keys, ...args)
+    } }
+    const term = createTerm({ redis, clock, names: { lease: KEY, term: 'site:term:text' }, server: 'a', lost: () => {} })
+    await redis.set('site:term:text', '7')
+    await term.take()
+
+    expect([await term.raise([3, 5]), evals.filter(script => script === RAISE).length]).toEqual([8, 0])
+  })
+
+  test('an outranked term answers whether it raised the counter and freed the lease, so the text may be taken again at once', async () => {
+    const raised = termWorld()
+    await raised.term.take()
+    const fake = createFakeRedis()
+    const clock = createFakeClock(fake)
+    const client = fake.client('a')
+    const redis: Redis = { ...client, eval: (script, keys, ...args) => script === RAISE ? Promise.reject(new Error('Command timed out')) : client.eval(script, keys, ...args) }
+    const failing = createTerm({ redis, clock, names: { lease: KEY, term: 'site:term:text' }, server: 'a', lost: () => {} })
+    await failing.take()
+
+    expect([await raised.term.outranked(5), await failing.outranked(5)]).toEqual([true, false])
+  })
+
   test('a stand-down is final', async () => {
     const stood = termWorld()
     await stood.term.take()

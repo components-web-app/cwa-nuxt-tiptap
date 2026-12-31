@@ -90,8 +90,11 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
     connection: id => conns.get(id),
     highestTerm(key, term) {
       const held = texts.get(key)
-      if (!held || term < held.highest) {
+      if (!held) {
         return false
+      }
+      if (term < held.highest) {
+        return held.highest
       }
       held.highest = term
       return true

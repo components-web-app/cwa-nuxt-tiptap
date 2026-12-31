@@ -45,6 +45,12 @@ async function ready() {
 }
 
 describe('writes through another server', () => {
+  test('a relay answers a request under a term below the one it heard with that term, and one for a text it doesn\'t hold as refused, naming no term', async () => {
+    const asked = (highestTerm: () => boolean | number) => createRelayWrites({ apiUrl: API_URL, fetch: vi.fn(), connection: () => held(), highestTerm }).run('conn-1', { kind: 'read', iri: LIVE, background: true }, 2)
+
+    expect([await asked(() => 9), await asked(() => false)]).toEqual([{ status: MISDIRECTED, body: { reason: 'outranked', term: 9 } }, { status: MISDIRECTED, body: { reason: 'refused' } }])
+  })
+
   test('a read asked under a term below the highest the relay heard for its text is answered outranked with that term, which it keeps', async () => {
     const { world, bob, heard, fetch } = await ready()
     await world.say({ type: 'owner', server: 'c' }, 9)
