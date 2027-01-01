@@ -1,4 +1,4 @@
-// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one until a join is let in, which clears the refusal from its saver, and asking again more slowly while it can't be had, each slower wait up to half as long again by its own draw, and saying the server can't be reached after 20 s of that, cleared from its saver once it is reached, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under and, while there is room, of the one its editor still types under, and then of those every own update its messages show, run or hold was typed under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, asked naming the ops it last saw, ending a join that goes 20 s without it and joining again, locks and unlocks with each op, puts a Keep mine's words back as the window's own typing under the IDs its join names, at once or, while locked or waiting for a hello, at the unlock, before the keys held through it go in, showing its message again with Copy and Use theirs only when they can't go in there or the text's history was rebuilt, and in place of the window's own message, with Copy only, when the window is refused first, takes no notice or Delete from an op its tab started, checks its words at an unlock whose lock never came without unlocking anything, taking a Delete's heard while a rejoin waits as a Delete, and shows the conflict message when a change lost a window's own words or the room would not take them, or, in place of putting them in, when keys held through a Delete type something, and, after a Delete, at its unlock or one learned of only at a rejoin, only its own changes go in by Keep mine, so a deleted draft never comes back, and leaves the field saying it was refused or can't reach the server when a message closes, the latter until it is reached again.
+// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one until a join is let in, which clears the refusal from its saver, and asking again more slowly while it can't be had, each slower wait up to half as long again by its own draw, and saying the server can't be reached after 20 s of that, cleared from its saver once it is reached, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under and, while there is room, of the one its editor still types under, and then of those every own update its messages show, run or hold was typed under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, asked naming the ops it last saw, ending a join that goes 20 s without it and joining again, locks and unlocks with each op, puts a Keep mine's words back as the window's own typing under the IDs its join names, at once or, while locked or waiting for a hello, at the unlock, each chosen meanwhile in turn, before the keys held through it go in, showing its message again with Copy and Use theirs only when they can't go in there or the text's history was rebuilt, and in place of the window's own message, with Copy only, when the window is refused first, takes no notice or Delete from an op its tab started, checks its words at an unlock whose lock never came without unlocking anything, taking a Delete's heard while a rejoin waits as a Delete, and shows the conflict message when a change lost a window's own words or the room would not take them, or, in place of putting them in, when keys held through a Delete type something, and, after a Delete, at its unlock or one learned of only at a rejoin, only its own changes go in by Keep mine, so a deleted draft never comes back, and leaves the field saying it was refused or can't reach the server when a message closes, the latter until it is reached again.
 import { ref, shallowRef, watch } from 'vue'
 import { WebSocketStatus } from '@hocuspocus/provider'
 import * as Y from 'yjs'
@@ -50,7 +50,7 @@ function fromOthers(message: ToWindow): ToWindow {
 export function useTextSession(deps: TextSessionDeps): TextSession {
   const random = deps.random ?? Math.random
   let deletedBy: { notice?: string } | undefined
-  let due: Offer | undefined
+  const due: Offer[] = []
   const unlocking: LockPorts = {
     lockInput: () => deps.ports.lockInput(),
     held: copy => deps.ports.held(copy),
@@ -109,17 +109,19 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
   }
 
   function keep(offer: Offer) {
-    due = offer
+    due.push(offer)
     keepDue()
   }
 
   function keepDue() {
     const join = joined.value
-    if (!due || !join?.synced || join !== fence.built() || locked.value || greeting.waiting()) {
+    if (!due.length || !join?.synced || join !== fence.built() || locked.value || greeting.waiting()) {
       return
     }
-    const offer = due
-    due = undefined
+    due.splice(0).forEach(offer => keepOne(join, offer))
+  }
+
+  function keepOne(join: OpenJoin, offer: Offer) {
     const keeping: Keeping | undefined = offer.lost && offer.gen === join.gen ? { words: offer.words, lost: offer.lost, ...(offer.own && { own: offer.own }) } : undefined
     const typed = (fits: Fits) => !!keeping && keepInto(join.doc, keeping, { fits, named: new Set(named.get(join)?.() ?? []) })
     ports.keep(typed) || conflicts.unplaced(offer)
@@ -239,10 +241,9 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     refused.value = true
     refusalShown = true
     deps.saver().failed(REFUSED_MESSAGE)
-    const kept = due
-    due = undefined
-    if (kept) {
-      show({ text: kept.shown.text, copyOnly: true }, kept.words)
+    const kept = due.splice(0)
+    if (kept.length) {
+      kept.forEach(offer => show({ text: offer.shown.text, copyOnly: true }, offer.words))
     }
     else {
       built?.own.pastBase(fence.base() ?? EMPTY) && show({ text: deps.textOf(built.doc), copyOnly: true }, built.doc)
@@ -335,7 +336,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
   function namedIds() {
     const built = fence.built()
     const written = built ? writtenUnder(built.own, built.doc, fence.base()) : []
-    const kept = conflicts.ownIds(due ? [due] : []).filter(id => !written.includes(id))
+    const kept = conflicts.ownIds(due).filter(id => !written.includes(id))
     return [...written, ...kept].slice(0, MAX_EDITOR_IDS - 1)
   }
 
@@ -406,7 +407,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
       wanted = true
       if (refused.value) {
         refused.value = false
-        due = undefined
+        due.length = 0
         conflicts.drop()
         fence.carry()
       }
@@ -415,7 +416,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     disconnect() {
       wanted = false
       leave('unmount')
-      due = undefined
+      due.length = 0
       conflicts.drop()
       ladder.clear()
       release(false)

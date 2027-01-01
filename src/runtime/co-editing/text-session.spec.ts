@@ -4130,6 +4130,31 @@ describe('Keep mine as the window\'s typing', () => {
     expect([during, atUnlock, window.text(), server.text(room())]).toEqual([[undefined, 'Restored'], ['mine Restored Second'], 'held mine Restored Second', 'held mine Restored Second'])
   })
 
+  test('Keep mine on two messages while another op locks the text puts both back at its unlock', async () => {
+    const window = await conflicted()
+    const prior = server.save(room())
+    window.type('again ')
+    await window.settle()
+    server.lock(room(), 'op-2')
+    await window.settle()
+    const before = server.save(room())
+    server.set(room(), 'Restored')
+    server.unlock(room(), { opId: 'op-2', saved: prior, prior: before, notice: 'Restored by Ann' })
+    await window.settle()
+    server.lock(room(), 'op-3')
+    await window.settle()
+
+    await window.session.keepMine()
+    await window.settle()
+    const second = window.session.conflict.value?.text
+    await window.session.keepMine()
+    await window.settle()
+    server.unlock(room(), { opId: 'op-3', saved: server.save(room()), prior: server.save(room()) })
+    await window.settle()
+
+    expect([second, window.session.conflict.value, window.text(), server.text(room())]).toEqual(['again Restored', undefined, 'again mine Restored', 'again mine Restored'])
+  })
+
   test('Keep mine chosen while a rejoin waits for its hello runs once the rejoin is decided, against the fresh doc', async () => {
     const window = await conflicted()
     const hello = server.answer.hello
