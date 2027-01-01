@@ -5,7 +5,7 @@ import type { Offer } from './conflict'
 import { afterHello } from './after-op'
 import { copyOf } from './copy'
 import { minus, opChangeOf, opsUnheard, opUnheard, rangesOf, union } from './delete-sets'
-import type { OpChange } from './delete-sets'
+import type { DeleteSet, OpChange } from './delete-sets'
 import type { OpenJoin } from './join'
 import { shownLost } from './keep-onto'
 import type { OwnChanges } from './own-changes'
@@ -88,9 +88,9 @@ export function useFence({ deps, show, notice, release, lockedOn, deleted, delet
     }
     const placed = based.unplaced ? undefined : shownLost(based.onto, lost)
     const from = placed?.lost ? placed.words : last
-    const { text, words } = held ? deps.ports.held(from) : { text: deps.textOf(from), words: from }
+    const { text, words, erased } = held ? deps.ports.held(from) : { text: deps.textOf(from), words: from, erased: undefined }
     const shown = { text, ...(notice && { notice }) }
-    return placed?.lost ? { shown, words, lost: placed.lost, ...(based.own && { own: based.own }) } : { shown: { ...shown, keepless: true }, words }
+    return placed?.lost ? { shown, words, lost: placed.lost, ...(based.own && { own: based.own }), ...(erased && { erased }) } : { shown: { ...shown, keepless: true }, words }
   }
 
   function decideDeleted(pending: Waiting, by: { notice?: string }) {
@@ -129,14 +129,16 @@ export function useFence({ deps, show, notice, release, lockedOn, deleted, delet
     const placed = shownLost(missed.length ? own.beforeOp(missed, last) : last, union([lost, erased]))
     const old = placed.words
     let words = old
+    let keysErased: DeleteSet | undefined
     const heldTextOf = (doc: Y.Doc) => {
       const shown = deps.ports.held(doc)
       words = shown.words
+      keysErased = shown.erased
       return shown.text
     }
     const decided = rejoin({ old, own, seen, base, fresh: join.doc, hello, changed: pending.changed, takeOut, ops: missed, textOf: held ? heldTextOf : deps.textOf })
     const based = decided.kind === 'conflict' && lineageKept && !rangesOf(erased).size && placed.lost ? rebase({ last, fresh: join.doc, own }) : undefined
-    const kept = based && !based.unplaced && (rangesOf(placed.lost!).size || based.own || held) ? { lost: placed.lost, ...(based.own && { own: based.own }) } : {}
+    const kept = based && !based.unplaced && (rangesOf(placed.lost!).size || based.own || held) ? { lost: placed.lost, ...(based.own && { own: based.own }), ...(keysErased && { erased: keysErased }) } : {}
     decided.kind === 'conflict' && own.shownIn(join.doc, old)
     missed = []
     decided.kind === 'merge' && Y.applyUpdate(join.doc, decided.update, MERGED)

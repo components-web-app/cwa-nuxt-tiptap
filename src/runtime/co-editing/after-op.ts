@@ -21,12 +21,12 @@ export interface AfterOpInput {
   instead?: () => Lost | undefined
 }
 
-export interface Lost { conflict: Conflict, words: Y.Doc, lost?: DeleteSet }
+export interface Lost { conflict: Conflict, words: Y.Doc, lost?: DeleteSet, erased?: DeleteSet }
 
 function lost(copy: Y.Doc, own: OwnChanges, ops: readonly OpChange[], held: LockPorts['held'], notice?: string): Lost {
   const shown = shownLost(own.beforeOp(ops, copy), own.lostBy(ops, copy))
-  const { text, words } = held(shown.words)
-  return { conflict: { text, ...(notice && { notice }), ...(!shown.lost && { keepless: true }) }, words, ...(shown.lost && { lost: shown.lost }) }
+  const { text, words, erased } = held(shown.words)
+  return { conflict: { text, ...(notice && { notice }), ...(!shown.lost && { keepless: true }) }, words, ...(shown.lost && { lost: shown.lost, ...(erased && { erased }) }) }
 }
 
 export function afterOp({ copy, own, changed, sv, edit, base, prior, takeOut, also, ports, notice, instead }: AfterOpInput): Lost | undefined {

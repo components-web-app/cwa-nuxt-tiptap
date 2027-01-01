@@ -14,7 +14,7 @@ import { awaitHello } from './greeting'
 import { heldOpen } from './held-open'
 import { openJoin } from './join'
 import type { JoinHandlers, OpenJoin } from './join'
-import { keepInto, shownLost } from './keep-onto'
+import { keepInto, keysErasing, shownLost } from './keep-onto'
 import type { Fits, Keeping } from './keep-onto'
 import { requestLadder } from './ladder'
 import { writtenUnder } from './own-changes'
@@ -53,7 +53,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
   const due: Offer[] = []
   const unlocking: LockPorts = {
     lockInput: () => deps.ports.lockInput(),
-    held: copy => deps.ports.held(copy),
+    held: keysErasing(copy => deps.ports.held(copy)),
     keep: put => deps.ports.keep(put),
     unlockInput(replay) {
       keepDue()
@@ -76,7 +76,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
   const held = heldOpen({ saves: () => saves, open: on => openJoin(deps.name(), genOf(deps.name()), deps.baseURL, on), joining: () => !!joined.value || !!rejoining })
   const saves = serverSaves({ saver: deps.saver, provider: () => (joined.value?.synced ? joined.value.provider : undefined) ?? held.provider(), reach: held.ask })
   const conflicts = useConflict({ saver: deps.saver, copy: deps.copy ?? (text => navigator.clipboard?.writeText(text)), tookTheirs, keep })
-  const show = (shown: Conflict, words: Y.Doc, { lost, own }: Pick<Offer, 'lost' | 'own'> = {}) => conflicts.show(shown, words, { ...(lost && { lost }), ...(own && { own }), gen: genOf(deps.name()) })
+  const show = (shown: Conflict, words: Y.Doc, { lost, own, erased }: Pick<Offer, 'lost' | 'own' | 'erased'> = {}) => conflicts.show(shown, words, { ...(lost && { lost }), ...(own && { own }), ...(erased && { erased }), gen: genOf(deps.name()) })
   const fence = useFence({ deps: { textOf: deps.textOf, ports, build: (join, focus) => {
     deps.build(join, focus)
     greeting.built(join)
@@ -99,8 +99,8 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     }
     const copy = copyOf(built.doc)
     const { lost } = shownLost(copy, Y.createDeleteSet())
-    const { text, words, typed } = deps.ports.held(copy)
-    typed && show({ text, ...(asking.notice && { notice: asking.notice }) }, words, { lost })
+    const { text, words, typed, erased } = unlocking.held(copy)
+    typed && show({ text, ...(asking.notice && { notice: asking.notice }) }, words, { lost, ...(erased && { erased }) })
     return typed
   }
 
@@ -122,7 +122,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
   }
 
   function keepOne(join: OpenJoin, offer: Offer) {
-    const keeping: Keeping | undefined = offer.lost && offer.gen === join.gen ? { words: offer.words, lost: offer.lost, ...(offer.own && { own: offer.own }) } : undefined
+    const keeping: Keeping | undefined = offer.lost && offer.gen === join.gen ? { words: offer.words, lost: offer.lost, ...(offer.own && { own: offer.own }), ...(offer.erased && { erased: offer.erased }) } : undefined
     const typed = (fits: Fits) => !!keeping && keepInto(join.doc, keeping, { fits, named: new Set(named.get(join)?.() ?? []) })
     ports.keep(typed) || conflicts.unplaced(offer)
   }

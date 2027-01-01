@@ -3,6 +3,7 @@ import type { Ref, ShallowRef } from 'vue'
 import type * as Y from 'yjs'
 import type { Awareness } from 'y-protocols/awareness'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
+import type { DeleteSet } from './delete-sets'
 import type { Fits } from './keep-onto'
 import type { DeletedAt, OpRan } from './protocol'
 
@@ -50,7 +51,7 @@ export interface Conflict {
 
 export interface LockPorts {
   lockInput: () => void
-  held: (copy: Y.Doc) => { text: string, words: Y.Doc, typed: boolean }
+  held: (copy: Y.Doc) => { text: string, words: Y.Doc, typed: boolean, erased?: DeleteSet }
   keep: (put: (fits: Fits) => boolean) => boolean
   unlockInput: (replay: boolean) => void
   clearUndo: () => void

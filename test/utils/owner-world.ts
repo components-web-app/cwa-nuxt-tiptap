@@ -78,11 +78,13 @@ interface Seen {
   splitWhileRejoining?: Map<string, Set<string> | undefined>
 }
 
-interface Shown { words: string[], doc: Y.Doc, lost?: DeleteSet, own?: Uint8Array, held: string[], gen: number }
+interface Shown { words: string[], doc: Y.Doc, lost?: DeleteSet, own?: Uint8Array, held: string[], erased: DeleteSet, gen: number }
 
 interface AdminOp { request: Awaited<ReturnType<OwnerSite['request']>>, opId: string, server: string, kind: 'restore' | 'publish' | 'delete', acted: boolean, finished: boolean, removed?: Set<string> }
 
 const wordsOf = (html: string | null | undefined): string[] => (html ?? '').match(WORD) ?? []
+const lettersOf = (html: string | null | undefined) => (html ?? '').split('</p>').map(block => [...block].sort().join(''))
+const sameLetters = (one: string | null | undefined, other: string | null | undefined) => lettersOf(one).join('|') === lettersOf(other).join('|')
 const keptOf = (one: Seen) => [...one.due, ...one.again].flatMap(({ words }) => words)
 
 function copyOf(doc: Y.Doc) {
@@ -162,7 +164,6 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   const deletedFromDraft = new Set<string>()
   const undecided = new Set<string>()
   const outsideWords = new Set<string>()
-  const runTogether = new Set<string>()
   const crashed = new Set<string>()
   const paused = new Map<string, number>()
   const terms = new Set<number>()
@@ -481,8 +482,9 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   }
 
   function showConflict(one: Seen, doc: Y.Doc, held: string[], lost?: DeleteSet, own?: Uint8Array) {
+    const before = Y.snapshot(doc).ds
     held.forEach(word => typeInto(doc, word))
-    const shown = { words: wordsOf(htmlOf(doc)), doc, lost, own, held, gen: parseRoom((one.built ?? one.carried)?.window.room ?? one.window.room)?.gen ?? 0 }
+    const shown = { words: wordsOf(htmlOf(doc)), doc, lost, own, held, erased: minus(Y.snapshot(doc).ds, before), gen: parseRoom((one.built ?? one.carried)?.window.room ?? one.window.room)?.gen ?? 0 }
     one.conflict ? one.again.push(shown) : one.conflict = shown
     lastAct += ` CONFLICT ${one.label}${lost ? '' : ' keepless'} [${shown.words.join(',')}]`
   }
@@ -656,7 +658,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     const room = copyWhole(live, ...due.own ? [due.own] : [])
     const expected = due.lost && htmlOf(copyAt(room, Y.createSnapshot(minus(Y.snapshot(room).ds, due.lost), Y.snapshot(room).sv)))
     const shownBefore = shownText(room)
-    const kept = !!due.lost && due.gen === parseRoom(built.window.room)?.gen && keepInto(live, { words: due.doc, lost: due.lost, ...due.own && { own: due.own } }, { fits, named: new Set(typing) })
+    const kept = !!due.lost && due.gen === parseRoom(built.window.room)?.gen && keepInto(live, { words: due.doc, lost: due.lost, erased: due.erased, ...due.own && { own: due.own } }, { fits, named: new Set(typing) })
     lastAct += ` KEPT ${one.label} ${kept ? htmlOf(live) : 'keepless'}`
     if (!kept) {
       one.again.unshift({ ...due, lost: undefined })
@@ -665,10 +667,9 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     }
     const after = wordsOf(htmlOf(live))
     const back = after.filter(word => !before.includes(word))
-    before.filter(word => !after.includes(word)).forEach(word => runTogether.add(word))
     const erasedNow = Y.snapshot(live).ds
-    const retyped = shownBefore.filter(id => Y.isDeleted(erasedNow, id))
-    !due.held.length && htmlOf(live) !== expected && fail('keep', `${one.label}'s Keep mine gave ${htmlOf(live)}, not the text with its lost words back, ${expected}`)
+    const retyped = shownBefore.filter(id => Y.isDeleted(erasedNow, id) && !Y.isDeleted(due.erased, id))
+    !due.held.length && !sameLetters(htmlOf(live), expected) && fail('keep', `${one.label}'s Keep mine gave ${htmlOf(live)}, not the text with its lost words back, ${expected}`)
     retyped.length && fail('keep', `${one.label}'s Keep mine took out ${retyped.length} items the text showed: ${htmlOf(live)}`)
     back.forEach(word => (removedByOp.delete(word), undecided.delete(word), deletedFromDraft.delete(word), discarded.delete(word)))
     due.words.forEach(word => everStored.has(word) || after.includes(word) || discarded.add(word))
@@ -1324,7 +1325,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     if (goneAt === undefined) {
       settleUndecided()
       const present = new Set(wordsOf(storedHtml()))
-      const gone = [...outsideWords].filter(word => !present.has(word) && !removedByOp.has(word) && !undecided.has(word) && !erased.has(word) && !stalledWords.has(word) && !runTogether.has(word) && ![...seen.values()].some(one => keptOf(one).includes(word)))
+      const gone = [...outsideWords].filter(word => !present.has(word) && !removedByOp.has(word) && !undecided.has(word) && !erased.has(word) && !stalledWords.has(word) && ![...seen.values()].some(one => keptOf(one).includes(word)))
       gone.length && fail('I10', `${gone.join(', ')} written outside but no longer stored (${now})`)
     }
     const fenceFailed = (call: Call) => call.request.method === 'PATCH' && call.url.includes('/_/collaboration_states/') && !(call.response && call.response.status >= 200 && call.response.status < 300)

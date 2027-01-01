@@ -4155,6 +4155,32 @@ describe('Keep mine as the window\'s typing', () => {
     expect([second, window.session.conflict.value, window.text(), server.text(room())]).toEqual(['again Restored', undefined, 'again mine Restored', 'again mine Restored'])
   })
 
+  test('Keep mine makes what the keys held through the lock erased, beside the words it puts back', async () => {
+    const window = await sessionWindow()
+    window.type('big ')
+    await window.settle()
+    const prior = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    server.lock(room())
+    await window.settle()
+    window.ports.held.mockImplementationOnce((copy: Y.Doc) => {
+      const words = new Y.Doc()
+      Y.applyUpdate(words, Y.encodeStateAsUpdate(copy))
+      ;((words.getXmlFragment('default').get(0) as Y.XmlElement).get(0) as Y.XmlText).delete(5, 4)
+      return { text: 'mine Hello', words, typed: true }
+    })
+    const before = server.save(room())
+    server.set(room(), 'big Hello')
+    server.unlock(room(), { saved: prior, prior: before, notice: 'Restored by Ann' })
+    await window.settle()
+
+    await window.session.keepMine()
+    await window.settle()
+
+    expect([window.text(), server.text(room())]).toEqual(['mine Hello', 'mine Hello'])
+  })
+
   test('Keep mine chosen while a rejoin waits for its hello runs once the rejoin is decided, against the fresh doc', async () => {
     const window = await conflicted()
     const hello = server.answer.hello

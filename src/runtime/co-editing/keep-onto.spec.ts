@@ -7,7 +7,7 @@ import { afterOp } from './after-op'
 import type { Lost } from './after-op'
 import { copyOf, copyAt } from './copy'
 import { minus } from './delete-sets'
-import { KEEP_ORIGIN, keepInto, shownLost } from './keep-onto'
+import { KEEP_ORIGIN, keepInto, keysErasing, shownLost } from './keep-onto'
 import type { Keeping } from './keep-onto'
 import { ownChanges } from './own-changes'
 import type { OwnChanges } from './own-changes'
@@ -51,7 +51,7 @@ function textWorld(...blocks: Node[]) {
     const atLock = Y.encodeStateVector(room.doc)
     edit(node)
     window.down()
-    const ports = { lockInput: vi.fn(), held: (doc: Y.Doc) => ({ text: '', words: held(doc), typed: false }), unlockInput: vi.fn(), clearUndo: vi.fn(), focused: () => false }
+    const ports = { lockInput: vi.fn(), held: keysErasing((doc: Y.Doc) => ({ text: '', words: held(doc), typed: false })), unlockInput: vi.fn(), clearUndo: vi.fn(), focused: () => false }
     return afterOp({ copy, own: window.own, changed: true, sv: Y.encodeStateVector(room.doc), edit: Y.encodeStateAsUpdate(room.doc, atLock), base, prior, ports: ports as never })!
   }
 
@@ -430,7 +430,10 @@ describe('Keep mine as the window\'s own typing', () => {
     expect([kept, window.text(), world.room.text()]).toEqual([true, 'Bob Hello mine', 'Bob Hello mine'])
   })
 
-  test('an erasure the message\'s words hold that the live text never had isn\'t made by Keep mine', () => {
+  test.each([
+    ['held keys made', true, 'Hello mine'],
+    ['no held key made', false, 'Hello there mine'],
+  ])('an erasure the message\'s words hold that the live text never had, %s, is made by Keep mine: %s', (_, byKeys, expected) => {
     const world = textWorld(P('Hello'))
     const window = world.windowOn()
     typeAt(window.doc, 0, 5, ' there')
@@ -442,10 +445,79 @@ describe('Keep mine as the window\'s own typing', () => {
     const words = copyOf(shown.words)
     words.clientID = 7001
     textIn(words).delete(5, 6)
+    const erased = minus(Y.snapshot(words).ds, Y.snapshot(shown.words).ds)
 
-    const kept = world.keep(window, { ...shown, words })
+    const kept = world.keep(window, { ...shown, words, ...(byKeys && { erased }) })
 
-    expect([kept, window.text(), world.room.text()]).toEqual([true, 'Hello there mine', 'Hello there mine'])
+    expect([kept, window.text(), world.room.text()]).toEqual([true, expected, expected])
+  })
+
+  test('keys held through a lock that press Enter split the paragraph once at Keep mine, its end never twice', () => {
+    const world = textWorld(P('Hello'))
+    const window = world.windowOn()
+    const saved = saveOf(world.room.doc)
+    window.set(D(P('Hello world')))
+    window.up()
+    const enter = (doc: Y.Doc) => {
+      const words = copyOf(doc)
+      peer(undefined, undefined, words).set(D(P('Hel'), P('lo world')))
+      return words
+    }
+    const shown = world.opOn(window, D(P('Hello')), saved, enter)
+
+    const kept = world.keep(window, shown)
+
+    expect([kept, window.text(), world.room.text()]).toEqual([true, 'Hel lo world', 'Hel lo world'])
+  })
+
+  test('keys held through a lock that erase a saved word beside the window\'s lost words erase it at Keep mine and put the lost words back', () => {
+    const world = textWorld(P('Hello'))
+    const window = world.windowOn()
+    typeAt(window.doc, 0, 5, ' big')
+    window.up()
+    const saved = saveOf(world.room.doc)
+    typeAt(window.doc, 0, 9, ' mine')
+    window.up()
+    const backspace = (doc: Y.Doc) => {
+      const words = copyOf(doc)
+      textIn(words).delete(5, 4)
+      return words
+    }
+    const shown = world.opOn(window, doc => textIn(doc).delete(9, 5), saved, backspace)
+
+    const kept = world.keep(window, shown)
+
+    expect([kept, window.text(), world.room.text()]).toEqual([true, 'Hello mine', 'Hello mine'])
+  })
+
+  test.each([
+    ['its end on letters a change kept from another word, goes after that word', 'w2 w7', 5, ' w9', 'w8 w9'],
+    ['its start on letters a change kept from another word, goes before that word', 'w2 w5', 3, 'w9 ', 'w9 w8'],
+  ])('a lost word put back with %s', (_, room, at, typed, expected) => {
+    const world = textWorld(P(room))
+    const window = world.windowOn()
+    const saved = saveOf(world.room.doc)
+    typeAt(window.doc, 0, at, typed)
+    window.up()
+    const shown = world.opOn(window, D(P('w8')), saved)
+
+    const kept = world.keep(window, shown)
+
+    expect([kept, window.text(), world.room.text()]).toEqual([true, expected, expected])
+  })
+
+  test('letters typed inside a word a change rewrote offer Copy and Use theirs, and the doc is unchanged', () => {
+    const world = textWorld(P('abcd'))
+    const window = world.windowOn()
+    const saved = saveOf(world.room.doc)
+    typeAt(window.doc, 0, 2, 'XY')
+    window.up()
+    const shown = world.opOn(window, D(P('abzd')), saved)
+    const before = stateOf(window.doc)
+
+    const kept = world.keep(window, shown)
+
+    expect([kept, same(before, stateOf(window.doc)), window.text()]).toEqual([false, true, 'abzd'])
   })
 
   test('a text whose history was rebuilt offers Copy and Use theirs', () => {
