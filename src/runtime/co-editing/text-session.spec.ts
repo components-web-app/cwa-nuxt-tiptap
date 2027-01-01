@@ -2825,6 +2825,42 @@ describe('Keep mine after a Delete seen on rejoining', () => {
     expect([shown, Y.decodeUpdate(Y.encodeStateAsUpdate(owner(), before)).structs.length, server.text(room())]).toEqual([{ text: 'llo there', notice: DELETED }, 0, 'llo there'])
   })
 
+  test('keys held through a lock that erased a word the live text keeps, on a rejoin after a Delete while away, erase it once at Keep mine beside the own typing', async () => {
+    server.room(room()).owner.set(D(P('Hello there')), 'seed')
+    const window = await sessionWindow()
+    unsent(window, ' mine', 11)
+    window.ports.held.mockImplementation((copy: Y.Doc) => {
+      const words = new Y.Doc()
+      Y.applyUpdate(words, Y.encodeStateAsUpdate(copy))
+      lineIn(words).delete(5, 6)
+      return { text: 'Hello mine', words, typed: true }
+    })
+    server.lock(room())
+    window.type('held ')
+    await window.settle()
+    server.socket().drop()
+    server.state.running = undefined
+    deleteWhileAway(D(P('Hello there')))
+    server.socket().back()
+    await window.settle(HELLO_MS)
+    const shown = window.session.conflict.value
+
+    await window.session.keepMine()
+    await window.settle()
+
+    expect([shown, server.text(room())]).toEqual([{ text: 'Hello mine', notice: DELETED }, 'Hello mine'])
+  })
+
+  test('own letters typed inside a word someone else\'s Delete rewrote are shown, and kept, inside the live word put in its place', async () => {
+    const window = await away({ live: D(P('Help')), offline: window => window.type('XY', 4) })
+    const shown = window.session.conflict.value
+
+    await window.session.keepMine()
+    await window.settle()
+
+    expect([shown, window.session.conflict.value, server.text(room())]).toEqual([{ text: 'HelXYp', notice: DELETED }, undefined, 'HelXYp'])
+  })
+
   async function deletedWhileConnected(type: (window: SessionWindow) => void, live: string[] = ['Live'], held = '') {
     const window = await sessionWindow()
     const socket = server.socket()
@@ -3369,6 +3405,30 @@ describe('the conflict message', () => {
     await window.settle()
 
     expect([shown, server.text(room())]).toEqual(['held mine Hello', 'held mine Hello'])
+  })
+
+  test('Keep mine on the message a rejoin shows after a lock expired makes what the keys held through it erased, once', async () => {
+    const window = await sessionWindow()
+    window.type('big ')
+    await window.settle()
+    server.state.base = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    window.ports.held.mockImplementation((copy: Y.Doc) => {
+      const words = new Y.Doc()
+      Y.applyUpdate(words, Y.encodeStateAsUpdate(copy))
+      ;((words.getXmlFragment('default').get(0) as Y.XmlElement).get(0) as Y.XmlText).delete(5, 4)
+      return { text: 'mine Hello', words, typed: true }
+    })
+    server.lock(room())
+    window.type('held ')
+    await window.settle(LOCK_EXPIRES_MS)
+    const shown = window.session.conflict.value?.text
+
+    await window.session.keepMine()
+    await window.settle()
+
+    expect([shown, server.text(room()), window.text()]).toEqual(['mine Hello', 'mine Hello', 'mine Hello'])
   })
 
   test('Use theirs drops the message, changes nothing and sends nothing', async () => {
