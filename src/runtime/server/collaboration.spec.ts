@@ -15,7 +15,7 @@ import * as encoding from 'lib0/encoding'
 import { Awareness, encodeAwarenessUpdate } from 'y-protocols/awareness'
 import * as syncProtocol from 'y-protocols/sync'
 import type { HocuspocusProvider } from '@hocuspocus/provider'
-import { REDIS_REASON, UNAPPLIED_REASON } from '../co-editing/shared-text'
+import { TRY_AGAIN_REASON, UNAPPLIED_REASON } from '../co-editing/shared-text'
 import type { Issued } from '../co-editing/shared-text'
 import { createGrants, GRANT_MS } from './access/grants'
 import type { GrantScope } from './access/grants'
@@ -195,7 +195,7 @@ describe('joining a text\'s one room', { timeout: 20_000 }, () => {
     const again = await world.open('session=a')
     await world.synced(again)
 
-    expect([first.refusedWith, texts.toHtml(again.document)]).toEqual([REDIS_REASON, '<p>Start</p>'])
+    expect([first.refusedWith, texts.toHtml(again.document)]).toEqual([TRY_AGAIN_REASON, '<p>Start</p>'])
   })
 
   test('37: a window joining a gen older than its text\'s row is told the row\'s gen and closed', async () => {

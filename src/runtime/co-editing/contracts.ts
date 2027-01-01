@@ -65,6 +65,7 @@ export interface TextSessionDeps {
   build: (join: Join, focus: boolean) => void
   textOf: (doc: Y.Doc) => string
   copy?: (text: string) => Promise<void> | void
+  random?: () => number
 }
 
 export interface TextSession {

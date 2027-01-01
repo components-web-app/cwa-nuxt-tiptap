@@ -9,7 +9,7 @@ import type { Node } from '@tiptap/pm/model'
 import { KEEPLESS_MESSAGE } from './conflict'
 import { minus } from './delete-sets'
 import { DELETED_SINCE, encodeMessage, MISSED_AN_OP, UNPLACED } from './protocol'
-import { REDIS_REASON, UNAPPLIED_REASON } from './shared-text'
+import { TRY_AGAIN_REASON, UNAPPLIED_REASON } from './shared-text'
 import { closeTabSocket, holdSynced } from './socket'
 import { COVER_MS, HELLO_MS, JOIN_MS, LOCK_EXPIRES_MS, REFUSED_MESSAGE, UNREACHABLE_MESSAGE } from './text-session'
 import { wrapperFor } from './wrap'
@@ -1147,8 +1147,8 @@ describe('a server closing one session', () => {
     expect([refused, window.session.refused.value, server.open()]).toEqual([[true, { text: 'mine Hello', copyOnly: true }, [['failed', REFUSED_MESSAGE]], []], false, [room()]])
   })
 
-  test('a join refused as Redis lost joins again, more slowly each time, and is never refused for good', async () => {
-    server.answer.deny.push(REDIS_REASON, REDIS_REASON)
+  test('a join refused to be tried again, as Redis lost or the API unanswering, joins again, more slowly each time, and is never refused for good', async () => {
+    server.answer.deny.push(TRY_AGAIN_REASON, TRY_AGAIN_REASON)
     const window = await sessionWindow()
     const backingOff = [server.providers.length, server.open()]
     await window.settle(1000)
@@ -1432,6 +1432,37 @@ describe('the editor IDs a join names', () => {
     await window.settle(2000)
 
     expect([first, before, server.asks.length, window.builds.length, window.session.refused.value]).toEqual([2, 2, 4, 1, false])
+  })
+
+  test('a join whose ID can\'t be had waits up to half as long again as each slower ask, by its own draw, so windows closed together ask apart', async () => {
+    server.issuing.answers.push('unreachable', 503, 'unreachable')
+    const draws = [0.5, 0.25]
+    const window = await sessionWindow({ random: () => draws.shift() ?? 0 })
+    await window.settle(1249)
+    const before = server.asks.length
+    await window.settle(1)
+    const second = server.asks.length
+    await window.settle(2249)
+    const beforeThird = server.asks.length
+    await window.settle(1)
+
+    expect([before, second, beforeThird, server.asks.length, window.builds.length]).toEqual([2, 3, 3, 4, 1])
+  })
+
+  test('a join refused again and again, each ask and join taking 10 s, keeps waiting its longest once it has slowed to that, however long its draws make each wait', async () => {
+    server.answer.deny.push(...Array(20).fill(TRY_AGAIN_REASON))
+    server.answer.takes = 10_000
+    server.issuing.takes = 10_000
+    const window = await sessionWindow({ random: () => 1 })
+    const asked: number[] = []
+    for (let at = 0; at < 600; at++) {
+      const before = server.asks.length
+      await window.settle(1000)
+      server.asks.length > before && asked.push(at)
+    }
+    const gaps = asked.slice(1).map((at, index) => at - asked[index]!)
+
+    expect(gaps.slice(-3)).toEqual([65, 65, 65])
   })
 
   test('a join whose ID can\'t be had for minutes, each ask taking a moment, asks at most once each 30 s once it has slowed to that', async () => {

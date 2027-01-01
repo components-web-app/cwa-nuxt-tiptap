@@ -10,7 +10,7 @@ import type { Text } from '../owner/names'
 import { MISDIRECTED } from '../linking/relay-write'
 import type { Answer } from '../linking/relay-write'
 import { createGrants, GRANT_MS } from '../access/grants'
-import { pairOf as pairFor, REDIS_REASON, UNAPPLIED_REASON } from '../../co-editing/shared-text'
+import { pairOf as pairFor, TRY_AGAIN_REASON, UNAPPLIED_REASON } from '../../co-editing/shared-text'
 import { createAuth } from './auth'
 import type { Person } from './sessions'
 
@@ -26,19 +26,20 @@ function world({ limit = 300, claim = (_: number) => true, status, refused = () 
   const textAccess = createTextAccess(async () => status === undefined ? real : async () => status instanceof Error ? Promise.reject(status) : { status, headers: {} })
   const letIn: Person[] = []
   const claimed: number[] = []
+  const logged: [string, unknown][] = []
   const auth = createAuth({
     textAccess,
     joins: createJoinThrottle({ limit, windowMs: 60_000 }),
     claim: id => (claimed.push(id), claim(id)),
     letIn: person => letIn.push(person),
     known: () => false,
-    log: () => {},
+    log: (event, fields) => void logged.push([event, fields]),
     grants,
     refused,
     now: () => NOW,
   })
   const join = (cookie = 'session=a', token = pairOf(), documentName = roomOf(), host = HOST) => auth({ requestHeaders: new Headers({ 'cookie': cookie, 'x-forwarded-host': host }), documentName, context: { address: '127.0.0.1' }, token })
-  return { fake, join, letIn, claimed }
+  return { fake, join, letIn, claimed, logged }
 }
 
 describe('letting a window in', () => {
@@ -144,14 +145,14 @@ describe('a window\'s editor IDs, named in its join\'s token with their grants',
 
 describe('a join the API can\'t answer for', () => {
   test.each([
-    ['a server error', 502],
-    ['no answer in time, or no network', 0],
-    ['an error on the way', new Error('down')],
-  ])('with %s is closed to be tried again, and nobody is let in', async (_, status) => {
-    const { join, letIn } = world({ status })
+    ['a server error', 502, { status: 502, cause: 'api' }],
+    ['no answer in time, or no network', 0, { status: 0, cause: 'api' }],
+    ['an error on the way', new TypeError('down'), { status: 0, cause: 'TypeError' }],
+  ])('with %s is closed to be tried again with the reason every page already rejoins on, and nobody is let in, with the cause in the log', async (_, status, logged) => {
+    const made = world({ status })
 
-    await expect(join()).rejects.toMatchObject({ reason: REDIS_REASON })
-    expect(letIn).toEqual([])
+    await expect(made.join()).rejects.toMatchObject({ code: 1013, reason: 'cwa:redis', message: 'cwa:redis' })
+    expect([made.letIn, made.logged]).toEqual([[], [['join-failed', logged]]])
   })
 
   test.each([
@@ -171,7 +172,7 @@ describe('a join the API can\'t answer for', () => {
     await join().catch(() => {})
     fake.api.users['session=a'] = USER
 
-    await expect(join()).rejects.toMatchObject({ reason: REDIS_REASON })
+    await expect(join()).rejects.toMatchObject({ reason: TRY_AGAIN_REASON })
   })
 })
 
