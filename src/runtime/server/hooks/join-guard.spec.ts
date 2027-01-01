@@ -89,7 +89,7 @@ describe('the join guard', () => {
 
     await window.send(authFrame('s1'), updateFrame('s1', typed('away')))
 
-    expect([world.text('a'), window.closes('s1')]).toEqual(['', [SESSION_CLOSES.redis.reason]])
+    expect([world.text('a'), window.closes('s1')]).toEqual(['', [SESSION_CLOSES.tryAgain.reason]])
   })
 
   test('asks Redis once per session, however many messages it sends', async () => {

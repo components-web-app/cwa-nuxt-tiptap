@@ -228,6 +228,6 @@ describe('a room whose remembered gen Redis cannot read', () => {
 
     const refused = await world.start().then(() => undefined, (error: { reason?: string }) => error.reason)
 
-    expect([refused, world.relay.leave.mock.calls.length, world.loaded()]).toEqual([SESSION_CLOSES.redis.reason, 1, 'pending'])
+    expect([refused, world.relay.leave.mock.calls.length, world.loaded()]).toEqual([SESSION_CLOSES.tryAgain.reason, 1, 'pending'])
   })
 })

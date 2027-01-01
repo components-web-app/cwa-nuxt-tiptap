@@ -148,10 +148,10 @@ describe('a join the API can\'t answer for', () => {
     ['a server error', 502, { status: 502, cause: 'api' }],
     ['no answer in time, or no network', 0, { status: 0, cause: 'api' }],
     ['an error on the way', new TypeError('down'), { status: 0, cause: 'TypeError' }],
-  ])('with %s is closed to be tried again, naming no Redis, and nobody is let in, with the cause in the log', async (_, status, logged) => {
+  ])('with %s is closed to be tried again with the reason every page already rejoins on, and nobody is let in, with the cause in the log', async (_, status, logged) => {
     const made = world({ status })
 
-    await expect(made.join()).rejects.toMatchObject({ code: 1013, reason: TRY_AGAIN_REASON, message: TRY_AGAIN_REASON })
+    await expect(made.join()).rejects.toMatchObject({ code: 1013, reason: 'cwa:redis', message: 'cwa:redis' })
     expect([made.letIn, made.logged]).toEqual([[], [['join-failed', logged]]])
   })
 

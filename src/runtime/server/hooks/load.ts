@@ -55,7 +55,7 @@ export function createLoad({ server, clock, blobs, remembered, siteOf }: { serve
     for (let tries = 1; ; tries++) {
       const floor = await remembered(context.text).catch(() => {
         relay.leave(context.loader!)
-        throw closeError(SESSION_CLOSES.redis)
+        throw closeError(SESSION_CLOSES.tryAgain)
       })
       const read = await targetRow(fetch, blobs, context)
       if (ended) {
