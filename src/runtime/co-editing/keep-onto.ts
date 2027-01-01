@@ -1,4 +1,4 @@
-// Keep mine as the window's own typing: a message's own lost words, as the words shown with them visible, or none when any can't show, and, at Keep mine, worked out on a copy first, any own update the room never got, put in under its own IDs, then the same typing on the live doc as the window's own, under the editor's own ID, of each lost word and held key, typed under the words' own ID, at its place among the items the text shows now, found by item and never by string, with the words' marks and attributes, touching nothing anyone typed or erased, or nothing at all when the words hold typing under any other ID the text lacks, as after its history was rebuilt, when anything to put back stands in something the text removed, would land deleted, doesn't fit the schema, or needs an editor ID the join doesn't name.
+// Keep mine as the window's own typing: a message's own lost words, as the words shown with them visible, or none when any can't show, and, at Keep mine, worked out on a copy first, any own update the room never got, put in under its own IDs, then, unless the live doc changed meanwhile, the same typing on the live doc as the window's own, under the editor's own ID, of each lost word and held key, typed under the words' own ID, at its place among the items the text shows now, found by item and never by string, with the words' marks and attributes, touching nothing anyone typed or erased, or nothing at all when the words hold typing under any other ID the text lacks, as after its history was rebuilt, when anything to put back stands in something the text removed, would land deleted, doesn't fit the schema, or needs an editor ID the join doesn't name.
 import * as Y from 'yjs'
 import { copyAt, copyOf } from './copy'
 import { anyDeleted, below, minus, overlap, rangesOf, union } from './delete-sets'
@@ -285,8 +285,9 @@ export function keepInto(live: Y.Doc, keeping: Keeping, deps: KeepDeps) {
   const room = copyOf(live, ...own ? [own] : [])
   const typing = worked(live, room, keeping, deps)
   own && typing && Y.applyUpdate(live, own, KEEP_ORIGIN)
-  typing && typeIn(typing, live, KEEP_ORIGIN)
+  const still = !!typing && Y.equalSnapshots(Y.snapshot(live), Y.snapshot(room))
+  still && typeIn(typing!, live, KEEP_ORIGIN)
   typing && ended(typing)
   room.destroy()
-  return !!typing
+  return still
 }

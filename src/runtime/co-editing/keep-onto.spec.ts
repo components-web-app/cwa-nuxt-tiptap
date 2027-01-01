@@ -7,7 +7,7 @@ import { afterOp } from './after-op'
 import type { Lost } from './after-op'
 import { copyOf, copyAt } from './copy'
 import { minus } from './delete-sets'
-import { keepInto, shownLost } from './keep-onto'
+import { KEEP_ORIGIN, keepInto, shownLost } from './keep-onto'
 import type { Keeping } from './keep-onto'
 import { ownChanges } from './own-changes'
 import type { OwnChanges } from './own-changes'
@@ -346,6 +346,26 @@ describe('Keep mine as the window\'s own typing', () => {
     const kept = world.keep(window, { words, lost: shown.lost })
 
     expect([kept, window.text(), world.room.text()]).toEqual([true, 'Live kept words and Bob\'s', 'Live kept words and Bob\'s'])
+  })
+
+  test('a Keep mine whose own update, once in, sets off a change to the live text before its words go in puts in no words, so its message is shown again with Copy and Use theirs only', () => {
+    const world = textWorld(P('Live'), P('Draft'))
+    const old = world.windowOn(100)
+    old.set(D(P('Live mine'), P('Draft')))
+    world.edit(D(P('Live')))
+    const fresh = world.windowOn(200, world.room.doc, old.own)
+    const based = rebase({ last: old.doc, fresh: fresh.doc, own: fresh.own })
+    const shown = shownLost(based.onto, Y.createDeleteSet())
+    let changed = false
+    fresh.doc.on('afterTransaction', (transaction: Y.Transaction) => {
+      transaction.origin === KEEP_ORIGIN && !changed && (changed = true) && textIn(fresh.doc).insert(0, 'x')
+    })
+    const typed: string[] = []
+    fresh.doc.on('afterTransaction', (transaction: Y.Transaction) => transaction.local && transaction.origin === KEEP_ORIGIN && typed.push(fresh.text()))
+
+    const kept = world.keep(fresh, { ...shown, own: based.own })
+
+    expect([kept, typed]).toEqual([false, []])
   })
 
   test('own typing the room never got goes in under its own IDs, and its late arrival changes nothing', () => {
