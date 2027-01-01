@@ -1,8 +1,8 @@
-// Makes an operation's change as one transaction through the text's room entry, taking out again any copies it puts back that it is told to, in the text's room or in a copy of it to go into the room once saved, takes in that same step what the unlock carries and the save needs, and credits it to nobody, or to whoever chose it, and saves it: a row write when it holds its target's stored text, in whatever form the API stored it, a copy's taken as saved unless that write was refused, otherwise a save as someone who typed.
+// Makes an operation's change as one transaction through the text's room entry, taking out again any copies it puts back that it is told to, in the text's room or in a copy of it to go into the room once saved, written under an ID below every issued one, takes in that same step what the unlock carries and the save needs, and credits it to nobody, or to whoever chose it, and saves it: a row write when it holds its target's stored text, in whatever form the API stored it, a copy's taken as saved unless that write was refused, otherwise a save as someone who typed.
 import * as Y from 'yjs'
 import type { Fresh, Html, OwnerCore, SaveInput, SaveOutcome, Saved, Target } from '../owner/core'
 import type { Holder } from '../saving/proxy'
-import { forkOf } from '../text/fork'
+import { belowIssued, forkOf } from '../text/fork'
 import { changeOf } from '../saving/contributors'
 import { below } from '../../co-editing/delete-sets'
 import type { DeleteSet } from '../../co-editing/delete-sets'
@@ -54,7 +54,7 @@ function editIn(core: OwnerCore, into: { doc: Y.Doc }, change: Change, from: Uin
 export const applyEdit = (core: OwnerCore, change: Change, from: Uint8Array, user?: string) => editIn(core, core.room(), change, from, user)
 
 export function forkEdit(core: OwnerCore, change: Change, from: Uint8Array, user?: string) {
-  const fork = forkOf(core.room().doc)
+  const fork = forkOf(core.room().doc, belowIssued(core.room().doc))
   const edited = editIn(core, { doc: fork }, change, from, user)
   fork.destroy()
   return edited

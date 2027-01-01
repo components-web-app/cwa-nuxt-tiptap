@@ -1,18 +1,20 @@
-// The typed messages between a window, its relay and a text's owner, why a typist's typing is taken out, the reasons a Keep mine that missed an op or started late fails with, the record a hello keeps of each recent Delete, their encoding as text with Yjs bytes in base64, and what a count in one is.
+// The typed messages between a window, its relay and a text's owner, why a typist's typing is taken out, the reasons a Keep mine that missed an op, came before a Delete since, can't go in or started late fails with, the record a hello keeps of each recent Delete, their encoding as text with Yjs bytes in base64, and what a count in one is.
 export type Operation
   = | { kind: 'publish', iri: string, targetIri: string, at?: string }
     | { kind: 'delete', iri: string, targetIri: string }
     | { kind: 'restore', iri: string, targetIri: string }
-    | { kind: 'keep', room: string, update: Uint8Array, seen: Uint8Array, onto?: Uint8Array }
+    | { kind: 'keep', room: string, update: Uint8Array, seen: Uint8Array, onto?: Uint8Array, own?: Uint8Array, at?: number }
 
 export const MISSED_AN_OP = 'missed an op'
+export const DELETED_SINCE = 'deleted since'
+export const UNPLACED = 'unplaced'
 export const LATE = 'late'
 
 export type RefuseWhy = 'refused' | 'unconfirmed'
 
 export type RequestKind = 'read' | 'rows' | 'write' | 'writeRow' | 'createRow' | 'history'
 
-export interface DeletedAt { ops: number, opId: string, notice?: string }
+export interface DeletedAt { ops: number, opId: string, notice?: string, saved?: Uint8Array, removed?: Uint8Array, undone?: true }
 
 export interface Messages {
   fromWindow:
@@ -41,7 +43,7 @@ export interface Messages {
     | { type: 'start', term: number, server: string, conn: string, person: string, user: string, opId: string, op: Operation }
     | { type: 'go', term: number, opId: string }
     | { type: 'fail', term: number, opId: string, reason: string }
-    | { type: 'done', term: number, server: string, opId: string, ok: boolean, person: string }
+    | { type: 'done', term: number, server: string, opId: string, ok: boolean, person: string, left?: true }
     | { type: 'refused', term: number, server: string, conn: string, room: string, clientIds: number[], undo: Uint8Array, seen: Uint8Array, change: Uint8Array, copies: number[], why?: RefuseWhy }
     | { type: 'barred', term: number, person: string }
     | { type: 'here', term: number, server: string, conns: Record<string, string> }
@@ -89,7 +91,7 @@ const shapes: { [H in Hop]: Record<string, Shape> } = {
     start: { term: 'count', server: 'text', conn: 'text', person: 'text', user: 'text', opId: 'text', op: 'op' },
     go: { term: 'count', opId: 'text' },
     fail: { term: 'count', opId: 'text', reason: 'text' },
-    done: { term: 'count', server: 'text', opId: 'text', ok: 'flag', person: 'text' },
+    done: { term: 'count', server: 'text', opId: 'text', ok: 'flag', person: 'text', left: 'flag?' },
     refused: { term: 'count', server: 'text', conn: 'text', room: 'text', clientIds: 'counts', undo: 'bytes', seen: 'bytes', change: 'bytes', copies: 'counts', why: 'text?' },
     barred: { term: 'count', person: 'text' },
     here: { term: 'count', server: 'text', conns: 'textsBy' },
@@ -109,10 +111,10 @@ const operations: Record<Operation['kind'], Shape> = {
   publish: { iri: 'text', targetIri: 'text', at: 'text?' },
   delete: { iri: 'text', targetIri: 'text' },
   restore: { iri: 'text', targetIri: 'text' },
-  keep: { room: 'text', update: 'bytes', seen: 'bytes', onto: 'bytes?' },
+  keep: { room: 'text', update: 'bytes', seen: 'bytes', onto: 'bytes?', own: 'bytes?', at: 'count?' },
 }
 
-const deletedAt: Shape = { ops: 'count', opId: 'text', notice: 'text?' }
+const deletedAt: Shape = { ops: 'count', opId: 'text', notice: 'text?', saved: 'bytes?', removed: 'bytes?' }
 
 const REQUESTS: RequestKind[] = ['read', 'rows', 'write', 'writeRow', 'createRow', 'history']
 const BASE64 = /^(?:[A-Z0-9+/]{4})*(?:[A-Z0-9+/]{2}==|[A-Z0-9+/]{3}=)?$/i

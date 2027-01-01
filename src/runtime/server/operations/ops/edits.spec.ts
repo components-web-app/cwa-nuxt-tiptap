@@ -3,6 +3,7 @@ import * as Y from 'yjs'
 import { applyUnlock, deleteDraft, docOf, DRAFT, LIVE, restore, ROOM, texts } from '../../../../../test/utils/ops-core'
 import type { OpsWorld } from '../../../../../test/utils/ops-core'
 import { ready } from '../../../../../test/utils/ops-run'
+import { minus } from '../../../co-editing/delete-sets'
 
 function onDraft() {
   const made = ready({ draft: DRAFT, html: '<p>Draft words</p>', servers: ['a', 'b'] })
@@ -49,7 +50,7 @@ describe('delete draft', () => {
     world.start(deleteDraft())
     await world.advance(2000)
 
-    expect([atGo, world.of('go'), world.html(), world.room.target.iri, world.of('fail').length]).toEqual([[], [], '<p>Draft words</p>', DRAFT, 1])
+    expect([atGo, world.of('go'), world.html(), world.room.target.iri, world.of('fail').length, world.core.deletes()]).toEqual([[], [], '<p>Draft words</p>', DRAFT, 1, []])
   })
 
   test('of a component that is gone never writes a row or asks for the delete', async () => {
@@ -95,53 +96,189 @@ describe('delete draft', () => {
   })
 
   test('that deleted the draft says so in its unlock, and the pipeline keeps at which op count, which op it was and its notice, for the hellos after, so the tab that started it knows it as its own', async () => {
-    const { world, pipeline, unlocked } = deleting()
+    const { world, unlocked } = deleting()
     world.start(deleteDraft(), { opId: 'tab-op' })
     await world.advance(2000)
 
-    expect([unlocked()?.deleted, pipeline.deletes, unlocked()?.ops]).toEqual([true, [{ ops: unlocked()!.ops, opId: 'tab-op', notice: 'Deleted by Ann' }], 1])
+    expect([unlocked()?.deleted, world.core.deletes(), unlocked()?.ops]).toEqual([true, [{ ops: unlocked()!.ops, opId: 'tab-op', notice: 'Deleted by Ann', saved: expect.any(Uint8Array), removed: expect.any(Uint8Array) }], 1])
+  })
+
+  test('is kept, with its notice, before it writes the live version\'s row and asks for the delete, so every row after holds it for a server that takes the text next', async () => {
+    const { world, unlocked } = deleting()
+    world.start(deleteDraft(), { opId: 'tab-op' })
+    await world.advance(2000)
+    const kept = { ops: unlocked()!.ops, opId: 'tab-op', saved: expect.any(Uint8Array) }
+
+    expect(world.writes.map(({ deletes }) => deletes)).toEqual([[{ ...kept, notice: 'Deleted' }], [{ ...kept, notice: 'Deleted by Ann', removed: expect.any(Uint8Array) }]])
+  })
+
+  test('is kept with what its own edit removed, and nothing erased before it, in the row its save writes, so a window that never heard it end can tell those words from ones others erased', async () => {
+    const { world } = deleting()
+    world.peers.get('a')!.type('<p>Draft word</p>')
+    world.start(deleteDraft(), { opId: 'tab-op' })
+    await world.advance(2000)
+    const [prior, after] = [world.writes[0]!, world.writes.at(-1)!].map(({ y }) => Y.snapshot(docOf(y)))
+    const removed = after && world.writes.at(-1)?.deletes?.[0]?.removed
+
+    expect([removed && Y.decodeSnapshot(removed).ds, world.core.deletes()[0]?.removed, texts.toHtml(docOf(world.writes[0]!.y))]).toEqual([minus(after!.ds, prior!.ds), removed, '<p>Draft word</p>'])
+  })
+
+  test('is named by the person the history names once the draft is deleted, never the last one to save it', async () => {
+    const { world, unlocked } = onDraft()
+    world.state.history = 'Ben'
+    world.onGo = (opId, person) => {
+      world.api.delete(DRAFT)
+      world.state.history = 'Ann'
+      world.done(opId, true, person)
+    }
+    world.start(deleteDraft(), { opId: 'tab-op' })
+    await world.advance(2000)
+
+    expect([unlocked()?.notice, world.core.deletes().map(({ notice }) => notice), world.writes.map(({ deletes }) => deletes?.map(({ notice }) => notice))]).toEqual(['Deleted by Ann', ['Deleted by Ann'], [['Deleted'], ['Deleted by Ann']]])
   })
 
   test.each([
-    ['whose module delete failed', (world: OpsWorld) => {
+    ['that holds the typing', false],
+    ['that changed nothing, though the room holds typing past it', true],
+  ])('is kept with the state its cut save held, %s, so a window that never heard it end can find its own words it removed', async (_case, nothing) => {
+    const { world } = deleting()
+    const before = Y.encodeStateVector(world.room.saved.snapshot.sv)
+    world.peers.get('a')!.type('<p>Draft words typed</p>')
+    nothing && (world.saving = async () => 'nothing')
+    world.start(deleteDraft())
+    await world.advance(2000)
+    const cut = world.saves.find(({ input }) => input.html?.includes('typed'))
+
+    expect(world.core.deletes().map(({ saved }) => saved)).toEqual([nothing ? before : Y.encodeStateVector(Y.decodeSnapshot(cut!.input.snapshot).sv)])
+  })
+
+  test.each([
+    ['whose module delete failed', [], (world: OpsWorld) => {
       world.onGo = (opId, person) => world.done(opId, false, person)
     }],
-    ['whose component went before its edit', (world: OpsWorld) => {
+    ['whose go went unanswered, so the draft may be gone,', ['op-1'], (world: OpsWorld) => {
+      world.onGo = () => {}
+    }],
+    ['whose component went before its edit', ['op-1'], (world: OpsWorld) => {
       world.onGo = (opId, person) => {
         world.api.delete(DRAFT)
         world.api.delete(LIVE)
         world.done(opId, true, person)
       }
     }],
-  ])('%s never says it deleted the draft', async (_case, arrange) => {
-    const { world, pipeline, unlocked } = onDraft()
+  ])('%s never says it deleted the draft, and names the Delete in its hello only if the draft may be gone', async (_case, named, arrange) => {
+    const { world, unlocked } = onDraft()
     arrange(world)
     world.start(deleteDraft())
-    await world.advance(2000)
+    await world.advance(40_000)
 
-    expect([world.of('unlock').length, unlocked()?.deleted, pipeline.deletes]).toEqual([1, undefined, []])
+    expect([world.of('unlock').length, unlocked()?.deleted, world.core.deletes().map(({ opId }) => opId)]).toEqual([1, undefined, named])
+  })
+
+  test.each([
+    ['the module refused', (world: OpsWorld) => {
+      world.onGo = (opId, person) => world.done(opId, false, person)
+    }],
+    ['its live row write came back unknown', (world: OpsWorld) => {
+      const write = world.core.writeRow
+      world.core.writeRow = async () => {
+        world.core.writeRow = write
+        return 'unknown'
+      }
+    }],
+  ])('a Delete %s writes the live version\'s row again, naming it undone', async (_case, arrange) => {
+    const { world } = onDraft()
+    arrange(world)
+    world.start(deleteDraft())
+    await world.advance(40_000)
+
+    expect([world.writes.at(-1)?.iri, world.writes.at(-1)?.deletes?.map(({ opId, undone }) => [opId, !!undone]), world.core.deletes()]).toEqual([LIVE, [['op-1', true]], []])
+  })
+
+  test.each([
+    ['once', 1, [LIVE, [['op-1', true]]], []],
+    ['again', 2, [LIVE, [['op-1', false]]], ['undone unwritten']],
+  ])('a refused Delete whose live row write naming it undone is refused %s reads the live version again and tries once more, and logs it when that fails too', async (_case, refusals, last, logged) => {
+    const { world } = onDraft()
+    world.onGo = (opId, person) => world.done(opId, false, person)
+    const write = world.core.writeRow
+    const fresh = world.core.fresh
+    const reads: string[] = []
+    let writes = 0
+    let left = refusals
+    world.core.fresh = (iri) => {
+      reads.push(iri)
+      return fresh(iri)
+    }
+    world.core.writeRow = async (...given) => {
+      writes++
+      return writes > 1 && left-- > 0 ? 'refused' : write(...given)
+    }
+    world.start(deleteDraft())
+    await world.advance(40_000)
+
+    expect([writes, reads.filter(iri => iri === LIVE).length, [world.writes.at(-1)?.iri, world.writes.at(-1)?.deletes?.map(({ opId, undone }) => [opId, !!undone])], world.logs.filter(({ event }) => event === 'undone unwritten').map(({ event }) => event)]).toEqual([3, 3, last, logged])
+  })
+
+  test('a refused Delete whose live version can\'t be read again to write its row naming it undone logs it', async () => {
+    const { world } = onDraft()
+    const fresh = world.core.fresh
+    world.onGo = (opId, person) => {
+      world.core.fresh = iri => iri === LIVE ? Promise.reject(new Error('read failed')) : fresh(iri)
+      world.done(opId, false, person)
+    }
+    world.start(deleteDraft())
+    await world.advance(40_000)
+
+    expect(world.logs.filter(({ event }) => event === 'undone unwritten').map(({ fields }) => fields?.written)).toEqual(['failed'])
+  })
+
+  test('a Delete whose window says it failed after the API deleted the draft is still named', async () => {
+    const { world } = onDraft()
+    world.onGo = (opId, person) => {
+      world.api.delete(DRAFT)
+      world.done(opId, false, person)
+    }
+    world.start(deleteDraft())
+    await world.advance(40_000)
+
+    expect(world.core.deletes().map(({ opId }) => opId)).toEqual(['op-1'])
+  })
+
+  test('eight Deletes the module refused after one that ran still leave the one that ran named', async () => {
+    const { world } = deleting()
+    world.start(deleteDraft(), { opId: 'ran' })
+    await world.advance(2000)
+    world.onGo = (opId, person) => world.done(opId, false, person)
+    for (const at of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      madeElsewhere(world, '<p>Draft again</p>')
+      world.start(deleteDraft(), { opId: `refused-${at}` })
+      await world.advance(40_000)
+    }
+
+    expect(world.core.deletes().map(({ opId }) => opId)).toEqual(['ran'])
   })
 
   test('a Publish or Restore after it keeps the op the draft was deleted at', async () => {
-    const { world, pipeline, unlocked } = deleting()
+    const { world, unlocked } = deleting()
     world.start(deleteDraft())
     await world.advance(2000)
-    const [at] = pipeline.deletes
+    const [at] = world.core.deletes()
     world.onGo = (opId, person) => world.done(opId, true, person)
     world.start(restore(), { opId: 'op-2' })
     await world.advance(2000)
 
-    expect([unlocked()?.deleted, pipeline.deletes, unlocked()!.ops > at!.ops]).toEqual([undefined, [{ ops: at!.ops, opId: 'op-1', notice: 'Deleted by Ann' }], true])
+    expect([unlocked()?.deleted, world.core.deletes(), unlocked()!.ops > at!.ops]).toEqual([undefined, [{ ops: at!.ops, opId: 'op-1', notice: 'Deleted by Ann', saved: expect.any(Uint8Array), removed: expect.any(Uint8Array) }], true])
   })
 
   test('the pipeline keeps the latest eight Deletes, oldest first, for the hellos after, so a window that missed a few hears of each', async () => {
-    const { world, pipeline } = deleting()
+    const { world } = deleting()
     for (const at of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
       world.start(deleteDraft(), { opId: `delete-${at}` })
       await world.advance(2000)
     }
 
-    expect([pipeline.deletes.map(({ opId }) => opId), pipeline.deletes.map(({ ops }) => ops)]).toEqual([[2, 3, 4, 5, 6, 7, 8, 9].map(at => `delete-${at}`), [2, 3, 4, 5, 6, 7, 8, 9]])
+    expect([world.core.deletes().map(({ opId }) => opId), world.core.deletes().map(({ ops }) => ops)]).toEqual([[2, 3, 4, 5, 6, 7, 8, 9].map(at => `delete-${at}`), [2, 3, 4, 5, 6, 7, 8, 9]])
   })
 
   test('then the next first edit never brings back the deleted draft\'s text (54, the server\'s side)', async () => {

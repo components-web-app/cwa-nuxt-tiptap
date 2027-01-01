@@ -12,7 +12,7 @@ import type { OwningServer } from '../../src/runtime/server/owner/server'
 import type { OwnerHooks } from '../../src/runtime/server/owner/owner'
 import type { CloseWhy, RelayHooks } from '../../src/runtime/server/relay/relay'
 import type { ApiFetch, ApiRequest, ApiResponse } from '../../src/runtime/server/owner/ports'
-import type { Messages } from '../../src/runtime/co-editing/protocol'
+import type { DeletedAt, Messages } from '../../src/runtime/co-editing/protocol'
 import { createFakeRedis } from './fake-redis'
 import { createFakeClock, settled } from './fake-clock'
 import { bodyOf, createFakeCwaApi, userOf } from './fake-cwa-api'
@@ -86,11 +86,11 @@ export function eraseFrom(doc: Y.Doc, count: number) {
   line && line.length && doc.transact(() => line.delete(Math.max(0, line.length - count), Math.min(count, line.length)))
 }
 
-export function rowFor(words: string[], { gen = 0, term = 1, lineage = 'l-1', server = 'old', ops = 0, version = 3, signedWith = blobs }: { gen?: number, term?: number, lineage?: string, server?: string, ops?: number, version?: number, signedWith?: TextBlobs } = {}) {
+export function rowFor(words: string[], { gen = 0, term = 1, lineage = 'l-1', server = 'old', ops = 0, deletes, version = 3, signedWith = blobs }: { gen?: number, term?: number, lineage?: string, server?: string, ops?: number, deletes?: DeletedAt[], version?: number, signedWith?: TextBlobs } = {}) {
   const doc = new Y.Doc()
   words.forEach(word => typeInto(doc, word))
   const htmlHash = texts.hash(texts.toHtml(doc))
-  return { state: signedWith.encode({ y: Y.encodeStateAsUpdate(doc), gen, lineage, term, server, ops }, htmlHash), htmlHash, version }
+  return { state: signedWith.encode({ y: Y.encodeStateAsUpdate(doc), gen, lineage, term, server, ops, deletes }, htmlHash), htmlHash, version }
 }
 
 export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () => ({}), relayHooks = () => ({}), unsigned = false, ...options }: FakeApiOptions & { servers?: string[], hooks?: (server: string) => OwnerHooks, relayHooks?: (server: string) => RelayHooks, unsigned?: boolean } = {}) {

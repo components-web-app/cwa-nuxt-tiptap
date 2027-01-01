@@ -1181,6 +1181,14 @@ describe('CwaTipTapEditor: the conflict message', () => {
 
     expect(buttons()).toEqual(['Copy'])
   })
+
+  test('Use theirs and Copy only, when the window\'s own words can\'t all go in', async () => {
+    const { session, buttons } = await locked()
+    session.conflict.value = { text: 'Hello mine', notice: 'Deleted by Ann', keepless: true }
+    await nextTick()
+
+    expect(buttons()).toEqual(['Use theirs', 'Copy'])
+  })
 })
 
 describe('CwaTipTapEditor: a text gone or out of reach', () => {

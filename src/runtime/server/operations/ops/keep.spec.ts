@@ -1,13 +1,14 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
-import { applyUnlock, createOpsWorld, docOf, DRAFT, LIVE, publish, restore, ROOM, texts } from '../../../../../test/utils/ops-core'
+import { applyUnlock, createOpsWorld, deleteDraft, docOf, DRAFT, LIVE, publish, restore, ROOM, texts } from '../../../../../test/utils/ops-core'
+import type { OpsWorld } from '../../../../../test/utils/ops-core'
 import { ready } from '../../../../../test/utils/ops-run'
 import { seedRandom } from '../../../../../test/utils/seeded-random'
 import { createPipeline } from '../pipeline'
-import { MISSED_AN_OP } from '../../../co-editing/protocol'
+import { DELETED_SINCE, MISSED_AN_OP, UNPLACED } from '../../../co-editing/protocol'
 import { ownChanges } from '../../../co-editing/own-changes'
 import { acceptedIfWhole } from '../../text/update-guard'
-import { newClientId } from '../../access/grants'
+import { ISSUED_FROM, newClientId } from '../../access/grants'
 
 function typeKeys(typist: { type: (html: string) => void }, before: string, keys: string, after: string) {
   ;[...keys].forEach((_, at) => typist.type(`<p>${before}${keys.slice(0, at + 1)}${after}</p>`))
@@ -18,6 +19,31 @@ const keepOf = (html: string, from: Uint8Array, seen = Y.encodeSnapshot(Y.snapsh
   copy.transact(() => texts.replace(copy, html))
   return { kind: 'keep' as const, room: ROOM, update: Y.encodeStateAsUpdate(copy), seen }
 }
+
+function ownOf(world: OpsWorld, html: string, from = Y.encodeStateAsUpdate(world.doc), clientId = newClientId()) {
+  const typed = docOf(from)
+  typed.clientID = clientId
+  typed.transact(() => texts.replace(typed, html))
+  return { typed, own: Y.encodeStateAsUpdate(typed, Y.encodeStateVector(docOf(from))) }
+}
+
+const drawn = vi.hoisted(() => ({ value: undefined as bigint | undefined }))
+
+vi.mock('../../text/fork', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../text/fork')>()
+  const bytes = (value: bigint) => {
+    let next = value
+    return () => {
+      const made = new Uint8Array(8)
+      new DataView(made.buffer).setBigUint64(0, next)
+      next = next === 0n ? 2n ** 64n - 1n : next - 1n
+      return made
+    }
+  }
+  return { ...actual, belowIssued: (doc: Y.Doc) => actual.belowIssued(doc, drawn.value === undefined ? undefined : bytes(drawn.value)) }
+})
+
+const seenIn = (world: OpsWorld) => Y.encodeSnapshot(Y.snapshot(world.doc))
 
 function onlyIn(after: Y.Snapshot, before: Y.Snapshot) {
   const ds = Y.createDeleteSet()
@@ -277,6 +303,156 @@ describe('keep mine', () => {
     expect([world.html(), world.of('fail')]).toEqual(['<p>Buying mine a house</p>', []])
   })
 
+  test('a keep with its window\'s own update puts only that update onto the text as it is now, so words others typed since stay, credited to the keeper', async () => {
+    const { world, unlocked } = ready({ html: '<p>Buying a house</p><p>Second</p>', servers: ['a', 'b'] })
+    const { own } = ownOf(world, '<p>Buying mine a house</p><p>Second</p>')
+    world.peers.get('a')!.type('<p>Buying a house</p><p>Second theirs</p>')
+    world.start({ ...keepOf('<p>Buying mine a house</p><p>Second</p>', world.room.saved.y), seen: seenIn(world), own }, { server: 'b', conn: 'b-keeper', user: '/_api/users/keeper' })
+    await world.advance(2000)
+
+    expect([world.html(), applyUnlock(world.peers.get('a')!.doc, unlocked()!), world.of('fail'), unlocked()?.notice, world.credits.filter(({ change }) => change.clients.length).map(({ user }) => user).at(-1)]).toEqual([
+      '<p>Buying mine a house</p><p>Second theirs</p>',
+      '<p>Buying mine a house</p><p>Second theirs</p>',
+      [],
+      'Ann kept their version',
+      '/_api/users/keeper',
+    ])
+  })
+
+  test('a keep with its window\'s own update, sent again once its first went in, changes nothing more', async () => {
+    const { world } = ready({ html: '<p>Buying a house</p>', servers: ['a', 'b'] })
+    const { own } = ownOf(world, '<p>Buying mine a house</p>')
+    const op = { ...keepOf('<p>Buying mine a house</p>', world.room.saved.y), own }
+    world.start({ ...op, seen: seenIn(world) }, { opId: 'keep-1', server: 'b', conn: 'b-keeper' })
+    await world.advance(2000)
+    const saves = world.saves.length
+    world.start({ ...op, seen: seenIn(world) }, { opId: 'keep-2', server: 'b', conn: 'b-keeper' })
+    await world.advance(2000)
+
+    expect([world.html(), world.saves.slice(saves).filter(({ input }) => input.edit), world.of('fail'), world.of('unlock').at(-1)?.notice]).toEqual(['<p>Buying mine a house</p>', [], [], undefined])
+  })
+
+  test('a keep with its window\'s own update, sent again after someone erased the words it put in, changes nothing and fails nothing', async () => {
+    const { world } = ready({ html: '<p>Buying a house</p>', servers: ['a', 'b'] })
+    const { own } = ownOf(world, '<p>Buying mine a house</p>')
+    const op = { ...keepOf('<p>Buying mine a house</p>', world.room.saved.y), own }
+    world.start({ ...op, seen: seenIn(world) }, { opId: 'keep-1', server: 'b', conn: 'b-keeper' })
+    await world.advance(2000)
+    const typist = world.peers.get('a')!
+    Y.applyUpdate(typist.doc, Y.encodeStateAsUpdate(world.doc), 'sync')
+    typist.type('<p>Buying a house</p>')
+    await world.advance(2000)
+    world.start({ ...op, seen: seenIn(world) }, { opId: 'keep-2', server: 'b', conn: 'b-keeper' })
+    await world.advance(2000)
+
+    expect([world.html(), world.of('fail')]).toEqual(['<p>Buying a house</p>', []])
+  })
+
+  test.each([['removed', '<p>Second</p>'], ['made a heading', '<h2>Buying a house</h2><p>Second</p>']])('a keep with its window\'s own update, whose paragraph someone else %s since, fails as unplaced and changes nothing, so its words go to Copy', async (_change, theirs) => {
+    const { world, unlocked } = ready({ html: '<p>Buying a house</p><p>Second</p>', servers: ['a', 'b'] })
+    const { own } = ownOf(world, '<p>Buying mine a house</p><p>Second</p>')
+    world.peers.get('a')!.type(theirs)
+    const before = world.html()
+    world.start({ ...keepOf('<p>Buying mine a house</p><p>Second</p>', world.room.saved.y), seen: seenIn(world), own }, { server: 'b', conn: 'b-keeper' })
+    await world.advance(2000)
+
+    expect([before, world.html(), world.of('fail').map(({ reason }) => reason), unlocked()?.changed]).toEqual([theirs, theirs, [UNPLACED], false])
+  })
+
+  test('a keep with its window\'s own update that doesn\'t apply whole to the room fails as unplaced and changes nothing', async () => {
+    const { world } = ready({ html: '<p>Buying a house</p>', servers: ['a', 'b'] })
+    const { typed } = ownOf(world, '<p>Buying never sent a house</p>')
+    const { own } = ownOf(world, '<p>Buying never sent a house mine</p>', Y.encodeStateAsUpdate(typed), typed.clientID)
+    world.start({ ...keepOf('<p>Buying never sent a house mine</p>', world.room.saved.y), seen: seenIn(world), own }, { server: 'b', conn: 'b-keeper' })
+    await world.advance(2000)
+
+    expect([world.html(), world.of('fail').map(({ reason }) => reason)]).toEqual(['<p>Buying a house</p>', [UNPLACED]])
+  })
+
+  test('a keep with its window\'s own update and keys typed onto the text with that update in puts both in, so words others typed since stay', async () => {
+    const { world } = ready({ html: '<p>Buying a house</p><p>Second</p>', servers: ['a', 'b'] })
+    const { typed, own } = ownOf(world, '<p>Buying mine a house</p><p>Second</p>')
+    const onto = Y.encodeSnapshot(Y.snapshot(typed))
+    world.peers.get('a')!.type('<p>Buying a house</p><p>Second theirs</p>')
+    world.start({ ...keepOf('<p>Buying mine a house keys</p><p>Second</p>', world.room.saved.y), seen: seenIn(world), own, onto }, { server: 'b', conn: 'b-keeper' })
+    await world.advance(2000)
+
+    expect([world.html(), world.of('fail')]).toEqual(['<p>Buying mine a house keys</p><p>Second theirs</p>', []])
+  })
+
+  describe('after a Delete', () => {
+    function deleted(html = '<p>Draft words</p>', live = '<p>Live</p>') {
+      const made = ready({ draft: DRAFT, html, servers: ['a', 'b'] })
+      made.world.api.set(LIVE, { draft: false, version: 4, html: live })
+      made.world.onGo = (opId, person) => {
+        made.world.api.delete(DRAFT)
+        made.world.done(opId, true, person)
+      }
+      return made
+    }
+
+    test('a keep of the whole text decided before a Delete that ran since fails with no lock, so the deleted draft never comes back', async () => {
+      const { world } = deleted()
+      const before = world.core.ops()
+      world.start(deleteDraft(), { opId: 'delete-1' })
+      await world.advance(2000)
+      world.start({ ...keepOf('<p>Draft words mine</p>', world.room.saved.y), seen: seenIn(world), at: before }, { opId: 'keep-1', server: 'b', conn: 'b-keeper' })
+      await world.advance(2000)
+
+      expect([world.html(), world.of('lock').map(({ opId }) => opId), world.of('fail').map(({ opId, reason }) => [opId, reason])]).toEqual(['<p>Live</p>', ['delete-1'], [['keep-1', DELETED_SINCE]]])
+    })
+
+    test('own typing just after draft words the Delete rewrote goes in after the live words put there, never inside them', async () => {
+      const { world } = deleted('<p>Hello brave world</p>', '<p>Hello bold world</p>')
+      const typed = docOf(Y.encodeStateAsUpdate(world.doc))
+      typed.clientID = ISSUED_FROM
+      ;((typed.getXmlFragment('default').get(0) as Y.XmlElement).get(0) as Y.XmlText).insert(11, ' new')
+      const own = Y.encodeStateAsUpdate(typed, Y.encodeStateVector(world.doc))
+      world.start(deleteDraft(), { opId: 'delete-1' })
+      await world.advance(2000)
+      world.start({ ...keepOf('<p>Hello bold new world</p>', world.room.saved.y), seen: seenIn(world), own }, { opId: 'keep-1', server: 'b', conn: 'b-keeper' })
+      await world.advance(2000)
+
+      expect([world.html(), world.of('fail')]).toEqual(['<p>Hello bold new world</p>', []])
+    })
+
+    test.each([0n, 2n ** 51n - 2n ** 32n - 1n, 2n ** 52n - 2n ** 32n - 1n, 2n ** 64n - 1n])('keys held through the Delete at the place its edit put live words go in after those words, whatever ID its edit drew (draw %s)', async (draw) => {
+      drawn.value = draw
+      const { world } = deleted('<p>Hello world</p>', '<p>Hello big world</p>')
+      const onto = Y.encodeSnapshot(Y.snapshot(world.doc))
+      world.start(deleteDraft(), { opId: 'delete-1' })
+      await world.advance(2000)
+      world.start({ ...keepOf('<p>Hello new world</p>', world.room.saved.y), seen: seenIn(world), onto }, { opId: 'keep-1', server: 'b', conn: 'b-keeper' })
+      await world.advance(2000)
+      drawn.value = undefined
+
+      expect([world.html(), world.of('fail')]).toEqual(['<p>Hello big new world</p>', []])
+    })
+
+    test('a keep of the whole text that names no op count is taken as decided before every Delete, so it fails with no lock', async () => {
+      const { world } = deleted()
+      world.start(deleteDraft(), { opId: 'delete-1' })
+      await world.advance(2000)
+      world.start({ ...keepOf('<p>Draft words mine</p>', world.room.saved.y), seen: seenIn(world) }, { opId: 'keep-1', server: 'b', conn: 'b-keeper' })
+      await world.advance(2000)
+
+      expect([world.html(), world.of('fail').map(({ opId, reason }) => [opId, reason])]).toEqual(['<p>Live</p>', [['keep-1', DELETED_SINCE]]])
+    })
+
+    test.each([
+      ['the whole text decided after that Delete', (world: OpsWorld) => ({ ...keepOf('<p>Live mine</p>', world.room.saved.y), at: world.core.ops() })],
+      ['its window\'s own update', (world: OpsWorld) => ({ ...keepOf('<p>Live mine</p>', world.room.saved.y), own: ownOf(world, '<p>Live mine</p>').own, at: 0 })],
+    ])('a keep of %s goes in', async (_kind, keep) => {
+      const { world } = deleted()
+      world.start(deleteDraft(), { opId: 'delete-1' })
+      await world.advance(2000)
+      world.start({ ...keep(world), seen: seenIn(world) }, { opId: 'keep-1', server: 'b', conn: 'b-keeper' })
+      await world.advance(2000)
+
+      expect([world.html(), world.of('fail')]).toEqual(['<p>Live mine</p>', []])
+    })
+  })
+
   test('use theirs changes nothing: a window keeping the text the room already holds edits nothing and notices nobody (26)', async () => {
     const { world, unlocked } = ready()
     const before = Y.encodeStateVector(world.doc)
@@ -307,6 +483,24 @@ describe('a keep queued behind a slow op', () => {
 
   test('started within 8 s still runs', async () => {
     const { world } = behind(5000)
+    await world.advance(20_000)
+
+    expect([world.of('fail'), world.html()]).toEqual([[], '<p>Mine</p>'])
+  })
+
+  test('a Keep mine whose window gave up before its lock makes no edit, and its unlock changes nothing', async () => {
+    const { world, unlocked } = behind(5000)
+    world.peers.get('a')!.ackAfter = 2000
+    world.clock.after(8000, () => world.done('keep', false))
+    await world.advance(20_000)
+
+    expect([world.of('fail'), [...new Set(world.of('lock').map(({ opId }) => opId))], world.html(), unlocked()?.opId, applyUnlock(world.peers.get('a')!.doc, unlocked()!)]).toEqual([[{ type: 'fail', opId: 'keep', reason: 'done' }], ['slow', 'keep'], '<p>Start</p>', 'keep', '<p>Start</p>'])
+  })
+
+  test('a Keep mine whose window left while it ran, rather than giving up, still puts its words in', async () => {
+    const { world } = behind(5000)
+    world.peers.get('a')!.ackAfter = 2000
+    world.clock.after(8000, () => world.done('keep', false, 'admin', true))
     await world.advance(20_000)
 
     expect([world.of('fail'), world.html()]).toEqual([[], '<p>Mine</p>'])

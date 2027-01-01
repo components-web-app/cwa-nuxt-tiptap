@@ -24,7 +24,7 @@ const FLUSH_POLL_MS = 100
 
 export type Joining = { id: string, text: Text, iri: string, room: string, cookie: string, user: string, canWrite: boolean, ended?: (why: CloseWhy) => void } & ({ doc: Y.Doc, ids: ReadonlySet<number> } | { doc?: undefined, ids?: undefined })
 
-interface Connection extends HeldConnection { room: string, key: string, person: string, doc?: Y.Doc, ended?: (why: CloseWhy) => void }
+interface Connection extends HeldConnection { room: string, key: string, person: string, doc?: Y.Doc, ids?: ReadonlySet<number>, ended?: (why: CloseWhy) => void }
 
 type Op = Messages['op']
 
@@ -226,7 +226,7 @@ export async function createRelay({ site, server, bus, redis, clock, apiUrl, fet
           endLineage(id, newer)
           return { joined: false, lineage: newer }
         }
-        const conn: Connection = { id, text: key, published: text.iri, iri, field: text.field, cookie, user, canWrite, open: true, leaving: false, room, key, person: personKey(site, cookie), doc, ended }
+        const conn: Connection = { id, text: key, published: text.iri, iri, field: text.field, cookie, user, canWrite, open: true, leaving: false, room, key, person: personKey(site, cookie), doc, ids, ended }
         conns.set(id, conn)
         held.conns.add(id)
         doc && typists.watch(id, { room, doc, ids: ids! }, held.bases.get(room))

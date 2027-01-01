@@ -16,7 +16,7 @@ export async function fenceRow({ iri, row, term, server, gen, blobs, write, read
     if (held.term >= term) {
       return { higher: held }
     }
-    const state = blobs.encode({ y: held.y, gen: gen ?? held.gen, lineage: held.lineage, term, server, ops: held.ops }, held.htmlHash)
+    const state = blobs.encode({ y: held.y, gen: gen ?? held.gen, lineage: held.lineage, term, server, ops: held.ops, deletes: held.deletes }, held.htmlHash)
     const written = await write({ request: { kind: 'writeRow', iri, row: held.iri, ifMatch: `"${held.version}"`, background: true, body: { state, htmlHash: held.htmlHash } }, state, htmlHash: held.htmlHash, resend: false, readBack })
     if (written.is === 'landed') {
       const landed = writtenRow(written, blobs)

@@ -1,11 +1,12 @@
 // A fake owner core for the operation pipeline's specs: one room on a real Yjs document, watched for changes outside room entry, the owner's term guards over a flag a test turns off or stands down at the n-th await of an op, with its requests, row writes, saves and messages answered as the owner's are after a term ends and any effect asked after recorded, the API's versions and rows in memory, a bus that records what the owner sends, and linked servers whose documents ack a lock with their own state vector.
 import * as Y from 'yjs'
-import type { Messages, Operation } from '../../src/runtime/co-editing/protocol'
+import type { DeletedAt, Messages, Operation } from '../../src/runtime/co-editing/protocol'
 import { createTexts } from '../../src/runtime/server/text/text'
 import type { Fresh, Html, OpBody, OwnerCore, SaveInput, SaveOutcome, Saved, Target, TextRoom, Pipeline } from '../../src/runtime/server/owner/core'
 import type { Holder } from '../../src/runtime/server/saving/proxy'
 import type { Row } from '../../src/runtime/server/text/state-row'
 import type { OwnerRequest } from '../../src/runtime/server/linking/relay-write'
+import { createOpsCounter } from '../../src/runtime/server/owner/ops-counter'
 import { createFakeRedis } from './fake-redis'
 import { createFakeClock } from './fake-clock'
 import { watchRoom } from './room-watch'
@@ -21,7 +22,7 @@ export const texts = createTexts([])
 type Op = Messages['op']
 type Sent<T extends OpBody['type']> = Extract<OpBody, { type: T }>
 export type Version = { draft: boolean, version: number, html: Html, row?: Row, draftResource?: string }
-export type Written = { iri: string, forVersion: number, y: Uint8Array, html: Html, hash: string, created: boolean, gen: number, lineage: string, state: string }
+export type Written = { iri: string, forVersion: number, y: Uint8Array, html: Html, hash: string, created: boolean, gen: number, lineage: string, state: string, deletes?: DeletedAt[] }
 
 export interface Peer {
   server: string
@@ -167,7 +168,7 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
       sweep.at = sweep.steps + at
     },
     stoodDown: (): { after: string[], room: boolean, target: boolean, saved: boolean } | undefined => sweep.stood && { after: sweep.after, room: Y.equalSnapshots(Y.decodeSnapshot(sweep.stood.room), Y.snapshot(doc)), target: room.target === sweep.stood.target, saved: room.saved === sweep.stood.saved },
-    done: (opId: string, ok: boolean, person = 'admin') => deliver({ type: 'done', term: 1, server: 'a', opId, ok, person }),
+    done: (opId: string, ok: boolean, person = 'admin', left?: true) => deliver({ type: 'done', term: 1, server: 'a', opId, ok, person, ...(left && { left }) }),
     start(op: Operation, { opId = 'op-1', person = 'admin', server = 'a', conn = 'a-admin', user }: { opId?: string, person?: string, server?: string, conn?: string, user?: string } = {}) {
       persons.set(opId, person)
       pipeline!.start({ type: 'start', term: 1, server, conn, person, user: user ?? `/_api/_/users/${person}`, opId, op })
@@ -177,6 +178,7 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
   }
 
   const origin = { source: 'owner' }
+  const deletes = createOpsCounter({ redis: { get: async () => null, incr: async () => 0 }, key: 'deletes' })
   const core: OwnerCore = {
     text: room.text,
     server: 'a',
@@ -185,6 +187,8 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
     term,
     ops: () => state.ops,
     nextOps: () => heard(() => ++state.ops),
+    deletes: () => deletes.deletes(),
+    deleted: deletes.deleted,
     send: message => term.act(() => {
       asked(message.type)
       sent.push(message)
@@ -223,7 +227,7 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
       ? { status: 200, body: { entries: [{ user: { username: state.history } }] } }
       : { status: 403 }),
     writeRow: (target, y, written, { gen, lineage } = room) => answered('writeRow', stop, () => {
-      writes.push({ iri: target.iri, forVersion: target.version, y, html: written, hash: texts.hash(written), created: !target.row, gen, lineage, state: '' })
+      writes.push({ iri: target.iri, forVersion: target.version, y, html: written, hash: texts.hash(written), created: !target.row, gen, lineage, state: '', deletes: deletes.kept() })
       const row: Row = { iri: `${target.iri}/row`, version: writes.length, forVersion: target.version, htmlHash: texts.hash(written), state: '', y, gen, lineage, term: 1, server: 'a', ops: state.ops }
       const known = api.get(target.iri)
       known && api.set(target.iri, { ...known, row })

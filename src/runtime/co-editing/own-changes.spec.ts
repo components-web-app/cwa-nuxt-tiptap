@@ -281,3 +281,59 @@ describe('own changes read on a copy, and carried into a fresh doc', () => {
     expect([own.pastBase(base), freshOwn.pastBase(base), freshOwn.clients.has(11)]).toEqual([true, false, true])
   })
 })
+
+describe('own inserts that rewrite or undo words a fresh doc holds deleted', () => {
+  function split(window: Peer) {
+    window.doc.transact(() => {
+      const paragraph = new Y.XmlElement('paragraph')
+      paragraph.insert(0, [new Y.XmlText('beta')])
+      ;((window.doc.getXmlFragment('default').get(0) as Y.XmlElement).get(0) as Y.XmlText).delete(5, 5)
+      window.doc.getXmlFragment('default').insert(1, [paragraph])
+    })
+  }
+
+  test.each([
+    ['a split of words the fresh doc deleted', true, (window: Peer) => split(window)],
+    ['typing that deletes nothing', false, (window: Peer) => window.set(D(P('alpha beta mine')))],
+    ['an undo', true, (window: Peer) => {
+      const undo = new Y.UndoManager(window.doc.getXmlFragment('default'), { trackedOrigins: new Set(['typing']) })
+      window.set(D(P('alpha')))
+      undo.undo()
+      undo.destroy()
+    }],
+  ])('are found for %s, and taken on by the next join', (_, found, change) => {
+    const room = owner()
+    const { window, own } = windowOn(room, 11)
+    const fresh = seed(Y.encodeStateAsUpdate(room.doc), D(P('live')))
+    change(window)
+    const next = windowOn(fresh, 12)
+    next.own.adopt(own)
+
+    expect([own.rewroteIn(fresh.doc), next.own.rewroteIn(fresh.doc)]).toEqual([found, found])
+  })
+
+  test('that rewrite only the window\'s own words, which the fresh doc never had, are not found', () => {
+    const room = owner()
+    const { window, own } = windowOn(room, 11)
+    window.set(D(P('alpha beta mine words')))
+    window.doc.transact(() => {
+      const paragraph = new Y.XmlElement('paragraph')
+      paragraph.insert(0, [new Y.XmlText('words')])
+      ;((window.doc.getXmlFragment('default').get(0) as Y.XmlElement).get(0) as Y.XmlText).delete(15, 6)
+      window.doc.getXmlFragment('default').insert(1, [paragraph])
+    })
+    const fresh = seed(Y.encodeStateAsUpdate(room.doc), D(P('live')))
+
+    expect([window.text(), own.rewroteIn(fresh.doc)]).toEqual(['alpha beta mine words', false])
+  })
+
+  test('past a fresh doc that already holds them, are not found', () => {
+    const room = owner()
+    const { window, own } = windowOn(room, 11)
+    split(window)
+    sync(window, room)
+    const fresh = seed(Y.encodeStateAsUpdate(room.doc), D(P('live')))
+
+    expect(own.rewroteIn(fresh.doc)).toBe(false)
+  })
+})

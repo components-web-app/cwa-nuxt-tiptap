@@ -12,7 +12,7 @@ import { caretKept, focusTaken } from './focus-keep'
 import { holdKeys, pressAll } from './held-keys'
 import type { HeldKeys } from './held-keys'
 import { handOver, takeOver } from './held-over'
-import { caretOf, heldWords } from './held-text'
+import { bareWords, caretOf, heldWords } from './held-text'
 import type { HeldCaret } from './held-text'
 import { showLock } from './input-lock'
 import type { useEditorBuild } from './use-editor'
@@ -109,6 +109,7 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
       starting || (keysToJoin.value = false)
       session.keeping.value && holdForKeep(replay && waits ? keys : [])
     },
+    bare: words => bareWords(words, editor.aloneExtensions),
     clearUndo: editor.clearUndo,
     focused: editor.focused,
   }

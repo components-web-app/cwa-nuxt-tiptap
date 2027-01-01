@@ -173,6 +173,23 @@ describe('a Keep mine whose lock doesn\'t come', () => {
     ])
   })
 
+  test('given up, its late lock, its unlock that changes nothing and its fail as done leave the one message that came back', async () => {
+    const { window } = await takenOutWhileAway()
+    const shown = window.session.conflict.value
+    await window.session.keepMine()
+    await window.settle()
+    const { opId } = sent(window, 'start').at(-1) as { opId: string }
+    await window.settle(10_000)
+
+    server.lock(room(), opId)
+    await window.settle()
+    server.unlock(room(), { opId, saved: server.save(room()), changed: false })
+    server.tell(room(), { type: 'fail', opId, reason: 'done' })
+    await window.settle()
+
+    expect([window.session.conflict.value, window.session.keeping.value, window.session.locked.value, window.calls.filter(([call]) => call === 'conflict').length, sent(window, 'start').length]).toEqual([{ ...shown, unkept: true }, false, false, 2, 1])
+  })
+
   test('refused by the owner is not given up later', async () => {
     const { window } = await takenOutWhileAway()
     await window.session.keepMine()
