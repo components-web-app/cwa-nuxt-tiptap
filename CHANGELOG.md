@@ -12,7 +12,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
-- Keep mine no longer puts back words of yours that someone else erased or moved while your connection was away, even when a Publish, Delete or Restore ran meanwhile: the server tells a rejoining window what each recent one removed ([TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
+- Keep mine no longer puts back words of yours that someone else erased or moved while your connection was away, even when a Publish, Delete or Restore ran meanwhile: the server tells a rejoining or still-connected window what each recent one removed, and keeps that across a restart or a move to another server ([TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
 - A conflict message with nothing Keep mine could put back offers Use theirs and Copy only, instead of a Keep mine that changed nothing ([TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
 - A take-out that fails is logged and tried again at the person's next check, instead of being left as an unhandled rejection ([#72](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/72)).
 - A window's slower rejoins each wait up to half as long again, by a draw of its own, so the editors on a server that closed them together don't all ask again at the same moment ([#72](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/72)).
