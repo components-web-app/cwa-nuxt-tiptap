@@ -1,4 +1,4 @@
-// A stand-in for the site's server as a text's session sees it: the editor IDs it issues, 53 bits wide, to the person the page's cookie names, or refuses or fails to, Hocuspocus 4's tab socket and session-aware providers, emitting their events in the real order, and rooms with real Yjs documents, keeping what is deleted as the site's rooms do, that refuse a join with a reason when told, relay typing to every synced session, the one it came from included, as Hocuspocus does, close a join as unapplied when its sync or an update brings items under an editor ID its last token doesn't name with a grant issued to the person its cookie named at that join, for that text and gen, refuse a Keep mine whose own update holds items under an editor ID that token doesn't name, as the relay does, drop a gone session's messages, answer `hello` and flushes, and speak the window messages.
+// A stand-in for the site's server as a text's session sees it: the editor IDs it issues, 53 bits wide, to the person the page's cookie names, or refuses or fails to, Hocuspocus 4's tab socket and session-aware providers, emitting their events in the real order, and rooms with real Yjs documents, keeping what is deleted as the site's rooms do, that refuse a join with a reason when told, at once or after a while, relay typing to every synced session, the one it came from included, as Hocuspocus does, close a join as unapplied when its sync or an update brings items under an editor ID its last token doesn't name with a grant issued to the person its cookie named at that join, for that text and gen, refuse a Keep mine whose own update holds items under an editor ID that token doesn't name, as the relay does, drop a gone session's messages, answer `hello` and flushes, and speak the window messages.
 import * as Y from 'yjs'
 import { Awareness } from 'y-protocols/awareness'
 import { decodeMessage, encodeMessage } from '../../src/runtime/co-editing/protocol'
@@ -81,12 +81,13 @@ export function createSessionServer() {
   const heard: { room: string, provider: FakeProvider, message: FromWindow }[] = []
   const held = new Map<FakeProvider, (() => void)[]>()
   const state = { term: 1, ops: 0, gen: 0, notice: undefined as string | undefined, noticeOp: undefined as string | undefined, deletes: [] as DeletedAt[], lost: 0, base: undefined as Uint8Array | undefined }
-  const answer: { hello: (room: Room) => Hello | undefined, flush: (provider: FakeProvider, id: string) => object | undefined, holdJoins: boolean, dropJoins: number, deny: string[] } = {
+  const answer: { hello: (room: Room) => Hello | undefined, flush: (provider: FakeProvider, id: string) => object | undefined, holdJoins: boolean, dropJoins: number, deny: string[], takes: number } = {
     hello: room => ({ type: 'hello', gen: state.gen, ops: state.ops, base: state.base ?? saveOf(room.owner.doc), ...(state.notice && { notice: state.notice }), ...(state.noticeOp && { noticeOp: state.noticeOp }), ...(state.deletes.length > 0 && { deletes: state.deletes }) }),
     flush: (_, id) => ({ flushed: id, saved: { '@id': '/component/1', '_metadata': { version: 2 } } }),
     holdJoins: false,
     dropJoins: 0,
     deny: [],
+    takes: 0,
   }
   const waitingJoins: (() => void)[] = []
   let clients = 7000
@@ -225,10 +226,11 @@ export function createSessionServer() {
         provider.users.push(issuing.user)
         const denied = answer.deny.shift()
         if (denied) {
-          queueMicrotask(() => {
+          const refuse = () => {
             provider.joining = false
             provider.emit('authenticationFailed', { reason: denied })
-          })
+          }
+          answer.takes ? setTimeout(refuse, answer.takes) : queueMicrotask(refuse)
           return
         }
         if (answer.dropJoins > 0) {

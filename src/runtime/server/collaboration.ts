@@ -27,6 +27,7 @@ import { createLoneRedis } from './linking/lone-redis'
 import { collaborationLogOn, createCollaborationLog } from './collaboration-log'
 import { createSites } from './collaboration-site'
 import { createSessions } from './hooks/sessions'
+import { createTakeOuts } from './hooks/take-outs'
 import type { Person } from './hooks/sessions'
 import { createJoinGuard } from './hooks/join-guard'
 import { createAuth } from './hooks/auth'
@@ -79,17 +80,7 @@ export async function createCollaboration(secret: string, contributorsKey?: KeyO
   const textAccess = createTextAccess(async site => (await sites.of(site)).fetch)
   const turnAway = (text: Text, person: string) => sites.of(text.site).then(({ owning }) => owning.relay.barred(text, person), () => {})
 
-  function sendAway(key: string) {
-    sessions.people().filter(person => person.key === key).forEach(async (person) => {
-      const connection = sessions.connection(person.id)
-      ;(await sites.of(person.site)).owning.relay.refuse(person.id, { text: person.text, person: person.key })
-      connection && sessions.close(person.id, 'refused')
-    })
-  }
-
-  function closeUnconfirmed(key: string) {
-    return Promise.all(sessions.people().filter(person => person.key === key).map(async person => (await sites.of(person.site)).owning.relay.unconfirmed(person.id)))
-  }
+  const takeOuts = createTakeOuts(sessions)
 
   const access = createAccess<Person>({
     async check({ site, cookie, iri, text }) {
@@ -98,8 +89,9 @@ export async function createCollaboration(secret: string, contributorsKey?: KeyO
         throw Object.assign(new Error('Refused'), { status })
       }
     },
-    refuse: sendAway,
-    unconfirmed: closeUnconfirmed,
+    refuse: takeOuts.refuse,
+    unconfirmed: takeOuts.unconfirmed,
+    failed: error => console.warn('[@cwa/nuxt-tiptap] Taking out the typing of someone no longer let in failed; it is tried again at their next check.', (error as Error).message),
   })
 
   // Each field on a page joins once over the tab's socket, so an office behind one address whose admins were signed
@@ -116,7 +108,7 @@ export async function createCollaboration(secret: string, contributorsKey?: KeyO
     onAuthenticate: createAuth({ textAccess, joins, letIn: person => access.letIn(person), known, log, grants, claim: id => sessions.claim(id), refused: turnAway }),
     onLoadDocument: createLoad({ server, clock, blobs, remembered: text => rememberedGen(redis, text), siteOf: relayOf }),
     connected: createJoin({ refusal: guard.refusal, sessions, siteOf: relayOf, log }),
-    onDisconnect: createLeave({ sessions, siteOf: relayOf, forget: key => access.forget(key), log }),
+    onDisconnect: createLeave({ sessions, siteOf: relayOf, owed: key => access.owed(key), forget: key => access.forget(key), log }),
     onStateless: createStateless(),
     async afterUnloadDocument({ documentName }) {
       log('unloaded', { document: documentName })

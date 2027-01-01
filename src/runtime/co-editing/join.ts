@@ -1,4 +1,4 @@
-// One join of a text: a fresh doc on a new session-aware provider writing under the editor ID the server issued it and naming the pairs it may send, its deadline to sync, and its end on a drop, a close, a refusal, a refusal while Redis is lost read as a close, a refusal of an editor ID already in use read as an update the room would not take, an update the room would not take or the session's say, with its provider destroyed at once unless an action still holds it.
+// One join of a text: a fresh doc on a new session-aware provider writing under the editor ID the server issued it and naming the pairs it may send, its deadline to sync, and its end on a drop, a close, a refusal, a refusal to be tried again read as a close, a refusal of an editor ID already in use read as an update the room would not take, an update the room would not take or the session's say, with its provider destroyed at once unless an action still holds it.
 import { WebSocketStatus } from '@hocuspocus/provider'
 import * as Y from 'yjs'
 import type { Join, JoinEnd } from './contracts'
@@ -7,7 +7,7 @@ import type { OwnChanges } from './own-changes'
 import { decodeMessage, encodeMessage } from './protocol'
 import type { Messages } from './protocol'
 import { roomName } from './room-name'
-import { CUT_REASON, GONE_REASON, REDIS_REASON, UNAPPLIED_REASON } from './shared-text'
+import { CUT_REASON, GONE_REASON, TRY_AGAIN_REASON, UNAPPLIED_REASON } from './shared-text'
 import type { Issued } from './shared-text'
 import { JOIN_MS, onSocket, open } from './socket'
 
@@ -91,7 +91,7 @@ export function openJoin(text: string, gen: number, baseURL: string, on: JoinHan
   }
   const onUpdate = (_: Uint8Array, origin: unknown) => join.ended || on.updated(join, origin === provider)
   const onClose = ({ event }: { event?: { reason?: string } }) => end(classify(event?.reason), event?.reason === GONE_REASON)
-  const onRefused = ({ reason }: { reason?: string }) => end(reason === REDIS_REASON ? 'closed' : reason === UNAPPLIED_REASON ? 'unapplied' : 'refused')
+  const onRefused = ({ reason }: { reason?: string }) => end(reason === TRY_AGAIN_REASON ? 'closed' : reason === UNAPPLIED_REASON ? 'unapplied' : 'refused')
   const onDestroy = () => end('unmount')
   const offDisconnect = onSocket(baseURL, 'disconnect', () => end('drop'))
 

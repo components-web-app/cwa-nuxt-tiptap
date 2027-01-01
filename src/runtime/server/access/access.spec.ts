@@ -4,11 +4,20 @@ import { createAccess, personKey, RECHECK_MS } from './access'
 const answer = (status: number) => Object.assign(new Error(String(status)), { response: { status } })
 const who = (key: string) => ({ key })
 
-function setUp(answers: Record<string, number>) {
+function setUp(answers: Record<string, number>, { failing = 0 } = {}) {
   let now = 0
   const asked: string[] = []
   const sentAway: string[] = []
   const closed: string[] = []
+  const failed: unknown[] = []
+  const tries: string[] = []
+  const takeOut = async (key: string, into: string[]) => {
+    tries.push(key)
+    if (failing-- > 0) {
+      throw new Error('down')
+    }
+    into.push(key)
+  }
   const access = createAccess<{ key: string }>({
     check: async ({ key }) => {
       asked.push(key)
@@ -16,11 +25,12 @@ function setUp(answers: Record<string, number>) {
         throw answer(answers[key])
       }
     },
-    refuse: key => sentAway.push(key),
-    unconfirmed: async key => closed.push(key),
+    refuse: key => takeOut(key, sentAway),
+    unconfirmed: key => takeOut(key, closed),
+    failed: error => void failed.push((error as Error).message),
     now: () => now,
   })
-  return { access, asked, sentAway, closed, later: (ms: number) => now += ms, answers }
+  return { access, asked, sentAway, closed, failed, tries, later: (ms: number) => now += ms, answers }
 }
 
 describe('access to a shared text, checked again while connected', () => {
@@ -96,6 +106,77 @@ describe('access to a shared text, checked again while connected', () => {
     access.forget('user=admin')
 
     expect([messages, closed, access.size()]).toEqual([['cwa:closed', 'cwa:closed'], ['user=admin'], 0])
+  })
+
+  test('a person whose take-out fails once they could not be confirmed is still closed, the failure logged, and it is tried again at the next round until it is done', async () => {
+    const { access, closed, failed, tries, later } = setUp({ 'user=admin': 503 }, { failing: 2 })
+    access.letIn(who('user=admin'))
+    later(RECHECK_MS)
+    await access.confirm(who('user=admin'))
+    later(RECHECK_MS)
+    const confirmed = await access.confirm(who('user=admin'))
+    await access.recheck([who('user=admin')])
+    const failing = [...closed]
+    await access.recheck([who('user=admin')])
+    await access.recheck([who('user=admin')])
+    access.forget('user=admin')
+
+    expect([confirmed, failing, closed, failed, tries.length, access.size()]).toEqual([false, [], ['user=admin'], ['down', 'down'], 3, 0])
+  })
+
+  test('a person let back in after a take-out that failed owes none, and nothing is kept of it', async () => {
+    const { access, tries, later } = setUp({ 'user=admin': 503 }, { failing: 1 })
+    access.letIn(who('user=admin'))
+    later(RECHECK_MS)
+    await access.confirm(who('user=admin'))
+    later(RECHECK_MS)
+    await access.confirm(who('user=admin'))
+    access.letIn(who('user=admin'))
+    const kept = access.size()
+    access.forget('user=admin')
+    access.letIn(who('user=admin'))
+
+    expect([kept, access.size(), tries.length]).toEqual([1, 1, 1])
+  })
+
+  test('a take-out still owed runs when asked for, once, and none runs for someone who owes none', async () => {
+    const { access, closed, tries, later } = setUp({ 'user=admin': 503 }, { failing: 1 })
+    access.letIn(who('user=admin'))
+    access.letIn(who('user=other'))
+    later(RECHECK_MS)
+    await access.confirm(who('user=admin'))
+    later(RECHECK_MS)
+    await access.confirm(who('user=admin'))
+    await access.owed('user=admin')
+    await access.owed('user=admin')
+    await access.owed('user=other')
+
+    expect([closed, tries]).toEqual([['user=admin'], ['user=admin', 'user=admin']])
+  })
+
+  test('a refused person whose take-out fails has it tried again at the next round, and the failure logged', async () => {
+    const { access, sentAway, failed, tries, later } = setUp({ 'user=other': 403 }, { failing: 1 })
+    access.letIn(who('user=other'))
+    later(RECHECK_MS)
+    await access.recheck([who('user=other')])
+    const failing = [...sentAway]
+    await access.recheck([who('user=other')])
+    await access.recheck([who('user=other')])
+
+    expect([failing, sentAway, failed, tries.length]).toEqual([[], ['user=other'], ['down'], 2])
+  })
+
+  test('a message from a person whose take-out failed has it tried again before its connection is closed', async () => {
+    const { access, closed, later } = setUp({ 'user=admin': 503 }, { failing: 1 })
+    access.letIn(who('user=admin'))
+    later(RECHECK_MS)
+    await access.confirm(who('user=admin'))
+    later(RECHECK_MS)
+    await access.confirm(who('user=admin'))
+    const before = [...closed]
+
+    await expect(access.extension.beforeHandleMessage!({ context: who('user=admin') } as never)).rejects.toMatchObject({ reason: 'cwa:closed' })
+    expect([before, closed]).toEqual([[], ['user=admin']])
   })
 
   test('an answer between two failures starts the two periods again', async () => {

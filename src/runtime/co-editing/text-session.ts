@@ -1,4 +1,4 @@
-// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one until a join is let in, which clears the refusal from its saver, and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, cleared from its saver once it is reached, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under and, while there is room, of the one its editor still types under, and then of those every own update its messages show, run or hold was typed under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, ending a join that goes 20 s without it and joining again, locks and unlocks with each op, puts a Keep mine's words back as the window's own typing under the IDs its join names, at once or, while locked or waiting for a hello, at the unlock, before the keys held through it go in, showing its message again with Copy and Use theirs only when they can't go in there or the text's history was rebuilt, and in place of the window's own message, with Copy only, when the window is refused first, takes no notice or Delete from an op its tab started, checks its words at an unlock whose lock never came without unlocking anything, and shows the conflict message when a change lost a window's own words or the room would not take them, or, in place of putting them in, when keys held through a Delete type something, and, after a Delete, at its unlock or one learned of only at a rejoin, only its own changes go in by Keep mine, so a deleted draft never comes back, and leaves the field saying it was refused or can't reach the server when a message closes, the latter until it is reached again.
+// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one until a join is let in, which clears the refusal from its saver, and asking again more slowly while it can't be had, each slower wait up to half as long again by its own draw, and saying the server can't be reached after 20 s of that, cleared from its saver once it is reached, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under and, while there is room, of the one its editor still types under, and then of those every own update its messages show, run or hold was typed under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, ending a join that goes 20 s without it and joining again, locks and unlocks with each op, puts a Keep mine's words back as the window's own typing under the IDs its join names, at once or, while locked or waiting for a hello, at the unlock, before the keys held through it go in, showing its message again with Copy and Use theirs only when they can't go in there or the text's history was rebuilt, and in place of the window's own message, with Copy only, when the window is refused first, takes no notice or Delete from an op its tab started, checks its words at an unlock whose lock never came without unlocking anything, and shows the conflict message when a change lost a window's own words or the room would not take them, or, in place of putting them in, when keys held through a Delete type something, and, after a Delete, at its unlock or one learned of only at a rejoin, only its own changes go in by Keep mine, so a deleted draft never comes back, and leaves the field saying it was refused or can't reach the server when a message closes, the latter until it is reached again.
 import { ref, shallowRef, watch } from 'vue'
 import { WebSocketStatus } from '@hocuspocus/provider'
 import * as Y from 'yjs'
@@ -31,7 +31,7 @@ export { JOIN_MS }
 export { COVER_MS, LOCK_EXPIRES_MS } from './lock'
 export const REFUSED_MESSAGE = 'You can no longer edit this text. Sign in again to go on.'
 export const UNREACHABLE_MESSAGE = 'The server for this text can\'t be reached.'
-const CLOSES_FORGOTTEN_MS = 60_000
+const CLOSES_FORGOTTEN_MS = 90_000
 
 type ToWindow = Messages['toWindow']
 type Unlock = Extract<ToWindow, { type: 'unlock' }>
@@ -48,6 +48,7 @@ function fromOthers(message: ToWindow): ToWindow {
 }
 
 export function useTextSession(deps: TextSessionDeps): TextSession {
+  const random = deps.random ?? Math.random
   let deletedBy: { notice?: string } | undefined
   let due: Offer | undefined
   const unlocking: LockPorts = {
@@ -263,7 +264,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
       wanted && !refused.value && !deps.alone() && join(wasLocked)
     }
     if (closed && closes > 1) {
-      const timer = setTimeout(go, Math.min(30_000, 1000 * 2 ** (closes - 2)))
+      const timer = setTimeout(go, Math.min(30_000, 1000 * 2 ** (closes - 2)) * (1 + random() / 2))
       rejoining = () => clearTimeout(timer)
     }
     else if (!closed && !connected()) {

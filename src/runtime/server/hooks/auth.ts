@@ -1,4 +1,4 @@
-// Lets a window in by its cookie, with an inbox for what it sends: a room named for the site it reached and by its text's published IRI, a text the API lets that person edit, the user the API names them, as its own editor IDs those its token names whose grant verifies for that room and user, the first of them claimed as its fresh one, an address that failed to join too often refused first, a join the API refused told to the relay so that person's windows still leaving that text save nothing more as them, and a join the API could not answer for closed to be tried again.
+// Lets a window in by its cookie, with an inbox for what it sends: a room named for the site it reached and by its text's published IRI, a text the API lets that person edit, the user the API names them, as its own editor IDs those its token names whose grant verifies for that room and user, the first of them claimed as its fresh one, an address that failed to join too often refused first, a join the API refused told to the relay so that person's windows still leaving that text save nothing more as them, and a join the API could not answer for, or from an address turned away, closed to be tried again, logging why.
 import type { onAuthenticatePayload } from '@hocuspocus/server'
 import { parseRoom } from '../../co-editing/room-name'
 import { personKey } from '../access/access'
@@ -6,6 +6,7 @@ import { pairsIn } from '../access/grants'
 import type { Grants } from '../access/grants'
 import { siteHost } from '../access/site-host'
 import { isRefusal, Refused, refusalStatus, refusedByApi } from '../access/text-of'
+import { JoinRefused } from '../access/join-throttle'
 import type { TextAccess } from '../access/text-of'
 import type { createJoinThrottle } from '../access/join-throttle'
 import type { CollaborationLog } from '../collaboration-log'
@@ -13,6 +14,14 @@ import type { Text } from '../owner/names'
 import { createInbox } from '../linking/inbox'
 import { closeError, SESSION_CLOSES } from './closes'
 import type { Person, Sent } from './sessions'
+
+function causeOf(error: unknown) {
+  const cause = error instanceof JoinRefused ? error.cause : error
+  if (cause === undefined) {
+    return 'throttled'
+  }
+  return cause instanceof Refused ? 'api' : cause instanceof Error ? cause.name : 'unknown'
+}
 
 export function createAuth({ textAccess, joins, letIn, known, log, grants, claim, refused, now = Date.now }: {
   textAccess: TextAccess
@@ -43,9 +52,13 @@ export function createAuth({ textAccess, joins, letIn, known, log, grants, claim
       }, known(key))
     }
     catch (error) {
+      if (!isRefusal(error)) {
+        log('join-failed', { status: refusalStatus(error), cause: causeOf(error) })
+        throw closeError(SESSION_CLOSES.tryAgain)
+      }
       log('refused', { status: refusalStatus(error) })
       refusedByApi(error) && refused({ site: site!, iri: room!.iri, field: room!.field }, key)
-      throw isRefusal(error) ? error : closeError(SESSION_CLOSES.redis)
+      throw error
     }
     const fresh = pairs![0]?.clientId
     if (fresh !== undefined && person.ids.has(fresh)) {
