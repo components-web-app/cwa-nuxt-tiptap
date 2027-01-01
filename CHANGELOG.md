@@ -6,14 +6,14 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Changed
 
-- Keep mine puts back only your own words the change removed, as your own typing, into the text as it is now: nothing others typed since is replaced, it takes no lock, and others see no "kept their version" notice. When the words can't go back in where you typed them, the message offers Use theirs and Copy only, saying to copy them ([TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
-- A Restore or change from outside takes out words not saved yet whole, instead of keeping the letters they share with the new text, so Keep mine puts them back whole ([TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
-- After a rejoin the server didn't greet within 20 seconds, words of yours gone from the text are offered to copy, not to keep ([TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
+- Keep mine puts back only your own words the change removed, as your own typing, into the text as it is now: nothing others typed since is replaced, it takes no lock, and others see no "kept their version" notice. When the words can't go back in where you typed them, the message offers Use theirs and Copy only, saying to copy them ([#73](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/73)).
+- A Restore or change from outside takes out words not saved yet whole, instead of keeping the letters they share with the new text, so Keep mine puts them back whole ([#73](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/73)).
+- After a rejoin the server didn't greet within 20 seconds, words of yours gone from the text are offered to copy, not to keep ([#73](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/73)).
 
 ### Fixed
 
-- Keep mine no longer puts back words of yours that someone else erased or moved while your connection was away, even when a Publish, Delete or Restore ran meanwhile: the server tells a rejoining or still-connected window what each recent one removed, and keeps that across a restart or a move to another server ([TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
-- A conflict message with nothing Keep mine could put back offers Use theirs and Copy only, instead of a Keep mine that changed nothing ([TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
+- Keep mine no longer puts back words of yours that someone else erased or moved while your connection was away, even when a Publish, Delete or Restore ran meanwhile: the server tells a rejoining or still-connected window what each recent one removed, and keeps that across a restart or a move to another server ([#73](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/73)).
+- A conflict message with nothing Keep mine could put back offers Use theirs and Copy only, instead of a Keep mine that changed nothing ([#73](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/73)).
 - A take-out that fails is logged and tried again at the person's next check, instead of being left as an unhandled rejection ([#72](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/72)).
 - A window's slower rejoins each wait up to half as long again, by a draw of its own, so the editors on a server that closed them together don't all ask again at the same moment ([#72](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/72)).
 - A join the API can't answer for, or from an address turned away for now, logs its real cause in the collaboration log as `join-failed`, where it was logged as Redis lost ([#72](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/72)).
