@@ -4,6 +4,21 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
+### Fixed
+
+- A Keep mine whose lock comes only after your window gave up on it, once its message was back saying your version wasn't kept, no longer puts your old words in anyway: it changes nothing ([#60](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/60)).
+- Keep mine after someone else's Delete, chosen after your connection came back while its message was open, running or waiting to be shown again, puts in your own words instead of being refused ([#60](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/60)).
+- Keep mine after someone else's Delete puts in only your own words, whether your window stayed connected or saw the Delete on rejoining, so the deleted draft never comes back and words others typed since stay; when some of them can't go in as typed, the message offers Use theirs and Copy only. A Delete from another tab or browser counts as someone else's, even when it is yours; after a Delete from the same tab, Keep mine puts back your whole text, which makes the draft again ([#60](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/60)).
+- After someone else's Delete, a window that stayed connected is never offered Keep mine of its whole text, and keys it held through a Delete that removed none of its words are shown in the message rather than lost ([#60](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/60)).
+- Closing a Use theirs and Copy message after you were refused, or while the server can't be reached, leaves the field saying so rather than saved ([#60](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/60)).
+- A Delete the module refused, or whose first write may not have landed, is stored as not run, so a text opened again later never treats it as run; a refused write of that is tried once more, and logged if it still fails ([#60](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/60)).
+- A Delete whose window reports it failed after the draft had gone is still treated as run ([#60](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/60)).
+- Refused Deletes no longer push the Deletes that ran out of what a text remembers ([#60](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/60)).
+- Words typed just before a Delete whose end the window missed are shown in the conflict message, rather than going into the live text or being lost without one ([#60](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/60)).
+- A deploy or a takeover between a Delete and a rejoin no longer lets Keep mine bring the deleted draft back: the next server still knows of the Delete ([#60](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/60)).
+- Keep mine sends its words without their history, so a long-edited text is no longer refused as over 1 MB ([#60](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/60)).
+- A conflict message that waited while a Keep mine settled, offering only Use theirs and Copy, says so in the field's status too, as one whose words can't go back in does, instead of leaving a Keep mine in the module's conflict popover that only showed it again ([#60](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/60)).
+
 ## [0.1.0-beta.2] - 2026-12-31
 
 ### Fixed

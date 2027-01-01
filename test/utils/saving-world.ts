@@ -213,6 +213,7 @@ export async function createSavingWorld({ html = '<p>Start</p>', draft, publisha
     text: room.text,
     server: 'a',
     texts,
+    deletes: () => [],
     blobs,
     room: () => (term.state === 'over' ? undefined : room) as TextRoom,
     entry,

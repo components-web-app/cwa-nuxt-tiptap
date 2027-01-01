@@ -1,21 +1,20 @@
-// Puts the keys a window typed onto an earlier state of a text's room onto the room as it is now: the change from that state to the window's HTML, made in a copy of the room at that state under an editor ID below every issued one and above every seed's, so the keys go in before anything typed at their place since rather than inside it, the same ID for the same state and HTML so a repeat is no change, or nothing when the room doesn't hold that state whole or the change would go in with any of its words deleted.
+// Puts the keys a window typed onto an earlier state of a text's room onto the room as it is now: the change from that state to the window's HTML, made in a copy of the room at that state under an editor ID below every issued one and above every op edit's, so the keys go in after an op's words at their place and before anything typed there since rather than inside it, the same ID for the same state and HTML so a repeat is no change, or nothing when the room doesn't hold that state whole or the change would go in with any of its words deleted.
 import { createHash } from 'node:crypto'
 import * as Y from 'yjs'
 import { copyOf } from '../../co-editing/copy'
 import type { Html, OwnerTexts } from '../owner/core'
 import { ISSUED_FROM } from '../access/grants'
-import { forkAt } from './fork'
+import { forkAt, KEYS_FROM } from './fork'
 import { holdsAll } from './holds'
 
 export type KeysOnto = { update: Uint8Array } | 'held' | undefined
 
-const ABOVE_SEEDS = 2 ** 32
-const SPAN = BigInt(ISSUED_FROM - ABOVE_SEEDS)
+const SPAN = BigInt(ISSUED_FROM - KEYS_FROM)
 
 function idFor(onto: Uint8Array, snapshot: Y.Snapshot, html: Html) {
-  let digest = createHash('sha256').update('cwa:keys-onto:v2').update(onto).update(JSON.stringify(html)).digest()
+  let digest = createHash('sha256').update('cwa:keys-onto:v3').update(onto).update(JSON.stringify(html)).digest()
   for (;;) {
-    const id = ABOVE_SEEDS + Number(digest.readBigUInt64BE(0) % SPAN)
+    const id = KEYS_FROM + Number(digest.readBigUInt64BE(0) % SPAN)
     if (!snapshot.sv.has(id)) {
       return id
     }

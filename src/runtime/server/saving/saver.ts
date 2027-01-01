@@ -30,7 +30,7 @@ export function createSaver(deps: SaverDeps): Saver {
   let uncleaned: string | undefined
   let invalidReported = false
 
-  const blob = ({ gen, lineage }: TextRoom) => ({ gen, lineage, term: deps.term.term, server: deps.server, ops: deps.ops() })
+  const blob = ({ gen, lineage }: TextRoom) => ({ gen, lineage, term: deps.term.term, server: deps.server, ops: deps.ops(), deletes: deps.deletes() })
 
   function later(status: number, holder: Holder, alone: boolean): SaveOutcome {
     deps.reportFailed(status, holder)

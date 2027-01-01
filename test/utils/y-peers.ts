@@ -1,8 +1,8 @@
-// Real Yjs documents edited as ProseMirror documents, for specs of what a window's typing leaves in a room: peers, syncing, a save's snapshot and an owner's seed.
+// Real Yjs documents edited as ProseMirror documents, for specs of what a window's typing leaves in a room: peers, syncing, a save's snapshot, an owner's seed and a doc's words without their history.
 import * as Y from 'yjs'
 import { Schema } from '@tiptap/pm/model'
 import type { Node } from '@tiptap/pm/model'
-import { updateYFragment, yXmlFragmentToProseMirrorRootNode } from '@tiptap/y-tiptap'
+import { prosemirrorToYDoc, updateYFragment, yXmlFragmentToProseMirrorRootNode } from '@tiptap/y-tiptap'
 
 const FIELD = 'default'
 
@@ -38,6 +38,8 @@ export function sync(a: Peer, b: Peer) {
 }
 
 export const saveOf = (doc: Y.Doc) => Y.encodeSnapshot(Y.snapshot(doc))
+
+export const bareOf = (doc: Y.Doc) => prosemirrorToYDoc(yXmlFragmentToProseMirrorRootNode(doc.getXmlFragment(FIELD), schema), FIELD)
 
 export function seed(cut: Uint8Array, node: Node) {
   const scratch = peer(9000, cut)

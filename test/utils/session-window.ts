@@ -1,4 +1,4 @@
-// One window's text session over the fake server, signing the page's cookie in as someone else when told, the page's requests for editor IDs answered by it, with a recording saver whose failure only a pending, saving or saved clears and whose conflict popover a resolved closes, as the module's do, a stand-in editor whose ports lock input and hold keys as the real one does, and typing into whichever doc the editor was last built on.
+// One window's text session over the fake server, signing the page's cookie in as someone else when told, the page's requests for editor IDs answered by it, with a recording saver whose failure only a pending, saving or saved clears and whose conflict popover a resolved closes, as the module's do, a stand-in editor whose ports lock input, hold keys and drop a doc's history as the real one does, and typing into whichever doc the editor was last built on.
 import { vi } from 'vitest'
 import { ref } from 'vue'
 import * as Y from 'yjs'
@@ -6,7 +6,7 @@ import { useTextSession } from '../../src/runtime/co-editing/text-session'
 import type { Join, TextSession } from '../../src/runtime/co-editing/contracts'
 import { issuingFetch, signIn } from './session-server'
 import type { FakeProvider } from './session-server'
-import { peer } from './y-peers'
+import { bareOf, peer } from './y-peers'
 
 export { ANN, BOB } from './session-server'
 
@@ -83,6 +83,7 @@ export async function sessionWindow({ text = TEXT, alone = false, connect = true
       const pressed = keys.splice(0)
       replay && pressed.forEach(key => typeInto(built()!.join.doc, key))
     }),
+    bare: vi.fn(bareOf),
     clearUndo: vi.fn(),
     focused: () => false,
   }

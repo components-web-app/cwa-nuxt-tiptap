@@ -2,7 +2,7 @@ import { describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { deferred } from '../../../../test/utils/deferred'
 import { REDIS } from '../../../../test/utils/fake-rooms'
-import { createRelayWorld, LIVE, roomAt, SITE, textIn } from '../../../../test/utils/relay-world'
+import { createRelayWorld, LIVE, roomAt, SITE, textIn, typeInto } from '../../../../test/utils/relay-world'
 import type { RelayWindow, RelayWorld } from '../../../../test/utils/relay-world'
 import { afterUnheld } from '../../co-editing/after-op'
 import { windowLock } from '../../co-editing/lock'
@@ -512,6 +512,30 @@ describe('a window\'s other messages', () => {
     expect([reader.told('fail'), writer.told('fail'), world.of('start')]).toEqual([[{ type: 'fail', opId: 'op-1', reason: 'refused' }], [{ type: 'fail', opId: 'op-2', reason: 'refused' }], []])
   })
 
+  test('a Keep mine with its window\'s own update goes to the owner only when every item in it is under the window\'s own editor IDs and it applies whole to the room', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    const ownUnder = (clientId: number, words: string, base = world.roomDoc()) => {
+      const typed = new Y.Doc()
+      Y.applyUpdate(typed, Y.encodeStateAsUpdate(base))
+      typed.clientID = clientId
+      typeInto(typed, words)
+      return Y.encodeStateAsUpdate(typed, Y.encodeStateVector(base))
+    }
+    const unsent = new Y.Doc()
+    Y.applyUpdate(unsent, Y.encodeStateAsUpdate(world.roomDoc()))
+    unsent.clientID = alice.doc.clientID
+    typeInto(unsent, 'never sent ')
+    const keep = (opId: string, own: Uint8Array) => alice.send({ type: 'start', opId, op: { kind: 'keep', room: alice.room, update: new Uint8Array(), seen: Y.encodeSnapshot(Y.emptySnapshot), own } })
+
+    keep('mine', ownUnder(alice.doc.clientID, 'mine '))
+    keep('theirs', ownUnder(alice.doc.clientID + 1, 'theirs '))
+    keep('gap', ownUnder(alice.doc.clientID, 'after ', unsent))
+    await world.advance(0)
+
+    expect([world.of('start').map(({ opId }) => opId), alice.told('fail').map(({ opId, reason }) => [opId, reason])]).toEqual([['mine'], [['theirs', 'refused'], ['gap', 'refused']]])
+  })
+
   test('a start not yet gone ahead is sent again to a new owner, and a starter leaving before go tells the owner it is done', async () => {
     const world = await createRelayWorld()
     const alice = await world.open()
@@ -523,6 +547,21 @@ describe('a window\'s other messages', () => {
     await world.advance(0)
 
     expect([world.of('start').length, world.of('done').map(({ opId, ok }) => [opId, ok])]).toEqual([2, [['op-1', false]]])
+  })
+
+  test('a starter leaving before go tells the owner it left, while a window giving up on its own start does not', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    const bob = await world.open({ cookie: 'session=bob' })
+    alice.send({ type: 'start', opId: 'op-1', op: { kind: 'restore', iri: LIVE, targetIri: LIVE } })
+    bob.send({ type: 'start', opId: 'op-2', op: { kind: 'restore', iri: LIVE, targetIri: LIVE } })
+    await world.advance(0)
+
+    bob.send({ type: 'done', opId: 'op-2', ok: false })
+    alice.close()
+    await world.advance(0)
+
+    expect(world.of('done').map(({ opId, left }) => [opId, left]).sort()).toEqual([['op-1', true], ['op-2', undefined]])
   })
 
   test('a Keep mine whose unlock was heard is never sent again to a new owner, since it already ran', async () => {
@@ -711,7 +750,7 @@ describe('seed regressions', () => {
     await world.say({ type: 'lock', opId: 'delete-1', room: alice.room, until: 60_000 }, 4)
     await world.say({ type: 'unlock', opId: 'delete-1', room: alice.room, ops: 2, changed: true, sv: Y.encodeStateVector(room), edit: Y.encodeStateAsUpdate(room, from), base: Y.encodeSnapshot(Y.emptySnapshot), takeOut: Y.encodeSnapshot(Y.emptySnapshot), prior }, 4)
     const shown: (string | undefined)[] = []
-    const ports = { lockInput: vi.fn(), held: (words: Y.Doc) => ({ text: textIn(words), words, typed: false }), unlockInput: vi.fn(), clearUndo: vi.fn(), focused: () => false }
+    const ports = { lockInput: vi.fn(), held: (words: Y.Doc) => ({ text: textIn(words), words, typed: false }), unlockInput: vi.fn(), bare: (words: Y.Doc) => words, clearUndo: vi.fn(), focused: () => false }
     const lock = windowLock({ doc: alice.doc, ports, send: alice.send, expired: vi.fn(), uncovered: vi.fn(), unlocked: vi.fn(), unheld: (unlock, copy) => shown.push(afterUnheld({ copy, own, changed: unlock.changed, edit: unlock.edit, base: unlock.base, prior: unlock.prior, ports })?.conflict.text) })
     alice.inbox.forEach(message => message.type === 'lock' ? lock.heard(message.opId) : message.type === 'unlock' && lock.unlock(message))
 
