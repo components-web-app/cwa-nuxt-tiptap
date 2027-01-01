@@ -9,6 +9,7 @@ export const SESSION_CLOSES = {
   gone: { code: 4410, reason: 'cwa:gone' },
   expired: { code: 4408, reason: 'cwa:expired' },
   lineage: { code: 4409, reason: 'cwa:lineage' },
+  redis: { code: 1013, reason: TRY_AGAIN_REASON },
   tryAgain: { code: 1013, reason: TRY_AGAIN_REASON },
   unapplied: { code: 4422, reason: UNAPPLIED_REASON },
 } as const

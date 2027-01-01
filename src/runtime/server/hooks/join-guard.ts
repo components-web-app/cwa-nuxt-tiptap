@@ -17,7 +17,7 @@ export function createJoinGuard({ redis }: { redis: Pick<Redis, 'set'> }) {
       const site = siteIn(connection.context)
       known = !connection.sessionId || typeof site !== 'string'
         ? Promise.resolve(SESSION_CLOSES.plain)
-        : redis.set(`${site}:session:${connection.sessionId}`, '1', 'PX', SESSION_MS, 'NX').then(set => set === 'OK' ? undefined : SESSION_CLOSES.seen, () => SESSION_CLOSES.tryAgain)
+        : redis.set(`${site}:session:${connection.sessionId}`, '1', 'PX', SESSION_MS, 'NX').then(set => set === 'OK' ? undefined : SESSION_CLOSES.seen, () => SESSION_CLOSES.redis)
       admitted.set(connection, known)
     }
     return known
