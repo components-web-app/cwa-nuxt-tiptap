@@ -102,6 +102,7 @@ export function createAccess<Who extends { key: string }>({ check, refuse, uncon
     letIn(who: Who) {
       refused.delete(who.key)
       unconfirmedKeys.delete(who.key)
+      untaken.delete(who.key)
       seen.set(who.key, { good: now(), asked: now() })
     },
     confirm,
