@@ -7,7 +7,7 @@ import { DELETED_SINCE, LATE, UNPLACED } from './protocol'
 import type { Messages } from './protocol'
 import { newOpId } from './socket'
 
-export const KEEPLESS_MESSAGE = 'Some of your words can\'t go back in where you typed them. Copy them before you go on.'
+export const KEEPLESS_MESSAGE = 'Some of your words can\'t go back in where you typed them. Copy them before you continue.'
 
 const KEEP_LOCK_MS = 10_000
 
