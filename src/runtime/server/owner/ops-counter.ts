@@ -1,9 +1,20 @@
-// Counts a text's operations: one more for each, from Redis, starting at what Redis or its rows record, whichever is higher, and never twice from this owner, keeps what each of the latest eight ops its owner ran removed and the state its save held, apart from its Deletes, and keeps the latest eight Deletes among them that its rows record or its owner runs, and up to eight undone ones, since the oldest of those when there are eight, each once, oldest first, one undone winning over its other copies, naming only those not undone as run.
+// Counts a text's operations: one more for each, from Redis, starting at what Redis or its rows record, whichever is higher, and never twice from this owner, keeps what each of the latest eight ops removed and the state its save held, from its rows or its owner, its owner's own winning, within 64 KB, dropping the oldest, apart from its Deletes, and keeps the latest eight Deletes among them that its rows record or its owner runs, and up to eight undone ones, since the oldest of those when there are eight, each once, oldest first, one undone winning over its other copies, naming only those not undone as run.
 import type { DeletedAt, OpRan } from '../../co-editing/protocol'
 import type { Redis } from './ports'
 
 const DELETES_KEPT = 8
 const RAN_KEPT = 8
+const RAN_BYTES = 65_536
+
+function latestRan(all: readonly OpRan[]) {
+  const kept = [...new Map(all.map(one => [one.ops, one])).values()].sort((one, other) => one.ops - other.ops).slice(-RAN_KEPT)
+  let bytes = kept.reduce((sum, one) => sum + one.saved.length + one.removed.length, 0)
+  while (bytes > RAN_BYTES) {
+    const oldest = kept.shift()!
+    bytes -= oldest.saved.length + oldest.removed.length
+  }
+  return kept
+}
 
 function newest(known: readonly DeletedAt[], more: readonly DeletedAt[]) {
   const byOp = new Map<string, DeletedAt>()
@@ -25,7 +36,7 @@ export function createOpsCounter({ redis, key }: { redis: Pick<Redis, 'get' | 'i
     ops: () => last,
     ran: () => ran,
     opRan(at: OpRan) {
-      ran = [...ran.filter(one => one.ops !== at.ops), at].sort((one, other) => one.ops - other.ops).slice(-RAN_KEPT)
+      ran = latestRan([...ran, at])
     },
     deletes: () => deletes.filter(one => !one.undone),
     kept: () => deletes,
@@ -36,9 +47,10 @@ export function createOpsCounter({ redis, key }: { redis: Pick<Redis, 'get' | 'i
       const held = Number(await redis.get(key).catch(() => null))
       last = Math.max(last, Number.isSafeInteger(held) ? held : 0)
     },
-    seen(ops: number, also: readonly DeletedAt[] = []) {
+    seen(ops: number, also: readonly DeletedAt[] = [], alsoRan: readonly OpRan[] = []) {
       last = Math.max(last, ops)
       deletes = newest(deletes, also)
+      ran = latestRan([...alsoRan, ...ran])
     },
     async next() {
       const counted = await redis.incr(key).catch(() => 0)

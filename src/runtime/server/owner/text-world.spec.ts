@@ -70,6 +70,17 @@ describe('a text through its owner', () => {
     expect([whileOn, released, compacted, site.owner('b')?.room()?.name, closedAtOnce, again.room, heard.of('lock').length, site.calls.slice(from).filter(({ response }) => response?.status === 412).length, site.stored(), site.storedState()?.gen]).toEqual([[0, true], [], [1, true], roomAt(1), 'lineage', roomAt(1), 0, 0, '<p>Start after</p>', 1])
   })
 
+  test('a history over 1 MB compacted on load keeps the ops\' records its row held', async () => {
+    const ran = [{ ops: 2, saved: new Uint8Array([0]), removed: new Uint8Array([0, 0]) }]
+    const words = 'x'.repeat(COMPACT_BYTES + 1)
+    const site = await createOwnerSite({ live: { html: `<p>${words}</p>`, version: 1 }, state: rowFor([words], { term: 4, ops: 2, ran }) })
+    await site.redis.client('test').set(`${SITE}:compact:${LIVE}#html`, 'compact')
+    await site.open('a', 'alice')
+    await site.advance(6000)
+
+    expect([site.storedState()?.gen, site.storedState()?.ran]).toEqual([1, ran])
+  })
+
   test('46: a takeover of a text over 1 MB while people are on it never compacts, so nobody is sent to rejoin', async () => {
     const site = await createOwnerSite()
     const alice = await site.open('a', 'alice')

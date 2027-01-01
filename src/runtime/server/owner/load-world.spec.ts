@@ -45,7 +45,7 @@ describe('the load rule', () => {
     const later = await site.open('a', 'later', { prepare: answersLocks })
     await site.advance(5000)
     const seeds = site.calls.slice(from).filter(call => isState(call) && call.request.method !== 'GET' && (call.request.body as { forVersion?: number }).forVersion === site.api.live.version)
-    const staleWrites = site.calls.slice(from).filter(call => call.request.method !== 'GET' && JSON.stringify(call.request.body).includes('saved'))
+    const staleWrites = site.calls.slice(from).filter(call => call.request.method !== 'GET' && JSON.stringify(call.request.body).includes('Start saved'))
 
     expect([stale, heard.of('lock').length, seeds.length, staleWrites.length, site.texts.toHtml(site.server('b').rooms.doc(room(0))), bob.inbox.find(({ type }) => type === 'unlock')?.type, later.room, later.inbox]).toEqual(['<p>Start saved</p>', 1, 1, 0, '<p>Outside</p>', 'unlock', room(0), []])
   })

@@ -80,6 +80,7 @@ export interface SaverDeps {
   term: Pick<Term, 'term' | 'check' | 'answer'>
   ops: () => number
   deletes: () => DeletedAt[]
+  ran: () => OpRan[]
   request: (build: ReadRequest, iri: string, holder: Holder) => Promise<Answer>
   write: ApiWrites['write']
   fresh: (iri: string, holder: Holder) => Promise<Fresh>

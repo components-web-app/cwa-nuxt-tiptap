@@ -385,6 +385,35 @@ describe('restore', () => {
 })
 
 describe('every op', () => {
+  test('is kept from taking its count, with the state saved then and nothing removed, so a hello while it runs records every op', async () => {
+    const { world } = ready()
+    world.onGo = () => {}
+    const saved = Y.encodeStateVector(world.room.saved.snapshot.sv)
+    world.start(restore())
+    await world.advance(500)
+
+    expect([world.of('lock').length, world.ran()]).toEqual([1, [{ ops: 1, saved, removed: Y.encodeSnapshot(Y.emptySnapshot) }]])
+  })
+
+  test('is kept with what its edit removed before that edit\'s save, so the row the save writes holds it', async () => {
+    const { world } = ready()
+    const atSave: unknown[] = []
+    const write = world.core.writeRow
+    world.core.writeRow = async (target, y, html) => {
+      atSave.push(world.ran().map(({ ops, removed }) => [ops, rangesOf(Y.decodeSnapshot(removed).ds).size > 0]))
+      return write(target, y, html)
+    }
+    world.peers.get('a')!.type('<p>Start typed</p>')
+    world.onGo = (opId, person) => {
+      world.api.set(LIVE, { ...world.api.get(LIVE)!, version: 2, html: '<p>Other</p>' })
+      world.done(opId, true, person)
+    }
+    world.start(restore())
+    await world.advance(2000)
+
+    expect(atSave).toEqual([[[1, true]]])
+  })
+
   test('keeps at its count the state its save held and what its edit removed, nothing for one that edits nothing', async () => {
     const { world, unlocked } = ready()
     world.peers.get('a')!.type('<p>Start typed</p>')

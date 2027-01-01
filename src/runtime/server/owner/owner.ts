@@ -104,7 +104,7 @@ export function createOwner(deps: OwnerDeps) {
       return Promise.resolve('refused')
     }
     const { gen, lineage } = label ?? room
-    return term.answer(reads.writeRow(target, { y, gen, lineage, term: term.term, server, ops: counter.ops(), deletes: counter.kept() }, texts.hash(html)))
+    return term.answer(reads.writeRow(target, { y, gen, lineage, term: term.term, server, ops: counter.ops(), deletes: counter.kept(), ran: counter.ran() }, texts.hash(html)))
   }
 
   function restoreRow(target: Target, before: Row): Promise<Written> {
@@ -140,6 +140,7 @@ export function createOwner(deps: OwnerDeps) {
     term,
     ops: counter.ops,
     deletes: counter.kept,
+    ran: counter.ran,
     request: (build, _iri, holder) => requests.as(build, holder),
     write: writes.write,
     fresh: (iri, holder) => (people.answering(holder) ? readsAs(holder) : reads).fresh(iri),
@@ -224,7 +225,7 @@ export function createOwner(deps: OwnerDeps) {
       seed: () => texts.seed(target.html),
       html: y => savedOf(y, texts).html,
       newLineage,
-      write: (y, gen, lineage) => reads.writeRow(target, { y, gen, lineage, term: term.term, server, ops: counter.ops(), deletes: counter.kept() }, texts.hash(target.html)).then(row => typeof row === 'string' ? undefined : row),
+      write: (y, gen, lineage) => reads.writeRow(target, { y, gen, lineage, term: term.term, server, ops: counter.ops(), deletes: counter.kept(), ran: counter.ran() }, texts.hash(target.html)).then(row => typeof row === 'string' ? undefined : row),
       reread: () => reads.rowOf(target.iri),
     })
   }
