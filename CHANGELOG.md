@@ -6,7 +6,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
-- Taking out the typing of someone no longer let in, when it fails, is logged and tried again at their next check, never left as an unhandled rejection with their typing still in the room ([#TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
+- A take-out that fails is logged and tried again at the person's next check, instead of being left as an unhandled rejection ([#TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
 - A window's slower rejoins each wait up to half as long again, by a draw of its own, so the editors on a server that closed them together don't all ask again at the same moment ([#TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
 - A join the API can't answer for, or from an address turned away for now, logs its real cause in the collaboration log as `join-failed`, where it was logged as Redis lost ([#TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
 - The collaboration log's `opened`, `closed` and `join-lost` lines name their window by the same short tag as its `ended` and `dropped` lines ([#TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
