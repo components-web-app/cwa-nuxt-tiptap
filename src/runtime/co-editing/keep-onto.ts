@@ -1,4 +1,4 @@
-// Keep mine as the window's own typing: a message's own lost words, as the words shown with them visible, or none when any can't show, and, at Keep mine, one local transaction on the live doc, worked out on a copy first, that puts in any own update the room never got under its own IDs and, under the editor's own ID, each lost word and held key, typed under the words' own ID, at its place among the items the text shows now, found by item and never by string, with the words' marks and attributes, touching nothing anyone typed or erased, or nothing at all when the words hold typing under any other ID the text lacks, as after its history was rebuilt, when anything to put back stands in something the text removed, would land deleted, doesn't fit the schema, or needs an editor ID the join doesn't name.
+// Keep mine as the window's own typing: a message's own lost words, as the words shown with them visible, or none when any can't show, and, at Keep mine, worked out on a copy first, any own update the room never got, put in under its own IDs, then the same typing on the live doc as the window's own, under the editor's own ID, of each lost word and held key, typed under the words' own ID, at its place among the items the text shows now, found by item and never by string, with the words' marks and attributes, touching nothing anyone typed or erased, or nothing at all when the words hold typing under any other ID the text lacks, as after its history was rebuilt, when anything to put back stands in something the text removed, would land deleted, doesn't fit the schema, or needs an editor ID the join doesn't name.
 import * as Y from 'yjs'
 import { copyAt, copyOf } from './copy'
 import { anyDeleted, below, minus, overlap, rangesOf, union } from './delete-sets'
@@ -23,7 +23,7 @@ interface Walk {
 }
 
 const FRAGMENT = 'default'
-const KEEP_ORIGIN = Symbol('cwa:keep')
+export const KEEP_ORIGIN = Symbol('cwa:keep')
 
 const pending = (doc: Y.Doc) => !!doc.store.pendingStructs || !!doc.store.pendingDs
 
@@ -217,7 +217,9 @@ function placeType(walk: Walk, item: Y.Item) {
   return placeIn(walk, typeOf(item), into as Y.AbstractType<unknown>)
 }
 
-function typedInto(room: Y.Doc, words: Y.Doc, lost: DeleteSet, editor: number) {
+interface Typing { walk: Omit<Walk, 'into'>, merged?: Y.Doc }
+
+function typingOf(room: Y.Doc, words: Y.Doc, lost: DeleteSet): Typing {
   const now = Y.snapshot(room)
   const hidden = minus(overlap(below(shownOf(words), now.sv), now.ds), lost)
   const at = Y.snapshot(words)
@@ -227,19 +229,21 @@ function typedInto(room: Y.Doc, words: Y.Doc, lost: DeleteSet, editor: number) {
   const unknown = anyDeleted(lost, id => id.clock >= Y.getState(room.store, id.client))
   const foreign = unknown || [...strangers].some(client => client !== words.clientID || Y.getState(room.store, client) > 0)
   const merged = foreign ? undefined : copyOf(room, held)
-  const into = copyOf(room)
-  into.clientID = editor
-  const walk: Walk = { shown: now.ds, lost, known: room, typed: words, words: shownWords, into, marks: new WeakMap() }
+  return { walk: { shown: now.ds, lost, known: room, typed: words, words: shownWords, marks: new WeakMap() }, ...(merged && { merged }) }
+}
+
+function typeIn({ walk, merged }: Typing, into: Y.Doc, origin?: symbol) {
   let placed = false
-  merged && !pending(merged) && into.transact(() => {
-    placed = placeIn(walk, merged.getXmlFragment(FRAGMENT) as Y.AbstractType<unknown>, into.getXmlFragment(FRAGMENT) as Y.AbstractType<unknown>)
-  })
-  const update = Y.encodeStateAsUpdate(into, Y.encodeStateVector(room))
-  const result = placed && merged ? { into, update, merged: Y.snapshot(merged).ds } : undefined
-  shownWords.destroy()
-  merged?.destroy()
-  result || into.destroy()
-  return result
+  const typing = () => {
+    placed = placeIn({ ...walk, into }, merged!.getXmlFragment(FRAGMENT) as Y.AbstractType<unknown>, into.getXmlFragment(FRAGMENT) as Y.AbstractType<unknown>)
+  }
+  into.transact(typing, origin)
+  return placed
+}
+
+function ended(typing: Typing) {
+  typing.walk.words.destroy()
+  typing.merged?.destroy()
 }
 
 function lands(after: Y.Doc, update: Uint8Array, from: Y.Doc) {
@@ -265,29 +269,24 @@ function worked(live: Y.Doc, room: Y.Doc, { words, lost, own }: Keeping, { fits,
   if (pending(room) || (own && !namedFor(live, own, named))) {
     return undefined
   }
-  const typed = typedInto(room, words, lost, live.clientID)
-  if (!typed) {
-    return undefined
-  }
-  const { into, update, merged } = typed
-  const placed = !pending(into) && lands(into, update, room) && (!own || lands(into, own, live)) && erasesNothingShown(into, room, merged) && fits(into)
+  const typing = typingOf(room, words, lost)
+  const into = copyOf(room)
+  into.clientID = live.clientID
+  const typed = !!typing.merged && !pending(typing.merged) && typeIn(typing, into)
+  const update = Y.encodeStateAsUpdate(into, Y.encodeStateVector(room))
+  const placed = typed && !pending(into) && lands(into, update, room) && (!own || lands(into, own, live)) && erasesNothingShown(into, room, Y.snapshot(typing.merged!).ds) && fits(into)
   into.destroy()
-  return placed ? update : undefined
+  placed || ended(typing)
+  return placed ? typing : undefined
 }
 
 export function keepInto(live: Y.Doc, keeping: Keeping, deps: KeepDeps) {
-  const room = copyOf(live, ...keeping.own ? [keeping.own] : [])
-  const update = worked(live, room, keeping, deps)
-  room.destroy()
-  if (!update) {
-    return false
-  }
   const { own } = keeping
-  const putIn = (transaction: Y.Transaction) => {
-    own && Y.applyUpdate(live, own)
-    Y.applyUpdate(live, update)
-    transaction.local = true
-  }
-  live.transact(putIn, KEEP_ORIGIN)
-  return true
+  const room = copyOf(live, ...own ? [own] : [])
+  const typing = worked(live, room, keeping, deps)
+  own && typing && Y.applyUpdate(live, own, KEEP_ORIGIN)
+  typing && typeIn(typing, live, KEEP_ORIGIN)
+  typing && ended(typing)
+  room.destroy()
+  return !!typing
 }

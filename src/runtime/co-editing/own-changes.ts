@@ -1,6 +1,7 @@
 // Records what a window's own transactions did to a text's document, every clientID it typed under, every delete it made and the inserts of its undos and of its rewrites that deleted words too, takes on another join's as its own, keeping only the deletes its document holds, and tells which of those IDs hold words a save lacks, the newest that one join may name beside its fresh one, with the ID the document is typed under while there is room, whether a save's snapshot lacks any of it, deletes words it had not saved before the op, holds words an op's take-out removed, whether it inserted words past a fresh doc by an undo or by rewriting words that doc holds deleted, or holds words that ops removed, by their own deletes or inside what those deleted, that the window hadn't erased itself, no check had judged already, and that each op's save lacked or its take-out removed, in that document or a copy of it, and which those words are, and gives that document as it was before those ops, keeping what each check judged, a rejoin's message judging every word of it a fresh join had deleted, and which those are.
 import * as Y from 'yjs'
 import { copyOf } from './copy'
+import { KEEP_ORIGIN } from './keep-onto'
 import { MAX_EDITOR_IDS } from './shared-text'
 import { anyDeleted, below, deletedIn, deletedUnder, heldIn, minus, overlap, rangesOf, stateBefore, union } from './delete-sets'
 import type { DeleteSet, OpChange } from './delete-sets'
@@ -47,7 +48,7 @@ export function ownChanges(doc: Y.Doc, fromRoom: (origin: unknown) => boolean): 
   const clients = new Set<number>()
   const deletes: DeleteSet[] = []
   const rewrites: Rewrite[] = []
-  const own = (transaction: Y.Transaction) => transaction.local && !fromRoom(transaction.origin)
+  const own = (transaction: Y.Transaction) => (transaction.local || transaction.origin === KEEP_ORIGIN) && !fromRoom(transaction.origin)
   const after = (transaction: Y.Transaction) => {
     if (own(transaction)) {
       clients.add(doc.clientID)

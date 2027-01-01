@@ -228,6 +228,26 @@ describe('Keep mine as the window\'s own typing', () => {
     expect([kept, window.text(), world.room.text(), putBack]).toEqual([true, 'Hello big world Restored', 'Hello big world Restored', [' world'.length]])
   })
 
+  test('after Keep mine puts words into a long paragraph, a key typed later in that paragraph lands where the caret is', () => {
+    const world = textWorld(P('ab'))
+    const window = world.windowOn(100)
+    const line = () => textIn(window.doc)
+    Array.from({ length: 400 }, (_, at) => line().insert(Math.floor(line().length / 2), String.fromCharCode(97 + (at % 26))))
+    window.up()
+    const saved = saveOf(world.room.doc)
+    line().insert(5, 'KEPT')
+    window.up()
+    const shown = world.opOn(window, doc => textIn(doc).delete(5, 4), saved)
+    ;[300, 200, 350].forEach(at => line().insert(at, '_'))
+    window.up()
+
+    world.keep(window, shown)
+    const text = line().toString()
+    line().insert(301, '!')
+
+    expect([text.slice(5, 9), line().toString()]).toEqual(['KEPT', `${text.slice(0, 301)}!${text.slice(301)}`])
+  })
+
   test('after Keep mine the window still types under its own editor ID, and its kept words count as its own typing', () => {
     const world = textWorld(P('Hello'))
     const window = world.windowOn(100)

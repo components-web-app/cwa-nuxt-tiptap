@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
+import { KEEP_ORIGIN } from './keep-onto'
 import { ownChanges } from './own-changes'
 import { B, D, H, P, peer, saveOf, seed, sync } from '../../../test/utils/y-peers'
 import type { Peer } from '../../../test/utils/y-peers'
@@ -59,6 +60,18 @@ describe('the base rule: a window shows the conflict message only for its own ch
     const next = seed(Y.encodeStateAsUpdate(room.doc), D(P('alpha beta gamma')))
 
     expect([own.pastBase(base), next.text()]).toEqual([true, 'alpha beta gamma'])
+  })
+
+  test('an erasing put in by Keep mine, from an update Yjs reads as another window\'s, not in the base, shows it', () => {
+    const room = owner()
+    const { window, own } = windowOn(room, 14)
+    const base = saveOf(room.doc)
+    const old = peer(15, Y.encodeStateAsUpdate(room.doc))
+    old.set(D(P('alpha')))
+
+    Y.applyUpdate(window.doc, Y.encodeStateAsUpdate(old.doc, Y.encodeStateVector(window.doc)), KEEP_ORIGIN)
+
+    expect([window.text(), own.pastBase(base)]).toEqual(['alpha', true])
   })
 
   test('formatting alone, not in the base, shows it', () => {
