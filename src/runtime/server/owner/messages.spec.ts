@@ -81,6 +81,26 @@ describe('what a text\'s owner hears', () => {
     expect(sent).toMatchObject([{ type: 'hello', ops: 7, ran }])
   })
 
+  test('an ask is answered with the records and Deletes of the ops it counts as finished alone, so an op still running is never heard as ended', () => {
+    const { heard, sent, ranNow, deleted } = world()
+    const record = (ops: number) => ({ ops, saved: new Uint8Array([ops]), removed: new Uint8Array([ops]) })
+    ranNow([record(7), record(8)])
+    deleted([{ ops: 6, opId: 'op-6' }, { ops: 8, opId: 'op-8' }])
+    heard.heard(op({ type: 'ask', id: 'w1', server: 'b', conn: 'c1', room: NAME }))
+
+    expect(sent).toMatchObject([{ type: 'hello', ops: 7, ran: [record(7)], deletes: [{ ops: 6, opId: 'op-6' }] }])
+  })
+
+  test('an ask naming the ops its window saw is answered with the records of the ops after them alone', () => {
+    const { heard, sent, ranNow } = world()
+    const record = (ops: number) => ({ ops, saved: new Uint8Array([ops]), removed: new Uint8Array([ops]) })
+    ranNow([record(5), record(6), record(7)])
+    heard.heard(op({ type: 'ask', id: 'w1', server: 'b', conn: 'c1', room: NAME, after: 5 }))
+    heard.heard(op({ type: 'ask', id: 'w2', server: 'b', conn: 'c1', room: NAME, after: 7 }))
+
+    expect([sent[0], 'ran' in sent[1]!]).toMatchObject([{ type: 'hello', ops: 7, ran: [record(6), record(7)] }, false])
+  })
+
   test('an ask is answered with the latest Deletes that deleted the draft, each with its op count, op and notice, once there was one', () => {
     const { heard, sent, deleted } = world()
     deleted([{ ops: 4, opId: 'op-4' }, { ops: 6, opId: 'op-6', notice: 'Deleted by Ann' }])

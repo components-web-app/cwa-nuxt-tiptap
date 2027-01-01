@@ -80,6 +80,19 @@ describe('joining a text', () => {
     expect(sent(window, 'hello')).toEqual([{ type: 'hello' }])
   })
 
+  test('a rejoin\'s hello names the ops the window last saw, so the server sends the records of later ops alone', async () => {
+    const window = await sessionWindow()
+    server.opAway(room(), server.save(room()))
+    server.opAway(room(), server.save(room()))
+    server.tell(room(), server.helloOf(server.room(room())))
+    await window.settle()
+    server.socket().drop()
+    server.socket().back()
+    await window.settle(2 * JOIN_MS)
+
+    expect(server.heard(room()).filter(message => message.type === 'hello')).toEqual([{ type: 'hello' }, { type: 'hello', after: 2 }])
+  })
+
   test('a text edited alone joins nothing, and joins fresh once it is no longer alone', async () => {
     const window = await sessionWindow({ alone: true })
     const before = [window.session.joined.value, server.open()]
@@ -555,7 +568,7 @@ describe('a hello after an op the window never heard the end of', () => {
     return { window, saved: server.save(room()) }
   }
 
-  const hello = (base: Uint8Array) => server.tell(room(), { type: 'hello', gen: server.state.gen, ops: server.state.ops, base, ...(server.state.ran.length > 0 && { ran: server.state.ran }) })
+  const hello = (base: Uint8Array) => server.tell(room(), { ...server.helloOf(server.room(room())), base })
 
   test.each([
     ['erased', (line: Y.XmlText) => line.delete(0, 5)],
@@ -582,6 +595,24 @@ describe('a hello after an op the window never heard the end of', () => {
     await window.settle()
 
     expect([conflict?.keepless ?? !conflict, window.text(), server.text(room())]).toEqual([true, after, after])
+  })
+
+  test('unsaved words an op removed, after a hello heard under its lock and with its unlock lost, are shown with Keep mine by the next hello, as that op still ran when the first came', async () => {
+    const window = await sessionWindow()
+    const prior = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    server.lock(room())
+    await window.settle()
+    hello(prior)
+    await window.settle()
+    server.ranAway(room(), prior, () => server.set(room(), 'Hello'))
+    await window.settle()
+
+    hello(server.save(room()))
+    await window.settle()
+
+    expect([window.text(), window.session.conflict.value]).toEqual(['Hello', { text: 'mine Hello' }])
   })
 
   test('unsaved words an op whose unlock the window never heard removed are shown with Keep mine, which puts them back, when the hello records every op since', async () => {
@@ -921,8 +952,7 @@ describe('a hello after an op the window never heard the end of', () => {
     server.state.ops--
     await window.settle()
 
-    server.set(room(), 'Hello')
-    server.state.base = server.save(room())
+    server.ranAway(room(), server.state.base!, () => server.set(room(), 'Hello'))
     await window.settle(LOCK_EXPIRES_MS)
     await window.settle(HELLO_MS)
     await window.settle(HELLO_MS)
@@ -946,8 +976,7 @@ describe('a hello after an op the window never heard the end of', () => {
     hello(server.state.base)
     await window.settle()
 
-    server.set(room(), 'Hello')
-    server.state.base = server.save(room())
+    server.ranAway(room(), server.state.base!, () => server.set(room(), 'Hello'))
     server.answer.hello = answer
     await window.settle(LOCK_EXPIRES_MS)
     await window.settle(HELLO_MS)
@@ -2425,6 +2454,7 @@ describe('keys held through a Delete', () => {
   test('whose unlock the window missed while its connection dropped are shown once the owner\'s hello says the Delete ran', async () => {
     const { window } = await deleting()
     server.socket().drop()
+    server.state.running = undefined
     server.state.deletes = [{ ops: server.state.ops, opId: 'op-1', notice: DELETED }]
     server.state.notice = DELETED
     server.state.base = server.save(room())
@@ -2438,6 +2468,7 @@ describe('keys held through a Delete', () => {
   test('whose unlock the window missed show the conflict message with the Delete\'s notice, though an op after it left another', async () => {
     const { window } = await deleting()
     server.socket().drop()
+    server.state.running = undefined
     server.state.deletes = [{ ops: server.state.ops, opId: 'op-1', notice: DELETED }]
     server.state.ops++
     Object.assign(server.state, { notice: 'Published by Bob', noticeOp: 'op-2', base: server.save(room()) })
@@ -2455,6 +2486,7 @@ describe('keys held through a Delete', () => {
     window.type('held ')
     server.set(room(), 'Live')
     server.socket().drop()
+    server.state.running = undefined
     server.state.ops++
     server.state.deletes = [{ ops: server.state.ops - 1, opId: 'op-other', notice: DELETED }, { ops: server.state.ops, opId: own, notice: 'Deleted by Ann' }]
     Object.assign(server.state, { notice: 'Deleted by Ann', noticeOp: own, base: server.save(room()) })
@@ -2542,6 +2574,7 @@ describe('keys held through a Delete', () => {
     window.type('held ')
     server.set(room(), 'Live')
     server.socket().drop()
+    server.state.running = undefined
     Object.assign(server.state, { deletes: [{ ops: server.state.ops, opId: 'op-other', notice: DELETED }], notice: DELETED, noticeOp: 'op-other', base: server.save(room()) })
 
     server.socket().back()
@@ -2888,6 +2921,7 @@ describe('Keep mine after a Delete seen on rejoining', () => {
     await savedAndLocked(window)
     window.type('held ')
     server.socket().drop()
+    server.state.running = undefined
     deleteWhileAway(D(P('Live')))
     server.socket().back()
     await window.settle(HELLO_MS)
@@ -2984,7 +3018,7 @@ describe('Keep mine after a Delete seen on rejoining', () => {
   function unheardDeletes(...deletes: { saved: Uint8Array, removed: Uint8Array }[]) {
     server.state.deletes = deletes.map((one, at) => ({ ops: server.state.ops + at, opId: `op-${at + 1}`, notice: DELETED, saved: Y.encodeStateVector(Y.decodeSnapshot(one.saved).sv), removed: one.removed }))
     server.state.ops += deletes.length - 1
-    Object.assign(server.state, { notice: DELETED, noticeOp: `op-${deletes.length}`, base: server.save(room()) })
+    Object.assign(server.state, { running: undefined, notice: DELETED, noticeOp: `op-${deletes.length}`, base: server.save(room()) })
   }
 
   async function typedThenDropped(type: (window: SessionWindow) => void) {
@@ -3067,6 +3101,7 @@ describe('Keep mine after a Delete seen on rejoining', () => {
     server.lock(room())
     await window.settle()
     server.socket().drop()
+    server.state.running = undefined
     Object.assign(server.state, { base: server.save(room()) })
 
     server.socket().back()
@@ -3099,6 +3134,7 @@ describe('Keep mine after a Delete seen on rejoining', () => {
     server.lock(room())
     await window.settle()
     server.socket().drop()
+    server.state.running = undefined
     server.room(room()).owner.set(D(P('Live')), 'owner')
     server.state.deletes = [{ ops: server.state.ops, opId: 'op-1', notice: DELETED, saved: Y.encodeStateVector(Y.decodeSnapshot(cut).sv) }]
     Object.assign(server.state, { notice: DELETED, noticeOp: 'op-1', base: server.save(room()) })

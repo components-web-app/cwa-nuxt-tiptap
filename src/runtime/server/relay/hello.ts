@@ -1,4 +1,4 @@
-// A window's hello asked of its text's owner as an ask naming it, asked again of each new owner until its answer is told, and the owner's answer, its save of the window's room kept as that room's newest, passed to that window alone once the room here holds the owner's room, or the window told the owner's gen and closed when its room is on another.
+// A window's hello asked of its text's owner as an ask naming it and the ops it saw, asked again of each new owner until its answer is told, and the owner's answer, its save of the window's room kept as that room's newest, passed to that window alone once the room here holds the owner's room, or the window told the owner's gen and closed when its room is on another.
 import type { Messages } from '../../co-editing/protocol'
 import type * as Y from 'yjs'
 import { createHelloGate } from './hello-gate'
@@ -26,9 +26,9 @@ export function createHellos({ server, send, tell, conn, learn, end, docOf, flus
   let made = 0
 
   return {
-    ask(from: Asking) {
+    ask(from: Asking, after?: number) {
       const id = `${server}:${from.id}:${++made}`
-      const message: Ask = { type: 'ask', id, server, conn: from.id, room: from.room }
+      const message: Ask = { type: 'ask', id, server, conn: from.id, room: from.room, ...(after !== undefined && { after }) }
       asks.set(id, message)
       send(message)
     },

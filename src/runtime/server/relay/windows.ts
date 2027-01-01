@@ -1,4 +1,4 @@
-// Hears one window's message on its relay: its lock answer at once, its hello, an action it starts, if it may and the action is one this version runs, each after its connection's previous start's access check, telling of one dropped as its check failed or its connection closed meanwhile, or finishes, after that action's own check, and its hint that the page's stored text changed.
+// Hears one window's message on its relay: its lock answer at once, its hello with the ops it last saw, an action it starts, if it may and the action is one this version runs, each after its connection's previous start's access check, telling of one dropped as its check failed or its connection closed meanwhile, or finishes, after that action's own check, and its hint that the page's stored text changed.
 import type { Messages } from '../../co-editing/protocol'
 import type { OpConnection, RelayOps } from './ops'
 import type { createHellos } from './hello'
@@ -26,7 +26,7 @@ export function hearWindow({ conn, ops, hellos, tell, allowed, dropped, refresh 
     case 'locked':
       return ops.locked(conn, message.opId, message.seen)
     case 'hello':
-      return hellos.ask(conn)
+      return hellos.ask(conn, message.after)
     case 'start': {
       const op = message.op
       if (!conn.canWrite || op.kind === 'retired') {

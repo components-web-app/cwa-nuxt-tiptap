@@ -385,14 +385,29 @@ describe('restore', () => {
 })
 
 describe('every op', () => {
-  test('is kept from taking its count, with the state saved then and nothing removed, so a hello while it runs records every op', async () => {
+  test('has no record while it waits for its lock, and is ended only at its unlock', async () => {
     const { world } = ready()
     world.onGo = () => {}
-    const saved = Y.encodeStateVector(world.room.saved.snapshot.sv)
     world.start(restore())
     await world.advance(500)
 
-    expect([world.of('lock').length, world.ran()]).toEqual([1, [{ ops: 1, saved, removed: Y.encodeSnapshot(Y.emptySnapshot) }]])
+    expect([world.of('lock').length, world.ran(), world.finished()]).toEqual([1, [], 0])
+  })
+
+  test('one that fails before its lock goes out is ended with nothing removed and the state saved when it took its count', async () => {
+    const { world } = ready()
+    const saved = Y.encodeStateVector(world.room.saved.snapshot.sv)
+    const send = world.core.send
+    world.core.send = (message) => {
+      if (message.type === 'lock') {
+        throw new Error('Connection is closed.')
+      }
+      send(message)
+    }
+    world.start(restore())
+    await world.advance(500)
+
+    expect([world.of('lock').length, world.ran(), world.finished()]).toEqual([0, [{ ops: 1, saved, removed: Y.encodeSnapshot(Y.emptySnapshot) }], 1])
   })
 
   test('is kept with what its edit removed before that edit\'s save, so the row the save writes holds it', async () => {

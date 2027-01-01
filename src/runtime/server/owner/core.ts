@@ -121,6 +121,7 @@ export interface OwnerCore {
   deletes: () => DeletedAt[]
   deleted: (at: DeletedAt) => void
   ran: (at: OpRan) => void
+  ended: (at: OpRan) => void
   send: (message: OpBody) => void
   room: () => TextRoom
   entry: Pick<RoomEntry, 'edit' | 'editIn'>

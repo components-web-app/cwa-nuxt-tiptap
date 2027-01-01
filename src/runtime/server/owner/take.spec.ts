@@ -8,7 +8,9 @@ import { createTexts } from '../text/text'
 import { namesOf } from './names'
 import * as Y from 'yjs'
 import { opsUnheard, rangesOf } from '../../co-editing/delete-sets'
-import type { OpRan } from '../../co-editing/protocol'
+import type { Messages, OpRan } from '../../co-editing/protocol'
+
+type Hello = Extract<Messages['toWindow'], { type: 'hello' }>
 
 const present = vi.hoisted(() => ({ failing: false }))
 
@@ -139,6 +141,26 @@ describe('taking a text', () => {
     const typed = Y.decodeUpdate(Y.encodeStateAsUpdate(last)).structs.filter(struct => struct instanceof Y.Item && (struct.content as { str?: string }).str?.includes('typed'))
 
     expect([site.stored(), hello.ops, unheard?.length, typed.length > 0 && typed.every(struct => Y.isDeleted(unheard![0]!.ds, struct.id))]).toEqual(['<p>Restored</p>', 1, 1, true])
+  })
+
+  test('a hello while an op runs names the ops before it, with none of its records, so the window still counts that op as unheard, and one after it ends names it', async () => {
+    const site = await createOwnerSite()
+    const alice = await site.open('a', 'alice', { prepare: answersLocks })
+    await site.advance(1000)
+    alice.type('typed')
+    await site.advance(3000)
+    const request = await startOp(site, 'a', restore())
+    await untilGo(site, request)
+    site.api.live = { html: '<p>Restored</p>', version: site.api.live.version + 1 }
+    alice.send({ type: 'hello' })
+    await site.advance(500)
+    request.send({ type: 'done', opId: 'op-1', ok: true })
+    await site.advance(1000)
+    alice.send({ type: 'hello' })
+    await site.advance(500)
+    const hellos = (alice.inbox.filter(({ type }) => type === 'hello') as Hello[]).map(hello => [hello.ops, hello.ran?.map(({ ops }) => ops) ?? []])
+
+    expect([site.stored(), hellos]).toEqual(['<p>Restored</p>', [[0, []], [1, [1]]]])
   })
 
   test('a Delete is still named in the hello of the owner that takes the text after a restart, with its op count and notice', async () => {

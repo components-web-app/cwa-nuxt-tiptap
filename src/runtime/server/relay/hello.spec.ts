@@ -24,6 +24,17 @@ describe('a window\'s hello', () => {
     expect(world.of('ask').map(({ server, conn, room }) => ({ server, conn, room }))).toEqual([{ server: 'a', conn: alice.id, room: alice.room }])
   })
 
+  test('naming the ops its window saw, is asked of the owner naming them too, and one naming none names none', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+
+    alice.send({ type: 'hello', after: 4 })
+    alice.send({ type: 'hello' })
+    await world.advance(0)
+
+    expect(world.of('ask').map(ask => 'after' in ask ? ask.after : 'none')).toEqual([4, 'none'])
+  })
+
   test('sent while its join is still being let in, as once it has synced before the relay holds it, is asked once it is in', async () => {
     const world = await createRelayWorld()
     await world.open()

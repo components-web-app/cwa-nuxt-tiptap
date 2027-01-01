@@ -136,6 +136,7 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
   const world = {
     clock,
     ran: () => deletes.ran(),
+    finished: () => deletes.finished(),
     doc,
     room,
     api,
@@ -180,7 +181,7 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
   }
 
   const origin = { source: 'owner' }
-  const deletes = createOpsCounter({ redis: { get: async () => null, incr: async () => 0 }, key: 'deletes' })
+  const deletes = createOpsCounter({ redis: { get: async () => null, incr: async () => ++state.ops }, key: 'deletes' })
   const core: OwnerCore = {
     text: room.text,
     server: 'a',
@@ -188,10 +189,11 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
     texts: siteTexts,
     term,
     ops: () => state.ops,
-    nextOps: () => heard(() => ++state.ops),
+    nextOps: () => heard(() => deletes.next()),
     deletes: () => deletes.deletes(),
     deleted: deletes.deleted,
     ran: deletes.opRan,
+    ended: deletes.opEnded,
     send: message => term.act(() => {
       asked(message.type)
       sent.push(message)

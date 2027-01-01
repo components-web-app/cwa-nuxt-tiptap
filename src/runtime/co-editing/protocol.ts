@@ -19,7 +19,7 @@ export interface Messages {
     | { type: 'locked', opId: string, sv: Uint8Array, seen: Uint8Array }
     | { type: 'start', opId: string, op: Operation | RetiredOp }
     | { type: 'done', opId: string, ok: boolean }
-    | { type: 'hello' }
+    | { type: 'hello', after?: number }
     | { type: 'refresh' }
   toWindow:
     | { type: 'lock', opId: string, until: number }
@@ -47,7 +47,7 @@ export interface Messages {
     | { type: 'here', term: number, server: string, conns: Record<string, string> }
     | { type: 'left', term: number, server: string, conn: string, room: string, update: Uint8Array }
     | { type: 'refresh', term: number, server: string, iri: string }
-    | { type: 'ask', term: number, id: string, server: string, conn: string, room: string }
+    | { type: 'ask', term: number, id: string, server: string, conn: string, room: string, after?: number }
     | { type: 'hello', term: number, id: string, gen: number, ops: number, base: Uint8Array, holds: Uint8Array, notice?: string, noticeOp?: string, deletes?: DeletedAt[], ran?: OpRan[] }
     | { type: 'lineage', term: number, room: string, gen: number }
   relay:
@@ -65,7 +65,7 @@ const shapes: { [H in Hop]: Record<string, Shape> } = {
     locked: { opId: 'text', sv: 'bytes', seen: 'bytes' },
     start: { opId: 'text', op: 'op' },
     done: { opId: 'text', ok: 'flag' },
-    hello: {},
+    hello: { after: 'count?' },
     refresh: {},
   },
   toWindow: {
@@ -95,7 +95,7 @@ const shapes: { [H in Hop]: Record<string, Shape> } = {
     here: { term: 'count', server: 'text', conns: 'textsBy' },
     left: { term: 'count', server: 'text', conn: 'text', room: 'text', update: 'bytes' },
     refresh: { term: 'count', server: 'text', iri: 'text' },
-    ask: { term: 'count', id: 'text', server: 'text', conn: 'text', room: 'text' },
+    ask: { term: 'count', id: 'text', server: 'text', conn: 'text', room: 'text', after: 'count?' },
     hello: { term: 'count', id: 'text', gen: 'count', ops: 'count', base: 'bytes', holds: 'bytes', notice: 'text?', noticeOp: 'text?', deletes: 'deletes?', ran: 'ran?' },
     lineage: { term: 'count', room: 'text', gen: 'count' },
   },

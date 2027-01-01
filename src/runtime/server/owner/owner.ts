@@ -179,6 +179,7 @@ export function createOwner(deps: OwnerDeps) {
     deletes: counter.deletes,
     deleted: counter.deleted,
     ran: counter.opRan,
+    ended: counter.opEnded,
     send: sendOp,
     room: () => room!,
     entry,
@@ -204,7 +205,7 @@ export function createOwner(deps: OwnerDeps) {
     log: (event, fields) => hooks.log?.(event, fields),
   }
   const pipeline = deps.pipeline(core)
-  const messages = createHeard({ now: clock.now, room: () => room, term: () => term.term, ops: counter.ops, deletes: counter.deletes, ran: counter.ran, entry, people, claims, pipeline, reads, changed: () => autosave.changed(), save: holder => save(undefined, holder), send: sendOp, outranked: heard => standDown(heard) })
+  const messages = createHeard({ now: clock.now, room: () => room, term: () => term.term, ops: counter.finished, deletes: counter.deletes, ran: counter.ran, entry, people, claims, pipeline, reads, changed: () => autosave.changed(), save: holder => save(undefined, holder), send: sendOp, outranked: heard => standDown(heard) })
 
   let higherRow: number | undefined
   async function fence(iri: string, row: Row, gen?: number) {
