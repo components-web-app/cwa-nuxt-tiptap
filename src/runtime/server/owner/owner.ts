@@ -190,7 +190,7 @@ export function createOwner(deps: OwnerDeps) {
     save,
     typist: () => claims.typist(),
     erasedBesides: conn => claims.erasedBesides(conn),
-    credit: (change, user) => claims.own(change, user),
+    credit: change => claims.own(change),
     fresh: iri => reads.fresh(iri),
     request: build => requests.any(build),
     writeRow,

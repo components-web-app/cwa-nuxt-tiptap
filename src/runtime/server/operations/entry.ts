@@ -33,8 +33,9 @@ export function readOpRequest(request: unknown): OpRequest | undefined {
   if (typeof iri !== 'string' || !iri.startsWith('/') || typeof field !== 'string' || !/^\w+$/.test(field) || !isCount(gen ?? 0)) {
     return undefined
   }
-  if (message?.type === 'start' && ACTIONS.includes(message.op.kind)) {
-    return { iri, field, body: { ...message, gen: (gen ?? 0) as number } }
+  const op = message?.type === 'start' ? message.op : undefined
+  if (message?.type === 'start' && op && op.kind !== 'retired' && ACTIONS.includes(op.kind)) {
+    return { iri, field, body: { ...message, op, gen: (gen ?? 0) as number } }
   }
   return message?.type === 'done' ? { iri, field, body: { ...message, gen: (gen ?? 0) as number } } : undefined
 }

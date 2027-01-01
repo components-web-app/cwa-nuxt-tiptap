@@ -181,13 +181,12 @@ describe('the credits an owner names a save\'s people from', () => {
     expect([await claims.contributors(base, without([0, 3]), false), await claims.contributors(base, Y.createSnapshot(deletes(), new Map([[SAVED, 20], [40, 2]])), false), claims.claimed('a1'), logs]).toEqual([[], [], false, []])
   })
 
-  test('the server\'s own change names nobody, and one made for a person names them', async () => {
+  test('the server\'s own change names nobody', async () => {
     const { claims, logs } = creditsOn()
     claims.own({ clients: [40], ds: deletes([0, 3]) })
-    claims.own({ clients: [41], ds: deletes() }, userOf('a1'))
-    claims.own({ clients: [], ds: deletes([5, 2]) }, userOf('a2'))
+    claims.own({ clients: [], ds: deletes([5, 2]) })
 
-    expect([await claims.contributors(base, Y.createSnapshot(deletes([0, 3]), new Map([[SAVED, 20], [40, 1]])), false), await claims.contributors(base, Y.createSnapshot(deletes(), new Map([[SAVED, 20], [41, 1]])), false), await claims.contributors(base, without([5, 2]), false), logs]).toEqual([[], [userOf('a1')], [userOf('a2')], []])
+    expect([await claims.contributors(base, Y.createSnapshot(deletes([0, 3]), new Map([[SAVED, 20], [40, 1]])), false), await claims.contributors(base, without([5, 2]), false), logs]).toEqual([[], [], []])
   })
 
   test('more than 50 people are cut to the first 50 in sorted order, and their count is logged', async () => {

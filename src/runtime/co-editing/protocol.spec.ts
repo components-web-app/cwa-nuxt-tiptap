@@ -11,8 +11,6 @@ const samples: { [H in Hop]: Messages[H][] } = {
     { type: 'start', opId: 'op-1', op: { kind: 'publish', iri: '/_api/component/html_contents/1', targetIri: '/_api/component/html_contents/1-draft', at: '2026-12-25T00:00:00Z' } },
     { type: 'start', opId: 'op-2', op: { kind: 'delete', iri: '/_api/component/html_contents/1-draft', targetIri: '/_api/component/html_contents/1-draft' } },
     { type: 'start', opId: 'op-3', op: { kind: 'restore', iri: '/_api/component/html_contents/1', targetIri: '/_api/component/html_contents/1' } },
-    { type: 'start', opId: 'op-4', op: { kind: 'keep', room: ROOM, update: bytes(1, 2, 3), seen: bytes(4) } },
-    { type: 'start', opId: 'op-5', op: { kind: 'keep', room: ROOM, update: bytes(1), seen: bytes(4), onto: bytes(5), own: bytes(6, 7), at: 3 } },
     { type: 'done', opId: 'op-1', ok: false },
     { type: 'hello' },
     { type: 'refresh' },
@@ -41,7 +39,7 @@ const samples: { [H in Hop]: Messages[H][] } = {
     { type: 'gone', term: 7 },
     { type: 'unlock', term: 7, opId: 'op-1', room: ROOM, ops: 3, changed: false, sv: bytes(4), edit: bytes(5), base: bytes(6), takeOut: bytes(8), prior: bytes(7) },
     { type: 'unlock', term: 7, opId: 'op-1', room: ROOM, ops: 3, changed: true, sv: bytes(4), edit: bytes(5), base: bytes(6), takeOut: bytes(8), prior: bytes(7), notice: 'Restored by Ann' },
-    { type: 'start', term: 7, server: 'server-b', conn: 'conn-1', person: 'p-1', user: '/_api/users/1', opId: 'op-1', op: { kind: 'keep', room: ROOM, update: bytes(1), seen: bytes(2) } },
+    { type: 'start', term: 7, server: 'server-b', conn: 'conn-1', person: 'p-1', user: '/_api/users/1', opId: 'op-1', op: { kind: 'restore', iri: '/_api/component/html_contents/1', targetIri: '/_api/component/html_contents/1' } },
     { type: 'go', term: 7, opId: 'op-1' },
     { type: 'fail', term: 7, opId: 'op-1', reason: 'busy' },
     { type: 'done', term: 7, server: 'server-a', opId: 'op-1', ok: true, person: 'p-1' },
@@ -130,10 +128,8 @@ describe('the messages between window, relay and owner', () => {
     ['an unlock whose Delete is not a flag', 'toWindow', { type: 'unlock', opId: 'o', ops: 1, changed: true, sv: 'AA==', edit: 'AA==', base: 'AA==', takeOut: 'AA==', prior: 'AA==', deleted: 'yes' }],
     ['a lineage that is negative', 'toWindow', { type: 'lineage', gen: -1 }],
     ['the move of a room per version', 'toWindow', { type: 'moved', epoch: 1 }],
-    ['the handoff of a room per version', 'fromWindow', { type: 'start', opId: 'o', op: { kind: 'handoff', room: ROOM } }],
-    ['an unknown operation', 'fromWindow', { type: 'start', opId: 'o', op: { kind: 'merge', room: ROOM } }],
-    ['a Keep mine with no text', 'fromWindow', { type: 'start', opId: 'o', op: { kind: 'keep', room: ROOM } }],
-    ['a Keep mine with no view of the room', 'fromWindow', { type: 'start', opId: 'o', op: { kind: 'keep', room: ROOM, update: 'AA==' } }],
+    ['an operation with no kind', 'fromWindow', { type: 'start', opId: 'o', op: { room: ROOM } }],
+    ['an operation whose kind is not text', 'fromWindow', { type: 'start', opId: 'o', op: { kind: 3 } }],
     ['a done whose outcome is text', 'fromWindow', { type: 'done', opId: 'o', ok: 'yes' }],
     ['a write of a kind the relay never runs', 'relay', { type: 'write', term: 1, id: 'w', server: 's', conn: 'c', iri: '/a', kind: 'delete', background: false }],
     ['a write with no server to answer', 'relay', { type: 'write', term: 1, id: 'w', conn: 'c', iri: '/a', kind: 'write', background: false }],
@@ -142,6 +138,18 @@ describe('the messages between window, relay and owner', () => {
     ['an optional notice that is not text', 'toWindow', { type: 'hello', gen: 0, ops: 0, base: 'AA==', notice: 5 }],
   ] as const)('%s is refused', (_reason, hop, input) => {
     expect(decodeMessage(hop as Hop, typeof input === 'string' ? input : JSON.stringify(input))).toBeUndefined()
+  })
+
+  test.each([
+    ['fromWindow', { type: 'start', opId: 'o', op: { kind: 'keep', room: ROOM, update: 'AA==', seen: 'AA==' } }],
+    ['fromWindow', { type: 'start', opId: 'o', op: { kind: 'merge' } }],
+    ['op', { type: 'start', term: 1, server: 's', conn: 'c', person: 'p', user: '/u', opId: 'o', op: { kind: 'keep', room: ROOM } }],
+  ] as const)('a start of a kind this version no longer runs is read as retired, whatever it carries (%s)', (hop, input) => {
+    expect((decodeMessage(hop, JSON.stringify(input)) as { op?: unknown } | undefined)?.op).toEqual({ kind: 'retired' })
+  })
+
+  test('a retired op is never sent', () => {
+    expect(() => encodeMessage('fromWindow', { type: 'start', opId: 'o', op: { kind: 'retired' } })).toThrow()
   })
 
   test('a malformed message is never sent', () => {

@@ -2,12 +2,12 @@ import { describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { deferred } from '../../../../test/utils/deferred'
 import { REDIS } from '../../../../test/utils/fake-rooms'
-import { createRelayWorld, LIVE, roomAt, SITE, textIn, typeInto } from '../../../../test/utils/relay-world'
+import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
+import { createRelayWorld, LIVE, roomAt, SITE, textIn } from '../../../../test/utils/relay-world'
 import type { RelayWindow, RelayWorld } from '../../../../test/utils/relay-world'
 import { afterUnheld } from '../../co-editing/after-op'
 import { windowLock } from '../../co-editing/lock'
 import { ownChanges } from '../../co-editing/own-changes'
-import { encodeMessage } from '../../co-editing/protocol'
 import type { Messages } from '../../co-editing/protocol'
 import { personKey } from '../access/access'
 import { MISDIRECTED } from '../linking/relay-write'
@@ -500,40 +500,25 @@ describe('a window\'s other messages', () => {
     expect([world.of('start').map(({ opId, person }) => [opId, person]), alice.inbox.map(({ type }) => type), bob.inbox]).toEqual([[['op-1', personKey(SITE, 'session=alice')], ['op-2', personKey(SITE, 'session=alice')]], ['go', 'fail'], []])
   })
 
-  test('a window without write access, or naming another text, is refused its start', async () => {
+  test('a window without write access is refused its start', async () => {
     const world = await createRelayWorld()
     const reader = await world.open({ canWrite: false })
-    const writer = await world.open()
 
     reader.send({ type: 'start', opId: 'op-1', op: { kind: 'restore', iri: LIVE, targetIri: LIVE } })
-    writer.send({ type: 'start', opId: 'op-2', op: { kind: 'keep', room: `${SITE}/_api/component/html_contents/2#html@0`, update: new Uint8Array(), seen: new Uint8Array() } })
     await world.advance(0)
 
-    expect([reader.told('fail'), writer.told('fail'), world.of('start')]).toEqual([[{ type: 'fail', opId: 'op-1', reason: 'refused' }], [{ type: 'fail', opId: 'op-2', reason: 'refused' }], []])
+    expect([reader.told('fail'), world.of('start')]).toEqual([[{ type: 'fail', opId: 'op-1', reason: 'refused' }], []])
   })
 
-  test('a Keep mine with its window\'s own update goes to the owner only when every item in it is under the window\'s own editor IDs and it applies whole to the room', async () => {
+  test('an old page\'s keep start fails at the relay and the owner never runs it', async () => {
     const world = await createRelayWorld()
     const alice = await world.open()
-    const ownUnder = (clientId: number, words: string, base = world.roomDoc()) => {
-      const typed = new Y.Doc()
-      Y.applyUpdate(typed, Y.encodeStateAsUpdate(base))
-      typed.clientID = clientId
-      typeInto(typed, words)
-      return Y.encodeStateAsUpdate(typed, Y.encodeStateVector(base))
-    }
-    const unsent = new Y.Doc()
-    Y.applyUpdate(unsent, Y.encodeStateAsUpdate(world.roomDoc()))
-    unsent.clientID = alice.doc.clientID
-    typeInto(unsent, 'never sent ')
-    const keep = (opId: string, own: Uint8Array) => alice.send({ type: 'start', opId, op: { kind: 'keep', room: alice.room, update: new Uint8Array(), seen: Y.encodeSnapshot(Y.emptySnapshot), own } })
+    const old = decodeMessage('fromWindow', JSON.stringify({ type: 'start', opId: 'keep-1', op: { kind: 'keep', room: alice.room, update: 'AA==', seen: 'AA==' } }))
 
-    keep('mine', ownUnder(alice.doc.clientID, 'mine '))
-    keep('theirs', ownUnder(alice.doc.clientID + 1, 'theirs '))
-    keep('gap', ownUnder(alice.doc.clientID, 'after ', unsent))
+    alice.send(old!)
     await world.advance(0)
 
-    expect([world.of('start').map(({ opId }) => opId), alice.told('fail').map(({ opId, reason }) => [opId, reason])]).toEqual([['mine'], [['theirs', 'refused'], ['gap', 'refused']]])
+    expect([alice.told('fail'), world.of('start')]).toEqual([[{ type: 'fail', opId: 'keep-1', reason: 'refused' }], []])
   })
 
   test('a start not yet gone ahead is sent again to a new owner, and a starter leaving before go tells the owner it is done', async () => {
@@ -564,18 +549,18 @@ describe('a window\'s other messages', () => {
     expect(world.of('done').map(({ opId, left }) => [opId, left]).sort()).toEqual([['op-1', true], ['op-2', undefined]])
   })
 
-  test('a Keep mine whose unlock was heard is never sent again to a new owner, since it already ran', async () => {
+  test('a start whose unlock was heard is never sent again to a new owner, since it already ran', async () => {
     const world = await createRelayWorld()
     const alice = await world.open()
-    alice.send({ type: 'start', opId: 'keep-1', op: { kind: 'keep', room: alice.room, update: Y.encodeStateAsUpdate(world.roomDoc()), seen: Y.encodeSnapshot(Y.emptySnapshot) } })
+    alice.send({ type: 'start', opId: 'op-1', op: { kind: 'restore', iri: LIVE, targetIri: LIVE } })
     await world.advance(0)
 
-    await world.say({ type: 'unlock', opId: 'keep-1', room: alice.room, ops: 1, changed: true, sv: Y.encodeStateVector(world.roomDoc()), edit: Y.encodeStateAsUpdate(world.roomDoc()), base: Y.encodeSnapshot(Y.emptySnapshot), takeOut: Y.encodeSnapshot(Y.emptySnapshot), prior: Y.encodeSnapshot(Y.emptySnapshot) }, 2)
+    await world.say({ type: 'unlock', opId: 'op-1', room: alice.room, ops: 1, changed: true, sv: Y.encodeStateVector(world.roomDoc()), edit: Y.encodeStateAsUpdate(world.roomDoc()), base: Y.encodeSnapshot(Y.emptySnapshot), takeOut: Y.encodeSnapshot(Y.emptySnapshot), prior: Y.encodeSnapshot(Y.emptySnapshot) }, 2)
     await world.say({ type: 'owner', server: 'b' }, 3)
     alice.close()
     await world.advance(0)
 
-    expect([world.of('start').map(({ opId }) => opId), world.of('done')]).toEqual([['keep-1'], []])
+    expect([world.of('start').map(({ opId }) => opId), world.of('done')]).toEqual([['op-1'], []])
   })
 })
 

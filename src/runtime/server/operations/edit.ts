@@ -35,7 +35,7 @@ function stripOut(transaction: Y.Transaction, strip: DeleteSet) {
   Y.iterateDeletedStructs(transaction, held, struct => struct instanceof Y.Item && !struct.deleted && struct.delete(transaction))
 }
 
-function editIn(core: OwnerCore, into: { doc: Y.Doc }, change: Change, from: Uint8Array, user?: string): Edited {
+function editIn(core: OwnerCore, into: { doc: Y.Doc }, change: Change, from: Uint8Array): Edited {
   const { doc } = into
   const was = Y.snapshot(doc)
   const before = Y.encodeStateVector(doc)
@@ -47,15 +47,15 @@ function editIn(core: OwnerCore, into: { doc: Y.Doc }, change: Change, from: Uin
     const sv = Y.encodeStateVector(doc)
     return { changed: transaction.deleteSet.clients.size > 0 || !sameBytes(sv, before), sv, edit: Y.encodeStateAsUpdate(doc, from), prior: Y.encodeSnapshot(was), state: taken(core, doc) }
   }, change && 'update' in change ? change.update : undefined)
-  core.credit(changeOf(was, edited.state.snapshot), user)
+  core.credit(changeOf(was, edited.state.snapshot))
   return edited
 }
 
-export const applyEdit = (core: OwnerCore, change: Change, from: Uint8Array, user?: string) => editIn(core, core.room(), change, from, user)
+export const applyEdit = (core: OwnerCore, change: Change, from: Uint8Array) => editIn(core, core.room(), change, from)
 
-export function forkEdit(core: OwnerCore, change: Change, from: Uint8Array, user?: string) {
+export function forkEdit(core: OwnerCore, change: Change, from: Uint8Array) {
   const fork = forkOf(core.room().doc, belowIssued(core.room().doc))
-  const edited = editIn(core, { doc: fork }, change, from, user)
+  const edited = editIn(core, { doc: fork }, change, from)
   fork.destroy()
   return edited
 }

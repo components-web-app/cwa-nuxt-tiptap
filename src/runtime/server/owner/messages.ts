@@ -79,12 +79,14 @@ export function createHeard(deps: HeardDeps) {
       deps.outranked(message.term)
       return
     }
-    if (repeated(message)) {
+    if ((message.type === 'start' && message.op.kind === 'retired') || repeated(message)) {
       return
     }
     switch (message.type) {
-      case 'start':
-        return pipeline.start(message)
+      case 'start': {
+        const { op } = message
+        return op.kind === 'retired' || pipeline.start({ ...message, op })
+      }
       case 'ack':
       case 'done':
         return pipeline.heard(message)

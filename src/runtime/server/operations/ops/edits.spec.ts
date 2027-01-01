@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { applyUnlock, deleteDraft, docOf, DRAFT, LIVE, restore, ROOM, texts } from '../../../../../test/utils/ops-core'
+import { applyUnlock, deleteDraft, docOf, DRAFT, LIVE, restore, texts } from '../../../../../test/utils/ops-core'
 import type { OpsWorld } from '../../../../../test/utils/ops-core'
 import { ready } from '../../../../../test/utils/ops-run'
 import { minus } from '../../../co-editing/delete-sets'
@@ -312,15 +312,6 @@ describe('restore', () => {
     await world.advance(2000)
 
     expect([world.html(), applyUnlock(world.peers.get('b')!.doc, unlocked()!), world.room.target.version, unlocked()?.notice]).toEqual(['<p>Earlier</p>', '<p>Earlier</p>', 2, 'Restored by Ann'])
-  })
-
-  test('its edit is credited to nobody, though an admin started it', async () => {
-    const { world } = ready({ servers: ['a', 'b'] })
-    restoring(world, LIVE)
-    world.start(restore(), { user: '/_api/users/ann' })
-    await world.advance(2000)
-
-    expect([world.credits.length > 0, world.credits.map(({ user }) => user)]).toEqual([true, world.credits.map(() => undefined)])
   })
 
   test('a restore naming the published IRI restores the draft that is being edited', async () => {
@@ -665,35 +656,6 @@ describe('an op\'s edit goes into the room only once it is saved', () => {
     await world.advance(5000)
 
     expect([failed, world.html(), world.room.target.version]).toEqual([['<p>Start</p>', 1, undefined, ['unsaved']], '<p>Start added</p>', 2])
-  })
-
-  test('a save of the edit carries it, for the saver to put into the room with the API\'s cleaning in one change', async () => {
-    const { world } = ready()
-    const mine = docOf(world.room.saved.y)
-    mine.transact(() => texts.replace(mine, '<p>Mine</p>'))
-    world.start({ kind: 'keep', room: ROOM, update: Y.encodeStateAsUpdate(mine), seen: Y.encodeSnapshot(Y.snapshot(world.doc)) }, { server: 'a', conn: 'a1' })
-    await world.advance(2000)
-    const edit = world.saves.at(-1)?.input.edit
-    const room = docOf(Y.encodeStateAsUpdate(world.doc))
-
-    expect([world.html(), edit && (Y.applyUpdate(room, edit), texts.toHtml(room))]).toEqual(['<p>Mine</p>', '<p>Mine</p>'])
-  })
-
-  test('an edit whose save fails keeps a target the save itself moved to', async () => {
-    const { world } = ready()
-    world.saving = async (input) => {
-      if (input.html === world.room.saved.html) {
-        return 'nothing'
-      }
-      world.room.target = { ...world.room.target, iri: DRAFT, draft: true }
-      return 'failed'
-    }
-    const mine = docOf(world.room.saved.y)
-    mine.transact(() => texts.replace(mine, '<p>Mine</p>'))
-    world.start({ kind: 'keep', room: ROOM, update: Y.encodeStateAsUpdate(mine), seen: Y.encodeSnapshot(Y.snapshot(world.doc)) }, { server: 'a', conn: 'a1' })
-    await world.advance(2000)
-
-    expect([world.html(), world.room.target.iri]).toEqual(['<p>Start</p>', DRAFT])
   })
 })
 

@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import type { DeletedAt } from '../../co-editing/protocol'
-import { encodeMessage } from '../../co-editing/protocol'
+import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
 import type { Fresh, Op, OpBody, Pipeline, TextRoom } from './core'
 import { createOwnerSite, LIVE, rowFor } from '../../../../test/utils/owner-site'
 import { createClaims } from './unsaved'
@@ -339,6 +339,16 @@ describe('what a text\'s owner hears', () => {
     heard.heard(op({ type: 'refused', server: 'b', conn: 'c1', room: 'example.com/c/1#html@1', clientIds: [4], undo: new Uint8Array([1]), seen: new Uint8Array([2]), change: new Uint8Array(), copies: [] }))
 
     expect(pipeline.refuse.mock.calls).toEqual([])
+  })
+
+  test('a start of a kind this owner no longer runs, from an old relay, is never run, and what comes after it still is', () => {
+    const { heard, pipeline } = world()
+    const old = decodeMessage('op', JSON.stringify({ type: 'start', term: 5, opId: 'keep-1', server: 'b', conn: 'c1', person: 'p1', user: '/_api/users/p1', op: { kind: 'keep', room: NAME, update: 'AA==', seen: 'AA==' } }))
+
+    heard.heard(old!)
+    heard.heard(op({ type: 'start', opId: 'o', server: 'b', conn: 'c1', person: 'p1', user: '/_api/users/p1', op: { kind: 'publish', iri: '/c/1', targetIri: '/c/2' } }))
+
+    expect([old?.type, pipeline.start.mock.calls.map(([started]) => started.opId)]).toEqual(['start', ['o']])
   })
 
   test('operations go to the pipeline', () => {

@@ -76,9 +76,9 @@ export function createClaims({ server, clock, people, log = () => {} }: { server
       }
       return changed
     },
-    own({ clients, ds }: Change, user: string | null = null) {
-      clients.forEach(client => authors.set(client, user))
-      rangesOf(ds).size && owns.push({ user, sv: new Map(), ds, erased: Y.createDeleteSet() })
+    own({ clients, ds }: Change) {
+      clients.forEach(client => authors.set(client, null))
+      rangesOf(ds).size && owns.push({ user: null, sv: new Map(), ds, erased: Y.createDeleteSet() })
       heard()
     },
     disown(conn: string, clientIds: number[]) {

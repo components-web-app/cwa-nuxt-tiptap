@@ -1,14 +1,10 @@
-// The typed messages between a window, its relay and a text's owner, why a typist's typing is taken out, the reasons a Keep mine that missed an op, came before a Delete since, can't go in or started late fails with, the record a hello keeps of each recent Delete, their encoding as text with Yjs bytes in base64, and what a count in one is.
+// The typed messages between a window, its relay and a text's owner, why a typist's typing is taken out, an op of a kind this version no longer runs, read as retired, the record a hello keeps of each recent Delete, their encoding as text with Yjs bytes in base64, and what a count in one is.
 export type Operation
   = | { kind: 'publish', iri: string, targetIri: string, at?: string }
     | { kind: 'delete', iri: string, targetIri: string }
     | { kind: 'restore', iri: string, targetIri: string }
-    | { kind: 'keep', room: string, update: Uint8Array, seen: Uint8Array, onto?: Uint8Array, own?: Uint8Array, at?: number }
 
-export const MISSED_AN_OP = 'missed an op'
-export const DELETED_SINCE = 'deleted since'
-export const UNPLACED = 'unplaced'
-export const LATE = 'late'
+export interface RetiredOp { kind: 'retired' }
 
 export type RefuseWhy = 'refused' | 'unconfirmed'
 
@@ -19,7 +15,7 @@ export interface DeletedAt { ops: number, opId: string, notice?: string, saved?:
 export interface Messages {
   fromWindow:
     | { type: 'locked', opId: string, sv: Uint8Array, seen: Uint8Array }
-    | { type: 'start', opId: string, op: Operation }
+    | { type: 'start', opId: string, op: Operation | RetiredOp }
     | { type: 'done', opId: string, ok: boolean }
     | { type: 'hello' }
     | { type: 'refresh' }
@@ -40,7 +36,7 @@ export interface Messages {
     | { type: 'cut', term: number, opId: string, conns: string[] }
     | { type: 'gone', term: number }
     | { type: 'unlock', term: number, opId: string, room: string, ops: number, changed: boolean, sv: Uint8Array, edit: Uint8Array, base: Uint8Array, takeOut: Uint8Array, prior: Uint8Array, notice?: string, deleted?: boolean }
-    | { type: 'start', term: number, server: string, conn: string, person: string, user: string, opId: string, op: Operation }
+    | { type: 'start', term: number, server: string, conn: string, person: string, user: string, opId: string, op: Operation | RetiredOp }
     | { type: 'go', term: number, opId: string }
     | { type: 'fail', term: number, opId: string, reason: string }
     | { type: 'done', term: number, server: string, opId: string, ok: boolean, person: string, left?: true }
@@ -111,7 +107,6 @@ const operations: Record<Operation['kind'], Shape> = {
   publish: { iri: 'text', targetIri: 'text', at: 'text?' },
   delete: { iri: 'text', targetIri: 'text' },
   restore: { iri: 'text', targetIri: 'text' },
-  keep: { room: 'text', update: 'bytes', seen: 'bytes', onto: 'bytes?', own: 'bytes?', at: 'count?' },
 }
 
 const deletedAt: Shape = { ops: 'count', opId: 'text', notice: 'text?', saved: 'bytes?', removed: 'bytes?' }
@@ -169,8 +164,11 @@ function convert(kind: Kind, value: unknown, sending: boolean): unknown {
     case 'deletes':
       return Array.isArray(value) ? value.map(one => isRecord(one) ? fields(deletedAt, one, sending) : refuse()) : refuse()
     case 'op': {
-      const shape = isRecord(value) && typeof value.kind === 'string' && Object.hasOwn(operations, value.kind) ? operations[value.kind as Operation['kind']] : refuse()
-      return { kind: (value as Record<string, unknown>).kind, ...fields(shape, value as Record<string, unknown>, sending) }
+      const kind = isRecord(value) ? textOf(value.kind) : refuse()
+      if (!Object.hasOwn(operations, kind)) {
+        return sending ? refuse() : { kind: 'retired' }
+      }
+      return { kind, ...fields(operations[kind as Operation['kind']], value as Record<string, unknown>, sending) }
     }
   }
 }

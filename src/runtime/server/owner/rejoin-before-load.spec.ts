@@ -1,11 +1,7 @@
 import { describe, expect, test } from 'vitest'
-import * as Y from 'yjs'
-import { roomName } from '../../co-editing/room-name'
-import { createOwnerSite, LIVE, SITE } from '../../../../test/utils/owner-site'
+import { createOwnerSite } from '../../../../test/utils/owner-site'
 import type { Window } from '../../../../test/utils/owner-site'
-import { answersLocks } from '../../../../test/utils/owner-ops'
-
-const room = (gen: number) => roomName({ site: SITE, iri: LIVE, field: 'html', gen })
+import { answersLocks, restore } from '../../../../test/utils/owner-ops'
 
 async function unloadedThenReopening() {
   const site = await createOwnerSite()
@@ -42,20 +38,18 @@ describe('windows rejoining a text whose room the owner is still loading', () =>
     expect([unloaded, before, told(alice, 'hello').length, told(bob, 'hello').length]).toEqual([[[], null], [0, 0, false], 1, 1])
   })
 
-  test('a Keep mine started before the load is done is answered', async () => {
+  test('a Restore started before the load is done is answered', async () => {
     const { site, release } = await unloadedThenReopening()
     const alice = answersLocks(await site.open('a', 'alice'))
     alice.send({ type: 'hello' })
-    const mine = new Y.Doc()
-    Y.applyUpdate(mine, Y.encodeStateAsUpdate(alice.doc))
-    alice.send({ type: 'start', opId: 'keep-1', op: { kind: 'keep', room: room(site.gen()), update: Y.encodeStateAsUpdate(mine), seen: Y.encodeSnapshot(Y.snapshot(alice.doc)) } })
+    alice.send({ type: 'start', opId: 'op-1', op: restore() })
     await site.advance(500)
 
     release()
     await site.advance(20_000)
-    const answers = alice.inbox.filter(message => ['go', 'fail', 'lock', 'unlock'].includes(message.type) && 'opId' in message && message.opId === 'keep-1').map(message => message.type)
+    const answers = alice.inbox.filter(message => ['go', 'fail'].includes(message.type) && 'opId' in message && message.opId === 'op-1').map(message => message.type)
 
-    expect(answers.some(type => type === 'unlock' || type === 'fail')).toBe(true)
+    expect(answers.length).toBe(1)
   })
 })
 
@@ -64,7 +58,7 @@ describe('a window closed as unconfirmed rejoining', () => {
     ['with the other window still there', false, false],
     ['after the other window left too and the room was unloaded', true, false],
     ['after the room was unloaded, during its reload', true, true],
-  ])('%s gets its hello and its Keep mine answered', async (_, bothLeft, duringLoad) => {
+  ])('%s gets its hello and its Restore answered', async (_, bothLeft, duringLoad) => {
     const site = await createOwnerSite()
     const alice = answersLocks(await site.open('a', 'alice'))
     const bob = answersLocks(await site.open('a', 'bob'))
@@ -85,11 +79,9 @@ describe('a window closed as unconfirmed rejoining', () => {
     release()
     await site.advance(5000)
     const hellos = [told(back, 'hello').length, bothLeft ? told(bobBack, 'hello').length : 1]
-    const mine = new Y.Doc()
-    Y.applyUpdate(mine, Y.encodeStateAsUpdate(alice.doc))
-    back.send({ type: 'start', opId: 'keep-1', op: { kind: 'keep', room: back.room, update: Y.encodeStateAsUpdate(mine), seen: Y.encodeSnapshot(Y.snapshot(back.doc)) } })
+    back.send({ type: 'start', opId: 'op-1', op: restore() })
     await site.advance(20_000)
-    const answered = back.inbox.some(message => (message.type === 'unlock' || message.type === 'fail') && message.opId === 'keep-1')
+    const answered = back.inbox.some(message => (message.type === 'go' || message.type === 'fail') && message.opId === 'op-1')
 
     expect([hellos, answered, back.text().includes('five')]).toEqual([[1, 1], true, true])
   })

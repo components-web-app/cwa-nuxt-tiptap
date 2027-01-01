@@ -1,7 +1,7 @@
 // Words the notice an operation leaves on every window but the one that started it, naming the newest change-history entry's person or agent when there is one.
 import type { OwnerCore } from '../owner/core'
 
-export type NoticeKind = 'publish' | 'delete' | 'restore' | 'keep' | 'outside' | 'refuse' | 'unconfirmed' | 'gone'
+export type NoticeKind = 'publish' | 'delete' | 'restore' | 'outside' | 'refuse' | 'unconfirmed' | 'gone'
 
 export function noticeOf(kind: NoticeKind, name?: string) {
   switch (kind) {
@@ -11,8 +11,6 @@ export function noticeOf(kind: NoticeKind, name?: string) {
       return name ? `Deleted by ${name}` : 'Deleted'
     case 'restore':
       return name ? `Restored by ${name}` : 'Restored'
-    case 'keep':
-      return name ? `${name} kept their version` : 'Someone kept their version'
     case 'outside':
       return name ? `Changed outside the editor (by ${name})` : 'Changed outside the editor'
     case 'refuse':

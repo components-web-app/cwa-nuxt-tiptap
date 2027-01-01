@@ -56,7 +56,7 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
   const saves: { input: SaveInput, holder?: Holder, html: Html }[] = []
   const retargets: Target[] = []
   const holds: boolean[] = []
-  const credits: { change: Change, user?: string }[] = []
+  const credits: { change: Change }[] = []
   const logs: { event: string, fields?: Record<string, unknown> }[] = []
   const state = { acting: true, ops: 0, typist: { server: 'a', conn: 'a1' } as Holder | undefined, history: 'Ann' as string | undefined, present: [...servers], keyed: [] as string[], stoodDown: false, erased: Y.createDeleteSet() }
   let pipeline: Pipeline | undefined
@@ -218,7 +218,9 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
     }),
     typist: () => state.typist,
     erasedBesides: () => state.erased,
-    credit: (change, user) => credits.push({ change, user }),
+    credit: (change) => {
+      credits.push({ change })
+    },
     fresh: iri => answered('fresh', stop, (): Fresh => {
       const known = api.get(iri)
       return known ? { gone: false, iri, draft: known.draft, version: known.version, html: known.html, row: known.row, item: { '@id': iri, ...(known.draftResource && { draftResource: known.draftResource }) } } : { gone: true }

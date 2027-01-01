@@ -3,7 +3,7 @@ import * as Y from 'yjs'
 import { createSavingWorld, isWrite, texts } from '../../../../test/utils/saving-world'
 import type { SavingWorld } from '../../../../test/utils/saving-world'
 import type { SaveInput, SaveOutcome, Pipeline } from './core'
-import { deleteDraft, docOf, DRAFT, LIVE, publish, restore, ROOM } from '../../../../test/utils/ops-core'
+import { deleteDraft, DRAFT, LIVE, publish, restore } from '../../../../test/utils/ops-core'
 import type { OpsWorld } from '../../../../test/utils/ops-core'
 import { ready } from '../../../../test/utils/ops-run'
 import { createOwnerSite, LIVE as SITE_LIVE, rowFor, SITE } from '../../../../test/utils/owner-site'
@@ -70,19 +70,12 @@ async function standingDownAt(save: Save, at: number) {
   return stood && { at, outcome, ...stood }
 }
 
-const keepOf = (world: OpsWorld, html: string) => {
-  const copy = docOf(world.room.saved.y)
-  copy.transact(() => texts.replace(copy, html))
-  return { kind: 'keep' as const, room: ROOM, update: Y.encodeStateAsUpdate(copy), seen: Y.encodeSnapshot(Y.snapshot(docOf(world.room.saved.y))) }
-}
-
 interface Op { draft?: boolean, run: (world: OpsWorld, pipeline: Pipeline) => void }
 
 const ops: Record<string, Op> = {
   'a restore': { run: world => world.start(restore()) },
   'a publish': { draft: true, run: world => world.start(publish()) },
   'a delete of the draft': { draft: true, run: world => world.start(deleteDraft()) },
-  'a keep mine': { run: world => world.start(keepOf(world, '<p>Mine</p>'), { server: 'b', conn: 'b-keeper' }) },
   'a refusal': { run: (world, pipeline) => {
     world.peers.get('a')!.type('<p>Start word</p>')
     pipeline.refuse('a1', [1], new Uint8Array(), new Uint8Array())

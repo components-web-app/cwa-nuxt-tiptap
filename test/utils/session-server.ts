@@ -301,9 +301,6 @@ export function createSessionServer() {
       return
     }
     heard.push({ room: provider.name, provider, message })
-    if (message.type === 'start' && message.op.kind === 'keep' && message.op.own && !Y.decodeUpdate(message.op.own).structs.every(struct => namedBy(provider).has(struct.id.client))) {
-      tell(provider.name, { type: 'fail', opId: message.opId, reason: 'refused' }, provider)
-    }
     if (message.type === 'hello') {
       const hello = answer.hello(room(provider.name))
       hello && tell(provider.name, hello, provider)
