@@ -4,7 +4,7 @@ import { Collaboration } from '@tiptap/extension-collaboration'
 import * as Y from 'yjs'
 import { copyOf } from '../co-editing/copy'
 import { parseOptions, textExtensions } from './extensions'
-import { bareWords, caretOf, heldWords } from './held-text'
+import { caretOf, heldWords } from './held-text'
 
 const editors: Editor[] = []
 
@@ -38,19 +38,5 @@ describe('keys held at a caret', () => {
     const { words } = heldWords(copyOf(theirs), caret, keysOf('5x'), textExtensions(false))
 
     expect([textOf(theirs), textOf(words)]).toEqual(['to b deuekx0e eaten', 'to b5x deuekx0e eaten'])
-  })
-})
-
-describe('a text\'s words without their history', () => {
-  test('keep its words and formatting, and hold no deleted item nor any of the text\'s editor IDs', () => {
-    const doc = new Y.Doc({ gc: false })
-    const editor = editorOn(doc)
-    editor.commands.setContent('<p>first draft</p>')
-    editor.commands.setContent('<p>the <strong>live</strong> words</p>')
-
-    const words = bareWords(doc, textExtensions(false))
-    const { structs, ds } = Y.decodeUpdate(Y.encodeStateAsUpdate(words))
-
-    expect([editorOn(words).getHTML(), ds.clients.size, structs.some(struct => struct.id.client === doc.clientID)]).toEqual(['<p>the <strong>live</strong> words</p>', 0, false])
   })
 })

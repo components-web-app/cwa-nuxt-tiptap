@@ -17,7 +17,7 @@ function locked(typed?: string, { reached = true } = {}) {
   const copy = new Y.Doc()
   Y.applyUpdate(copy, Y.encodeStateAsUpdate(window.doc))
   const atLock = Y.encodeStateVector(room.doc)
-  const ports = { lockInput: vi.fn(), held: vi.fn((doc: Y.Doc) => ({ text: `${peer(0, Y.encodeStateAsUpdate(doc)).text()} +held`, words: doc, typed: false })), unlockInput: vi.fn(), bare: (doc: Y.Doc) => doc, clearUndo: vi.fn(), focused: () => false }
+  const ports = { lockInput: vi.fn(), held: vi.fn((doc: Y.Doc) => ({ text: `${peer(0, Y.encodeStateAsUpdate(doc)).text()} +held`, words: doc, typed: false })), unlockInput: vi.fn(), keep: () => false, clearUndo: vi.fn(), focused: () => false }
   const prior = saveOf(room.doc)
   const unlocked = (base = saved, notice?: string, changed = true) => afterOp({ copy, own, changed, sv: Y.encodeStateVector(room.doc), edit: Y.encodeStateAsUpdate(room.doc, atLock), base, prior, ports, ...(notice && { notice }) })?.conflict
   return { room, saved, window, copy, ports, unlocked }
@@ -123,7 +123,7 @@ function landedFirst(typed: string) {
   const own = ownChanges(window.doc, fromRoom)
   window.set(D(P(typed)))
   sync(window, room)
-  const ports = { lockInput: vi.fn(), held: vi.fn((doc: Y.Doc) => ({ text: peer(0, Y.encodeStateAsUpdate(doc)).text(), words: doc, typed: false })), unlockInput: vi.fn(), bare: (doc: Y.Doc) => doc, clearUndo: vi.fn(), focused: () => false }
+  const ports = { lockInput: vi.fn(), held: vi.fn((doc: Y.Doc) => ({ text: peer(0, Y.encodeStateAsUpdate(doc)).text(), words: doc, typed: false })), unlockInput: vi.fn(), keep: () => false, clearUndo: vi.fn(), focused: () => false }
   let prior = saveOf(room.doc)
   let atLock = Y.encodeStateVector(room.doc)
   return {

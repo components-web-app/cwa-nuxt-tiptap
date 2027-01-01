@@ -1,4 +1,4 @@
-// Gives a copy of a shared text as it would be with the keys held during a lock typed at this window's caret, and whether they changed it, and a shared text's words without their history.
+// Gives a copy of a shared text as it would be with the keys held during a lock typed at this window's caret, and whether they changed it.
 import { Editor, getSchema } from '@tiptap/core'
 import type { Extensions } from '@tiptap/core'
 import { TextSelection } from '@tiptap/pm/state'
@@ -21,10 +21,6 @@ export function textOfNode(node: Node) {
 export function caretOf(editor: Pick<Editor, 'state'>): HeldCaret {
   const { anchor, head } = editor.state.selection
   return anchorsIn(editor.state, anchor, head) ?? { from: anchor, to: head }
-}
-
-export function bareWords(copy: Y.Doc, extensions: Extensions) {
-  return prosemirrorToYDoc(initProseMirrorDoc(copy.getXmlFragment(FRAGMENT), getSchema(extensions)).doc, FRAGMENT)
 }
 
 export function heldWords(copy: Y.Doc, caret: HeldCaret | undefined, keys: readonly KeyboardEvent[], extensions: Extensions) {
