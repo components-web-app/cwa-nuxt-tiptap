@@ -1,4 +1,4 @@
-// Counts a text's operations: one more for each, from Redis, starting at what Redis or its rows record, whichever is higher, and never twice from this owner, counts an op finished once it ends, or once its rows or Redis name it, keeps what each of the latest eight ops removed, every part any row or its owner records, and the state its save held, its owner's own winning, within 64 KB as base64, dropping the oldest, apart from its Deletes, and keeps the latest eight Deletes among them that its rows record or its owner runs, and up to eight undone ones, since the oldest of those when there are eight, each once, oldest first, one undone winning over its other copies, naming only those not undone as run.
+// Counts a text's operations: one more for each, from Redis, starting at what Redis or its rows record, whichever is higher, and never twice from this owner, counts an op finished once it ends, or once its rows or Redis name it, keeps what each of the latest eight ops removed, every part its rows record, or its owner's own last record in their place, and the state its save held, within 64 KB as base64, dropping the oldest, apart from its Deletes, and keeps the latest eight Deletes among them that its rows record or its owner runs, and up to eight undone ones, since the oldest of those when there are eight, each once, oldest first, one undone winning over its other copies, naming only those not undone as run.
 import { removedByEither } from '../../co-editing/delete-sets'
 import type { DeletedAt, OpRan } from '../../co-editing/protocol'
 import type { Redis } from './ports'
@@ -46,10 +46,10 @@ export function createOpsCounter({ redis, key }: { redis: Pick<Redis, 'get' | 'i
     finished: () => running === undefined ? last : running - 1,
     ran: () => ran,
     opRan(at: OpRan) {
-      ran = latestRan([...ran, at])
+      ran = latestRan([...ran.filter(one => one.ops !== at.ops), at])
     },
     opEnded(at: OpRan) {
-      ran = latestRan([...ran, at])
+      ran = latestRan([...ran.filter(one => one.ops !== at.ops), at])
       running === at.ops && (running = undefined)
     },
     deletes: () => deletes.filter(one => !one.undone),

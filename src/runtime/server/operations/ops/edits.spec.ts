@@ -429,6 +429,26 @@ describe('every op', () => {
     expect(atSave).toEqual([[[1, true]]])
   })
 
+  test('one whose save fails ends with a record of what it truly removed, not the edit it gave up', async () => {
+    const { world } = ready()
+    const atSave: boolean[] = []
+    world.core.writeRow = async () => {
+      atSave.push(world.ran().some(({ removed }) => rangesOf(Y.decodeSnapshot(removed).ds).size > 0))
+      return 'refused' as const
+    }
+    world.peers.get('a')!.type('<p>Start typed</p>')
+    world.onGo = (opId, person) => {
+      world.api.set(LIVE, { ...world.api.get(LIVE)!, version: 2, html: '<p>Other</p>' })
+      world.done(opId, true, person)
+    }
+    world.start(restore())
+    await world.advance(2000)
+
+    const restored = world.ran().find(({ ops }) => ops === 1)!
+
+    expect([atSave[0], rangesOf(Y.decodeSnapshot(restored.removed).ds).size]).toEqual([true, 0])
+  })
+
   test('keeps at its count the state its save held and what its edit removed, nothing for one that edits nothing', async () => {
     const { world, unlocked } = ready()
     world.peers.get('a')!.type('<p>Start typed</p>')

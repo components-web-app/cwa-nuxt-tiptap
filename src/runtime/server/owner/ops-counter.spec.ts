@@ -30,16 +30,26 @@ function redisCounting(start = 0) {
 
 describe('the count of a text\'s operations', () => {
   test.each([
-    ['two rows', 'first'],
-    ['two rows', 'last'],
-    ['two of its owner\'s own records', 'first'],
-  ])('takes every part %s hold of what one op removed, whichever comes %s', (from, order) => {
+    ['first'],
+    ['last'],
+  ])('takes every part two rows hold of what one op removed, whichever comes %s', (order) => {
     const counter = createOpsCounter({ redis: redisCounting(), key: 'k' })
     const parts = [{ ops: 2, saved: new Uint8Array([2]), removed: removing(0, 2) }, { ops: 2, saved: new Uint8Array([2]), removed: removing(4, 2) }]
     const [one, other] = order === 'first' ? parts : [...parts].reverse()
-    from === 'two rows' ? [one!, other!].forEach(part => counter.seen(2, [], [part])) : [one!, other!].forEach(part => counter.opRan(part))
+    ;[one!, other!].forEach(part => counter.seen(2, [], [part]))
 
     expect(counter.ran().map(({ ops, removed }) => [ops, rangesOf(Y.decodeSnapshot(removed).ds).get(1)])).toEqual([[2, [{ clock: 0, len: 2 }, { clock: 4, len: 2 }]]])
+  })
+
+  test('keeps its owner\'s last record of an op in place of the one before and of any its rows hold, as the end of an op whose save failed names less than the record before that save', () => {
+    const counter = createOpsCounter({ redis: redisCounting(), key: 'k' })
+    counter.seen(2, [], [{ ops: 2, saved: new Uint8Array([2]), removed: removing(0, 2) }])
+    const parts = () => counter.ran().map(({ ops, removed }) => [ops, rangesOf(Y.decodeSnapshot(removed).ds).get(1)])
+    counter.opRan({ ops: 2, saved: new Uint8Array([2]), removed: removing(4, 2) })
+    const before = parts()
+    counter.opEnded({ ops: 2, saved: new Uint8Array([2]), removed: removing(8, 1) })
+
+    expect([before, parts()]).toEqual([[[2, [{ clock: 4, len: 2 }]]], [[2, [{ clock: 8, len: 1 }]]]])
   })
 
   test('keeps the ops\' records within 64 KB as base64, dropping the oldest', () => {
