@@ -44,7 +44,8 @@ export function docOf(y: Uint8Array) {
   return doc
 }
 
-export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = true, servers = ['a'] }: { html?: string, draft?: string, publishable?: boolean, servers?: string[] } = {}) {
+export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = true, servers = ['a'], stored }: { html?: string, draft?: string, publishable?: boolean, servers?: string[], stored?: (html: string) => string } = {}) {
+  const siteTexts = stored ? createTexts([{ toStoredHtml: stored }]) : texts
   const clock = createFakeClock(createFakeRedis())
   const doc = new Y.Doc({ gc: false })
   doc.transact(() => texts.replace(doc, html), 'seed')
@@ -174,7 +175,7 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
       persons.set(opId, person)
       pipeline!.start({ type: 'start', term: 1, server, conn, person, user: user ?? `/_api/_/users/${person}`, opId, op })
     },
-    html: () => texts.toHtml(doc),
+    html: () => siteTexts.toHtml(doc),
     advance: (ms: number) => clock.advance(ms),
   }
 
@@ -184,7 +185,7 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
     text: room.text,
     server: 'a',
     clock,
-    texts,
+    texts: siteTexts,
     term,
     ops: () => state.ops,
     nextOps: () => heard(() => ++state.ops),

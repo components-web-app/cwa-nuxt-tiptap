@@ -96,8 +96,8 @@ describe('a take on a server whose room is already held', () => {
 })
 
 describe('an edit given up on whose write lands late', () => {
-  async function lateLanding(given: (site: OwnerSite) => Promise<unknown>, landedWhen: (site: OwnerSite) => boolean) {
-    const site = await createOwnerSite()
+  async function lateLanding(given: (site: OwnerSite) => Promise<unknown>, landedWhen: (site: OwnerSite) => boolean, stored?: (html: string) => string) {
+    const site = await createOwnerSite({ ...(stored && { stored }) })
     const heard = heardOn(site)
     const alice = await site.open('a', 'alice', { prepare: answersLocks })
     await site.advance(1000)
@@ -119,6 +119,15 @@ describe('an edit given up on whose write lands late', () => {
     }, at => at.projected() === RESTORED)
 
     expect([landed, outsideOps(heard), converged(site, ['a', 'b'], [alice, bob])]).toEqual([true, [], Array.from({ length: 6 }, () => RESTORED)])
+  })
+
+  test('as a full save carrying the op\'s edit, the restored text being one the site stores in another form, while a second server loads before the read again\'s outside op, leaves every room on the stored HTML once, with nothing doubled', async () => {
+    const form = RESTORED.replace('Restored', 'RESTORED')
+    const { site, heard, landed, alice, bob } = await lateLanding(async (at) => {
+      await restoring(at, () => at.fault(call => isSave(call) && JSON.stringify(call.request.body).includes('RESTORED'), { delay: 1000, landsAt: 3500 }, 3))
+    }, at => at.stored() === form, html => html.replace('Restored', 'RESTORED'))
+
+    expect([landed, site.stored(), outsideOps(heard), converged(site, ['a', 'b'], [alice, bob])]).toEqual([true, form, ['Changed outside the editor'], Array.from({ length: 6 }, () => form)])
   })
 })
 

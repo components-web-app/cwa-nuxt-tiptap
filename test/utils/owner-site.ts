@@ -93,7 +93,8 @@ export function rowFor(words: string[], { gen = 0, term = 1, lineage = 'l-1', se
   return { state: signedWith.encode({ y: Y.encodeStateAsUpdate(doc), gen, lineage, term, server, ops, deletes }, htmlHash), htmlHash, version }
 }
 
-export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () => ({}), relayHooks = () => ({}), unsigned = false, ...options }: FakeApiOptions & { servers?: string[], hooks?: (server: string) => OwnerHooks, relayHooks?: (server: string) => RelayHooks, unsigned?: boolean } = {}) {
+export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () => ({}), relayHooks = () => ({}), unsigned = false, stored, ...options }: FakeApiOptions & { servers?: string[], hooks?: (server: string) => OwnerHooks, relayHooks?: (server: string) => RelayHooks, unsigned?: boolean, stored?: (html: string) => string } = {}) {
+  const siteTexts = stored ? createTexts([{ toStoredHtml: stored }]) : texts
   const redis = createFakeRedis()
   const clock = createFakeClock(redis)
   const fake = createFakeCwaApi({ iri: LIVE, publishable: false, ...options })
@@ -191,7 +192,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
     const owning = await createOwningServer({ site: SITE, server: name, redis: clients[0], subscriber: clients[1], clock: clock.for(name), apiUrl: API_URL, fetch: fetchOf(name), ...(!unsigned && { contributorsKey: createPrivateKey(BUNDLE_PRIVATE_KEY) }), openRoom: async (room: string) => {
       await site.opening(name)
       return rooms.open(room)
-    }, texts, blobs: siteBlobs, origin: { source: 'local' }, lone: false, connectionOf, ownerHooks: () => hooks(name), relayHooks: relayHooks(name), windows })
+    }, texts: siteTexts, blobs: siteBlobs, origin: { source: 'local' }, lone: false, connectionOf, ownerHooks: () => hooks(name), relayHooks: relayHooks(name), windows })
     servers.set(name, { owning, rooms, clients: [...clients, { quit: rooms.close }] })
   }
 
@@ -205,7 +206,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
     fake,
     api: fake.api,
     text,
-    texts,
+    texts: siteTexts,
     calls,
     writes: () => calls.filter(({ request }) => request.method !== 'GET'),
     fault(when: (call: Call) => boolean, fault: Fault, times = 1) {

@@ -411,4 +411,15 @@ describe('the row an op writes (the row rule, L2)', () => {
 
     expect([world.of('gone').length, world.room.target.iri, world.html()]).toEqual([0, LIVE, '<p>Live</p>'])
   })
+
+  test('an op\'s edit saved with it, whose save fails, writes no row', async () => {
+    const { world, pipeline } = ready({ stored: html => html.replace('Theirs', 'THEIRS') })
+    const rows = watched(world)
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>Theirs</p>' })
+    world.saving = async input => input.edit ? 'failed' : 'nothing'
+    pipeline.outside(outsideAt(2, '<p>Theirs</p>'))
+    await world.advance(1000)
+
+    expect([world.html(), world.saves.some(({ input }) => input.edit), rows]).toEqual(['<p>Start</p>', true, []])
+  })
 })

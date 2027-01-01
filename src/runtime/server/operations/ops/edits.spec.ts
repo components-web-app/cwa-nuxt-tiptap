@@ -484,6 +484,33 @@ describe('outside', () => {
     expect([world.html(), typed.length > 0 && typed.some(item => !item.deleted)]).toEqual(['<p>Start unsaved words</p>', true])
   })
 
+  test('one the site stores in another form than the API gave it is saved with its edit, for the saver to put into the room with that form in one change', async () => {
+    const { world, pipeline } = ready({ stored: html => html.replace('Theirs', 'THEIRS') })
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>Theirs</p>' })
+    pipeline.outside(theirs(false, 2, '<p>Theirs</p>'))
+    await world.advance(2000)
+    const edit = world.saves.at(-1)?.input.edit
+    const room = docOf(world.room.saved.y)
+
+    expect([world.html(), edit && (Y.applyUpdate(room, edit), texts.toHtml(room))]).toEqual(['<p>THEIRS</p>', '<p>Theirs</p>'])
+  })
+
+  test('one whose save with its edit fails keeps a target that save itself moved to, and the room as it was', async () => {
+    const { world, pipeline } = ready({ stored: html => html.replace('Theirs', 'THEIRS') })
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>Theirs</p>' })
+    world.saving = async (input) => {
+      if (!input.edit) {
+        return 'nothing'
+      }
+      world.room.target = { ...world.room.target, iri: DRAFT, draft: true }
+      return 'failed'
+    }
+    pipeline.outside(theirs(false, 2, '<p>Theirs</p>'))
+    await world.advance(1000)
+
+    expect([world.html(), world.room.target.iri]).toEqual(['<p>Start</p>', DRAFT])
+  })
+
   test('a window whose unsaved words an outside write removed is sent what it needs to show them: they are past the base, in the prior, and gone after the edit (20, the server\'s side)', async () => {
     const { world, pipeline, unlocked } = ready()
     const a = world.peers.get('a')!
