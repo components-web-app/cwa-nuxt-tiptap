@@ -4155,6 +4155,35 @@ describe('Keep mine as the window\'s typing', () => {
     expect([second, window.session.conflict.value, window.text(), server.text(room())]).toEqual(['again Restored', undefined, 'again mine Restored', 'again mine Restored'])
   })
 
+  test('Keep mine on two messages while another op locks the text, neither able to go back in, shows them again in the order they came, behind the one open', async () => {
+    const window = await conflicted()
+    for (const [opId, typed] of [['op-2', 'again '], ['op-3', 'third ']]) {
+      const prior = server.save(room())
+      window.type(typed!)
+      await window.settle()
+      server.lock(room(), opId)
+      await window.settle()
+      const before = server.save(room())
+      server.set(room(), 'Restored')
+      server.unlock(room(), { opId, saved: prior, prior: before, notice: 'Restored by Ann' })
+      await window.settle()
+    }
+    server.lock(room(), 'op-4')
+    await window.settle()
+    await window.session.keepMine()
+    await window.session.keepMine()
+    window.ports.keep.mockImplementation(() => false)
+    server.unlock(room(), { opId: 'op-4', saved: server.save(room()), prior: server.save(room()) })
+    await window.settle()
+    const shown = [window.session.conflict.value?.text]
+    window.session.useTheirs()
+    shown.push(window.session.conflict.value?.text)
+    window.session.useTheirs()
+    shown.push(window.session.conflict.value?.text)
+
+    expect(shown).toEqual(['third Restored', 'mine Hello', 'again Restored'])
+  })
+
   test('Keep mine makes what the keys held through the lock erased, beside the words it puts back', async () => {
     const window = await sessionWindow()
     window.type('big ')

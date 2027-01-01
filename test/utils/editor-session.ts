@@ -89,7 +89,7 @@ function startSession(deps: TextSessionDeps): TextSession {
   const keep = (offer: Offer) => {
     const doc = joined.value?.doc
     const put = (fits: Parameters<typeof keepInto>[2]['fits']) => !!doc && !!offer.lost && keepInto(doc, { words: offer.words, lost: offer.lost }, { fits, named: typists })
-    deps.ports.keep(put) || conflicts.unplaced(offer)
+    deps.ports.keep(put) || conflicts.unplaced([offer])
   }
   const conflicts = useConflict({ saver: deps.saver, copy: () => {}, tookTheirs: () => {}, keep })
   let connected = false

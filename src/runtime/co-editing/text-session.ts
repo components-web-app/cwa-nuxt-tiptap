@@ -118,13 +118,14 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     if (!due.length || !join?.synced || join !== fence.built() || locked.value || greeting.waiting()) {
       return
     }
-    due.splice(0).forEach(offer => keepOne(join, offer))
+    const failed = due.splice(0).filter(offer => !keepOne(join, offer))
+    failed.length && conflicts.unplaced(failed)
   }
 
   function keepOne(join: OpenJoin, offer: Offer) {
     const keeping: Keeping | undefined = offer.lost && offer.gen === join.gen ? { words: offer.words, lost: offer.lost, ...(offer.own && { own: offer.own }), ...(offer.erased && { erased: offer.erased }) } : undefined
     const typed = (fits: Fits) => !!keeping && keepInto(join.doc, keeping, { fits, named: new Set(named.get(join)?.() ?? []) })
-    ports.keep(typed) || conflicts.unplaced(offer)
+    return ports.keep(typed)
   }
 
   function deleting(unlock: Unlock) {
