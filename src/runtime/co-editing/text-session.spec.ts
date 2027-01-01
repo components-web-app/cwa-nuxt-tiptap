@@ -1433,6 +1433,21 @@ describe('the editor IDs a join names', () => {
     expect([first, before, server.asks.length, window.builds.length, window.session.refused.value]).toEqual([2, 2, 4, 1, false])
   })
 
+  test('a join whose ID can\'t be had waits up to half as long again as each slower ask, by its own draw, so windows closed together ask apart', async () => {
+    server.issuing.answers.push('unreachable', 503, 'unreachable')
+    const draws = [0.5, 0.25]
+    const window = await sessionWindow({ random: () => draws.shift() ?? 0 })
+    await window.settle(1249)
+    const before = server.asks.length
+    await window.settle(1)
+    const second = server.asks.length
+    await window.settle(2249)
+    const beforeThird = server.asks.length
+    await window.settle(1)
+
+    expect([before, second, beforeThird, server.asks.length, window.builds.length]).toEqual([2, 3, 3, 4, 1])
+  })
+
   test('a join whose ID can\'t be had for minutes, each ask taking a moment, asks at most once each 30 s once it has slowed to that', async () => {
     server.issuing.answers.push(...Array(40).fill(503))
     server.issuing.takes = 100

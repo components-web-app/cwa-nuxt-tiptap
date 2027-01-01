@@ -26,7 +26,7 @@ export function stubPage() {
   vi.stubGlobal('fetch', issuingFetch)
 }
 
-export async function sessionWindow({ text = TEXT, alone = false, connect = true, user = undefined as string | undefined } = {}) {
+export async function sessionWindow({ text = TEXT, alone = false, connect = true, user = undefined as string | undefined, random = () => 0 } = {}) {
   user && signIn(user)
   const name = ref(text)
   const isAlone = ref(alone)
@@ -100,6 +100,7 @@ export async function sessionWindow({ text = TEXT, alone = false, connect = true
     copy: (words) => {
       copied.push(words)
     },
+    random,
   })
   connect && session.connect()
   await vi.advanceTimersByTimeAsync(0)
