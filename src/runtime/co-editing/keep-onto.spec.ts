@@ -506,6 +506,61 @@ describe('Keep mine as the window\'s own typing', () => {
     expect([kept, window.text(), world.room.text()]).toEqual([true, expected, expected])
   })
 
+  const heldAt = (at: number, text: string) => (doc: Y.Doc) => {
+    const words = copyOf(doc)
+    textIn(words).insert(at, text)
+    return words
+  }
+
+  test.each([
+    ['a typo fixed inside it', 'the cat', (x: Y.XmlText) => {
+      x.insert(4, 'bix')
+      x.delete(6, 1)
+      x.insert(6, 'g ')
+    }, 4, undefined, 'the big cat'],
+    ['part of it bold', 'the cat', (x: Y.XmlText) => {
+      x.insert(4, 'bi')
+      x.insert(6, 'g', { bold: true })
+      x.insert(7, ' ')
+    }, 4, undefined, 'the big cat'],
+    ['a held space after it', 'the cat', (x: Y.XmlText) => x.insert(4, 'big'), 3, heldAt(7, ' '), 'the big cat'],
+    ['held letters finishing it', 'the cat', (x: Y.XmlText) => x.insert(4, 'bi'), 2, heldAt(6, 'g '), 'the big cat'],
+    ['CJK with a typo fixed', '猫が好き', (x: Y.XmlText) => {
+      x.insert(2, '大x')
+      x.delete(3, 1)
+      x.insert(3, '変')
+    }, 2, undefined, '猫が大変好き'],
+  ])('a lost word mid sentence with %s goes back where it was typed', (_, room, typing, length, held, expected) => {
+    const world = textWorld(P(room))
+    const window = world.windowOn()
+    const saved = saveOf(world.room.doc)
+    typing(textIn(window.doc))
+    window.up()
+    const shown = world.opOn(window, doc => textIn(doc).delete(room === '猫が好き' ? 2 : 4, length), saved, held)
+
+    const kept = world.keep(window, shown)
+
+    expect([kept, window.text(), world.room.text()]).toEqual([true, expected, expected])
+  })
+
+  test('a lost word with a typo fixed, its end on letters a change kept from another word, goes after that word', () => {
+    const world = textWorld(P('w8'))
+    const window = world.windowOn()
+    const saved = saveOf(world.room.doc)
+    textIn(window.doc).insert(2, ' wx')
+    textIn(window.doc).delete(4, 1)
+    textIn(window.doc).insert(4, '9')
+    window.up()
+    const shown = world.opOn(window, (doc) => {
+      textIn(doc).delete(1, textIn(doc).length - 1)
+      textIn(doc).insert(1, '8')
+    }, saved)
+
+    const kept = world.keep(window, shown)
+
+    expect([kept, window.text(), world.room.text()]).toEqual([true, 'w8 w9', 'w8 w9'])
+  })
+
   test('letters typed inside a word a change rewrote offer Copy and Use theirs, and the doc is unchanged', () => {
     const world = textWorld(P('abcd'))
     const window = world.windowOn()

@@ -88,7 +88,7 @@ function startSession(deps: TextSessionDeps): TextSession {
   const typists = new Set<number>()
   const keep = (offer: Offer) => {
     const doc = joined.value?.doc
-    const put = (fits: Parameters<typeof keepInto>[2]['fits']) => !!doc && !!offer.lost && keepInto(doc, { words: offer.words, lost: offer.lost }, { fits, named: typists })
+    const put = (fits: Parameters<typeof keepInto>[2]['fits']) => !!doc && !!offer.lost && keepInto(doc, { words: offer.words, lost: offer.lost, ...(offer.own && { own: offer.own }), ...(offer.erased && { erased: offer.erased }) }, { fits, named: typists })
     deps.ports.keep(put) || conflicts.unplaced([offer])
   }
   const conflicts = useConflict({ saver: deps.saver, copy: () => {}, tookTheirs: () => {}, keep })
