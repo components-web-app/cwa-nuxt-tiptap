@@ -49,6 +49,17 @@ async function startedHere(window: SessionWindow, name: 'publish' | 'delete' | '
   return (sent(window, 'start').at(-1) as { opId: string }).opId
 }
 
+async function rejoinedUnder(window: SessionWindow, opId: string) {
+  server.answer.holdJoins = true
+  server.socket().drop()
+  server.socket().back()
+  await window.settle()
+  server.tell(room(), { type: 'lock', opId, until: Date.now() + 5000 })
+  server.answer.holdJoins = false
+  server.releaseJoins()
+  await window.settle()
+}
+
 async function savedAndLocked(window: SessionWindow, opId = 'op-1') {
   const prior = server.save(room())
   server.lock(room(), opId)
@@ -613,6 +624,49 @@ describe('a hello after an op the window never heard the end of', () => {
     await window.settle()
 
     expect([window.text(), window.session.conflict.value]).toEqual(['Hello', { text: 'mine Hello' }])
+  })
+
+  test('a hello with a lower count than the window saw reads nothing from its range, shows no notice and leaves the count it saw, so a hello with that count shows nothing either', async () => {
+    const window = await sessionWindow()
+    const saved = await savedAndLocked(window)
+    server.unlock(room(), { saved, changed: false })
+    await window.settle()
+    window.type('mine ')
+    await window.settle()
+    const stale = { ...server.helloOf(server.room(room())), ops: 0, notice: 'Published by Bob' }
+    server.state.notice = 'Published by Bob'
+
+    server.tell(room(), stale)
+    await window.settle()
+    const after = [window.session.conflict.value, window.session.notice.value]
+    server.tell(room(), server.helloOf(server.room(room())))
+    await window.settle()
+
+    expect([after, window.session.conflict.value, window.session.notice.value]).toEqual([[undefined, undefined], undefined, undefined])
+  })
+
+  test('unsaved words an op removed stay keepable for a window that rejoined under its lock and heard its unlock after the hello, and its next rejoin shows neither them nor the op\'s notice again', async () => {
+    const window = await sessionWindow()
+    const prior = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    server.lock(room())
+    await window.settle()
+    await rejoinedUnder(window, 'op-1')
+    server.set(room(), 'Hello')
+    server.state.notice = 'Restored by Bob'
+    server.unlock(room(), { saved: prior, notice: 'Restored by Bob' })
+    await window.settle()
+    const first = window.session.conflict.value
+    window.session.useTheirs()
+    await window.settle()
+    window.session.notice.value = undefined
+
+    server.socket().drop()
+    server.socket().back()
+    await window.settle(HELLO_MS)
+
+    expect([first, window.session.conflict.value, window.session.notice.value]).toEqual([{ text: 'mine Hello' }, undefined, undefined])
   })
 
   test('unsaved words an op whose unlock the window never heard removed are shown with Keep mine, which puts them back, when the hello records every op since', async () => {
@@ -2449,6 +2503,77 @@ describe('keys held through a Delete', () => {
     await window.settle()
 
     expect([window.calls.slice(from).filter(([call]) => call === 'conflict'), window.session.conflict.value]).toEqual([[], undefined])
+  })
+
+  function deletedUnlocked() {
+    const prior = server.save(room())
+    server.state.ops++
+    server.set(room(), 'Live')
+    server.state.deletes = [{ ops: server.state.ops, opId: 'op-1', notice: DELETED }]
+    server.state.notice = DELETED
+    server.unlock(room(), { saved: prior, notice: DELETED, deleted: true })
+    server.state.base = server.save(room())
+  }
+
+  test('whose lock never came, heard by a rejoin before a hello from while the Delete ran, have the rejoin decided as after a Delete, and the next rejoin not, though its hello names that Delete', async () => {
+    const window = await sessionWindow()
+    server.socket().drop()
+    window.type('offline ')
+    const answer = server.answer.hello
+    server.answer.hello = () => undefined
+    server.socket().back()
+    await window.settle()
+    const during = server.helloOf(server.room(room()))
+    deletedUnlocked()
+    await window.settle()
+    server.answer.hello = answer
+
+    server.tell(room(), during)
+    await window.settle()
+    const shown = [window.session.conflict.value, window.text(), server.text(room())]
+    window.session.useTheirs()
+    await window.settle()
+    server.socket().drop()
+    window.type('later ')
+    server.socket().back()
+    await window.settle(HELLO_MS)
+
+    expect([shown, window.session.conflict.value, server.text(room())]).toEqual([[{ text: 'offline Live', notice: DELETED }, 'Live', 'Live'], undefined, 'later Live'])
+  })
+
+  test('whose lock never came, heard by a connected window, have its next rejoin decided as after a Delete, though the hello names no Delete past what it saw', async () => {
+    const window = await sessionWindow()
+    deletedUnlocked()
+    await window.settle()
+
+    server.socket().drop()
+    window.type('offline ')
+    server.socket().back()
+    await window.settle(HELLO_MS)
+
+    expect([window.session.conflict.value, window.text(), server.text(room())]).toEqual([{ text: 'offline Live', notice: DELETED }, 'Live', 'Live'])
+  })
+
+  test('heard at a rejoin made under its lock, after the hello, are never taken for a Delete again at the next rejoin, whose offline typing goes in', async () => {
+    const window = await sessionWindow()
+    window.type('mine ')
+    await window.settle()
+    const prior = await savedAndLocked(window)
+    await rejoinedUnder(window, 'op-1')
+    server.set(room(), 'Live')
+    server.state.deletes = [{ ops: server.state.ops, opId: 'op-1', notice: DELETED }]
+    server.state.notice = DELETED
+    server.unlock(room(), { saved: prior, notice: DELETED, deleted: true })
+    await window.settle()
+    const first = window.session.conflict.value
+    server.state.base = server.save(room())
+
+    server.socket().drop()
+    window.type('later ')
+    server.socket().back()
+    await window.settle(HELLO_MS)
+
+    expect([first, window.session.conflict.value, window.text(), server.text(room())]).toEqual([undefined, undefined, 'later Live', 'later Live'])
   })
 
   test('whose unlock the window missed while its connection dropped are shown once the owner\'s hello says the Delete ran', async () => {

@@ -1,4 +1,4 @@
-// The fence a session rejoins through: the join its editor was last built on, or the record of unsaved words an earlier session of its person on its text left in the tab, its person being the one the server last said the cookie names, every record of anyone else dropped, and what it was built on dropped unshown when the cookie came to name someone else, whose own changes each next join takes on, even one built without deciding, what the window last saw of the owner, named in its next hello, a hello that says an op ran it never heard the end of checked against its words as that op's unlock would be, its last save, the last unlock's take-out and the ops whose deletes it hasn't checked its words against, an unlock's save taken as that only once the window checked its words against the op's edit, the lock-time copy of a join that ended locked, which a rejoin decides on, a rejoin's wait for the owner's hello before it builds, taking no save heard meanwhile as its last and counting an op unlocked meanwhile, merges only its own words, or shows them in the conflict message as they were before those ops, or, after a Delete it learned of only then on the same history, never merges and shows only its own changes put onto the fresh doc, with own words the Delete removed past its save among the words Keep mine puts back, with Use theirs and Copy only when any of them can't go in as typed, each message naming the own words it lost that Keep mine puts back, lost only to the ops it missed and, when the hello says ops ran since, to what the hello records each of them removed past its save, with Copy and Use theirs only when there is nothing to put back, after a rebuilt history, or when no hello came, or one that doesn't record every op since, and the fresh doc holds any of its words deleted, and the record it leaves in the tab when it ends with words unsaved.
+// The fence a session rejoins through: the join its editor was last built on, or the record of unsaved words an earlier session of its person on its text left in the tab, its person being the one the server last said the cookie names, every record of anyone else dropped, and what it was built on dropped unshown when the cookie came to name someone else, whose own changes each next join takes on, even one built without deciding, what the window last saw of the owner, its op count never going back, raised by an unlock whose lock it never had, named in its next hello, a hello that says an op ran it never heard the end of checked against its words as that op's unlock would be, its last save, the last unlock's take-out and the ops whose deletes it hasn't checked its words against, an unlock's save taken as that only once the window checked its words against the op's edit, the lock-time copy of a join that ended locked, which a rejoin decides on, a rejoin's wait for the owner's hello before it builds, taking no save heard meanwhile as its last and counting an op unlocked meanwhile, merges only its own words, or shows them in the conflict message as they were before those ops, or, after a Delete it learned of only then on the same history, never merges and shows only its own changes put onto the fresh doc, with own words the Delete removed past its save among the words Keep mine puts back, with Use theirs and Copy only when any of them can't go in as typed, each message naming the own words it lost that Keep mine puts back, lost only to the ops it missed and, when the hello says ops ran since, to what the hello records each of them removed past its save, with Copy and Use theirs only when there is nothing to put back, after a rebuilt history, or when no hello came, or one that doesn't record every op since, and the fresh doc holds any of its words deleted, and the record it leaves in the tab when it ends with words unsaved.
 import * as Y from 'yjs'
 import type { Conflict, Hello, Seen, TextSessionDeps } from './contracts'
 import type { Offer } from './conflict'
@@ -75,8 +75,8 @@ export function useFence({ deps, show, notice, release, lockedOn, deleted, delet
       return decide()
     }
     const shown = check && built?.text === join.text ? afterHello({ doc: built.doc, own: built.own, seen, base, hello, ports: deps.ports }) : undefined
-    shown ? show(shown.conflict, shown.words, shown) : built?.text === join.text && seen && (hello.ops !== seen.ops || hello.gen !== seen.gen) && notice(hello.notice)
-    seen = { gen: hello.gen, ops: hello.ops }
+    shown ? show(shown.conflict, shown.words, shown) : built?.text === join.text && seen && (hello.ops > seen.ops || hello.gen !== seen.gen) && notice(hello.notice)
+    seen = { gen: hello.gen, ops: seen?.gen === hello.gen ? Math.max(seen.ops, hello.ops) : hello.ops }
     base = hello.base
   }
 
@@ -123,7 +123,7 @@ export function useFence({ deps, show, notice, release, lockedOn, deleted, delet
     const own = built.own
     const last = held ? copyOf(lockedCopy ?? built.doc) : built.doc
     const lineageKept = !seen || !hello || seen.gen === hello.gen
-    const unheard = hello && seen && lineageKept && hello.ops !== seen.ops ? opsUnheard(last, join.doc, hello.ran ?? [], seen.ops, hello.ops) : []
+    const unheard = hello && seen && lineageKept && hello.ops > seen.ops ? opsUnheard(last, join.doc, hello.ran ?? [], seen.ops, hello.ops) : []
     const lost = own.lostBy([...missed, ...unheard ?? []], last)
     const erased = hello && unheard ? Y.createDeleteSet() : minus(own.lostIn(join.doc, last), lost)
     const placed = shownLost(missed.length ? own.beforeOp(missed, last) : last, union([lost, erased]))
@@ -217,7 +217,8 @@ export function useFence({ deps, show, notice, release, lockedOn, deleted, delet
       join === built && (lockedCopy = copy)
       missed.push(...also)
     },
-    unheld(join: OpenJoin, unlock: { changed: boolean, edit: Uint8Array, prior: Uint8Array, base: Uint8Array, takeOut: Uint8Array }) {
+    unheld(join: OpenJoin, unlock: { ops: number, changed: boolean, edit: Uint8Array, prior: Uint8Array, base: Uint8Array, takeOut: Uint8Array }) {
+      seen &&= { ...seen, ops: Math.max(seen.ops, unlock.ops) }
       if (waiting?.join !== join) {
         return false
       }
