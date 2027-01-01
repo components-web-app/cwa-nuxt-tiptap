@@ -1,8 +1,8 @@
-// Records what a window's own transactions did to a text's document, every clientID it typed under, every delete it made and the inserts of its undos and of its rewrites that deleted words too, takes on another join's as its own, keeping only the deletes its document holds, and tells which of those IDs hold words a save lacks, the newest that one join may name beside its fresh one, with the ID the document is typed under while there is room, whether a save's snapshot lacks any of it, deletes words it had not saved before the op, holds words an op's take-out removed, whether it inserted words past a fresh doc by an undo or by rewriting words that doc holds deleted, or holds words that ops removed, by their own deletes or inside what those deleted, that the window hadn't erased itself, no check had judged already, and that each op's save lacked or its take-out removed, in that document or a copy of it, and gives that document as it was before those ops, keeping what each check judged, a rejoin's message judging every word of it a fresh join had deleted.
+// Records what a window's own transactions did to a text's document, every clientID it typed under, every delete it made and the inserts of its undos and of its rewrites that deleted words too, takes on another join's as its own, keeping only the deletes its document holds, and tells which of those IDs hold words a save lacks, the newest that one join may name beside its fresh one, with the ID the document is typed under while there is room, whether a save's snapshot lacks any of it, deletes words it had not saved before the op, holds words an op's take-out removed, whether it inserted words past a fresh doc by an undo or by rewriting words that doc holds deleted, or holds words that ops removed, by their own deletes or inside what those deleted, that the window hadn't erased itself, no check had judged already, and that each op's save lacked or its take-out removed, in that document or a copy of it, and which those words are, and gives that document as it was before those ops, keeping what each check judged, a rejoin's message judging every word of it a fresh join had deleted.
 import * as Y from 'yjs'
 import { copyOf } from './copy'
 import { MAX_EDITOR_IDS } from './shared-text'
-import { anyDeleted, deletedIn, deletedUnder, heldIn, minus, overlap, rangesOf, stateBefore, union } from './delete-sets'
+import { anyDeleted, below, deletedIn, deletedUnder, heldIn, minus, overlap, rangesOf, stateBefore, union } from './delete-sets'
 import type { DeleteSet, OpChange } from './delete-sets'
 
 function readSnapshot(base: Uint8Array) {
@@ -24,6 +24,7 @@ export interface OwnChanges {
   pastBase: (base: Uint8Array, prior?: Uint8Array, on?: Y.Doc, takeOut?: Uint8Array) => boolean
   lostAt: (sv: Uint8Array, base: Uint8Array, edit: Uint8Array, on?: Y.Doc, takeOut?: Uint8Array, ops?: readonly OpChange[]) => boolean
   removedBy: (ops: readonly OpChange[], on?: Y.Doc) => boolean
+  lostBy: (ops: readonly OpChange[], on?: Y.Doc) => DeleteSet
   beforeOp: (ops: readonly OpChange[], on: Y.Doc) => Y.Doc
   isOwnDelete: (id: Y.ID) => boolean
   rewrites: readonly Rewrite[]
@@ -84,6 +85,16 @@ export function ownChanges(doc: Y.Doc, fromRoom: (origin: unknown) => boolean): 
     })
   }
 
+  function lostBy(ops: readonly OpChange[], on = doc) {
+    const mine = Y.createDeleteSet()
+    clients.forEach(client => Y.getState(on.store, client) && rangesOf(mine).set(client, [{ clock: 0, len: Y.getState(on.store, client) }]))
+    const lostTo = (op: OpChange) => {
+      const removed = overlap(removedOn(op, on), mine)
+      return minus(removed, minus(below(removed, op.saved), op.takeOut))
+    }
+    return union(ops.map(lostTo))
+  }
+
   function removedUnsaved(on: Y.Doc, base: Y.Snapshot, prior: Y.Snapshot) {
     return ownItems(on).some(item => item.id.clock + item.length > (prior.sv.get(item.id.client) ?? 0) && deletedIn(item, base.ds))
   }
@@ -117,6 +128,7 @@ export function ownChanges(doc: Y.Doc, fromRoom: (origin: unknown) => boolean): 
         || (!!ops && removedBy(ops, on))
     },
     removedBy,
+    lostBy,
     beforeOp(ops, on) {
       const undone = union(ops.map(op => removedOn(op, on)))
       const upTo = new Map<number, number>()
