@@ -27,6 +27,7 @@ import { createLoneRedis } from './linking/lone-redis'
 import { collaborationLogOn, createCollaborationLog } from './collaboration-log'
 import { createSites } from './collaboration-site'
 import { createSessions } from './hooks/sessions'
+import { createTakeOuts } from './hooks/take-outs'
 import type { Person } from './hooks/sessions'
 import { createJoinGuard } from './hooks/join-guard'
 import { createAuth } from './hooks/auth'
@@ -79,17 +80,7 @@ export async function createCollaboration(secret: string, contributorsKey?: KeyO
   const textAccess = createTextAccess(async site => (await sites.of(site)).fetch)
   const turnAway = (text: Text, person: string) => sites.of(text.site).then(({ owning }) => owning.relay.barred(text, person), () => {})
 
-  async function sendAway(key: string) {
-    for (const person of sessions.people().filter(person => person.key === key)) {
-      const connection = sessions.connection(person.id)
-      person.relay?.refuse(person.id, { text: person.text, person: person.key })
-      connection && sessions.close(person.id, 'refused')
-    }
-  }
-
-  async function closeUnconfirmed(key: string) {
-    sessions.people().filter(person => person.key === key).forEach(person => person.relay?.unconfirmed(person.id))
-  }
+  const takeOuts = createTakeOuts(sessions)
 
   const access = createAccess<Person>({
     async check({ site, cookie, iri, text }) {
@@ -98,8 +89,8 @@ export async function createCollaboration(secret: string, contributorsKey?: KeyO
         throw Object.assign(new Error('Refused'), { status })
       }
     },
-    refuse: sendAway,
-    unconfirmed: closeUnconfirmed,
+    refuse: takeOuts.refuse,
+    unconfirmed: takeOuts.unconfirmed,
     failed: error => console.warn('[@cwa/nuxt-tiptap] Taking out the typing of someone no longer let in failed; it is tried again at their next check.', (error as Error).message),
   })
 
