@@ -24,7 +24,7 @@ export const SITE = 'example.com'
 export const API_URL = 'https://api.example.com'
 export const LIVE = '/_api/component/html_contents/1'
 
-export interface Call { server: string, url: string, request: ApiRequest, sent: unknown, response?: ApiResponse, at: number }
+export interface Call { server: string, url: string, request: ApiRequest, sent: unknown, response?: ApiResponse, at: number, settled?: boolean }
 
 type Fault = 'lost' | 'hang' | 'lands-late' | number | { delay: number, landsAt?: number, status?: number } | ((call: Call) => ApiResponse | undefined)
 
@@ -151,6 +151,13 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
     }
     const call: Call = { server, url, request: { ...request, body: bodyOf(request.body) }, sent: request.body, at: clock.now() }
     calls.push(call)
+    const reply = replyTo(call)
+    const settled = () => call.settled = true
+    reply instanceof Promise ? reply.then(settled, settled) : settled()
+    return reply
+  }
+
+  function replyTo(call: Call): ApiResponse | Promise<ApiResponse> {
     const at = faults.findIndex(({ when }) => when(call))
     const fault = at >= 0 ? faults[at]!.fault : undefined
     if (at >= 0 && --faults[at]!.times <= 0) {

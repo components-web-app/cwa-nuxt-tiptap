@@ -3,7 +3,7 @@ import { runOwnerWorld } from './utils/owner-world'
 
 const KNOWN = new Set<number>([])
 const RANGE = Array.from({ length: Number(process.env.OWNER_WORLD_SEEDS ?? 40) }, (_, at) => Number(process.env.OWNER_WORLD_FROM ?? 1) + at)
-const REGRESSIONS = [66, 801, 900]
+const REGRESSIONS = [66, 322, 356, 515, 594, 606, 741, 744, 801, 900]
 const SEEDS = process.env.OWNER_WORLD_SEEDS ? RANGE : [...RANGE.filter(seed => !KNOWN.has(seed)), ...REGRESSIONS]
 const TERM_RESETS = process.env.OWNER_WORLD_TERM_RESETS === '1'
 const TERM_RESET_REGRESSIONS = [795]
