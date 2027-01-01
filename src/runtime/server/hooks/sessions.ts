@@ -24,7 +24,7 @@ export function createSessions({ now = Date.now }: { now?: () => number } = {}) 
   const claimed = new Map<number, number>()
 
   return {
-    add(person: Person, connection: Connection) {
+    add(person: Person & { relay: Relay }, connection: Connection) {
       connections.set(person.id, connection)
       people.set(person.id, person)
     },

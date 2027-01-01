@@ -22,8 +22,7 @@ export function createJoin({ refusal, sessions, siteOf, log }: { refusal: (conne
       return
     }
     context.id = sessionIdOf(connection)
-    context.relay = relay
-    sessions.add(context, connection)
+    sessions.add(Object.assign(context, { relay }), connection)
     const id = context.id
     log('opened', { document: documentName, conn: connTag(id) })
     const { joined, lineage } = await relay.join({ id, text: context.text, iri: context.iri, room: documentName, doc: connection.document, ids: context.ids, cookie: context.cookie, user: context.user, canWrite: true })
