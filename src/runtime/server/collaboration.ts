@@ -80,11 +80,11 @@ export async function createCollaboration(secret: string, contributorsKey?: KeyO
   const turnAway = (text: Text, person: string) => sites.of(text.site).then(({ owning }) => owning.relay.barred(text, person), () => {})
 
   function sendAway(key: string) {
-    sessions.people().filter(person => person.key === key).forEach(async (person) => {
+    return Promise.all(sessions.people().filter(person => person.key === key).map(async (person) => {
       const connection = sessions.connection(person.id)
       ;(await sites.of(person.site)).owning.relay.refuse(person.id, { text: person.text, person: person.key })
       connection && sessions.close(person.id, 'refused')
-    })
+    }))
   }
 
   function closeUnconfirmed(key: string) {
@@ -100,6 +100,7 @@ export async function createCollaboration(secret: string, contributorsKey?: KeyO
     },
     refuse: sendAway,
     unconfirmed: closeUnconfirmed,
+    failed: error => console.warn('[@cwa/nuxt-tiptap] Taking out the typing of someone no longer let in failed; it is tried again at their next check.', (error as Error).message),
   })
 
   // Each field on a page joins once over the tab's socket, so an office behind one address whose admins were signed
