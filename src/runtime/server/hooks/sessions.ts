@@ -1,16 +1,16 @@
-// The windows' sessions this server holds, each by the person it is with the inbox that holds what its window sends until its join is in, the user the API names them, the editor IDs its join's grants name as its own and the update the check last took from it, the fresh editor IDs joins hold until they leave, each claimed once and freed a minute on if its join was never held, closed as the relay or the guard asks with its close code and reason, or sent away as refused.
+// The windows' sessions this server holds, each by the person it is with the inbox that holds what its window sends until its join is in, the user the API names them, the relay its join took, the editor IDs its join's grants name as its own and the update the check last took from it, the fresh editor IDs joins hold until they leave, each claimed once and freed a minute on if its join was never held, closed as the relay or the guard asks with its close code and reason, or sent away as refused.
 import type { Connection } from '@hocuspocus/server'
 import type { Messages } from '../../co-editing/protocol'
 import type { createInbox } from '../linking/inbox'
 import type { Text } from '../owner/names'
-import type { CloseWhy } from '../relay/relay'
+import type { CloseWhy, Relay } from '../relay/relay'
 import { refuse } from '../access/refuse'
 import type { Accepted } from '../text/update-guard'
 import { SESSION_CLOSES } from './closes'
 
 export type Sent = { message: Messages['fromWindow'] } | { flushed: (saved: unknown) => void }
 
-export interface Person { id: string, key: string, user: string, cookie: string, site: string, text: Text, iri: string, room: string, target: string, loader?: string, ids: ReadonlySet<number>, fresh?: number, accepted?: Accepted, inbox?: ReturnType<typeof createInbox<Sent>> }
+export interface Person { id: string, key: string, user: string, cookie: string, site: string, text: Text, iri: string, room: string, target: string, loader?: string, ids: ReadonlySet<number>, fresh?: number, accepted?: Accepted, inbox?: ReturnType<typeof createInbox<Sent>>, relay?: Relay }
 
 export const isPerson = (context: unknown): context is Person => typeof (context as Person | undefined)?.key === 'string' && typeof (context as Person).site === 'string'
 

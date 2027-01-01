@@ -1,5 +1,5 @@
 // Checks a connected person's access to the shared texts again while they stay connected, so a person signed out,
-// no longer an admin or whose session ended stops reading and changing them within a check or two, and one the API could not confirm for two checks is closed to join again, never refused, and kept out until a join lets them in, a take-out of their typing that fails logged and tried again at their next check.
+// no longer an admin or whose session ended stops reading and changing them within a check or two, and one the API could not confirm for two checks is closed to join again, never refused, and kept out until a join lets them in, a take-out of their typing that fails logged and tried again at their next check or when asked for.
 import { createHash } from 'node:crypto'
 import type { Extension } from '@hocuspocus/server'
 import { closeError, SESSION_CLOSES } from '../hooks/closes'
@@ -106,6 +106,7 @@ export function createAccess<Who extends { key: string }>({ check, refuse, uncon
       seen.set(who.key, { good: now(), asked: now() })
     },
     confirm,
+    owed: takeOutAgain,
     recheck: (people: Who[]) => Promise.all([...new Map(people.map(who => [who.key, who])).values()].map(who => confirm(who))),
     forget(key: string) {
       seen.delete(key)

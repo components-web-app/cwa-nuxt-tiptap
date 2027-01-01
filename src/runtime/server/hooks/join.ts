@@ -1,4 +1,4 @@
-// Joins a window's session to its text on this server's relay once the guard lets it in and it is still open, as the person keyed by its socket, room and session and the user the API named them, under the editor IDs its grants verify, then opens its inbox to the relay, logging its opening and a lost join by its window's tag, closed on a refusal or, closing the session to join again, a join the relay didn't take, and lets go of the holder its room's load used.
+// Joins a window's session to its text on this server's relay once the guard lets it in and it is still open, as the person keyed by its socket, room and session and the user the API named them, under the editor IDs its grants verify, then keeps that relay on it and opens its inbox to the relay, logging its opening and a lost join by its window's tag, closed on a refusal or, closing the session to join again, a join the relay didn't take, and lets go of the holder its room's load used.
 import type { Connection, connectedPayload } from '@hocuspocus/server'
 import type { Relay } from '../relay/relay'
 import { connTag } from '../collaboration-log'
@@ -22,6 +22,7 @@ export function createJoin({ refusal, sessions, siteOf, log }: { refusal: (conne
       return
     }
     context.id = sessionIdOf(connection)
+    context.relay = relay
     sessions.add(context, connection)
     const id = context.id
     log('opened', { document: documentName, conn: connTag(id) })

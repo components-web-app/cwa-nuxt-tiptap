@@ -24,7 +24,7 @@ const NOW = 1_800_000_000_000
 const grants = createGrants(TEST_SECRET)
 const settle = () => new Promise(resolve => setTimeout(resolve, 0))
 
-async function world({ taken = true } = {}) {
+async function world({ taken = true, owed = false } = {}) {
   const fake = fakeApi()
   const real = createApiFetch(cookie => serverFetchOver(() => fake)({ cookie }) as never)
   const auth = createAuth({ textAccess: createTextAccess(async () => real), joins: createJoinThrottle({ limit: 300, windowMs: 60_000 }), claim: () => true, letIn: () => {}, known: () => false, log: () => {}, grants, refused: () => {}, now: () => NOW })
@@ -53,10 +53,18 @@ async function world({ taken = true } = {}) {
   const sessions = createSessions()
   const logged: [string, unknown][] = []
   const join = createJoin({ refusal: () => refused.promise, sessions, siteOf, log: (event, fields) => void logged.push([event, fields]) })
-  const leave = createLeave({ sessions, siteOf, forget: () => {}, log: (event, fields) => void logged.push([event, fields]) })
+  const owes = { taken: owed }
+  const owedBy = async (key: string) => {
+    if (owes.taken) {
+      log.push(['taken out', key, sessions.people().length])
+      owes.taken = false
+    }
+  }
+  const leave = createLeave({ sessions, siteOf, owed: owedBy, forget: key => void log.push(...owed ? [['forget', key]] : []), log: (event, fields) => void logged.push([event, fields]) })
   const stateless = createStateless()
 
   return {
+    key: context.key,
     log,
     logged,
     sessions,
@@ -137,6 +145,18 @@ describe('what a window sends while its join is checked', () => {
 
     const conn = connTag(`socket:${roomOf()}:tab`)
     expect(logged.filter(([event]) => ['opened', 'closed'].includes(event))).toEqual([['opened', { document: roomOf(), conn }], ['closed', { document: roomOf(), conn }]])
+  })
+
+  test('a connection closing while its take-out is owed has it taken out before it leaves, and no leaving save goes out for it', async () => {
+    const { key, log, entered, refused, connected, disconnect } = await world({ owed: true })
+    const id = `socket:${roomOf()}:tab`
+    const joined = connected()
+    refused.resolve(undefined)
+    entered.resolve()
+    await joined
+    await disconnect()
+
+    expect(log.filter(entry => ['taken out', 'leave', 'forget'].includes((entry as unknown[])[0] as string))).toEqual([['taken out', key, 1], ['leave', id], ['forget', key]])
   })
 
   test('a window that leaves while its join is checked is never added or joined', async () => {

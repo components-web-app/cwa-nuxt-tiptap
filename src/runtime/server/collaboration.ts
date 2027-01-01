@@ -79,16 +79,16 @@ export async function createCollaboration(secret: string, contributorsKey?: KeyO
   const textAccess = createTextAccess(async site => (await sites.of(site)).fetch)
   const turnAway = (text: Text, person: string) => sites.of(text.site).then(({ owning }) => owning.relay.barred(text, person), () => {})
 
-  function sendAway(key: string) {
-    return Promise.all(sessions.people().filter(person => person.key === key).map(async (person) => {
+  async function sendAway(key: string) {
+    for (const person of sessions.people().filter(person => person.key === key)) {
       const connection = sessions.connection(person.id)
-      ;(await sites.of(person.site)).owning.relay.refuse(person.id, { text: person.text, person: person.key })
+      person.relay?.refuse(person.id, { text: person.text, person: person.key })
       connection && sessions.close(person.id, 'refused')
-    }))
+    }
   }
 
-  function closeUnconfirmed(key: string) {
-    return Promise.all(sessions.people().filter(person => person.key === key).map(async person => (await sites.of(person.site)).owning.relay.unconfirmed(person.id)))
+  async function closeUnconfirmed(key: string) {
+    sessions.people().filter(person => person.key === key).forEach(person => person.relay?.unconfirmed(person.id))
   }
 
   const access = createAccess<Person>({
@@ -117,7 +117,7 @@ export async function createCollaboration(secret: string, contributorsKey?: KeyO
     onAuthenticate: createAuth({ textAccess, joins, letIn: person => access.letIn(person), known, log, grants, claim: id => sessions.claim(id), refused: turnAway }),
     onLoadDocument: createLoad({ server, clock, blobs, remembered: text => rememberedGen(redis, text), siteOf: relayOf }),
     connected: createJoin({ refusal: guard.refusal, sessions, siteOf: relayOf, log }),
-    onDisconnect: createLeave({ sessions, siteOf: relayOf, forget: key => access.forget(key), log }),
+    onDisconnect: createLeave({ sessions, siteOf: relayOf, owed: key => access.owed(key), forget: key => access.forget(key), log }),
     onStateless: createStateless(),
     async afterUnloadDocument({ documentName }) {
       log('unloaded', { document: documentName })

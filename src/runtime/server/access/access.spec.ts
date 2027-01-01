@@ -139,6 +139,21 @@ describe('access to a shared text, checked again while connected', () => {
     expect([kept, access.size(), tries.length]).toEqual([1, 1, 1])
   })
 
+  test('a take-out still owed runs when asked for, once, and none runs for someone who owes none', async () => {
+    const { access, closed, tries, later } = setUp({ 'user=admin': 503 }, { failing: 1 })
+    access.letIn(who('user=admin'))
+    access.letIn(who('user=other'))
+    later(RECHECK_MS)
+    await access.confirm(who('user=admin'))
+    later(RECHECK_MS)
+    await access.confirm(who('user=admin'))
+    await access.owed('user=admin')
+    await access.owed('user=admin')
+    await access.owed('user=other')
+
+    expect([closed, tries]).toEqual([['user=admin'], ['user=admin', 'user=admin']])
+  })
+
   test('a refused person whose take-out fails has it tried again at the next round, and the failure logged', async () => {
     const { access, sentAway, failed, tries, later } = setUp({ 'user=other': 403 }, { failing: 1 })
     access.letIn(who('user=other'))
