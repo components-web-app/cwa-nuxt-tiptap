@@ -1,4 +1,4 @@
-// Makes an operation's change as one transaction through the text's room entry, taking out again any copies it puts back that it is told to, in the text's room or in a copy of it to go into the room once saved, written under an ID below every issued one, takes in that same step what the unlock carries and the save needs, credits it to nobody, and saves it: a row write when it holds its target's stored text, in whatever form the API stored it, a copy's taken as saved unless that write was refused, otherwise a save as someone who typed.
+// Makes an operation's change as one transaction through the text's room entry, taking out again any copies it puts back that it is told to, and, for a new HTML, first what it is told to take out, in the text's room or in a copy of it to go into the room once saved, written under an ID below every issued one, takes in that same step what the unlock carries and the save needs, credits it to nobody, and saves it: a row write when it holds its target's stored text, in whatever form the API stored it, a copy's taken as saved unless that write was refused, otherwise a save as someone who typed.
 import * as Y from 'yjs'
 import type { Fresh, Html, OwnerCore, SaveInput, SaveOutcome, Saved, Target } from '../owner/core'
 import type { Holder } from '../saving/proxy'
@@ -7,7 +7,7 @@ import { changeOf } from '../saving/contributors'
 import { below } from '../../co-editing/delete-sets'
 import type { DeleteSet } from '../../co-editing/delete-sets'
 
-export type Change = { html: Html } | { update?: Uint8Array, strip?: DeleteSet } | undefined
+export type Change = { html: Html, strip?: DeleteSet } | { update?: Uint8Array, strip?: DeleteSet } | undefined
 
 export interface Edited {
   changed: boolean
@@ -40,10 +40,11 @@ function editIn(core: OwnerCore, into: { doc: Y.Doc }, change: Change, from: Uin
   const was = Y.snapshot(doc)
   const before = Y.encodeStateVector(doc)
   const edited = core.entry.editIn(into, (transaction): Edited => {
-    if (change && 'html' in change) {
-      core.texts.toHtml(doc) === change.html || core.texts.replace(doc, change.html)
+    const html = change && 'html' in change ? change.html : undefined
+    if (html === undefined || core.texts.toHtml(doc) !== html) {
+      change?.strip && stripOut(transaction, change.strip)
+      html === undefined || core.texts.replace(doc, html)
     }
-    change && 'strip' in change && change.strip && stripOut(transaction, change.strip)
     const sv = Y.encodeStateVector(doc)
     return { changed: transaction.deleteSet.clients.size > 0 || !sameBytes(sv, before), sv, edit: Y.encodeStateAsUpdate(doc, from), prior: Y.encodeSnapshot(was), state: taken(core, doc) }
   }, change && 'update' in change ? change.update : undefined)

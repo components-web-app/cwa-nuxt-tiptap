@@ -7,6 +7,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 ### Changed
 
 - Keep mine puts back only your own words the change removed, as your own typing, into the text as it is now: nothing others typed since is replaced, it takes no lock, and others see no "kept their version" notice. When the words can't go back in where you typed them, the message offers Use theirs and Copy only, saying to copy them ([TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
+- A Restore or change from outside takes out words not saved yet whole, instead of keeping the letters they share with the new text, so Keep mine puts them back whole ([TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
 - After a rejoin the server didn't greet within 20 seconds, words of yours gone from the text are offered to copy, not to keep ([TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
 
 ### Fixed

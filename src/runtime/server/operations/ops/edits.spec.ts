@@ -423,6 +423,43 @@ describe('outside', () => {
     ])
   })
 
+  test.each([
+    ['a write from outside', (world: OpsWorld, pipeline: ReturnType<typeof ready>['pipeline']) => pipeline.outside(theirs(false, 2, '<p>Start unsaved words again</p>'))],
+    ['a Restore whose cut save the API left without that typing', (world: OpsWorld) => {
+      world.saving = async () => 'nothing'
+      world.onGo = (opId, person) => {
+        world.api.set(LIVE, { ...world.api.get(LIVE)!, version: 2, html: '<p>Start unsaved words again</p>' })
+        world.done(opId, true, person)
+      }
+      world.start(restore())
+    }],
+  ])('%s that writes back some letters of typing past the op\'s save takes that typing out whole and types the new text under its own ID', async (_case, run) => {
+    const { world, pipeline } = ready()
+    const a = world.peers.get('a')!
+    a.type('<p>Start unsaved words</p>')
+    run(world, pipeline)
+    await world.advance(2000)
+    const typed = world.doc.store.clients.get(a.doc.clientID) ?? []
+
+    expect([world.html(), typed.length > 0 && typed.every(item => item.deleted)]).toEqual(['<p>Start unsaved words again</p>', true])
+  })
+
+  test('a Restore of the text the room already holds takes out none of the typing past its save', async () => {
+    const { world } = ready()
+    const a = world.peers.get('a')!
+    a.type('<p>Start unsaved words</p>')
+    world.saving = async () => 'nothing'
+    world.onGo = (opId, person) => {
+      world.api.set(LIVE, { ...world.api.get(LIVE)!, version: 2, html: '<p>Start unsaved words</p>' })
+      world.done(opId, true, person)
+    }
+    world.start(restore())
+    await world.advance(2000)
+    const typed = world.doc.store.clients.get(a.doc.clientID) ?? []
+
+    expect([world.html(), typed.length > 0 && typed.some(item => !item.deleted)]).toEqual(['<p>Start unsaved words</p>', true])
+  })
+
   test('a window whose unsaved words an outside write removed is sent what it needs to show them: they are past the base, in the prior, and gone after the edit (20, the server\'s side)', async () => {
     const { world, pipeline, unlocked } = ready()
     const a = world.peers.get('a')!

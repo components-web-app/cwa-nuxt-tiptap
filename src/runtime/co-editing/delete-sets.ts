@@ -1,4 +1,4 @@
-// Reads and combines Yjs delete sets, range by range: their ranges, size, overlaps, unions, differences, coverage, the part of them a state vector holds, the parts another delete set holds or lacks, the copies an undo made of a part of them, the deleted items of a doc that lie inside items a delete set deletes, an op's own deletes and inserts beside the room it changed with the save and take-out its unlock carried, or, for an op whose unlock never came, what its edit removed with what went into what it removed since, or without that what a fresh doc deleted that an old one hadn't, with the state its save held, the deletes one save made past another as an op saved by the first, and a doc as it was without some deletes and inserts, keeping inserts that its kept items stand on.
+// Reads and combines Yjs delete sets, range by range: their ranges, the items a doc holds past a state vector, size, overlaps, unions, differences, coverage, the part of them a state vector holds, the parts another delete set holds or lacks, the copies an undo made of a part of them, the deleted items of a doc that lie inside items a delete set deletes, an op's own deletes and inserts beside the room it changed with the save and take-out its unlock carried, or, for an op whose unlock never came, what its edit removed with what went into what it removed since, or without that what a fresh doc deleted that an old one hadn't, with the state its save held, the deletes one save made past another as an op saved by the first, and a doc as it was without some deletes and inserts, keeping inserts that its kept items stand on.
 import * as Y from 'yjs'
 import { copyAt, copyOf } from './copy'
 
@@ -58,6 +58,15 @@ export function copiesOf(copies: readonly number[], set: DeleteSet): DeleteSet {
   const merged = Y.createDeleteSet()
   made.forEach((items, client) => rangesOf(merged).set(client, inOrder(items)))
   return merged
+}
+
+export function typedPast(doc: Y.Doc, sv: ReadonlyMap<number, number>): DeleteSet {
+  const past = Y.createDeleteSet()
+  Y.decodeStateVector(Y.encodeStateVector(doc)).forEach((clock, client) => {
+    const from = sv.get(client) ?? 0
+    clock > from && rangesOf(past).set(client, [{ clock: from, len: clock - from }])
+  })
+  return past
 }
 
 export const sizeOf = (set: DeleteSet) => [...rangesOf(set).values()].reduce((all, items) => items.reduce((sum, { len }) => sum + len, all), 0)
