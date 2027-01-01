@@ -27,7 +27,7 @@ export { JOIN_MS }
 export { COVER_MS, LOCK_EXPIRES_MS } from './lock'
 export const REFUSED_MESSAGE = 'You can no longer edit this text. Sign in again to go on.'
 export const UNREACHABLE_MESSAGE = 'The server for this text can\'t be reached.'
-const CLOSES_FORGOTTEN_MS = 60_000
+const CLOSES_FORGOTTEN_MS = 90_000
 
 type ToWindow = Messages['toWindow']
 type Unlock = Extract<ToWindow, { type: 'unlock' }>

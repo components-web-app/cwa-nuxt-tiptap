@@ -1445,6 +1445,22 @@ describe('the editor IDs a join names', () => {
     expect([before, second, beforeThird, server.asks.length, window.builds.length]).toEqual([2, 3, 3, 4, 1])
   })
 
+  test('a join refused again and again, each ask and join taking 10 s, keeps waiting its longest once it has slowed to that, however long its draws make each wait', async () => {
+    server.answer.deny.push(...Array(20).fill(TRY_AGAIN_REASON))
+    server.answer.takes = 10_000
+    server.issuing.takes = 10_000
+    const window = await sessionWindow({ random: () => 1 })
+    const asked: number[] = []
+    for (let at = 0; at < 600; at++) {
+      const before = server.asks.length
+      await window.settle(1000)
+      server.asks.length > before && asked.push(at)
+    }
+    const gaps = asked.slice(1).map((at, index) => at - asked[index]!)
+
+    expect(gaps.slice(-3)).toEqual([65, 65, 65])
+  })
+
   test('a join whose ID can\'t be had for minutes, each ask taking a moment, asks at most once each 30 s once it has slowed to that', async () => {
     server.issuing.answers.push(...Array(40).fill(503))
     server.issuing.takes = 100
