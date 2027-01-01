@@ -6,7 +6,7 @@ import { ANN, BOB, LIVE, room, sessionWindow, stubPage, TEXT, textOf, typeInto }
 import type { SessionWindow } from '../../../test/utils/session-window'
 import { peer } from '../../../test/utils/y-peers'
 import { encodeMessage, MISSED_AN_OP } from './protocol'
-import { REDIS_REASON, UNAPPLIED_REASON } from './shared-text'
+import { REDIS_REASON, TRY_AGAIN_REASON, UNAPPLIED_REASON } from './shared-text'
 import { closeTabSocket, holdSynced } from './socket'
 import { COVER_MS, HELLO_MS, JOIN_MS, LOCK_EXPIRES_MS, REFUSED_MESSAGE, UNREACHABLE_MESSAGE } from './text-session'
 import { wrapperFor } from './wrap'
@@ -1142,8 +1142,11 @@ describe('a server closing one session', () => {
     expect([refused, window.session.refused.value, server.open()]).toEqual([[true, { text: 'mine Hello', copyOnly: true }, [['failed', REFUSED_MESSAGE]], []], false, [room()]])
   })
 
-  test('a join refused as Redis lost joins again, more slowly each time, and is never refused for good', async () => {
-    server.answer.deny.push(REDIS_REASON, REDIS_REASON)
+  test.each([
+    ['as Redis lost', REDIS_REASON],
+    ['to be tried again', TRY_AGAIN_REASON],
+  ])('a join refused %s joins again, more slowly each time, and is never refused for good', async (_, reason) => {
+    server.answer.deny.push(reason, reason)
     const window = await sessionWindow()
     const backingOff = [server.providers.length, server.open()]
     await window.settle(1000)

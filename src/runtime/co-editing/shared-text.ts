@@ -7,6 +7,7 @@ export const CUT_REASON = 'cwa:cut'
 export const GONE_REASON = 'cwa:gone'
 export const UNAPPLIED_REASON = 'cwa:unapplied'
 export const REDIS_REASON = 'cwa:redis'
+export const TRY_AGAIN_REASON = 'cwa:try-again'
 export const MAX_EDITOR_IDS = 64
 
 export interface Issued { clientId: number, grant: string }

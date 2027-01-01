@@ -6,6 +6,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
+- A join the API can't answer for, or from an address turned away for now, is closed to be tried again without naming Redis, so a site on one server no longer logs a Redis error for an API timeout, and the collaboration log says what failed ([#TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
 - The collaboration log's `opened`, `closed` and `join-lost` lines name their window by the same short tag as its `ended` and `dropped` lines ([#TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
 
 ## [0.1.0-beta.2] - 2026-12-31
