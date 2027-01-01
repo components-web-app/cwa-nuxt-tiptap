@@ -4,8 +4,15 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
+### Changed
+
+- Keep mine puts back only your own words the change removed, as your own typing, into the text as it is now: nothing others typed since is replaced, it takes no lock, and others see no "kept their version" notice. When the words can't go back in where you typed them, the message offers Use theirs and Copy only, saying to copy them ([TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
+- After a rejoin the server didn't greet within 20 seconds, words of yours gone from the text are offered to copy, not to keep ([TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
+
 ### Fixed
 
+- Keep mine no longer puts back words of yours that someone else erased or moved while your connection was away, when no Publish, Delete or Restore ran meanwhile ([TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
+- A conflict message with nothing Keep mine could put back offers Use theirs and Copy only, instead of a Keep mine that changed nothing ([TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
 - A Keep mine whose lock comes only after your window gave up on it, once its message was back saying your version wasn't kept, no longer puts your old words in anyway: it changes nothing ([#60](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/60)).
 - Keep mine after someone else's Delete, chosen after your connection came back while its message was open, running or waiting to be shown again, puts in your own words instead of being refused ([#60](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/60)).
 - Keep mine after someone else's Delete puts in only your own words, whether your window stayed connected or saw the Delete on rejoining, so the deleted draft never comes back and words others typed since stay; when some of them can't go in as typed, the message offers Use theirs and Copy only. A Delete from another tab or browser counts as someone else's, even when it is yours; after a Delete from the same tab, Keep mine puts back your whole text, which makes the draft again ([#60](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/60)).
