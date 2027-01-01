@@ -2541,7 +2541,7 @@ describe('keys held through a Delete', () => {
     expect([shown, window.session.conflict.value, server.text(room())]).toEqual([[{ text: 'offline Live', notice: DELETED }, 'Live', 'Live'], undefined, 'later Live'])
   })
 
-  test('whose lock never came, heard by a connected window, have its next rejoin decided as after a Delete, though the hello names no Delete past what it saw', async () => {
+  test('whose lock never came, heard by a connected window, leave its next rejoin to merge typing made on the live text after it, as never held through the Delete', async () => {
     const window = await sessionWindow()
     deletedUnlocked()
     await window.settle()
@@ -2551,7 +2551,7 @@ describe('keys held through a Delete', () => {
     server.socket().back()
     await window.settle(HELLO_MS)
 
-    expect([window.session.conflict.value, window.text(), server.text(room())]).toEqual([{ text: 'offline Live', notice: DELETED }, 'Live', 'Live'])
+    expect([window.session.conflict.value, window.text(), server.text(room())]).toEqual([undefined, 'offline Live', 'offline Live'])
   })
 
   test('heard at a rejoin made under its lock, after the hello, are never taken for a Delete again at the next rejoin, whose offline typing goes in', async () => {
