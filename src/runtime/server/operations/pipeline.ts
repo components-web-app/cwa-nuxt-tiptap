@@ -45,6 +45,7 @@ export interface Run {
   started: Started
   acks: Map<string, { conns: Set<string>, sv: Map<number, number>, seen: Y.Snapshot[] }>
   done?: boolean
+  left?: boolean
   edited: boolean
   folded?: { fresh: Outside, target: Target }
   poke: () => void
@@ -195,7 +196,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
       if (takenIn.starter) {
         throw new Aborted('refused')
       }
-      const ctx: OpContext = { core, started, ops, cut: await cutSave(core, current, desc, addGone), go: goOnce(current), gaveUp: () => current.done === false }
+      const ctx: OpContext = { core, started, ops, cut: await cutSave(core, current, desc, addGone), go: goOnce(current), gaveUp: () => current.done === false && !current.left }
       const settled = core.room().target
       base = Y.encodeSnapshot(core.room().saved.snapshot)
       await desc.before?.(ctx)
@@ -324,6 +325,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
       }
       else if (message.person === run.started.person && run.done === undefined) {
         run.done = message.ok
+        run.left = message.left
       }
       run.poke()
     },

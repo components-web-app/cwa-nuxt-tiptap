@@ -549,6 +549,21 @@ describe('a window\'s other messages', () => {
     expect([world.of('start').length, world.of('done').map(({ opId, ok }) => [opId, ok])]).toEqual([2, [['op-1', false]]])
   })
 
+  test('a starter leaving before go tells the owner it left, while a window giving up on its own start does not', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+    const bob = await world.open({ cookie: 'session=bob' })
+    alice.send({ type: 'start', opId: 'op-1', op: { kind: 'restore', iri: LIVE, targetIri: LIVE } })
+    bob.send({ type: 'start', opId: 'op-2', op: { kind: 'restore', iri: LIVE, targetIri: LIVE } })
+    await world.advance(0)
+
+    bob.send({ type: 'done', opId: 'op-2', ok: false })
+    alice.close()
+    await world.advance(0)
+
+    expect(world.of('done').map(({ opId, left }) => [opId, left]).sort()).toEqual([['op-1', true], ['op-2', undefined]])
+  })
+
   test('a Keep mine whose unlock was heard is never sent again to a new owner, since it already ran', async () => {
     const world = await createRelayWorld()
     const alice = await world.open()

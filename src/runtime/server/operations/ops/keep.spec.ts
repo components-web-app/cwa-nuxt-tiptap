@@ -496,6 +496,15 @@ describe('a keep queued behind a slow op', () => {
 
     expect([world.of('fail'), [...new Set(world.of('lock').map(({ opId }) => opId))], world.html(), unlocked()?.opId, applyUnlock(world.peers.get('a')!.doc, unlocked()!)]).toEqual([[{ type: 'fail', opId: 'keep', reason: 'done' }], ['slow', 'keep'], '<p>Start</p>', 'keep', '<p>Start</p>'])
   })
+
+  test('a Keep mine whose window left while it ran, rather than giving up, still puts its words in', async () => {
+    const { world } = behind(5000)
+    world.peers.get('a')!.ackAfter = 2000
+    world.clock.after(8000, () => world.done('keep', false, 'admin', true))
+    await world.advance(20_000)
+
+    expect([world.of('fail'), world.html()]).toEqual([[], '<p>Mine</p>'])
+  })
 })
 
 describe('refuse', () => {

@@ -43,7 +43,7 @@ export interface Messages {
     | { type: 'start', term: number, server: string, conn: string, person: string, user: string, opId: string, op: Operation }
     | { type: 'go', term: number, opId: string }
     | { type: 'fail', term: number, opId: string, reason: string }
-    | { type: 'done', term: number, server: string, opId: string, ok: boolean, person: string }
+    | { type: 'done', term: number, server: string, opId: string, ok: boolean, person: string, left?: true }
     | { type: 'refused', term: number, server: string, conn: string, room: string, clientIds: number[], undo: Uint8Array, seen: Uint8Array, change: Uint8Array, copies: number[], why?: RefuseWhy }
     | { type: 'barred', term: number, person: string }
     | { type: 'here', term: number, server: string, conns: Record<string, string> }
@@ -91,7 +91,7 @@ const shapes: { [H in Hop]: Record<string, Shape> } = {
     start: { term: 'count', server: 'text', conn: 'text', person: 'text', user: 'text', opId: 'text', op: 'op' },
     go: { term: 'count', opId: 'text' },
     fail: { term: 'count', opId: 'text', reason: 'text' },
-    done: { term: 'count', server: 'text', opId: 'text', ok: 'flag', person: 'text' },
+    done: { term: 'count', server: 'text', opId: 'text', ok: 'flag', person: 'text', left: 'flag?' },
     refused: { term: 'count', server: 'text', conn: 'text', room: 'text', clientIds: 'counts', undo: 'bytes', seen: 'bytes', change: 'bytes', copies: 'counts', why: 'text?' },
     barred: { term: 'count', person: 'text' },
     here: { term: 'count', server: 'text', conns: 'textsBy' },
