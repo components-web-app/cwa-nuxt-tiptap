@@ -430,6 +430,24 @@ describe('Keep mine as the window\'s own typing', () => {
     expect([kept, window.text(), world.room.text()]).toEqual([true, 'Bob Hello mine', 'Bob Hello mine'])
   })
 
+  test('an erasure the message\'s words hold that the live text never had isn\'t made by Keep mine', () => {
+    const world = textWorld(P('Hello'))
+    const window = world.windowOn()
+    typeAt(window.doc, 0, 5, ' there')
+    window.up()
+    const saved = saveOf(world.room.doc)
+    typeAt(window.doc, 0, 11, ' mine')
+    window.up()
+    const shown = world.opOn(window, doc => textIn(doc).delete(11, 5), saved)
+    const words = copyOf(shown.words)
+    words.clientID = 7001
+    textIn(words).delete(5, 6)
+
+    const kept = world.keep(window, { ...shown, words })
+
+    expect([kept, window.text(), world.room.text()]).toEqual([true, 'Hello there mine', 'Hello there mine'])
+  })
+
   test('a text whose history was rebuilt offers Copy and Use theirs', () => {
     const world = textWorld(P('Hello'))
     const window = world.windowOn()

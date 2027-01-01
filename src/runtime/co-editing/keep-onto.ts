@@ -1,4 +1,4 @@
-// Keep mine as the window's own typing: a message's own lost words, as the words shown with them visible, or none when any can't show, and, at Keep mine, worked out on a copy first, any own update the room never got, put in under its own IDs, then, unless the live doc changed meanwhile, the same typing on the live doc as the window's own, under the editor's own ID, of each lost word and held key, typed under the words' own ID, at its place among the items the text shows now, found by item and never by string, with the words' marks and attributes, touching nothing anyone typed or erased, or nothing at all when the words hold typing under any other ID the text lacks, as after its history was rebuilt, when anything to put back stands in something the text removed, would land deleted, doesn't fit the schema, or needs an editor ID the join doesn't name.
+// Keep mine as the window's own typing: a message's own lost words, as the words shown with them visible, or none when any can't show, and, at Keep mine, worked out on a copy first, any own update the room never got, put in under its own IDs, then, unless the live doc changed meanwhile, the same typing on the live doc as the window's own, under the editor's own ID, of each lost word and held key, typed under the words' own ID, at its place among the items the text shows now, found by item and never by string, with the words' marks and attributes, touching nothing anyone typed or erased and making no erasure the words hold that the text lacks, or nothing at all when the words hold typing under any other ID the text lacks, as after its history was rebuilt, when anything to put back stands in something the text removed, would land deleted, doesn't fit the schema, or needs an editor ID the join doesn't name.
 import * as Y from 'yjs'
 import { copyAt, copyOf } from './copy'
 import { anyDeleted, below, minus, overlap, rangesOf, union } from './delete-sets'
@@ -178,16 +178,12 @@ function placeIn(walk: Walk, from: Y.AbstractType<unknown>, into: Y.AbstractType
       putting(walk, item) && open.set(key, { value, from: index })
       continue
     }
-    if (shownKnown(walk, item.id) && !item.deleted) {
+    if (shownKnown(walk, item.id)) {
       const placed = !(item.content instanceof Y.ContentType) || placeType(walk, item)
       if (!placed) {
         return false
       }
       index += item.length
-      continue
-    }
-    if (shownKnown(walk, item.id)) {
-      ;(into as Y.XmlText).delete(index, item.length)
       continue
     }
     if (item.content instanceof Y.ContentType) {
@@ -223,8 +219,11 @@ function typingOf(room: Y.Doc, words: Y.Doc, lost: DeleteSet): Typing {
   const now = Y.snapshot(room)
   const hidden = minus(overlap(below(shownOf(words), now.sv), now.ds), lost)
   const at = Y.snapshot(words)
-  const shownWords = copyAt(words.gc ? copyOf(words) : words, Y.createSnapshot(union([at.ds, hidden]), at.sv))
-  const held = Y.encodeStateAsUpdate(words, Y.encodeStateVector(room))
+  const source = words.gc ? copyOf(words) : words
+  const shownWords = copyAt(source, Y.createSnapshot(union([at.ds, hidden]), at.sv))
+  const unerased = copyAt(source, Y.createSnapshot(minus(at.ds, shownOf(room)), at.sv))
+  const held = Y.encodeStateAsUpdate(unerased, Y.encodeStateVector(room))
+  unerased.destroy()
   const strangers = new Set(Y.decodeUpdate(held).structs.map(struct => struct.id.client))
   const unknown = anyDeleted(lost, id => id.clock >= Y.getState(room.store, id.client))
   const foreign = unknown || [...strangers].some(client => client !== words.clientID || Y.getState(room.store, client) > 0)
@@ -253,10 +252,10 @@ function lands(after: Y.Doc, update: Uint8Array, from: Y.Doc) {
   return !structs.flatMap(idsOf).some(deleted)
 }
 
-function erasesNothingShown(after: Y.Doc, room: Y.Doc, merged: DeleteSet) {
+function erasesNothingShown(after: Y.Doc, room: Y.Doc) {
   const before = Y.snapshot(room).ds
   const erased = minus(Y.snapshot(after).ds, before)
-  const shownText = (id: Y.ID) => id.clock < Y.getState(room.store, id.client) && !Y.isDeleted(merged, id) && !((Y.getItem(after.store, id) as Y.Item).content instanceof Y.ContentFormat)
+  const shownText = (id: Y.ID) => id.clock < Y.getState(room.store, id.client) && !((Y.getItem(after.store, id) as Y.Item).content instanceof Y.ContentFormat)
   return !anyDeleted(erased, shownText)
 }
 
@@ -274,7 +273,7 @@ function worked(live: Y.Doc, room: Y.Doc, { words, lost, own }: Keeping, { fits,
   into.clientID = live.clientID
   const typed = !!typing.merged && !pending(typing.merged) && typeIn(typing, into)
   const update = Y.encodeStateAsUpdate(into, Y.encodeStateVector(room))
-  const placed = typed && !pending(into) && lands(into, update, room) && (!own || lands(into, own, live)) && erasesNothingShown(into, room, Y.snapshot(typing.merged!).ds) && fits(into)
+  const placed = typed && !pending(into) && lands(into, update, room) && (!own || lands(into, own, live)) && erasesNothingShown(into, room) && fits(into)
   into.destroy()
   placed || ended(typing)
   return placed ? typing : undefined
