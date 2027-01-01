@@ -1,4 +1,4 @@
-// Writes a text's Yjs state with its history's generation and lineage, the owner's term and server, the op count, the last Deletes run on it, with the state each one's save held, what its edit removed and whether it was undone, and the same save and removals of the last ops, as the text a row's state holds, signed under the site's secret for its text and the hash of the HTML its row names, once over all but the Deletes and ops, as servers from before they were kept read it, and once more with them, refused past the API's 8 MB, and reads back only a blob signed so for that text and hash.
+// Writes a text's Yjs state with its history's generation and lineage, the owner's term and server, the op count, the last Deletes run on it, with the state each one's save held, what its edit removed and whether it was undone, and the same save and removals of the last ops, as the text a row's state holds, signed under the site's secret for its text and the hash of the HTML its row names, once over all but the Deletes and ops' records, as servers from before they were kept read it, once more with the Deletes and once more with the records, which read as none when unsigned, refused past the API's 8 MB, and reads back only a blob signed so for that text and hash.
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import type { DeletedAt, OpRan } from '../../co-editing/protocol'
 import type { Text } from '../owner/names'
@@ -38,7 +38,8 @@ export function createStateBlobs(secret: string) {
   return {
     of({ site, iri, field }: Text) {
       const signedText = ({ y, gen, lineage, term, server, ops }: Record<string, unknown>, htmlHash: string) => JSON.stringify({ site, iri, field, htmlHash, y, gen, lineage, term, server, ops })
-      const deletesText = ({ y, gen, lineage, term, server, ops, deletes, ran }: Record<string, unknown>, htmlHash: string) => JSON.stringify({ site, iri, field, htmlHash, y, gen, lineage, term, server, ops, deletes, ran })
+      const deletesText = ({ y, gen, lineage, term, server, ops, deletes }: Record<string, unknown>, htmlHash: string) => JSON.stringify({ site, iri, field, htmlHash, y, gen, lineage, term, server, ops, deletes })
+      const ranText = ({ y, gen, lineage, term, server, ops, ran }: Record<string, unknown>, htmlHash: string) => JSON.stringify({ site, iri, field, htmlHash, y, gen, lineage, term, server, ops, ran })
 
       function matches(signature: unknown, text: string) {
         const given = Buffer.from(typeof signature === 'string' ? signature : '')
@@ -47,13 +48,13 @@ export function createStateBlobs(secret: string) {
       }
 
       function signedBy(fields: Record<string, unknown>, htmlHash: string) {
-        return matches(fields.signature, signedText(fields, htmlHash)) && ((fields.deletes === undefined && fields.ran === undefined) || matches(fields.deletesSignature, deletesText(fields, htmlHash)))
+        return matches(fields.signature, signedText(fields, htmlHash)) && (fields.deletes === undefined || matches(fields.deletesSignature, deletesText(fields, htmlHash))) && (fields.ranSignature === undefined || matches(fields.ranSignature, ranText(fields, htmlHash)))
       }
 
       return {
         encode({ y, gen, lineage, term, server, ops, deletes, ran }: StateBlob, htmlHash: string) {
           const fields = { y: encodeUpdate(y), gen, lineage, term, server, ops, ...(deletes?.length && { deletes: deletes.map(writeDelete) }), ...(ran?.length && { ran: ran.map(writeRan) }) }
-          const state = JSON.stringify({ ...fields, signature: signatureOf(signedText(fields, htmlHash)), ...((fields.deletes || fields.ran) && { deletesSignature: signatureOf(deletesText(fields, htmlHash)) }) })
+          const state = JSON.stringify({ ...fields, signature: signatureOf(signedText(fields, htmlHash)), ...(fields.deletes && { deletesSignature: signatureOf(deletesText(fields, htmlHash)) }), ...(fields.ran && { ranSignature: signatureOf(ranText(fields, htmlHash)) }) })
           if (state.length > STATE_LIMIT) {
             throw new StateTooLarge(state.length)
           }
@@ -67,7 +68,7 @@ export function createStateBlobs(secret: string) {
             }
             const { y, gen, lineage, term, server, ops } = fields
             const deletes = deletesIn(fields.deletes)
-            const ran = ranIn(fields.ran)
+            const ran = fields.ranSignature === undefined ? [] : ranIn(fields.ran)
             if (typeof y !== 'string' || !isCount(gen) || !isName(lineage) || !isCount(term) || !isName(server) || !isCount(ops) || !deletes || !ran) {
               return undefined
             }

@@ -30,7 +30,7 @@ function signed(fields: Record<string, unknown>, secret = TEST_SECRET) {
 }
 
 function signedWithDeletes({ deletes, ran, ...fields }: Record<string, unknown>) {
-  return JSON.stringify({ ...fields, deletes, ran, signature: hmac(fields), deletesSignature: hmac({ ...fields, deletes, ran }) })
+  return JSON.stringify({ ...fields, deletes, ran, signature: hmac(fields), ...(deletes !== undefined && { deletesSignature: hmac({ ...fields, deletes }) }), ...(ran !== undefined && { ranSignature: hmac({ ...fields, ran }) }) })
 }
 
 describe('the blob a version\'s row holds in its state', () => {
@@ -53,6 +53,22 @@ describe('the blob a version\'s row holds in its state', () => {
     const state = JSON.parse(encode(alone))
 
     expect([decode(encode(alone)), decode(encode(both)), decode(JSON.stringify({ ...state, ran: [{ ...state.ran[0], ops: 4 }] })), decode(JSON.stringify({ ...state, ran: [{ ops: 3, saved: 'AA==' }] }))]).toEqual([alone, both, undefined, undefined])
+  })
+
+  test('with Deletes and ops\' records, signs its Deletes as a server from before the records were kept does, and the records apart, so that server reads its Deletes', () => {
+    const ran = [{ ops: 3, saved: Y.encodeStateVector(new Map([[5, 3]])), removed: Y.encodeSnapshot(Y.emptySnapshot) }]
+    const { signature, deletesSignature, ranSignature, ran: records, ...rest } = JSON.parse(encode(blobOf(update('A'), { deletes: DELETES, ran })))
+    const { deletes, ...base } = rest
+
+    expect([deletes.length, records.length, signature, deletesSignature, ranSignature]).toEqual([2, 1, hmac(base), hmac(rest), hmac({ ...base, ran: records })])
+  })
+
+  test('with ops\' records but no signature over them, as after a server from before they were kept, reads back without them', () => {
+    const ran = [{ ops: 3, saved: Y.encodeStateVector(new Map([[5, 3]])), removed: Y.encodeSnapshot(Y.emptySnapshot) }]
+    const blob = blobOf(update('Hello'), { deletes: DELETES })
+    const { ranSignature: _, ...unsigned } = JSON.parse(encode({ ...blob, ran }))
+
+    expect(decode(JSON.stringify(unsigned))).toEqual(blob)
   })
 
   test('with no Deletes, holds no field for them and is signed as a blob from before they were kept, which reads back as one', () => {
