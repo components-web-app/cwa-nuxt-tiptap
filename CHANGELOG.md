@@ -6,6 +6,7 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ### Fixed
 
+- A Keep mine whose lock comes only after your window gave up on it, once its message was back saying your version wasn't kept, no longer puts your old words in anyway: it changes nothing ([#60](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/60)).
 - Keep mine after someone else's Delete, chosen after your connection came back while its message was open, running or waiting to be shown again, puts in your own words instead of being refused ([#60](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/60)).
 - Keep mine after someone else's Delete puts in only your own words, whether your window stayed connected or saw the Delete on rejoining, so the deleted draft never comes back and words others typed since stay; when some of them can't go in as typed, the message offers Use theirs and Copy only. A Delete from another tab or browser counts as someone else's, even when it is yours; after a Delete from the same tab, Keep mine puts back your whole text, which makes the draft again ([#60](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/60)).
 - After someone else's Delete, a window that stayed connected is never offered Keep mine of its whole text, and keys it held through a Delete that removed none of its words are shown in the message rather than lost ([#60](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/60)).

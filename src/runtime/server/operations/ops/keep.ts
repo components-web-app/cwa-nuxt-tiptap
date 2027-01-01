@@ -1,4 +1,4 @@
-// Keep mine: puts the text a window held at the lock back into the room as an edit for everyone, saved as that person, with "X kept their version", or, for keys held through a Delete that name the text they were typed onto, only those keys onto the text as it is now, falling back to the whole text when they can't go in that way, or, for a window's own update, only that update and any keys typed onto the text with it in, failing as unplaced when they can't go in, unless the window decided it before the last op's edit reached it, a whole text before a Delete since, or naming no op count after any, or before a change from outside its first save met.
+// Keep mine: puts the text a window held at the lock back into the room as an edit for everyone, saved as that person, with "X kept their version", or, for keys held through a Delete that name the text they were typed onto, only those keys onto the text as it is now, falling back to the whole text when they can't go in that way, or, for a window's own update, only that update and any keys typed onto the text with it in, failing as unplaced when they can't go in, unless the window gave up on it before its edit, or decided it before the last op's edit reached it, a whole text before a Delete since, or naming no op count after any, or before a change from outside its first save met.
 import * as Y from 'yjs'
 import { copyOf } from '../../../co-editing/copy'
 import { anyDeleted } from '../../../co-editing/delete-sets'
@@ -64,7 +64,10 @@ export function keepOp(): OpDescription {
     kind: 'keep',
     saveFirst: true,
     action: 'none',
-    async edit({ core, started, cut }) {
+    async edit({ core, started, cut, gaveUp }) {
+      if (gaveUp()) {
+        throw new Aborted('done')
+      }
       if (started.op?.kind !== 'keep' || !cut.landed) {
         return undefined
       }

@@ -355,6 +355,41 @@ test('a key pressed straight after a Keep mine the server never answers stays ou
   expect([early.defaultPrevented, waiting, givenUp, key.defaultPrevented, readOnly(editor()), editor().getText(), sessions.text(TEXT)]).toEqual([true, 'Hello', 'Hello', false, false, 'Hello! six', 'Hello! six'])
 })
 
+test('a key pressed while a Keep mine runs goes in once, when the person chooses on the message that came back as it was given up, though its late lock and an unlock that changes nothing come meanwhile', async () => {
+  const { wrapper, editor, fake, session } = await locked('<p>one two three four five Hello</p>', 25)
+  const first = fake.current()!
+  fake.drop()
+  await vi.waitFor(() => expect(fake.current() !== first && !!fake.current()).toBe(true))
+  await nextTick()
+  fake.deps.ports.lockInput()
+  sessions.replace('<p>Hello</p>')(fake.current()!.doc)
+  session.conflict.value = { text: 'one two three four five Hello', notice: 'taken out' }
+  fake.deps.ports.unlockInput(true)
+  await wait(10)
+  vi.mocked(session.keepMine).mockImplementation(async () => {
+    session.keeping.value = true
+    session.conflict.value = undefined
+  })
+  await wrapper.findAll('.cwa-tiptap-conflict-button')[0]!.trigger('click')
+  await wait(10)
+  editor().commands.setTextSelection(endOf(editor()))
+  editor().view.focus()
+  const held = pressKey('!', {}, editor().view.dom)
+  session.conflict.value = { text: 'one two three four five Hello', notice: 'taken out', unkept: true }
+  session.keeping.value = false
+  await wait(10)
+
+  fake.lock()
+  await nextTick()
+  fake.unlock()
+  await wait(10)
+  const meanwhile = [editor().getText(), wrapper.findAll('.cwa-tiptap-conflict').length]
+  session.conflict.value = undefined
+  await wait(10)
+
+  expect([held.defaultPrevented, meanwhile, editor().getText(), sessions.text(TEXT)]).toEqual([true, ['Hello', 1], 'Hello!', 'Hello!'])
+})
+
 test('a conflict message back after a Keep mine that wasn\'t kept says the server didn\'t answer in time, so the person chooses again', async () => {
   const { wrapper, session } = await locked()
 

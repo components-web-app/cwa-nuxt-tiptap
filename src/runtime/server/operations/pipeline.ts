@@ -195,7 +195,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
       if (takenIn.starter) {
         throw new Aborted('refused')
       }
-      const ctx: OpContext = { core, started, ops, cut: await cutSave(core, current, desc, addGone), go: goOnce(current) }
+      const ctx: OpContext = { core, started, ops, cut: await cutSave(core, current, desc, addGone), go: goOnce(current), gaveUp: () => current.done === false }
       const settled = core.room().target
       base = Y.encodeSnapshot(core.room().saved.snapshot)
       await desc.before?.(ctx)
