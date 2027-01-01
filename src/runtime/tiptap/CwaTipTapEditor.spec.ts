@@ -19,6 +19,7 @@ import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from 'y-protoc
 import type { CwaTipTapConfig } from './config'
 import CwaTipTapEditor from './CwaTipTapEditor.vue'
 import { closeTabSocket } from '../co-editing/socket'
+import { REFUSED_MESSAGE } from '../co-editing/text-session'
 import { axe } from '../../../test/utils/axe'
 import { FRAGMENT, editorSessions as sessions } from '../../../test/utils/editor-session'
 import { LIVE, TEXT, editorOf, endOf, isShared, pageOf, pressKey as press, resourceModel, unmountAll, wait } from '../../../test/utils/editor-field'
@@ -549,6 +550,18 @@ describe('CwaTipTapEditor: keys pressed before the shared text arrives', () => {
     expect([editor().getHTML(), sessions.text(TEXT)]).toEqual(['<p>Hello there</p>', 'Hello there'])
   })
 
+  test.each(['End', 'ArrowLeft'])('keys typed after %s, pressed with the focus still on the selected component, wait for the shared text and go in once, in order, where the text was clicked', async (key) => {
+    const { editor, ready } = await selecting('<p>Hello there</p>', 5, 300)
+
+    press(key)
+    press('m')
+    press('y')
+    await ready()
+    await wait(20)
+
+    expect([editor().getHTML(), sessions.text(TEXT)]).toEqual(['<p>Hellomy there</p>', 'Hellomy there'])
+  })
+
   test('once the shared editor is ready, keys are its own again', async () => {
     const { editor, ready } = await selecting()
     press('!')
@@ -765,12 +778,12 @@ describe('CwaTipTapEditor: its saver and signing in and out', () => {
     expect(vi.mocked(closeTabSocket)).toHaveBeenCalledTimes(1)
   })
 
-  test('a text the session refused goes read-only, and the saver keeps its place', async () => {
-    const { editor, session } = await mountEditor()
+  test('a text the session refused goes read-only with the reason shown in it, and the saver keeps its place', async () => {
+    const { editor, session, wrapper } = await mountEditor()
 
     session.refuse()
 
-    await vi.waitFor(() => expect([editor().isEditable, saver.iri!()]).toEqual([false, LIVE]))
+    await vi.waitFor(() => expect([editor().isEditable, saver.iri!(), wrapper.find('.cwa-tiptap-held[role=status]').text()]).toEqual([false, LIVE, REFUSED_MESSAGE]))
   })
 
   test('signing in again after the session refused the text asks it to connect again, and the text is editable once rejoined', async () => {

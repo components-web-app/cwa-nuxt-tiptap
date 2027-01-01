@@ -23,7 +23,7 @@ const NOW = 1_800_000_000_000
 const grants = createGrants(TEST_SECRET)
 const settle = () => new Promise(resolve => setTimeout(resolve, 0))
 
-async function world() {
+async function world({ taken = true } = {}) {
   const fake = fakeApi()
   const real = createApiFetch(cookie => serverFetchOver(() => fake)({ cookie }) as never)
   const auth = createAuth({ textAccess: createTextAccess(async () => real), joins: createJoinThrottle({ limit: 300, windowMs: 60_000 }), claim: () => true, letIn: () => {}, known: () => false, log: () => {}, grants, refused: () => {}, now: () => NOW })
@@ -39,7 +39,7 @@ async function world() {
       log.push(['join', id])
       await entered.promise
       log.push(['in', id])
-      return {}
+      return { joined: taken }
     },
     heard: (id: string, message: Messages['fromWindow']) => void log.push(['heard', id, message.type]),
     flush: async (id: string) => (log.push(['flush', id]), { '@id': LIVE }),
@@ -50,12 +50,14 @@ async function world() {
   let open = true
   const connection = { socketId: 'socket', sessionId: 'tab', document: { name: roomOf(), hasConnection: () => open }, context, close: (close: unknown) => void closes.push(close), sendStateless: (answer: string) => void answers.push(answer) } as unknown as Connection
   const sessions = createSessions()
-  const join = createJoin({ refusal: () => refused.promise, sessions, siteOf, log: () => {} })
+  const logged: [string, unknown][] = []
+  const join = createJoin({ refusal: () => refused.promise, sessions, siteOf, log: (event, fields) => void logged.push([event, fields]) })
   const leave = createLeave({ sessions, siteOf, forget: () => {}, log: () => {} })
   const stateless = createStateless()
 
   return {
     log,
+    logged,
     sessions,
     answers,
     closes,
@@ -134,5 +136,18 @@ describe('what a window sends while its join is checked', () => {
     await settle()
 
     expect([log, sessions.people().map(({ id }) => id)]).toEqual([[], []])
+  })
+
+  test('a join the relay didn\'t take closes its session to join again, drops what it sent, and says so in the log', async () => {
+    const { log, logged, closes, entered, refused, send, connected } = await world({ taken: false })
+    send({ type: 'hello' })
+    const joined = connected()
+    refused.resolve(undefined)
+    entered.resolve()
+    await joined
+    send({ type: 'refresh' })
+    await settle()
+
+    expect([log.filter(entry => (entry as unknown[])[0] === 'heard'), closes, logged.filter(([event]) => event === 'join-lost')]).toEqual([[], [SESSION_CLOSES.closed], [['join-lost', { document: roomOf() }]]])
   })
 })

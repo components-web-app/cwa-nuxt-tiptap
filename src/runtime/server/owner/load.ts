@@ -29,7 +29,7 @@ export interface LoadDeps {
   newLineage: () => string
   ops: { seen: (ops: number, deletes?: readonly DeletedAt[]) => void, ops: () => number, kept: () => DeletedAt[] }
   gens: { remembered: () => Promise<number>, present: () => Promise<number[]>, remember: (gen: number) => Promise<unknown> }
-  raise: (rowTerms: number[]) => number
+  raise: (rowTerms: number[]) => Promise<number>
   fence: (iri: string, row: Row, gen?: number) => Promise<Fenced>
   compact: (target: Target, history: { y: Uint8Array, gen: number }) => Promise<{ y: Uint8Array, gen: number, lineage: string, row: Row } | 'failed' | undefined>
   term: Pick<Term, 'check'>
@@ -64,7 +64,7 @@ export async function loadText(deps: LoadDeps): Promise<Loaded | NotLoaded> {
   const [liveRead, draftRead] = [usable(live), drafted && usable(drafted)]
   const found: Found = { live: { iri: text.iri, item: live.item as Record<string, unknown> }, liveRow: liveRead.row, liveUnread: liveRead.unread, ...(drafted && { draft: { iri: drafted.iri, item: drafted.item as Record<string, unknown> }, draftRow: draftRead!.row, draftUnread: draftRead!.unread }) }
   const rows = [found.liveRow, found.draftRow].filter((row): row is Row => !!row)
-  const term = deps.raise(rows.map(row => row.term))
+  const term = await deps.raise(rows.map(row => row.term))
   rows.forEach(row => deps.ops.seen(row.ops, row.deletes))
   const plan = planLoad({ found, field: text.field, hash: texts.hash, newLineage: deps.newLineage, remembered: floor, present: await deps.gens.present() })
   const loading = 'load' in plan.history ? plan.history.load : undefined

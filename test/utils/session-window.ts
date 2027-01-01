@@ -1,4 +1,4 @@
-// One window's text session over the fake server, signing the page's cookie in as someone else when told, the page's requests for editor IDs answered by it, with a recording saver, a stand-in editor whose ports lock input, hold keys and drop a doc's history as the real one does, and typing into whichever doc the editor was last built on.
+// One window's text session over the fake server, signing the page's cookie in as someone else when told, the page's requests for editor IDs answered by it, with a recording saver whose failure only a pending, saving or saved clears and whose conflict popover a resolved closes, as the module's do, a stand-in editor whose ports lock input, hold keys and drop a doc's history as the real one does, and typing into whichever doc the editor was last built on.
 import { vi } from 'vitest'
 import { ref } from 'vue'
 import * as Y from 'yjs'
@@ -38,19 +38,34 @@ export async function sessionWindow({ text = TEXT, alone = false, connect = true
   const conflicts: { keepMine: () => unknown, loadNew: () => void, value?: unknown }[] = []
   const retries: (() => unknown)[] = []
   const saver = {
-    pending: () => calls.push(['pending']),
-    saving: () => calls.push(['saving']),
-    saved: (resource?: unknown) => calls.push(resource ? ['saved', resource] : ['saved']),
+    failure: undefined as string | undefined,
+    pending: () => {
+      saver.failure = undefined
+      calls.push(['pending'])
+    },
+    saving: () => {
+      saver.failure = undefined
+      calls.push(['saving'])
+    },
+    saved: (resource?: unknown) => {
+      saver.failure = undefined
+      calls.push(resource ? ['saved', resource] : ['saved'])
+    },
     failed: (message: string, retry?: () => unknown) => {
+      saver.failure = message
       retry && retries.push(retry)
       calls.push(retry ? ['failed', message, 'retry'] : ['failed', message])
     },
     conflict: (change: { keepMine: () => unknown, loadNew: () => void, value?: unknown }) => {
       conflicts.push(change)
+      saver.remoteChange.value = change
       calls.push(['conflict', change.value])
     },
-    resolved: () => calls.push(['resolved']),
-    remoteChange: ref(undefined),
+    resolved: () => {
+      saver.remoteChange.value = undefined
+      calls.push(['resolved'])
+    },
+    remoteChange: ref<{ keepMine: () => unknown, loadNew: () => void, value?: unknown }>(),
   }
   const ports = {
     lockInput: vi.fn(() => {
@@ -95,6 +110,8 @@ export async function sessionWindow({ text = TEXT, alone = false, connect = true
     name,
     alone: isAlone,
     calls,
+    failure: () => saver.failure,
+    popover: () => saver.remoteChange.value,
     builds,
     copied,
     conflicts,

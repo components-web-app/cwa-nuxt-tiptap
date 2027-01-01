@@ -44,6 +44,6 @@ export function refuseOp(): OpDescription {
       removed = !!change
       return change
     },
-    notice: () => removed ? noticeOf('refuse') : undefined,
+    notice: ({ started }) => removed ? noticeOf(started.refused?.why === 'unconfirmed' ? 'unconfirmed' : 'refuse') : undefined,
   }
 }

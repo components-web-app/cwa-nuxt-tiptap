@@ -1,4 +1,4 @@
-// Owns one shared text for this server while it holds the lease, hearing the relays from before it takes it, those on its own server only directly: loads its one room, putting state into it only through its room entry, saves as someone who typed, runs its operations with each one's lock kept in Redis until it unlocks, answers windows' hellos, reports to them only while its term holds, ends quietly any timed work that runs past its term, says it owns the text again after Redis may have dropped messages once its lease is renewed, and stands down at once when it can no longer be sure it owns the text.
+// Owns one shared text for this server while it holds the lease, hearing the relays from before it takes it, those on its own server only directly: loads its one room, putting state into it only through its room entry, saves as someone who typed, runs its operations with each one's lock kept in Redis until it unlocks, answers windows' hellos, reports to them only while its term holds, ends quietly any timed work that runs past its term, says it owns the text again after Redis may have dropped messages once its lease is renewed, stands down at once when it can no longer be sure it owns the text, and when outranked, by a message, a relay's answer or a row a load fences, raises the term counter past the term heard and asks for the text to be taken again at once, giving back a lease it takes again at or below that term.
 import { randomUUID } from 'node:crypto'
 import * as Y from 'yjs'
 import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
@@ -31,7 +31,8 @@ import { createTerm, Stopped } from './term'
 import { twoServers } from './two-servers'
 
 export interface OwnerHooks {
-  stoodDown?: () => void
+  stoodDown?: (outranked?: number) => void
+  retake?: (above: number) => void
   released?: () => void
   report?: (room: string, message: string, conn?: string) => void
   log?: (event: string, fields?: Record<string, unknown>) => void
@@ -56,6 +57,7 @@ export interface OwnerDeps {
   saver: (deps: SaverDeps) => Saver
   pipeline: (core: OwnerCore) => Pipeline
   newLineage?: () => string
+  above?: number
 }
 
 export function createOwner(deps: OwnerDeps) {
@@ -85,7 +87,7 @@ export function createOwner(deps: OwnerDeps) {
   } })
   const windows = (conn?: string) => ({ all: (message: string) => term.act(() => room && hooks.report?.(room.name, message)), own: (message: string) => term.act(() => room && hooks.report?.(room.name, message, conn)) })
 
-  const requests = createRequests({ server, proxy, people, closed, term, same: texts.same })
+  const requests = createRequests({ server, proxy, people, closed, outranked: heard => standDown(heard), term, same: texts.same })
   const { writes } = requests
   const reads = createReads({ field: text.field, live: text.iri, blobs: textBlobs, request: requests.any, write: writes.write })
   const readsAs = (holder: Holder) => createReads({ field: text.field, live: text.iri, blobs: textBlobs, request: build => requests.as(build, holder), write: writes.write })
@@ -202,9 +204,13 @@ export function createOwner(deps: OwnerDeps) {
   const pipeline = deps.pipeline(core)
   const messages = createHeard({ now: clock.now, room: () => room, term: () => term.term, ops: counter.ops, deletes: counter.deletes, entry, people, claims, pipeline, reads, changed: () => autosave.changed(), save: holder => save(undefined, holder), send: sendOp, outranked: heard => standDown(heard) })
 
+  let higherRow: number | undefined
   async function fence(iri: string, row: Row, gen?: number) {
     const fenced = await fenceRow({ iri, row, term: term.term, server, gen, blobs: textBlobs, write: write => writes.write(write, 'any'), readBack: () => reads.fresh(iri), reread: () => reads.rowOf(iri) })
-    'higher' in fenced && others.seen(fenced.higher)
+    if ('higher' in fenced) {
+      others.seen(fenced.higher)
+      higherRow = fenced.higher.term
+    }
     return fenced
   }
 
@@ -234,6 +240,10 @@ export function createOwner(deps: OwnerDeps) {
       return false
     }
     hooks.log?.('lease', { term: counted, server })
+    if (deps.above !== undefined && counted <= deps.above) {
+      await release()
+      return false
+    }
     await counter.counted()
     const loaded = await loadText({ text, server, texts, entry, reads, openRoom, newLineage, ops: counter, gens: { remembered: () => rememberedGen(redis, text), present: () => presentGens(redis, names.present), remember: gen => redis.set(names.gen, String(gen)) }, fence, compact: compactLoaded, raise: term.raise, term }).catch((error: unknown) => {
       if (error instanceof Stopped) {
@@ -244,7 +254,7 @@ export function createOwner(deps: OwnerDeps) {
     })
     if (typeof loaded === 'string' || term.state !== 'owning') {
       loaded === 'gone' && term.state === 'owning' && sendOp({ type: 'gone' })
-      loaded === 'higher' ? standDown() : await release()
+      loaded === 'higher' ? standDown(higherRow) : await release()
       typeof loaded === 'string' || loaded.direct.disconnect().catch(() => {})
       return false
     }
@@ -295,10 +305,12 @@ export function createOwner(deps: OwnerDeps) {
     if (term.state === 'over') {
       return
     }
-    outranked === undefined ? term.standDown() : term.outranked(outranked)
+    const raising = outranked === undefined ? undefined : term.outranked(outranked)
+    outranked === undefined && term.standDown()
     hooks.log?.('stand-down', { term: term.term, server, ...(outranked !== undefined && { outranked }) })
     unload('stood down')
-    hooks.stoodDown?.()
+    hooks.stoodDown?.(outranked)
+    raising?.then(raised => raised && hooks.retake?.(outranked!))
   }
 
   async function release() {

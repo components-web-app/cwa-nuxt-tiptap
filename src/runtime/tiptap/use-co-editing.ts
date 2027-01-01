@@ -1,4 +1,4 @@
-// Joins the field's shared text through co-editing's session, lends it the editor's lock, keeps the field read-only while its conflict message is open and before its first join, holding the keys typed into it before that join for it, and on its text through a deselect until they are in, with no menus until then, carries the keys it holds, its caret and its focus to the next field put on the same text when it is taken off the page, and says, once a change to the page has settled, when the field edits alone, through its model, instead: a field made read-only while an operation holds its text, or while its conflict message is open or the Keep mine chosen there runs, leaves the text only once it is done.
+// Joins the field's shared text through co-editing's session, lends it the editor's lock, keeps the field read-only while its conflict message is open or the Keep mine chosen there runs, through a long wait for its hello and before its first join, holding the keys typed into it before that join for it, and on its text through a deselect until they are in, keeping keys held for a hello that comes while its conflict message is open until that message closes, or until the unlock of the Keep mine chosen there, holding the keys typed while that Keep mine runs, through the unlock of any op ahead of it and of its own, so they go in once it settles, with the caret past what it put back there unless the caret moved meanwhile, and dropping them if the field moves to another text first, with no menus until then, carries the keys it holds, its caret and its focus to the next field put on the same text when it is taken off the page, and says, once a change to the page has settled, when the field edits alone, through its model, instead: a field made read-only while an operation holds its text, or while its conflict message is open or the Keep mine chosen there runs, leaves the text only once it is done.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { EditorView } from '@tiptap/pm/view'
 import type { LockPorts } from '../co-editing/contracts'
@@ -6,6 +6,8 @@ import { encodeMessage } from '../co-editing/protocol'
 import { sharedTextName } from '../co-editing/shared-text'
 import { closeTabSocket } from '../co-editing/socket'
 import { useTextSession } from '../co-editing/text-session'
+import { holdCaretPast } from './caret-past'
+import type { CaretPast } from './caret-past'
 import { caretKept, focusTaken } from './focus-keep'
 import { holdKeys, pressAll } from './held-keys'
 import type { HeldKeys } from './held-keys'
@@ -53,16 +55,21 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
   let early: HeldKeys | undefined
   let starting: HeldKeys | undefined
   let startKeys: readonly KeyboardEvent[] = []
+  let afterConflict: readonly KeyboardEvent[] = []
+  let afterConflictOn: string | undefined
   let startCarried = false
   let carried: ReturnType<typeof takeOver>
   let focusNext = false
+  let keepKeys: HeldKeys | undefined
+  let keepCaret: CaretPast | undefined
   function carriedCaret() {
     if (!editor.live()?.view.hasFocus()) {
       return carried?.caret ?? (keysToJoin.value ? caretKept(editor.live(), false) : undefined)
     }
     return usable.value || !keysToJoin.value ? undefined : caretKept(editor.live(), true)
   }
-  const lockedKeys = () => [...startKeys, ...(lockKeys?.held() ?? [])]
+  const conflictKeys = () => afterConflictOn === name.value ? afterConflict : []
+  const lockedKeys = () => [...conflictKeys(), ...startKeys, ...(lockKeys?.held() ?? [])]
 
   const ports: LockPorts = {
     lockInput() {
@@ -73,11 +80,12 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
         inputLocked = true
         lockCaret = current?.isInitialized ? caretOf(current) : undefined
       }
-      lockKeys ??= holdKeys(ports.focused, { limitMs: null, throughShortcuts: true })
+      lockKeys ??= holdKeys(ports.focused, { limitMs: null, throughShortcuts: true, after: takeKeepKeys() })
       current && showLock(current)
     },
     held(copy) {
       const { words, typed } = heldWords(copy, lockCaret ?? caretNow(), lockedKeys(), editor.aloneExtensions)
+      afterConflict = []
       startKeys = []
       startCarried = false
       lockKeys?.stop()
@@ -86,7 +94,7 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
     },
     unlockInput(replay) {
       inputLocked = false
-      const keys = [...ports.focused() || startCarried || keysToJoin.value ? startKeys : [], ...lockKeys?.held() ?? []]
+      const keys = [...conflictKeys(), ...ports.focused() || startCarried || keysToJoin.value ? startKeys : [], ...lockKeys?.held() ?? []]
       lockKeys?.stop()
       lockKeys = lockCaret = undefined
       startKeys = []
@@ -94,17 +102,12 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
       editor.clearUndo()
       const current = editor.live()
       current && showLock(current)
-      if (replay && current && !session.conflict.value) {
-        replaying = true
-        try {
-          editor.placeCaret()
-          pressAll(current.view, keys)
-        }
-        finally {
-          replaying = false
-        }
-      }
+      afterConflict = replay && session.conflict.value ? keys : []
+      afterConflictOn = name.value
+      const waits = session.keeping.value && !session.conflict.value
+      replay && current && !session.conflict.value && !waits && replayKeys(current.view, keys)
       starting || (keysToJoin.value = false)
+      session.keeping.value && holdForKeep(replay && waits ? keys : [])
     },
     bare: words => bareWords(words, editor.aloneExtensions),
     clearUndo: editor.clearUndo,
@@ -131,6 +134,53 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
     },
     textOf: editor.textOf,
   })
+
+  function replayKeys(view: EditorView, keys: readonly KeyboardEvent[]) {
+    replaying = true
+    try {
+      editor.placeCaret()
+      pressAll(view, keys)
+    }
+    finally {
+      replaying = false
+    }
+  }
+
+  function takeKeepKeys() {
+    const keys = keepKeys?.held() ?? []
+    keepKeys?.stop()
+    keepKeys = undefined
+    return keys
+  }
+
+  function holdForKeep(after: readonly KeyboardEvent[] = []) {
+    if (inputLocked) {
+      return
+    }
+    const keys = [...takeKeepKeys(), ...after]
+    keepKeys = holdKeys(ports.focused, { limitMs: null, throughShortcuts: true, after: keys })
+  }
+
+  function startKeep() {
+    keepCaret = holdCaretPast(editor.live())
+    holdForKeep()
+  }
+
+  function releaseKeep() {
+    const keys = takeKeepKeys()
+    const current = editor.live()
+    keepCaret?.(current)
+    keepCaret = undefined
+    if (!keys.length || !current) {
+      return
+    }
+    if (session.conflict.value) {
+      afterConflict = [...conflictKeys(), ...keys]
+      afterConflictOn = name.value
+      return
+    }
+    replayKeys(current.view, keys)
+  }
 
   function takeStarting() {
     starting?.stop()
@@ -162,13 +212,24 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
 
   const usable = computed(() => !offline.value && !session.refused.value && !session.gone.value && !session.conflict.value)
   const joining = () => usable.value && !aloneByDesign.value && !editor.builtOn.value
-  const shownLocked = () => session.locked.value || !!session.conflict.value || session.unreachable.value || joining()
+  const shownLocked = () => session.locked.value || session.awaiting.value || session.keeping.value || !!session.conflict.value || session.unreachable.value || joining()
   const locked = () => !replaying && (inputLocked || shownLocked())
   const editable = computed(() => usable.value && !(aloneByDesign.value && editor.builtOn.value))
 
   watch(() => session.locked.value || !!session.conflict.value || session.keeping.value, (held) => {
     holdsText.value = held
   })
+
+  watch(() => session.keeping.value, keeping => keeping ? startKeep() : releaseKeep(), { flush: 'post' })
+
+  watch(() => !session.conflict.value && !session.keeping.value && conflictKeys().length > 0, (closed) => {
+    const current = editor.live()
+    if (closed && current && !inputLocked) {
+      const keys = conflictKeys()
+      afterConflict = []
+      replayKeys(current.view, keys)
+    }
+  }, { flush: 'post' })
 
   watch(() => [away.value, aloneByDesign.value, readOnly()] as const, ([isOff, isAlone], [wasOff, , wasViewing]) => {
     const focus = wasOff && !isOff && !wasViewing
@@ -217,7 +278,7 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
 
   onBeforeUnmount(() => {
     const focused = ports.focused() || !!carried?.focused()
-    const keys = [...startKeys, ...starting?.held() ?? [], ...early?.held() ?? [], ...lockKeys?.held() ?? []]
+    const keys = [...conflictKeys(), ...startKeys, ...starting?.held() ?? [], ...early?.held() ?? [], ...lockKeys?.held() ?? [], ...takeKeepKeys()]
     lockKeys?.stop()
     early?.stop()
     starting?.stop()

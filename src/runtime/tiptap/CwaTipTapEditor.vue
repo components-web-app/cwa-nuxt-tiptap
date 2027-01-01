@@ -75,6 +75,7 @@
       </floating-menu>
     </div>
     <editor-content
+      ref="content"
       :editor="editor"
       data-cwa-edit-on-click
       @focusin="openPanel"
@@ -139,6 +140,13 @@
       class="cwa-tiptap-conflict"
     />
     <p
+      v-else-if="refused"
+      class="cwa-tiptap-held"
+      role="status"
+    >
+      {{ REFUSED_MESSAGE }}
+    </p>
+    <p
       v-else-if="gone"
       class="cwa-tiptap-held"
       role="status"
@@ -160,7 +168,7 @@
       </button>
     </p>
     <p
-      v-else-if="locked"
+      v-else-if="locked || awaiting || keeping"
       class="cwa-tiptap-held"
       role="status"
     >
@@ -198,6 +206,7 @@ import { mergeConfigs } from './config'
 import { focusEnd } from './focus-end'
 import { useMarkPopover } from './mark-popover'
 import { GONE, HELD, UNREACHABLE, WAITING, conflictMessage } from './messages'
+import { REFUSED_MESSAGE } from '../co-editing/text-session'
 import { useTouchPanel } from './touch-panel'
 import { useCoEditing } from './use-co-editing'
 import { useEditorBuild } from './use-editor'
@@ -241,17 +250,18 @@ const built = useEditorBuild({
 const { editor, editorKey, element: editorElement } = built
 const coEditing = useCoEditing({ iri: () => props.iri, field: props.field, label: props.label ?? 'Content', disabled: () => !!props.disabled, readOnly: () => readOnly.value, editor: built })
 const { session, disabled, joining } = coEditing
-const { conflict, notice, gone, unreachable, ladder } = session
+const { conflict, notice, refused, gone, unreachable, ladder, awaiting, keeping } = session
 const locked = session.locked
-const conflictText = computed(() => conflictMessage(conflict.value?.notice))
+const conflictText = computed(() => conflictMessage(conflict.value?.notice, conflict.value?.unkept))
 const conflictBox = useTemplateRef<HTMLElement>('conflictBox')
+const content = useTemplateRef<{ $el?: HTMLElement }>('content')
 
 let focusedBox: HTMLElement | undefined
 const unfocused = (active: Element | null) => !active || active === document.body
 
 function focusConflict(open: unknown, was: unknown) {
   const active = document.activeElement
-  if (open && !was && (unfocused(active) || !!editorElement()?.contains(active))) {
+  if (open && !was && (unfocused(active) || !!content.value?.$el?.contains(active))) {
     focusedBox = conflictBox.value ?? undefined
     focusedBox?.focus({ preventScroll: true })
   }

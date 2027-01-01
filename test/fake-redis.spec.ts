@@ -1,13 +1,7 @@
 import { describe, expect, test } from 'vitest'
+import { DELETE, EXPIRE } from '../src/runtime/server/owner/lease'
 import { RAISE } from '../src/runtime/server/owner/term'
 import { createFakeRedis } from './utils/fake-redis'
-
-const COMPARE_AND_EXPIRE = `if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end`
-const COMPARE_AND_DELETE = `if redis.call("GET", KEYS[1]) == ARGV[1] then
-  return redis.call("DEL", KEYS[1])
-else
-  return 0
-end`
 
 const settled = () => new Promise(resolve => setTimeout(resolve, 0))
 
@@ -93,8 +87,8 @@ describe('the fake Redis: the two lease scripts', () => {
     const a = redis.client('a')
     await a.set('lease', 'a:1', 'PX', 1000)
 
-    const theirs = await a.eval(COMPARE_AND_EXPIRE, 1, 'lease', 'b:2', 15000)
-    const ours = await a.eval(COMPARE_AND_EXPIRE, 1, 'lease', 'a:1', 15000)
+    const theirs = await a.eval(EXPIRE, 1, 'lease', 'b:2', 15000)
+    const ours = await a.eval(EXPIRE, 1, 'lease', 'a:1', 15000)
 
     expect([theirs, ours, await a.pttl('lease')]).toEqual([0, 1, 15000])
   })
@@ -104,9 +98,9 @@ describe('the fake Redis: the two lease scripts', () => {
     const a = redis.client('a')
     await a.set('lease', 'a:1')
 
-    const theirs = await a.eval(COMPARE_AND_DELETE, 1, 'lease', 'b:2')
+    const theirs = await a.eval(DELETE, 1, 'lease', 'b:2')
     const kept = await a.get('lease')
-    const ours = await a.eval(COMPARE_AND_DELETE, 1, 'lease', 'a:1')
+    const ours = await a.eval(DELETE, 1, 'lease', 'a:1')
 
     expect([theirs, kept, ours, await a.get('lease')]).toEqual([0, 'a:1', 1, null])
   })
@@ -118,7 +112,7 @@ describe('the fake Redis: the two lease scripts', () => {
     redis.time.advance(15000)
     await b.set('lease', 'b:2', 'NX', 'PX', 15000)
 
-    expect([await a.eval(COMPARE_AND_EXPIRE, 1, 'lease', 'a:1', 15000), await a.get('lease')]).toEqual([0, 'b:2'])
+    expect([await a.eval(EXPIRE, 1, 'lease', 'a:1', 15000), await a.get('lease')]).toEqual([0, 'b:2'])
   })
 
   test('any other script is refused', async () => {

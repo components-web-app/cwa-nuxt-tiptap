@@ -203,7 +203,7 @@ While the server taking over a text can't reach the API, windows opened meanwhil
 
 What this design accepts, such as two people editing the same spot in the same instant, is in [Known limits](#known-limits).
 
-An admin's access is checked again every 15 seconds while they stay connected. Someone signed out in another browser, or whose access is removed, can keep receiving the text until the next check refuses them, so for up to about 15 seconds. When the API answers with an error instead, the check must fail for about 30 seconds before it closes the connection. One refusal (401 or 403) closes it, and what they typed since the last save is taken back out. Signing out with the admin's own button saves first, then closes the connection.
+An admin's access is checked again every 15 seconds while they stay connected. Someone signed out in another browser, or whose access is removed, can keep receiving the text until the next check refuses them, so for up to about 15 seconds. When the API answers with an error, or not at all, the check must fail for about 30 seconds before it closes the connection, and the editor joins again as soon as the API answers. One refusal (401 or 403) closes it, and what they typed since the last save is taken back out. Signing out with the admin's own button saves first, then closes the connection.
 
 ### A change made outside the editor
 
@@ -213,12 +213,12 @@ A restore from History, or a write to the API by anything else, replaces the sha
 - **Use theirs** keeps the new text and drops yours.
 - **Copy** copies your version, so you can paste what you need.
 
-The text stays read-only in your window until you choose. Anyone who had nothing unsaved just sees the new text.
+The text stays read-only in your window until you choose. If **Keep mine** can't start within about 10 seconds, the message comes back saying your version wasn't kept, so you can choose again, and keys you typed meanwhile wait until you do. Anyone who had nothing unsaved just sees the new text.
 
 ### Known limits
 
 - Two people editing the same spot in the same instant can garble a word: one erasing a word while the other types right beside it, or one turning a paragraph into a heading while the other types in it. Nothing is doubled, but if one removes a whole paragraph while the other types in it, that typing goes with the paragraph. This is a limit of TipTap's co-editing.
-- Leaving the page before your words show as saved can lose the ones that hadn't reached the server yet, and during a Publish or Restore any not saved yet. Wait for *saved*.
+- Leaving the page before your words show as saved can lose the ones that hadn't reached the server yet, and during a Publish, a Restore or a change made outside the editor any not saved yet. Wait for *saved*.
 - A server that crashes can lose the typing on it that wasn't saved yet: usually only the last moments, but longer if Redis or another server failed just before. A normal stop or deploy saves first, and anyone who typed while it was away has their words put back with no message when nothing else changed. If two people both had unsaved words when it crashed, each is shown theirs in the conflict message. On a site run on several servers, typing pauses for up to 15 seconds while another server takes over the text.
 - If your connection dropped more than 63 times with words still unsaved, as while the API is down, keys you press just as it comes back can be shown in the conflict message instead of going in.
 - If your connection drops during a Delete and another server takes over the text before you are back, the keys you pressed meanwhile go in instead of being shown in the conflict message, which makes a new draft.
@@ -228,9 +228,11 @@ The text stays read-only in your window until you choose. Anyone who had nothing
 - If Redis or the server holding the text failed or stalled just before a Restore or a change from outside, someone can be shown the conflict message though none of their words was lost: words already saved, which can then appear twice, or, when they never heard that a Publish, Restore or other change had finished, unsaved words someone else erased meanwhile. History keeps them.
 - If Redis restarts just before a Publish, Delete, Restore or change from outside, typing that hadn't yet reached the server holding the text can come back into the text after it, while its writer is also shown it in the conflict message. History keeps it.
 - If Redis restarts and the server holding a text takes more than 2 seconds to load it again, as on a slow API or after a longer outage, anyone with unsaved words is shown them in the conflict message.
+- If the API can't confirm someone's access for about 30 seconds, as when it is slow or down, their words not saved yet leave the text, and they are shown them in the conflict message once the API answers again: **Keep mine** puts them back. Someone who has already left by then loses those of their words that weren't saved as they left.
 - If Redis restarts while a Publish, Delete, Restore or Keep mine is running, a change from outside made during it, such as the draft being deleted, can be undone by the unsaved words saved straight after. History keeps both.
 - If the server can't record that a Delete didn't go through, because the API refuses or fails that write or the server stops first, people who rejoin the text can still be told it was *Deleted by…* though the draft is there. No words are lost, and the draft is never brought back.
 - A server holding the text that stalls for longer than a takeover (about 15 s) and then comes back can remove words typed meanwhile inside paragraphs it had removed, or a change made outside meanwhile, without a message.
+- On a site run on several servers, if Redis delays a Keep mine's lock on its way to your server by more than about 2 seconds, the conflict message comes back as though Keep mine hadn't started, while Keep mine still puts your version in. Nothing is lost: choosing **Keep mine** again changes nothing more, unless someone typed since.
 - Someone who leaves just as Redis drops messages between servers can have their last typing saved late, or not at all if the draft is deleted outside meanwhile.
 - On a site run on several servers, if Redis drops typing between them and your connection then moves to a server that missed words of yours already saved, you're shown your unsaved words in the conflict message and it joins again until that server catches up. Nothing is lost.
 - A save the API stores only after the server stopped waiting for it, on an API more than 10 seconds slow, can bring back words a Publish, Delete or Restore removed after it was sent, or a deleted draft. They come back as a change from outside, and History keeps them.
@@ -250,6 +252,7 @@ The text stays read-only in your window until you choose. Anyone who had nothing
 - When two people erase the same words at once and the one whose erase took them out is then refused, the other isn't named for it.
 - During a rolling deploy that adds `NUXT_CWA_CONTRIBUTORS_KEY`, saves sent through a server that doesn't have it yet name only who saved.
 - Closing the page, or moving away, before you answer **Keep mine** or **Use theirs** loses your unsaved words.
+- When a second conflict message is waiting behind the first and you choose **Keep mine** on the first, the second offers only **Copy** and **Use theirs**: copy what you need from it and paste it back in.
 - Typing pauses while a Publish, Delete, Restore or Keep mine runs: about 2 seconds, and longer on a slow API. Keys you press meanwhile are kept and go in once it is done, except during a Delete started in another tab or browser, when they are shown in the conflict message.
 - A tab knows its own Publish, Delete, Restore and Keep mine by the ID it gave them. Another editor of the text who starts one under an ID the tab used before a new server took the text over makes the tab take it as its own: it shows no notice for it, and keys it held through a Delete go into the text instead of the conflict message.
 - Keys pressed while a Publish or Restore is starting go in at the nearest place in the new text, which can be inside a word.

@@ -115,12 +115,12 @@ describe('what a text\'s owner hears', () => {
     const old = 'example.com/c/1#html@1'
     const [undo, seen] = [new Uint8Array([1]), new Uint8Array([2])]
     heard.heard(typedBy('b', 'c2', { room: old, term: 5 }))
-    heard.heard(op({ type: 'refused', server: 'b', conn: 'c1', room: NAME, clientIds: [4], undo, seen, change: new Uint8Array(), copies: [7] }))
+    heard.heard(op({ type: 'refused', server: 'b', conn: 'c1', room: NAME, clientIds: [4], undo, seen, change: new Uint8Array(), copies: [7], why: 'unconfirmed' }))
     heard.heard(op({ type: 'ask', id: 'w1', server: 'b', conn: 'c3', room: NAME }))
     const before = [sent.length, pipeline.refuse.mock.calls.length, people.readers().length]
     load()
 
-    expect([before, sent.map(message => message.type), pipeline.refuse.mock.calls, claims.claimed('c2'), people.readers()]).toEqual([[0, 0, 1], ['lineage', 'hello'], [['c1', [4], undo, seen, [7]]], false, []])
+    expect([before, sent.map(message => message.type), pipeline.refuse.mock.calls, claims.claimed('c2'), people.readers()]).toEqual([[0, 0, 1], ['lineage', 'hello'], [['c1', [4], undo, seen, [7], 'unconfirmed']], false, []])
   })
 
   test('a leaver\'s last typing heard while the owner loads goes into the room and is saved as them once it has', async () => {
@@ -242,9 +242,9 @@ describe('what a text\'s owner hears', () => {
     const { heard, pipeline, people } = world()
     people.here('b', { c1: NAME })
     const [undo, seen] = [new Uint8Array([1]), new Uint8Array([2])]
-    heard.heard(op({ type: 'refused', server: 'b', conn: 'c1', room: NAME, clientIds: [4], undo, seen, change: new Uint8Array(), copies: [7] }))
+    heard.heard(op({ type: 'refused', server: 'b', conn: 'c1', room: NAME, clientIds: [4], undo, seen, change: new Uint8Array(), copies: [7], why: 'unconfirmed' }))
 
-    expect([pipeline.refuse.mock.calls, people.readers()]).toEqual([[['c1', [4], undo, seen, [7]]], []])
+    expect([pipeline.refuse.mock.calls, people.readers()]).toEqual([[['c1', [4], undo, seen, [7], 'unconfirmed']], []])
   })
 
   test('any message naming a term above this owner\'s outranks it at once, unacted on, and one at or below its term doesn\'t', () => {
@@ -258,7 +258,7 @@ describe('what a text\'s owner hears', () => {
     expect([deps.outranked.mock.calls, pipeline.start.mock.calls.map(([started]) => started.opId)]).toEqual([[[6]], ['older', 'same']])
   })
 
-  test('an owner outranked by a message stops, raises the term counter to that term and frees the lease, so the next owner\'s term is above it', async () => {
+  test('an owner outranked by a message stops, raises the term counter to that term, frees the lease and takes the text again at once above it', async () => {
     const stoodDown = vi.fn()
     const site = await createOwnerSite({ hooks: () => ({ stoodDown }) })
     await site.open('a')
@@ -266,10 +266,10 @@ describe('what a text\'s owner hears', () => {
     const names = namesOf(site.text)
     await site.redis.client('test:say').publish(names.op, encodeMessage('op', { type: 'here', server: 'c', conns: {}, term: 7 }))
     await site.settle()
-    const stopped = [stoodDown.mock.calls.length, site.owner('a'), await site.lease(), await site.redis.client('test:get').get(names.term)]
+    const stopped = [stoodDown.mock.calls.length, site.owner('a')?.term, await site.lease(), await site.redis.client('test:get').get(names.term)]
     await site.advance(5000)
 
-    expect([stopped, site.owners().map(name => site.owner(name)?.term)]).toEqual([[1, undefined, null, '7'], [8]])
+    expect([stopped, site.owners().map(name => site.owner(name)?.term)]).toEqual([[1, 8, 'a:8', '8'], [8]])
   })
 
   test('the same op message heard from this server\'s relay and over Redis counts once, and again after 5 s', () => {

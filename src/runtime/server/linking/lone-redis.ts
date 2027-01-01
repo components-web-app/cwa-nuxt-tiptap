@@ -1,5 +1,6 @@
-// The Redis a lone server uses when none is set: its keys with their expiry, swept of the expired at most once a minute, a scan of them by pattern, the two lease scripts and its channels, all in this process.
+// The Redis a lone server uses when none is set: its keys with their expiry, swept of the expired at most once a minute, a scan of them by pattern, the two lease scripts and the term counter's raise, run by the one script runner the specs' Redis uses too, and its channels, all in this process.
 import { DELETE, EXPIRE } from '../owner/lease'
+import { RAISE } from '../owner/term'
 import type { Redis, Subscriber } from '../owner/ports'
 
 type Handler = (channel: string, message: string) => void
@@ -13,6 +14,36 @@ export function matchOf(args: (string | number)[]) {
     escaped !== undefined ? escaped.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : star ? '.*' : one ? '.' : `\\${special}`)
   const pattern = new RegExp(`^${source}$`, 's')
   return (key: string) => pattern.test(key)
+}
+
+export interface ScriptKeys {
+  value: (key: string) => string | undefined
+  set: (key: string, value: string) => void
+  expire: (key: string, ms: number) => void
+  delete: (key: string) => void
+}
+
+export function runScript(keys: ScriptKeys, script: string, key: string, value: string | number, ms?: string | number) {
+  if (script === RAISE) {
+    if (Number(keys.value(key) ?? 0) >= Number(value)) {
+      return 0
+    }
+    keys.set(key, String(value))
+    return 'OK'
+  }
+  if (script !== EXPIRE && script !== DELETE) {
+    throw new Error('Only the two lease scripts and the term raise run in memory')
+  }
+  if (keys.value(key) !== String(value)) {
+    return 0
+  }
+  if (script === EXPIRE) {
+    keys.expire(key, Number(ms))
+  }
+  else {
+    keys.delete(key)
+  }
+  return 1
 }
 
 export function createLoneRedis(now = Date.now) {
@@ -38,6 +69,19 @@ export function createLoneRedis(now = Date.now) {
     keys.forEach((found, key) => found.expires !== undefined && found.expires <= swept && keys.delete(key))
   }
 
+  const scriptKeys: ScriptKeys = {
+    value: key => live(key)?.value,
+    set(key, value) {
+      keys.set(key, { value })
+    },
+    expire(key, ms) {
+      keys.get(key)!.expires = now() + ms
+    },
+    delete(key) {
+      keys.delete(key)
+    },
+  }
+
   const redis: Redis = {
     get: async key => live(key)?.value ?? null,
     async set(key, value, ...options) {
@@ -55,19 +99,8 @@ export function createLoneRedis(now = Date.now) {
       keys.set(key, { ...live(key), value: String(next) })
       return next
     },
-    async eval(script, _count, key, expected, ms) {
-      if (live(String(key))?.value !== String(expected)) {
-        return 0
-      }
-      if (script === EXPIRE) {
-        keys.get(String(key))!.expires = now() + Number(ms)
-        return 1
-      }
-      if (script === DELETE) {
-        keys.delete(String(key))
-        return 1
-      }
-      throw new Error('The lone Redis runs only the two lease scripts')
+    async eval(script, _count, key, value, ms) {
+      return runScript(scriptKeys, script, String(key), value!, ms)
     },
     async publish(channel, message) {
       if (!channels.has(channel)) {

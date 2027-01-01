@@ -1,14 +1,12 @@
-// An in-memory Redis for the owner's lease, its term and its channels: keys with expiry on a fake clock and a scan of them by pattern, pub/sub with its subscribers counted, whose messages can be held, dropped or reordered, clients that lose their connection and get it back with their channels, a restart that loses every key and connection, the two lease scripts and the term raise.
-import { matchOf } from '../../src/runtime/server/linking/lone-redis'
-import { RAISE } from '../../src/runtime/server/owner/term'
+// An in-memory Redis for the owner's lease, its term and its channels: keys with expiry on a fake clock and a scan of them by pattern, pub/sub with its subscribers counted, whose messages can be held, dropped or reordered, clients that lose their connection and get it back with their channels, a restart that loses every key and connection, and the two lease scripts and the term raise, run by the lone server's script runner.
+import { matchOf, runScript } from '../../src/runtime/server/linking/lone-redis'
+import type { ScriptKeys } from '../../src/runtime/server/linking/lone-redis'
 
 type Handler = (channel: string, message: string) => void
 
 export interface HeldMessage { channel: string, message: string, to: string }
 
 interface Key { value: string, expires?: number }
-
-const SCRIPT = /^if redis\.call\(\s*['"]get['"]\s*,\s*keys\[1\]\s*\)\s*==\s*argv\[1\]\s*then\s*return redis\.call\(\s*['"](pexpire|del)['"]\s*,\s*keys\[1\]\s*(,\s*argv\[2\]\s*)?\)\s*else\s*return 0\s*end$/
 
 export function createFakeRedis() {
   let clock = 0
@@ -44,6 +42,15 @@ export function createFakeRedis() {
 
   function del(...names: string[]) {
     return names.filter(name => live(name) && keys.delete(name)).length
+  }
+
+  const scriptKeys: ScriptKeys = {
+    value: name => live(name)?.value,
+    set(name, value) {
+      keys.set(name, { value })
+    },
+    expire: pexpire,
+    delete: del,
   }
 
   const redis = {
@@ -121,23 +128,10 @@ export function createFakeRedis() {
           return !found ? -2 : found.expires === undefined ? -1 : found.expires - clock
         }),
         eval: (script: string, count: number, ...rest: (string | number)[]) => command(() => {
-          if (script === RAISE && count === 1) {
-            const [key, floor] = [String(rest[0]), Number(rest[1])]
-            if (Number(live(key)?.value ?? 0) >= floor) {
-              return 0
-            }
-            keys.set(key, { value: String(floor) })
-            return 'OK'
+          if (count !== 1) {
+            throw new Error(`The fake Redis runs only scripts on one key, not: ${script}`)
           }
-          const match = SCRIPT.exec(script.replace(/\s+/g, ' ').trim().toLowerCase())
-          if (!match || count !== 1) {
-            throw new Error(`The fake Redis runs only the two lease scripts, not: ${script}`)
-          }
-          const [key, expected, ms] = rest.map(String) as [string, string, string?]
-          if (live(key)?.value !== expected) {
-            return 0
-          }
-          return match[1] === 'pexpire' ? pexpire(key, Number(ms)) : del(key)
+          return runScript(scriptKeys, script, String(rest[0]), rest[1]!, rest[2])
         }),
         publish: (channel: string, message: string) => command(() => {
           const to = [...clients].filter(([, client]) => client.open && client.connected && client.channels.has(channel)).map(([target]) => ({ channel, message, to: target }))

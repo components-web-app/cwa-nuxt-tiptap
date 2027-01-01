@@ -1,6 +1,6 @@
 // The contracts between a text's owner and the parts it runs: the room it holds, the version its saves go to, one save, and what an operation may ask of it.
 import type * as Y from 'yjs'
-import type { DeletedAt, Messages } from '../../co-editing/protocol'
+import type { DeletedAt, Messages, RefuseWhy } from '../../co-editing/protocol'
 import type { Answer, ReadRequest } from '../linking/relay-write'
 import type { ApiWrites } from '../saving/api-writes'
 import type { RoomEntry } from '../text/room-entry'
@@ -145,7 +145,7 @@ export interface Pipeline {
   heard: (message: Extract<Op, { type: 'ack' | 'done' }>) => void
   outside: (fresh: Extract<Fresh, { gone: false }>) => void
   gone: () => void
-  refuse: (conn: string, clientIds: number[], undo: Uint8Array, seen: Uint8Array, copies?: number[]) => void
+  refuse: (conn: string, clientIds: number[], undo: Uint8Array, seen: Uint8Array, copies?: number[], why?: RefuseWhy) => void
   open: (outside?: Extract<Fresh, { gone: false }>) => void
   stop: (reason: string) => void
   readonly running: boolean
