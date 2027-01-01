@@ -4,6 +4,10 @@ Changes to `@cwa/nuxt-tiptap`, newest first. The release job publishes a version
 
 ## Unreleased
 
+### Fixed
+
+- The collaboration log's `opened`, `closed` and `join-lost` lines name their window by the same short tag as its `ended` and `dropped` lines ([#TBD](https://github.com/components-web-app/cwa-nuxt-tiptap/pull/TBD)).
+
 ## [0.1.0-beta.2] - 2026-12-31
 
 ### Fixed

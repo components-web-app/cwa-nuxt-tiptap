@@ -17,6 +17,7 @@ import { createLeave } from './leave'
 import { createStateless } from './stateless'
 import { createSessions } from './sessions'
 import { SESSION_CLOSES } from './closes'
+import { connTag } from '../collaboration-log'
 import type { SessionClose } from './closes'
 
 const NOW = 1_800_000_000_000
@@ -52,7 +53,7 @@ async function world({ taken = true } = {}) {
   const sessions = createSessions()
   const logged: [string, unknown][] = []
   const join = createJoin({ refusal: () => refused.promise, sessions, siteOf, log: (event, fields) => void logged.push([event, fields]) })
-  const leave = createLeave({ sessions, siteOf, forget: () => {}, log: () => {} })
+  const leave = createLeave({ sessions, siteOf, forget: () => {}, log: (event, fields) => void logged.push([event, fields]) })
   const stateless = createStateless()
 
   return {
@@ -126,6 +127,18 @@ describe('what a window sends while its join is checked', () => {
     expect(log.filter(entry => (entry as unknown[])[0] === 'heard')).toEqual([])
   })
 
+  test('the opened and closed lines name the window by the same tag as its ended and dropped lines', async () => {
+    const { logged, entered, refused, connected, disconnect } = await world()
+    const joined = connected()
+    refused.resolve(undefined)
+    entered.resolve()
+    await joined
+    await disconnect()
+
+    const conn = connTag(`socket:${roomOf()}:tab`)
+    expect(logged.filter(([event]) => ['opened', 'closed'].includes(event))).toEqual([['opened', { document: roomOf(), conn }], ['closed', { document: roomOf(), conn }]])
+  })
+
   test('a window that leaves while its join is checked is never added or joined', async () => {
     const { log, sessions, entered, refused, connected, disconnect } = await world()
     const joined = connected()
@@ -148,6 +161,6 @@ describe('what a window sends while its join is checked', () => {
     send({ type: 'refresh' })
     await settle()
 
-    expect([log.filter(entry => (entry as unknown[])[0] === 'heard'), closes, logged.filter(([event]) => event === 'join-lost')]).toEqual([[], [SESSION_CLOSES.closed], [['join-lost', { document: roomOf() }]]])
+    expect([log.filter(entry => (entry as unknown[])[0] === 'heard'), closes, logged.filter(([event]) => event === 'join-lost')]).toEqual([[], [SESSION_CLOSES.closed], [['join-lost', { document: roomOf(), conn: connTag(`socket:${roomOf()}:tab`) }]]])
   })
 })
