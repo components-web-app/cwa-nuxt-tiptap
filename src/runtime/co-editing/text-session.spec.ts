@@ -548,14 +548,69 @@ describe('a hello after an op the window never heard the end of', () => {
 
   async function typedThenRemoved() {
     const window = await sessionWindow()
+    const prior = server.save(room())
     window.type('mine ')
     await window.settle()
-    server.state.ops++
-    server.set(room(), 'Hello')
+    server.opAway(room(), prior, () => server.set(room(), 'Hello'))
     return { window, saved: server.save(room()) }
   }
 
-  const hello = (base: Uint8Array) => server.tell(room(), { type: 'hello', gen: server.state.gen, ops: server.state.ops, base })
+  const hello = (base: Uint8Array) => server.tell(room(), { type: 'hello', gen: server.state.gen, ops: server.state.ops, base, ...(server.state.ran.length > 0 && { ran: server.state.ran }) })
+
+  test.each([
+    ['erased', (line: Y.XmlText) => line.delete(0, 5)],
+    ['moved down with an Enter', (line: Y.XmlText) => {
+      line.delete(0, 5)
+      line.insert(0, 'mine\n')
+    }],
+  ])('unsaved words someone else %s while an op ran whose unlock the window never heard are never put back by a Keep mine', async (_, change) => {
+    const window = await sessionWindow()
+    const prior = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    const other = server.typeElsewhere(room(), '')
+    change(((other.doc.getXmlFragment('default').get(0) as Y.XmlElement).get(0) as Y.XmlText))
+    Y.applyUpdate(server.room(room()).owner.doc, Y.encodeStateAsUpdate(other.doc, Y.encodeStateVector(server.room(room()).owner.doc)), 'elsewhere')
+    await window.settle()
+    server.opAway(room(), prior)
+    const after = server.text(room())
+
+    hello(server.save(room()))
+    await window.settle()
+    const conflict = window.session.conflict.value
+    conflict && !conflict.keepless && await window.session.keepMine()
+    await window.settle()
+
+    expect([conflict?.keepless ?? !conflict, window.text(), server.text(room())]).toEqual([true, after, after])
+  })
+
+  test('unsaved words an op whose unlock the window never heard removed are shown with Keep mine, which puts them back, when the hello records every op since', async () => {
+    const window = await sessionWindow()
+    const prior = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    server.opAway(room(), prior, () => server.set(room(), 'Hello'))
+    await window.settle()
+
+    hello(server.save(room()))
+    await window.settle()
+    const conflict = window.session.conflict.value
+    await window.session.keepMine()
+    await window.settle()
+
+    expect([conflict, server.text(room())]).toEqual([{ text: 'mine Hello' }, 'mine Hello'])
+  })
+
+  test('unsaved words an op whose unlock the window never heard removed are shown with Copy and Use theirs only when the hello doesn\'t record every op since', async () => {
+    const { window, saved } = await typedThenRemoved()
+    await window.settle()
+    server.state.ran = []
+
+    hello(saved)
+    await window.settle()
+
+    expect(window.session.conflict.value).toEqual({ text: 'mine Hello', keepless: true })
+  })
 
   test('a window whose unsaved words an op it never heard the end of removed is shown them when the next owner\'s hello says that op ran', async () => {
     const { window, saved } = await typedThenRemoved()
@@ -569,11 +624,11 @@ describe('a hello after an op the window never heard the end of', () => {
 
   test('a hello that comes before the op\'s edit reaches the window shows the words once, and the edit then shows nothing more', async () => {
     const window = await sessionWindow()
+    const prior = server.save(room())
     window.type('mine ')
     await window.settle()
     server.hold(window.provider())
-    server.state.ops++
-    server.set(room(), 'Hello')
+    server.opAway(room(), prior, () => server.set(room(), 'Hello'))
     const saved = server.save(room())
 
     hello(saved)
@@ -591,8 +646,7 @@ describe('a hello after an op the window never heard the end of', () => {
     window.type('mine ')
     await window.settle()
     const prior = server.save(room())
-    server.state.ops++
-    server.set(room(), 'Hello')
+    server.opAway(room(), before, () => server.set(room(), 'Hello'))
     await window.settle()
     hello(server.save(room()))
     await window.settle()
@@ -610,8 +664,7 @@ describe('a hello after an op the window never heard the end of', () => {
     window.type('mine ')
     await window.settle()
     const prior = server.save(room())
-    server.state.ops++
-    server.set(room(), 'Hello')
+    server.opAway(room(), before, () => server.set(room(), 'Hello'))
     await window.settle()
     hello(server.save(room()))
     await window.settle()
@@ -633,8 +686,7 @@ describe('a hello after an op the window never heard the end of', () => {
     window.type('mine ')
     await window.settle()
     const prior = server.save(room())
-    server.state.ops++
-    server.set(room(), 'Hello')
+    server.opAway(room(), before, () => server.set(room(), 'Hello'))
     await window.settle()
     server.unlock(room(), { saved: before, prior })
     await window.settle()
@@ -690,7 +742,7 @@ describe('a hello after an op the window never heard the end of', () => {
     const prior = server.save(room())
     server.lock(room())
     await window.settle()
-    server.set(room(), 'Hello')
+    server.ranAway(room(), before, () => server.set(room(), 'Hello'))
     await window.settle()
     hello(server.save(room()))
     await window.settle()
@@ -710,8 +762,7 @@ describe('a hello after an op the window never heard the end of', () => {
     window.type('more ')
     await window.settle()
     const prior = server.save(room())
-    server.state.ops++
-    server.set(room(), 'Hello')
+    server.opAway(room(), cut, () => server.set(room(), 'Hello'))
 
     server.unlock(room(), { saved: cut, prior })
     await window.settle()
@@ -778,8 +829,7 @@ describe('a hello after an op the window never heard the end of', () => {
     window.type('mine ')
     await window.settle()
     const prior = server.save(room())
-    server.state.ops++
-    server.set(room(), 'Hello')
+    server.opAway(room(), before, () => server.set(room(), 'Hello'))
     await window.settle()
     hello(server.save(room()))
     await window.settle()
@@ -918,8 +968,7 @@ describe('a hello after an op the window never heard the end of', () => {
     window.type('mine ')
     await window.settle()
 
-    server.state.ops++
-    server.set(room(), 'Hello')
+    server.opAway(room(), saved, () => server.set(room(), 'Hello'))
     hello(server.save(room()))
     await window.settle()
 

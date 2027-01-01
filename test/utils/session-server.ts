@@ -364,6 +364,7 @@ export function createSessionServer() {
     },
     lock(name: string, opId = 'op-1') {
       state.ops++
+      state.ran = [...state.ran.filter(one => one.ops !== state.ops), { ops: state.ops, saved: Y.encodeStateVector(Y.snapshot(room(name).owner.doc).sv), removed: EMPTY_SNAPSHOT }]
       tell(name, { type: 'lock', opId, until: Date.now() + 5000 })
     },
     unlock(name: string, { opId = 'op-1', saved, notice, changed = true, takeOut = EMPTY_SNAPSHOT, prior, deleted }: { opId?: string, saved: Uint8Array, notice?: string, changed?: boolean, takeOut?: Uint8Array, prior?: Uint8Array, deleted?: boolean }, only?: FakeProvider) {
