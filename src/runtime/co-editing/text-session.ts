@@ -1,4 +1,4 @@
-// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one until a join is let in, which clears the refusal from its saver, and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, cleared from its saver once it is reached, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under and, while there is room, of the one its editor still types under, and then of those every own update its messages show, run or hold was typed under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, ending a join that goes 20 s without it and joining again, locks and unlocks with each op, judges a Keep mine by the text its unlock left before the keys held through it go in, takes no notice or Delete from an op its tab started, checks its words at an unlock whose lock never came without unlocking anything, and shows the conflict message when a change lost a window's own words or the room would not take them, or, in place of putting them in, when keys held through a Delete type something, with the text they were typed onto, and, after a Delete, at its unlock or one learned of only at a rejoin, only its own changes go in by Keep mine, so a deleted draft never comes back, and leaves the field saying it was refused or can't reach the server when a message closes.
+// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one until a join is let in, which clears the refusal from its saver, and asking again more slowly while it can't be had and saying the server can't be reached after 20 s of that, cleared from its saver once it is reached, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under and, while there is room, of the one its editor still types under, and then of those every own update its messages show, run or hold was typed under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, ending a join that goes 20 s without it and joining again, locks and unlocks with each op, judges a Keep mine by the text its unlock left before the keys held through it go in, takes no notice or Delete from an op its tab started, checks its words at an unlock whose lock never came without unlocking anything, and shows the conflict message when a change lost a window's own words or the room would not take them, or, in place of putting them in, when keys held through a Delete type something, with the text they were typed onto, and, after a Delete, at its unlock or one learned of only at a rejoin, only its own changes go in by Keep mine, so a deleted draft never comes back, and leaves the field saying it was refused or can't reach the server when a message closes, the latter until it is reached again.
 import { ref, shallowRef, watch } from 'vue'
 import { WebSocketStatus } from '@hocuspocus/provider'
 import * as Y from 'yjs'
@@ -200,8 +200,12 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
   }
 
   function statusBack() {
-    if (refused.value || unreachable.value) {
-      return deps.saver().failed(refused.value ? REFUSED_MESSAGE : UNREACHABLE_MESSAGE)
+    if (refused.value) {
+      return deps.saver().failed(REFUSED_MESSAGE)
+    }
+    if (unreachable.value) {
+      unreachableShown = true
+      return deps.saver().failed(UNREACHABLE_MESSAGE)
     }
     saves.cleared()
   }

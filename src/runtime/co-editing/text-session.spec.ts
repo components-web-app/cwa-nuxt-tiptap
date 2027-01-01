@@ -2696,6 +2696,49 @@ describe('Keep mine after a Delete seen on rejoining', () => {
     expect([before, cutOff, window.calls.at(-1)]).toEqual([true, [true, true], ['failed', message]])
   })
 
+  test('a "can\'t be reached" status that Use theirs puts back clears once the server is reached again', async () => {
+    server.room(room()).owner.set(D(P('Hello')), 'seed')
+    const window = await sessionWindow()
+    server.socket().drop()
+    window.type(' mine', 5)
+    server.room(room()).owner.set(D(P('Theirs')), 'owner')
+    server.state.ops++
+    Object.assign(server.state, { notice: 'Restored by Bob', noticeOp: 'op-away', base: server.save(room()) })
+    server.socket().back()
+    await window.settle(HELLO_MS)
+    server.answer.holdJoins = true
+    server.socket().drop()
+    server.socket().back()
+    await window.settle(2 * JOIN_MS)
+    const suppressed = [window.session.conflict.value?.keepless, window.session.unreachable.value, window.failure()]
+
+    window.session.useTheirs()
+    await window.settle()
+    const putBack = window.failure()
+    server.answer.holdJoins = false
+    server.releaseJoins()
+    await window.settle()
+
+    expect([suppressed, putBack, window.session.unreachable.value, window.failure()]).toEqual([[undefined, true, undefined], UNREACHABLE_MESSAGE, false, undefined])
+  })
+
+  test('a "can\'t be reached" status that closing a message with Use theirs and Copy only puts back clears once the server is reached again', async () => {
+    server.room(room()).owner.set(D(P('Hello')), 'seed')
+    const window = await away({ live: D(H('Live')) })
+    server.issuing.answers.push(...Array(6).fill(503))
+    server.socket().drop()
+    server.socket().back()
+    await window.settle(2 * JOIN_MS)
+    const cutOff = [window.session.unreachable.value, window.session.conflict.value?.keepless]
+
+    window.session.useTheirs()
+    await window.settle()
+    const putBack = window.failure()
+    await window.settle(60_000)
+
+    expect([cutOff, putBack, window.session.unreachable.value, window.failure()]).toEqual([[true, true], UNREACHABLE_MESSAGE, false, undefined])
+  })
+
   test('with some own typing in a paragraph the Delete removed, shows the window\'s own version with Use theirs and Copy only, and Keep mine sends nothing', async () => {
     server.room(room()).owner.set(D(P('Hello'), P('Second')), 'seed')
     const window = await away({
