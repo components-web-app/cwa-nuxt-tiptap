@@ -3,10 +3,11 @@ import { shallowRef } from 'vue'
 import * as Y from 'yjs'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
 import type { Conflict } from './contracts'
+import type { DeleteSet } from './delete-sets'
 
 export const KEEPLESS_MESSAGE = 'Some of your words can\'t go back in where you typed them. Copy them before you continue.'
 
-export interface Offer { shown: Conflict, words: Y.Doc, onto?: Y.Snapshot, own?: Uint8Array, gen?: number }
+export interface Offer { shown: Conflict, words: Y.Doc, lost?: DeleteSet, own?: Uint8Array, gen?: number }
 
 export interface ConflictDeps {
   saver: () => Pick<CwaFieldSaver, 'conflict' | 'resolved'>
@@ -61,8 +62,8 @@ export function useConflict({ saver, copy, tookTheirs, keep }: ConflictDeps) {
 
   return {
     conflict,
-    show(shown: Conflict, words: Y.Doc, kept: Pick<Offer, 'onto' | 'own' | 'gen'> = {}) {
-      const offer = { shown: kept.onto || shown.copyOnly ? shown : { ...shown, keepless: true }, words, ...kept }
+    show(shown: Conflict, words: Y.Doc, kept: Pick<Offer, 'lost' | 'own' | 'gen'> = {}) {
+      const offer = { shown: kept.lost || shown.copyOnly ? shown : { ...shown, keepless: true }, words, ...kept }
       conflict.value ? waiting.push(offer) : show(offer)
     },
     unplaced(offer: Offer) {

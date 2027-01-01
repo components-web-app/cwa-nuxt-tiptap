@@ -1,9 +1,9 @@
-// The base rule at an unlock: the conflict message, its text read from the window's words from before the op with the held keys typed in, with the text Keep mine puts them onto, or the caller's own message, or none, in its place, when the op's edit changed the room and the lock-time copy has own typing the room never got or own words that edit, or the op since it ran, removed that the op's save lacked, or own words its take-out removed; otherwise undo ends and the held keys go in; the same check, touching neither input nor undo, for an unlock whose lock the window never had, and for a hello whose op count says an op ran that the window never heard the end of, judging what that hello's save deleted past the window's own last save; each check's ranges judged once only.
+// The base rule at an unlock: the conflict message, its text read from the window's words from before the op with the held keys typed in, with the own words it lost that Keep mine puts back, or the caller's own message, or none, in its place, when the op's edit changed the room and the lock-time copy has own typing the room never got or own words that edit, or the op since it ran, removed that the op's save lacked, or own words its take-out removed; otherwise undo ends and the held keys go in; the same check, touching neither input nor undo, for an unlock whose lock the window never had, and for a hello whose op count says an op ran that the window never heard the end of, judging what that hello's save deleted past the window's own last save; each check's ranges judged once only.
 import type * as Y from 'yjs'
 import type { Conflict, Hello, LockPorts, Seen } from './contracts'
 import { opBetween, opChangeOf } from './delete-sets'
-import type { OpChange } from './delete-sets'
-import { shownOnto } from './keep-onto'
+import type { DeleteSet, OpChange } from './delete-sets'
+import { shownLost } from './keep-onto'
 import type { OwnChanges } from './own-changes'
 
 export interface AfterOpInput {
@@ -21,12 +21,12 @@ export interface AfterOpInput {
   instead?: () => Lost | undefined
 }
 
-export interface Lost { conflict: Conflict, words: Y.Doc, onto?: Y.Snapshot }
+export interface Lost { conflict: Conflict, words: Y.Doc, lost?: DeleteSet }
 
 function lost(copy: Y.Doc, own: OwnChanges, ops: readonly OpChange[], held: LockPorts['held'], notice?: string): Lost {
-  const shown = shownOnto(own.beforeOp(ops, copy), own.lostBy(ops, copy))
+  const shown = shownLost(own.beforeOp(ops, copy), own.lostBy(ops, copy))
   const { text, words } = held(shown.words)
-  return { conflict: { text, ...(notice && { notice }), ...(!shown.onto && { keepless: true }) }, words, ...(shown.onto && { onto: shown.onto }) }
+  return { conflict: { text, ...(notice && { notice }), ...(!shown.lost && { keepless: true }) }, words, ...(shown.lost && { lost: shown.lost }) }
 }
 
 export function afterOp({ copy, own, changed, sv, edit, base, prior, takeOut, also, ports, notice, instead }: AfterOpInput): Lost | undefined {

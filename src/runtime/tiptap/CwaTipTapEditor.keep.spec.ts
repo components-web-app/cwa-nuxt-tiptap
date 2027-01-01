@@ -119,6 +119,23 @@ describe('CwaTipTapEditor: Keep mine as the window\'s typing', () => {
     expect([session.conflict.value, editor().getText(), sessions.text(TEXT), editor().isEditable, readOnly(editor())]).toEqual([undefined, 'Howdy there mine', 'Howdy there mine', true, false])
   })
 
+  test('Ctrl+Z straight after Keep mine changes nothing, not even typing the op left in', async () => {
+    const { editor, button, typeMine, restore } = await kept()
+    await typeMine()
+    editor().commands.insertContent('!')
+    await nextTick()
+    await restore()
+    await button('Keep mine')!.trigger('click')
+    await wait(10)
+    const after = editor().getText()
+
+    editor().commands.undo()
+    editor().view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }))
+    await wait(10)
+
+    expect([after, editor().getText(), sessions.text(TEXT)]).toEqual(['Howdy there mine!', 'Howdy there mine!', 'Howdy there mine!'])
+  })
+
   test('a Keep mine that can\'t go in shows Copy and Use theirs with the sentence to copy them, and no failed status', async () => {
     const { wrapper, editor, fake, button, typeMine, restore } = await kept()
     await typeMine()

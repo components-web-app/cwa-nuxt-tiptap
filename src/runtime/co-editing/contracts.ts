@@ -1,9 +1,9 @@
-// The contracts between a field's editor and its text's session: the join it builds on, the lock it obeys, the conflict it shows, and the ports the editor lends so this folder never imports TipTap, one of them putting a Keep mine's words back around the editor's caret.
+// The contracts between a field's editor and its text's session: the join it builds on, the lock it obeys, the conflict it shows, and the ports the editor lends so this folder never imports TipTap, one of them putting a Keep mine's words back as the editor's own typing once they fit its schema.
 import type { Ref, ShallowRef } from 'vue'
 import type * as Y from 'yjs'
 import type { Awareness } from 'y-protocols/awareness'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
-import type { Place } from './keep-onto'
+import type { Fits } from './keep-onto'
 import type { DeletedAt } from './protocol'
 
 export type CwaResource = NonNullable<Parameters<CwaFieldSaver['saved']>[0]>
@@ -50,7 +50,7 @@ export interface Conflict {
 export interface LockPorts {
   lockInput: () => void
   held: (copy: Y.Doc) => { text: string, words: Y.Doc, typed: boolean }
-  keep: (put: (place: Place) => boolean) => boolean
+  keep: (put: (fits: Fits) => boolean) => boolean
   unlockInput: (replay: boolean) => void
   clearUndo: () => void
   focused: () => boolean

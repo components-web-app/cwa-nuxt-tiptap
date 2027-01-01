@@ -96,8 +96,8 @@ describe('Keep mine after the rejoin\'s take-out, variants', () => {
     return window
   }
 
-  test.each([false, true])('a keep through the module\'s popover (hello late: %s), locked and unlocked, leaves typing reaching the room', async (helloLate) => {
-    const window = await rejoined({ helloLate })
+  test('a keep through the module\'s popover, locked and unlocked, leaves typing reaching the room', async () => {
+    const window = await rejoined({ helloLate: false })
     const shown = window.session.conflict.value?.text
     await window.popover()!.keepMine()
     await window.settle()
@@ -108,10 +108,16 @@ describe('Keep mine after the rejoin\'s take-out, variants', () => {
 
     expect([shown, kept, window.input.locked, window.session.ladder.value, server.text(room())]).toEqual(['one two three four five Hello', 'one two three four five Hello', false, undefined, 'six one two three four five Hello'])
   })
+
+  test('a rejoin decided without a hello offers Copy and Use theirs for the words the fresh doc holds deleted, and none of them goes in', async () => {
+    const window = await rejoined({ helloLate: true })
+
+    expect([window.popover(), window.session.conflict.value, server.text(room())]).toEqual([undefined, { text: 'one two three four five Hello', keepless: true }, 'Hello'])
+  })
 })
 
 describe('Keep mine after the rejoin\'s take-out, the owner never answering the rejoin', () => {
-  test('the conflict decided without a hello, then Keep mine and keys typed: past 20 s the join is ended and joined again, the kept words and then the keys go in once each, and nothing says it waits', async () => {
+  test('the conflict decided without a hello offers Copy and Use theirs; after Use theirs and keys typed, past 20 s the join is ended and joined again, the keys go in once, and nothing says it waits', async () => {
     const window = await sessionWindow()
     server.state.base = server.save(room())
     window.type('one two three four five ')
@@ -129,7 +135,7 @@ describe('Keep mine after the rejoin\'s take-out, the owner never answering the 
     await window.settle(HELLO_MS + 10)
     const shown = window.session.conflict.value
     const stuck = window.join()
-    await window.session.keepMine()
+    window.session.useTheirs()
     await window.settle()
     window.type('six ', 0)
     const held = [...window.keys]
@@ -139,11 +145,11 @@ describe('Keep mine after the rejoin\'s take-out, the owner never answering the 
     const after = { ended: stuck.ended, rejoined: window.join() !== stuck, conflict: window.session.conflict.value, ladder: window.session.ladder.value, unreachable: window.session.unreachable.value, input: window.input.locked }
 
     expect([shown, held, after, window.keys, server.text(room())]).toEqual([
-      { text: 'one two three four five Hello' },
+      { text: 'one two three four five Hello', keepless: true },
       ['six '],
       { ended: true, rejoined: true, conflict: undefined, ladder: undefined, unreachable: false, input: false },
       [],
-      'six one two three four five Hello',
+      'six Hello',
     ])
   })
 })

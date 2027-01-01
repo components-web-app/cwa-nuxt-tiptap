@@ -6,7 +6,7 @@ import { useTextSession } from '../../src/runtime/co-editing/text-session'
 import type { Join, TextSession } from '../../src/runtime/co-editing/contracts'
 import { issuingFetch, signIn } from './session-server'
 import type { FakeProvider } from './session-server'
-import { peer, place } from './y-peers'
+import { fits, peer } from './y-peers'
 
 export { ANN, BOB } from './session-server'
 
@@ -83,7 +83,7 @@ export async function sessionWindow({ text = TEXT, alone = false, connect = true
       const pressed = keys.splice(0)
       replay && pressed.forEach(key => typeInto(built()!.join.doc, key))
     }),
-    keep: vi.fn((put: (into: typeof place) => boolean) => put(place)),
+    keep: vi.fn((put: (check: typeof fits) => boolean) => put(fits)),
     clearUndo: vi.fn(),
     focused: () => false,
   }

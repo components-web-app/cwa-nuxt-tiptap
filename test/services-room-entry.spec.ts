@@ -9,8 +9,8 @@ const sources = readdirSync(src, { recursive: true, encoding: 'utf8' }).filter(f
 const calling = (...names: string[]) => sources.filter(file => callsOf(join(src, file)).some(callee => names.some(name => callee === name || callee.endsWith(`.${name}`))))
 const importing = (name: string) => sources.filter(file => importsOf(join(src, file)).some(imported => imported.name === name))
 
-test('state goes into a doc only through the room entry, a copy, or a window\'s merge of its own words as it rejoins', () => {
-  expect(calling('applyUpdate', 'applyUpdateV2')).toEqual(['runtime/co-editing/copy.ts', 'runtime/co-editing/fence.ts', 'runtime/server/text/room-entry.ts'])
+test('state goes into a doc only through the room entry, a copy, or a window\'s own words as it rejoins or keeps them', () => {
+  expect(calling('applyUpdate', 'applyUpdateV2')).toEqual(['runtime/co-editing/copy.ts', 'runtime/co-editing/fence.ts', 'runtime/co-editing/keep-onto.ts', 'runtime/server/text/room-entry.ts'])
 })
 
 test('a doc is made only as a copy, a window\'s join or a seed', () => {

@@ -1,13 +1,13 @@
-// The fence a session rejoins through: the join its editor was last built on, or the record of unsaved words an earlier session of its person on its text left in the tab, its person being the one the server last said the cookie names, every record of anyone else dropped, and what it was built on dropped unshown when the cookie came to name someone else, whose own changes each next join takes on, even one built without deciding, what the window last saw of the owner, a hello that says an op ran it never heard the end of checked against its words as that op's unlock would be, its last save, the last unlock's take-out and the ops whose deletes it hasn't checked its words against, an unlock's save taken as that only once the window checked its words against the op's edit, the lock-time copy of a join that ended locked, which a rejoin decides on, a rejoin's wait for the owner's hello before it builds, taking no save heard meanwhile as its last and counting an op unlocked meanwhile, merges only its own words, or shows them in the conflict message as they were before those ops, or, after a Delete it learned of only then on the same history, never merges and shows only its own changes put onto the fresh doc, with own words the Delete removed past its save among the words Keep mine puts back, with Use theirs and Copy only when any of them can't go in as typed, each message naming the text Keep mine puts its words onto, with every own word the fresh doc lacks among them when no hello came, and none after a rebuilt history, and the record it leaves in the tab when it ends with words unsaved.
+// The fence a session rejoins through: the join its editor was last built on, or the record of unsaved words an earlier session of its person on its text left in the tab, its person being the one the server last said the cookie names, every record of anyone else dropped, and what it was built on dropped unshown when the cookie came to name someone else, whose own changes each next join takes on, even one built without deciding, what the window last saw of the owner, a hello that says an op ran it never heard the end of checked against its words as that op's unlock would be, its last save, the last unlock's take-out and the ops whose deletes it hasn't checked its words against, an unlock's save taken as that only once the window checked its words against the op's edit, the lock-time copy of a join that ended locked, which a rejoin decides on, a rejoin's wait for the owner's hello before it builds, taking no save heard meanwhile as its last and counting an op unlocked meanwhile, merges only its own words, or shows them in the conflict message as they were before those ops, or, after a Delete it learned of only then on the same history, never merges and shows only its own changes put onto the fresh doc, with own words the Delete removed past its save among the words Keep mine puts back, with Use theirs and Copy only when any of them can't go in as typed, each message naming the own words it lost that Keep mine puts back, lost only to the ops it missed and, when the hello says an op ran since, to what the hello's save deleted past its own, with Copy and Use theirs only when there is nothing to put back, after a rebuilt history, or when no hello came and the fresh doc holds any of its words deleted, and the record it leaves in the tab when it ends with words unsaved.
 import * as Y from 'yjs'
 import type { Conflict, Hello, Seen, TextSessionDeps } from './contracts'
 import type { Offer } from './conflict'
 import { afterHello } from './after-op'
 import { copyOf } from './copy'
-import { opBetween, opChangeOf, opUnheard, union } from './delete-sets'
+import { minus, opBetween, opChangeOf, opUnheard, rangesOf, union } from './delete-sets'
 import type { OpChange } from './delete-sets'
 import type { OpenJoin } from './join'
-import { shownOnto } from './keep-onto'
+import { shownLost } from './keep-onto'
 import type { OwnChanges } from './own-changes'
 import { rebase } from './rebase'
 import { rejoin } from './rejoin'
@@ -23,7 +23,7 @@ interface Waiting { join: OpenJoin, hello?: Hello, timedOut: boolean, changed: b
 
 export interface FenceDeps {
   deps: Pick<TextSessionDeps, 'build' | 'textOf' | 'ports'>
-  show: (shown: Conflict, words: Y.Doc, kept?: Pick<Offer, 'onto' | 'own'>) => void
+  show: (shown: Conflict, words: Y.Doc, kept?: Pick<Offer, 'lost' | 'own'>) => void
   notice: (text: string | undefined) => void
   release: (replay: boolean) => void
   lockedOn: (join: OpenJoin) => boolean
@@ -86,11 +86,11 @@ export function useFence({ deps, show, notice, release, lockedOn, deleted, delet
     if (!based.own && !based.unplaced && !lost.clients.size) {
       return undefined
     }
-    const placed = based.unplaced ? undefined : shownOnto(based.onto, lost)
-    const from = placed?.onto ? placed.words : last
+    const placed = based.unplaced ? undefined : shownLost(based.onto, lost)
+    const from = placed?.lost ? placed.words : last
     const { text, words } = held ? deps.ports.held(from) : { text: deps.textOf(from), words: from }
     const shown = { text, ...(notice && { notice }) }
-    return placed?.onto ? { shown, words, onto: placed.onto, ...(based.own && { own: based.own }) } : { shown: { ...shown, keepless: true }, words }
+    return placed?.lost ? { shown, words, lost: placed.lost, ...(based.own && { own: based.own }) } : { shown: { ...shown, keepless: true }, words }
   }
 
   function decideDeleted(pending: Waiting, by: { notice?: string }) {
@@ -123,9 +123,10 @@ export function useFence({ deps, show, notice, release, lockedOn, deleted, delet
     const own = built.own
     const last = held ? copyOf(lockedCopy ?? built.doc) : built.doc
     const lineageKept = !seen || !hello || seen.gen === hello.gen
-    const unheard = hello && seen && lineageKept ? [opBetween(base, hello.base)] : []
-    const lost = hello ? own.lostBy([...missed, ...unheard], last) : union([own.lostBy(missed, last), own.lostIn(join.doc, last)])
-    const placed = shownOnto(missed.length ? own.beforeOp(missed, last) : last, lost)
+    const unheard = hello && seen && lineageKept && hello.ops !== seen.ops ? [opBetween(base, hello.base)] : []
+    const lost = own.lostBy([...missed, ...unheard], last)
+    const erased = hello ? Y.createDeleteSet() : minus(own.lostIn(join.doc, last), lost)
+    const placed = shownLost(missed.length ? own.beforeOp(missed, last) : last, union([lost, erased]))
     const old = placed.words
     let words = old
     const heldTextOf = (doc: Y.Doc) => {
@@ -134,12 +135,14 @@ export function useFence({ deps, show, notice, release, lockedOn, deleted, delet
       return shown.text
     }
     const decided = rejoin({ old, own, seen, base, fresh: join.doc, hello, changed: pending.changed, takeOut, ops: missed, textOf: held ? heldTextOf : deps.textOf })
+    const based = decided.kind === 'conflict' && lineageKept && !rangesOf(erased).size && placed.lost ? rebase({ last, fresh: join.doc, own }) : undefined
+    const kept = based && !based.unplaced && (rangesOf(placed.lost!).size || based.own || held) ? { lost: placed.lost, ...(based.own && { own: based.own }) } : {}
     decided.kind === 'conflict' && own.shownIn(join.doc, old)
     missed = []
     decided.kind === 'merge' && Y.applyUpdate(join.doc, decided.update, MERGED)
     build(join)
     hello && heard(hello, join, false)
-    decided.kind === 'conflict' && show({ text: decided.text, ...(decided.notice && { notice: decided.notice }) }, words, lineageKept ? placed : {})
+    decided.kind === 'conflict' && show({ text: decided.text, ...(decided.notice && { notice: decided.notice }) }, words, kept)
     release(decided.kind !== 'conflict')
   }
 

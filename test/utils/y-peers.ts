@@ -1,9 +1,9 @@
-// Real Yjs documents edited as ProseMirror documents, for specs of what a window's typing leaves in a room: peers, syncing, a save's snapshot, an owner's seed and the editor's way of putting words into a copy, with this schema.
+// Real Yjs documents edited as ProseMirror documents, for specs of what a window's typing leaves in a room: peers, syncing, a save's snapshot, an owner's seed and whether a doc reads whole through this schema, and a doc read through it.
 import * as Y from 'yjs'
 import { Schema } from '@tiptap/pm/model'
 import type { Node } from '@tiptap/pm/model'
 import { updateYFragment, yXmlFragmentToProseMirrorRootNode } from '@tiptap/y-tiptap'
-import { placeWith } from '../../src/runtime/tiptap/keep-place'
+import { fitsWith } from '../../src/runtime/tiptap/keep-fits'
 
 const FIELD = 'default'
 
@@ -38,7 +38,9 @@ export function sync(a: Peer, b: Peer) {
   Y.applyUpdate(a.doc, Y.encodeStateAsUpdate(b.doc, Y.encodeStateVector(a.doc)), 'sync')
 }
 
-export const place = placeWith(schema)
+export const fits = fitsWith(schema)
+
+export const nodeOf = (doc: Y.Doc) => yXmlFragmentToProseMirrorRootNode(doc.getXmlFragment(FIELD), schema)
 
 export const saveOf = (doc: Y.Doc) => Y.encodeSnapshot(Y.snapshot(doc))
 

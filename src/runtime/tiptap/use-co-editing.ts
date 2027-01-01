@@ -15,7 +15,7 @@ import { handOver, takeOver } from './held-over'
 import { caretOf, heldWords } from './held-text'
 import type { HeldCaret } from './held-text'
 import { showLock } from './input-lock'
-import { placeWith } from './keep-place'
+import { fitsWith } from './keep-fits'
 import type { useEditorBuild } from './use-editor'
 import { useCwa, useCwaEvents, useCwaFieldSaver, useRuntimeConfig } from '#imports'
 
@@ -61,7 +61,7 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
   let startCarried = false
   let carried: ReturnType<typeof takeOver>
   let focusNext = false
-  const place = placeWith(getSchema(editor.aloneExtensions))
+  const fits = fitsWith(getSchema(editor.aloneExtensions))
   function carriedCaret() {
     if (!editor.live()?.view.hasFocus()) {
       return carried?.caret ?? (keysToJoin.value ? caretKept(editor.live(), false) : undefined)
@@ -109,7 +109,7 @@ export function useCoEditing({ iri, field, label, disabled, readOnly, editor }: 
     },
     keep(put) {
       const caret = holdCaretPast(editor.live())
-      const kept = put(place)
+      const kept = put(fits)
       kept && editor.clearUndo()
       kept && caret(editor.live())
       return kept

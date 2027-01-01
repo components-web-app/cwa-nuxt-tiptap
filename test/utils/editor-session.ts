@@ -10,7 +10,7 @@ import type { Conflict, Join, JoinEnd, TextSession, TextSessionDeps } from '../.
 import { useConflict } from '../../src/runtime/co-editing/conflict'
 import type { Offer } from '../../src/runtime/co-editing/conflict'
 import { overlap, rangesOf } from '../../src/runtime/co-editing/delete-sets'
-import { keepInto, shownOnto } from '../../src/runtime/co-editing/keep-onto'
+import { keepInto, shownLost } from '../../src/runtime/co-editing/keep-onto'
 
 export const FRAGMENT = 'default'
 const schema = getSchema(textExtensions(true))
@@ -80,7 +80,7 @@ function lostIn(copy: Y.Doc, live: Y.Doc) {
   const typed = Y.createDeleteSet()
   rangesOf(typed).set(live.clientID, [{ clock: 0, len: Y.getState(copy.store, live.clientID) }])
   const lost = overlap(typed, Y.snapshot(live).ds)
-  return lost.clients.size ? shownOnto(copy, lost) : undefined
+  return lost.clients.size ? shownLost(copy, lost) : undefined
 }
 
 function startSession(deps: TextSessionDeps): TextSession {
@@ -88,7 +88,7 @@ function startSession(deps: TextSessionDeps): TextSession {
   const typists = new Set<number>()
   const keep = (offer: Offer) => {
     const doc = joined.value?.doc
-    const put = (place: Parameters<typeof keepInto>[2]['place']) => !!doc && !!offer.onto && keepInto(doc, { words: offer.words, onto: offer.onto }, { place, mine: typists, named: typists })
+    const put = (fits: Parameters<typeof keepInto>[2]['fits']) => !!doc && !!offer.lost && keepInto(doc, { words: offer.words, lost: offer.lost }, { fits, named: typists })
     deps.ports.keep(put) || conflicts.unplaced(offer)
   }
   const conflicts = useConflict({ saver: deps.saver, copy: () => {}, tookTheirs: () => {}, keep })

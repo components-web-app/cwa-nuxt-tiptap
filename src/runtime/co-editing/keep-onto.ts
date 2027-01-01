@@ -1,15 +1,28 @@
-// Keep mine as the window's own typing: the text its message's words go onto, fixed as the message shows, as the words' state with the own words an op took out that no save held hidden, or none when any of those can't show in their place, and, at Keep mine, one local transaction on the live doc, worked out on a copy first, that puts in any own update the room never got under its own IDs and, under the editor's own ID after its last clock, only what the words have that the text they go onto lacks, touching nothing anyone typed or erased since nor the words an earlier Keep mine put back, or nothing at all when the text lacks what they stand on, any of it would land deleted, or the own update needs an editor ID the join doesn't name.
+// Keep mine as the window's own typing: a message's own lost words, as the words shown with them visible, or none when any can't show, and, at Keep mine, one local transaction on the live doc, worked out on a copy first, that puts in any own update the room never got under its own IDs and, under the editor's own ID, each lost word and held key, typed under the words' own ID, at its place among the items the text shows now, found by item and never by string, with the words' marks and attributes, touching nothing anyone typed or erased, or nothing at all when the words hold typing under any other ID the text lacks, as after its history was rebuilt, when anything to put back stands in something the text removed, would land deleted, doesn't fit the schema, or needs an editor ID the join doesn't name.
 import * as Y from 'yjs'
 import { copyAt, copyOf } from './copy'
-import { anyDeleted, minus, overlap, rangesOf, union } from './delete-sets'
+import { anyDeleted, below, minus, overlap, rangesOf, union } from './delete-sets'
 import type { DeleteSet } from './delete-sets'
 
-export type Place = (into: Y.Doc, words: Y.Doc) => void
+export type Fits = (doc: Y.Doc) => boolean
 
-export interface Keeping { words: Y.Doc, onto: Y.Snapshot, own?: Uint8Array }
+export interface Keeping { words: Y.Doc, lost: DeleteSet, own?: Uint8Array }
 
-export interface KeepDeps { place: Place, mine: ReadonlySet<number>, named: ReadonlySet<number> }
+export interface KeepDeps { fits: Fits, named: ReadonlySet<number> }
 
+type Attributes = Record<string, unknown>
+
+interface Walk {
+  shown: DeleteSet
+  lost: DeleteSet
+  known: Y.Doc
+  typed: Y.Doc
+  words: Y.Doc
+  into: Y.Doc
+  marks: WeakMap<Y.Item, Attributes>
+}
+
+const FRAGMENT = 'default'
 const KEEP_ORIGIN = Symbol('cwa:keep')
 
 const pending = (doc: Y.Doc) => !!doc.store.pendingStructs || !!doc.store.pendingDs
@@ -18,40 +31,215 @@ function idsOf(struct: Y.Item | Y.GC | Y.Skip) {
   return struct instanceof Y.Item ? Array.from({ length: struct.length }, (_, at) => Y.createID(struct.id.client, struct.id.clock + at)) : []
 }
 
-export function shownOnto(source: Y.Doc, lost: DeleteSet): { words: Y.Doc, onto?: Y.Snapshot } {
+function shownOf(doc: Y.Doc) {
+  const shown = Y.createDeleteSet()
+  doc.store.clients.forEach((structs, client) => {
+    const items = structs.flatMap(struct => struct instanceof Y.Item && !struct.deleted ? [{ clock: struct.id.clock, len: struct.length }] : [])
+    items.length && rangesOf(shown).set(client, items)
+  })
+  return shown
+}
+
+export function shownLost(source: Y.Doc, lost: DeleteSet): { words: Y.Doc, lost?: DeleteSet } {
   const now = Y.snapshot(source)
   const words = rangesOf(overlap(lost, now.ds)).size ? copyAt(source, Y.createSnapshot(minus(now.ds, lost), now.sv)) : source
   const shown = Y.snapshot(words).ds
   const hidden = (id: Y.ID) => id.clock >= Y.getState(words.store, id.client) || Y.isDeleted(shown, id)
-  return anyDeleted(lost, hidden) ? { words } : { words, onto: Y.createSnapshot(union([shown, lost]), now.sv) }
+  return anyDeleted(lost, hidden) ? { words } : { words, lost }
 }
 
-function ontoNow(room: Y.Doc, onto: Y.Snapshot, editor: number, mine: ReadonlySet<number>) {
-  const sv = new Map(onto.sv)
-  mine.forEach(client => client !== editor && sv.has(client) && sv.set(client, Math.min(sv.get(client)!, Y.getState(room.store, client))))
-  const typed = onto.sv.get(editor) ?? 0
-  const state = Y.getState(room.store, editor)
-  const putBack = Y.createDeleteSet()
-  state > typed && rangesOf(putBack).set(editor, [{ clock: typed, len: state - typed }])
-  sv.set(editor, state)
-  const held = [...sv].every(([client, clock]) => Y.getState(room.store, client) >= clock)
-  return held ? Y.createSnapshot(union([onto.ds, putBack]), sv) : undefined
-}
+const known = (walk: Walk, id: Y.ID) => id.clock < Y.getState(walk.known.store, id.client)
+const shownKnown = (walk: Walk, id: Y.ID) => known(walk, id) && !Y.isDeleted(walk.shown, id)
 
-function typedOnto(room: Y.Doc, { words, onto }: Keeping, editor: number, { place, mine }: KeepDeps) {
-  const at = ontoNow(room, onto, editor, mine)
-  const copy = at && copyAt(room, at)
-  if (!copy || pending(copy)) {
-    copy?.destroy()
-    return undefined
+const itemIn = (doc: Y.Doc, id: Y.ID) => id.clock < Y.getState(doc.store, id.client) ? Y.getItem(doc.store, id) as Y.Item : undefined
+
+const inWords = (walk: Walk, id: Y.ID) => itemIn(walk.words, id)
+
+const shownIn = (doc: Y.Doc, id: Y.ID) => !!itemIn(doc, id) && !itemIn(doc, id)!.deleted
+
+function shownAny(doc: Y.Doc, item: Y.Item) {
+  for (let clock = item.id.clock; clock < item.id.clock + item.length;) {
+    const from = itemIn(doc, Y.createID(item.id.client, clock))
+    if (!from) {
+      return false
+    }
+    if (!from.deleted) {
+      return true
+    }
+    clock = from.id.clock + from.length
   }
-  const updates: Uint8Array[] = []
-  const take = (update: Uint8Array) => updates.push(update)
-  copy.clientID = editor
-  copy.on('update', take)
-  place(copy, words)
-  copy.destroy()
-  return { update: updates.length ? Y.mergeUpdates(updates) : undefined }
+  return false
+}
+
+function runsOf(walk: Walk, item: Y.Item): [number, number][] {
+  const end = item.id.clock + item.length
+  if (!known(walk, item.id)) {
+    return shownAny(walk.typed, item) ? [[item.id.clock, end]] : []
+  }
+  const ranges = rangesOf(walk.lost).get(item.id.client) ?? []
+  return ranges.flatMap(({ clock, len }) => Math.max(clock, item.id.clock) < Math.min(clock + len, end) ? [[Math.max(clock, item.id.clock), Math.min(clock + len, end)] as [number, number]] : [])
+}
+
+const mine = (walk: Walk, item: Y.Item) => runsOf(walk, item).length > 0
+
+const putting = (walk: Walk, item: Y.Item) => mine(walk, item) && shownAny(walk.words, item)
+
+const typeOf = (item: Y.Item) => (item.content as Y.ContentType).type
+
+const intoOf = (walk: Walk, item: Y.Item) => typeOf(Y.getItem(walk.into.store, item.id) as Y.Item)
+
+function marksIn(walk: Walk, text: Y.AbstractType<unknown>) {
+  const current = new Map<string, unknown>()
+  for (let item = text._start; item; item = item.right) {
+    if (item.deleted) {
+      continue
+    }
+    if (item.content instanceof Y.ContentFormat) {
+      item.content.value === null ? current.delete(item.content.key) : current.set(item.content.key, item.content.value)
+    }
+    else {
+      walk.marks.set(item, Object.fromEntries(current))
+    }
+  }
+}
+
+function marksOf(walk: Walk, item: Y.Item) {
+  walk.marks.has(item) || marksIn(walk, item.parent as Y.AbstractType<unknown>)
+  return walk.marks.get(item) ?? {}
+}
+
+const withMarks = (marks: Attributes) => JSON.parse(JSON.stringify(marks)) as Attributes
+
+function putText(walk: Walk, client: number, [start, stop]: [number, number], into: Y.XmlText, at: number) {
+  let index = at
+  for (let clock = start; clock < stop;) {
+    const from = inWords(walk, Y.createID(client, clock))
+    if (!from) {
+      return index - at
+    }
+    const end = Math.min(from.id.clock + from.length, stop)
+    if (!from.deleted && from.content instanceof Y.ContentString) {
+      const text = from.content.str.slice(clock - from.id.clock, end - from.id.clock)
+      into.insert(index, text, withMarks(marksOf(walk, from)))
+      index += text.length
+    }
+    else if (!from.deleted && from.content instanceof Y.ContentEmbed) {
+      into.insertEmbed(index, from.content.embed as object, withMarks(marksOf(walk, from)))
+      index += 1
+    }
+    clock = end
+  }
+  return index - at
+}
+
+function putRuns(walk: Walk, item: Y.Item, into: Y.XmlText, at: number) {
+  let length = 0
+  for (const run of runsOf(walk, item)) {
+    length += putText(walk, item.id.client, run, into, at + length)
+  }
+  return length
+}
+
+function putType(walk: Walk, item: Y.Item, into: Y.AbstractType<unknown>, at: number) {
+  const made = (typeOf(inWords(walk, item.id)!) as Y.XmlElement | Y.XmlText).clone()
+  ;(into as Y.XmlElement).insert(at, [made])
+}
+
+function anyPutIn(walk: Walk, type: Y.AbstractType<unknown>): boolean {
+  for (let item = type._start; item; item = item.right) {
+    if (mine(walk, item) || (item.content instanceof Y.ContentType && anyPutIn(walk, typeOf(item)))) {
+      return true
+    }
+  }
+  return [...type._map.values()].some(item => mine(walk, item))
+}
+
+function attributesIn(walk: Walk, item: Y.Item, into: Y.XmlElement) {
+  const from = inWords(walk, item.id)
+  const element = from && !from.deleted && typeOf(from)
+  element && element._map.forEach((set, key) => {
+    putting(walk, set) && into.setAttribute(key, set.content.getContent()[set.length - 1] as string)
+  })
+}
+
+function placeIn(walk: Walk, from: Y.AbstractType<unknown>, into: Y.AbstractType<unknown>): boolean {
+  let index = 0
+  const open = new Map<string, { value: unknown, from: number }>()
+  const close = (key: string) => {
+    const span = open.get(key)
+    span && index > span.from && (into as Y.XmlText).format(span.from, index - span.from, { [key]: span.value })
+    open.delete(key)
+  }
+  for (let item = from._start; item; item = item.right) {
+    if (item.content instanceof Y.ContentFormat) {
+      const { key, value } = item.content
+      const bound = shownIn(walk.words, item.id) || (shownKnown(walk, item.id) && !item.deleted)
+      bound && close(key)
+      putting(walk, item) && open.set(key, { value, from: index })
+      continue
+    }
+    if (shownKnown(walk, item.id) && !item.deleted) {
+      const placed = !(item.content instanceof Y.ContentType) || placeType(walk, item)
+      if (!placed) {
+        return false
+      }
+      index += item.length
+      continue
+    }
+    if (shownKnown(walk, item.id)) {
+      ;(into as Y.XmlText).delete(index, item.length)
+      continue
+    }
+    if (item.content instanceof Y.ContentType) {
+      if (putting(walk, item)) {
+        putType(walk, item, into, index)
+        index += 1
+      }
+      else if (anyPutIn(walk, typeOf(item))) {
+        return false
+      }
+      continue
+    }
+    if (into instanceof Y.XmlText) {
+      index += putRuns(walk, item, into, index)
+    }
+    else if (mine(walk, item)) {
+      return false
+    }
+  }
+  ;[...open.keys()].forEach(close)
+  return true
+}
+
+function placeType(walk: Walk, item: Y.Item) {
+  const into = intoOf(walk, item)
+  into instanceof Y.XmlElement && attributesIn(walk, item, into)
+  return placeIn(walk, typeOf(item), into as Y.AbstractType<unknown>)
+}
+
+function typedInto(room: Y.Doc, words: Y.Doc, lost: DeleteSet, editor: number) {
+  const now = Y.snapshot(room)
+  const hidden = minus(overlap(below(shownOf(words), now.sv), now.ds), lost)
+  const at = Y.snapshot(words)
+  const shownWords = copyAt(words.gc ? copyOf(words) : words, Y.createSnapshot(union([at.ds, hidden]), at.sv))
+  const held = Y.encodeStateAsUpdate(words, Y.encodeStateVector(room))
+  const strangers = new Set(Y.decodeUpdate(held).structs.map(struct => struct.id.client))
+  const unknown = anyDeleted(lost, id => id.clock >= Y.getState(room.store, id.client))
+  const foreign = unknown || [...strangers].some(client => client !== words.clientID || Y.getState(room.store, client) > 0)
+  const merged = foreign ? undefined : copyOf(room, held)
+  const into = copyOf(room)
+  into.clientID = editor
+  const walk: Walk = { shown: now.ds, lost, known: room, typed: words, words: shownWords, into, marks: new WeakMap() }
+  let placed = false
+  merged && !pending(merged) && into.transact(() => {
+    placed = placeIn(walk, merged.getXmlFragment(FRAGMENT) as Y.AbstractType<unknown>, into.getXmlFragment(FRAGMENT) as Y.AbstractType<unknown>)
+  })
+  const update = Y.encodeStateAsUpdate(into, Y.encodeStateVector(room))
+  const result = placed && merged ? { into, update, merged: Y.snapshot(merged).ds } : undefined
+  shownWords.destroy()
+  merged?.destroy()
+  result || into.destroy()
+  return result
 }
 
 function lands(after: Y.Doc, update: Uint8Array, from: Y.Doc) {
@@ -61,35 +249,45 @@ function lands(after: Y.Doc, update: Uint8Array, from: Y.Doc) {
   return !structs.flatMap(idsOf).some(deleted)
 }
 
+function erasesNothingShown(after: Y.Doc, room: Y.Doc, merged: DeleteSet) {
+  const before = Y.snapshot(room).ds
+  const erased = minus(Y.snapshot(after).ds, before)
+  const shownText = (id: Y.ID) => id.clock < Y.getState(room.store, id.client) && !Y.isDeleted(merged, id) && !((Y.getItem(after.store, id) as Y.Item).content instanceof Y.ContentFormat)
+  return !anyDeleted(erased, shownText)
+}
+
 function namedFor(live: Y.Doc, own: Uint8Array, named: ReadonlySet<number>) {
   const added = Y.decodeUpdate(own).structs.filter(struct => struct.id.clock + struct.length > Y.getState(live.store, struct.id.client))
   return added.every(struct => struct.id.client === live.clientID || named.has(struct.id.client))
 }
 
-function worked(live: Y.Doc, room: Y.Doc, keeping: Keeping, deps: KeepDeps) {
-  if (pending(room) || (keeping.own && !namedFor(live, keeping.own, deps.named))) {
+function worked(live: Y.Doc, room: Y.Doc, { words, lost, own }: Keeping, { fits, named }: KeepDeps) {
+  if (pending(room) || (own && !namedFor(live, own, named))) {
     return undefined
   }
-  const typed = typedOnto(room, keeping, live.clientID, deps)
-  const after = typed && copyOf(room, ...typed.update ? [typed.update] : [])
-  const placed = !!after && !pending(after) && (!typed!.update || lands(after, typed!.update, room)) && (!keeping.own || lands(after, keeping.own, live))
-  after?.destroy()
-  return placed ? typed : undefined
+  const typed = typedInto(room, words, lost, live.clientID)
+  if (!typed) {
+    return undefined
+  }
+  const { into, update, merged } = typed
+  const placed = !pending(into) && lands(into, update, room) && (!own || lands(into, own, live)) && erasesNothingShown(into, room, merged) && fits(into)
+  into.destroy()
+  return placed ? update : undefined
 }
 
 export function keepInto(live: Y.Doc, keeping: Keeping, deps: KeepDeps) {
   const room = copyOf(live, ...keeping.own ? [keeping.own] : [])
-  const typed = worked(live, room, keeping, deps)
+  const update = worked(live, room, keeping, deps)
   room.destroy()
-  if (!typed) {
+  if (!update) {
     return false
   }
   const { own } = keeping
-  const put = (transaction: Y.Transaction) => {
+  const putIn = (transaction: Y.Transaction) => {
     own && Y.applyUpdate(live, own)
-    typed.update && Y.applyUpdate(live, typed.update)
+    Y.applyUpdate(live, update)
     transaction.local = true
   }
-  ;(own || typed.update) && live.transact(put, KEEP_ORIGIN)
+  live.transact(putIn, KEEP_ORIGIN)
   return true
 }

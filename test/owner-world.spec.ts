@@ -9,7 +9,7 @@ const TERM_RESETS = process.env.OWNER_WORLD_TERM_RESETS === '1'
 const TERM_RESET_REGRESSIONS = [795]
 
 describe('the owner world', () => {
-  test.each(SEEDS)('seed %i keeps every invariant: typing stored or shown, nothing twice, a state matching the HTML it names, a row holding only what its room held or an op\'s stored edit, removals sticking, every lock ending, outside writes surviving, terms rising, writes only as someone open or leaving, one owner acting, notices on changes, Keep mine putting its words back, the conflict message at an unlock only for unsaved words the room lost, and no window editable once its component is deleted', async (seed) => {
+  test.each(SEEDS)('seed %i keeps every invariant: typing stored or shown, nothing twice, a state matching the HTML it names, a row holding only what its room held or an op\'s stored edit, removals sticking, every lock ending, outside writes surviving, terms rising, writes only as someone open or leaving, one owner acting, notices on changes, Keep mine putting back every word it kept once and no deleted draft, the conflict message at an unlock only for unsaved words the room lost, and no window editable once its component is deleted', async (seed) => {
     const { broken } = await runOwnerWorld(seed, 120, { termResets: TERM_RESETS })
 
     expect(broken).toEqual([])

@@ -1,12 +1,13 @@
 import { describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import type { Node } from '@tiptap/pm/model'
-import { D, P, peer, place, saveOf } from '../../../test/utils/y-peers'
+import { B, D, P, fits, nodeOf, peer, saveOf } from '../../../test/utils/y-peers'
 import type { Peer } from '../../../test/utils/y-peers'
 import { afterOp } from './after-op'
 import type { Lost } from './after-op'
-import { copyOf } from './copy'
-import { keepInto, shownOnto } from './keep-onto'
+import { copyOf, copyAt } from './copy'
+import { minus } from './delete-sets'
+import { keepInto, shownLost } from './keep-onto'
 import type { Keeping } from './keep-onto'
 import { ownChanges } from './own-changes'
 import type { OwnChanges } from './own-changes'
@@ -37,25 +38,25 @@ function textWorld(...blocks: Node[]) {
     }
   }
 
-  function edit(node: Node, by = ++opIds) {
+  function edit(change: Node | ((doc: Y.Doc) => void), by = ++opIds) {
     const op = peer(by, Y.encodeStateAsUpdate(room.doc))
-    op.set(node, 'op')
+    typeof change === 'function' ? op.doc.transact(() => change(op.doc), 'op') : op.set(change, 'op')
     Y.applyUpdate(room.doc, Y.encodeStateAsUpdate(op.doc, Y.encodeStateVector(room.doc)), 'op')
     return op
   }
 
-  function opOn(window: Window, node: Node, base: Uint8Array, held = (doc: Y.Doc) => doc): Lost {
+  function opOn(window: Window, node: Node | ((doc: Y.Doc) => void), base: Uint8Array, held = (doc: Y.Doc) => doc): Lost {
     const copy = copyOf(window.doc)
     const prior = saveOf(room.doc)
     const atLock = Y.encodeStateVector(room.doc)
     edit(node)
     window.down()
-    const ports = { lockInput: vi.fn(), held: (doc: Y.Doc) => ({ text: '', words: held(doc), typed: false }), unlockInput: vi.fn(), clearUndo: vi.fn(), focused: () => false, place }
+    const ports = { lockInput: vi.fn(), held: (doc: Y.Doc) => ({ text: '', words: held(doc), typed: false }), unlockInput: vi.fn(), clearUndo: vi.fn(), focused: () => false }
     return afterOp({ copy, own: window.own, changed: true, sv: Y.encodeStateVector(room.doc), edit: Y.encodeStateAsUpdate(room.doc, atLock), base, prior, ports: ports as never })!
   }
 
   function keep(window: Window, keeping: Partial<Keeping>, named: Iterable<number> = [...window.own.clients, window.doc.clientID]) {
-    const kept = keepInto(window.doc, keeping as Keeping, { place, mine: window.own.clients, named: new Set(named) })
+    const kept = keepInto(window.doc, keeping as Keeping, { fits, named: new Set(named) })
     window.up()
     return kept
   }
@@ -64,6 +65,16 @@ function textWorld(...blocks: Node[]) {
 }
 
 const stateOf = (doc: Y.Doc) => Y.encodeStateAsUpdate(doc)
+const textOf = (doc: Y.Doc) => peer(undefined, undefined, doc).text()
+const expectedOf = (live: Y.Doc, lost: Y.Snapshot['ds']) => textOf(copyAt(live, Y.createSnapshot(minus(Y.snapshot(live).ds, lost), Y.snapshot(live).sv)))
+
+function textIn(doc: Y.Doc, block = 0) {
+  return (doc.getXmlFragment('default').get(block) as Y.XmlElement).get(0) as Y.XmlText
+}
+
+function shownItems(doc: Y.Doc, skip: number) {
+  return [...doc.store.clients].filter(([client]) => client !== skip).flatMap(([, structs]) => structs.filter((struct): struct is Y.Item => struct instanceof Y.Item && !struct.deleted && struct.content instanceof Y.ContentString).map(item => item.id))
+}
 const same = (one: Uint8Array, other: Uint8Array) => one.length === other.length && one.every((byte, at) => byte === other[at])
 
 function typeAt(doc: Y.Doc, block: number, at: number, words: string, clientID?: number) {
@@ -74,6 +85,132 @@ function typeAt(doc: Y.Doc, block: number, at: number, words: string, clientID?:
 }
 
 describe('Keep mine as the window\'s own typing', () => {
+  test.each([
+    ['I saw the dog', 6, 'the cat ', 'I saw ', 'I saw the cat '],
+    ['I saw the dog', 10, 'cat the ', 'I saw ', 'I saw cat the '],
+    ['One two', 3, ' mine', 'One', 'One mine'],
+    ['A w12 w34', 6, 'w25 ', 'A ', 'A w25 '],
+  ])('a Restore that removed the window\'s words with others\' beside them: Keep mine on \'%s\' puts back only its words, whole, where it typed them', (room, at, typed, restored, expected) => {
+    const world = textWorld(P(room))
+    const window = world.windowOn()
+    const saved = saveOf(world.room.doc)
+    typeAt(window.doc, 0, at, typed)
+    window.up()
+    const shown = world.opOn(window, D(P(restored)), saved)
+    const onto = expectedOf(window.doc, shown.lost!)
+
+    const kept = world.keep(window, shown)
+
+    expect([kept, window.text(), world.room.text(), onto]).toEqual([true, expected, expected, expected])
+  })
+
+  test('two lost runs in one paragraph: the room\'s words between keep their IDs, and someone typing between them at the same moment stays beside their neighbour', () => {
+    const world = textWorld(P('A B C'))
+    const window = world.windowOn()
+    const saved = saveOf(world.room.doc)
+    typeAt(window.doc, 0, 2, 'x')
+    typeAt(window.doc, 0, 5, 'y')
+    window.up()
+    const shown = world.opOn(window, (doc) => {
+      textIn(doc).delete(5, 1)
+      textIn(doc).delete(2, 1)
+    }, saved)
+    const bob = world.windowOn(7001)
+    typeAt(bob.doc, 0, 3, 'Q')
+    const room = shownItems(window.doc, window.doc.clientID)
+
+    const kept = world.keep(window, shown)
+    bob.up()
+    window.down()
+
+    expect([kept, window.text(), shownItems(window.doc, window.doc.clientID).filter(id => room.some(was => Y.compareIDs(was, id))).length]).toEqual([true, 'A xBQ yC', room.length])
+  })
+
+  test('own words someone else erased after the message aren\'t put back', () => {
+    const world = textWorld(P('Hello'))
+    const window = world.windowOn()
+    const saved = saveOf(world.room.doc)
+    typeAt(window.doc, 0, 5, ' big world')
+    window.up()
+    const shown = world.opOn(window, doc => textIn(doc).delete(9, 6), saved)
+    const bob = world.windowOn(7001)
+    textIn(bob.doc).delete(5, 4)
+    bob.up()
+    window.down()
+
+    const kept = world.keep(window, shown)
+
+    expect([kept, window.text(), world.room.text()]).toEqual([true, 'Hello world', 'Hello world'])
+  })
+
+  test('a lost own word inside bold room text goes in with the words\' marks, not its neighbour\'s', () => {
+    const world = textWorld(P(B('boldtext')))
+    const window = world.windowOn()
+    const saved = saveOf(world.room.doc)
+    window.set(D(P(B('bold'), ' mine ', B('text'))))
+    window.up()
+    const shown = world.opOn(window, D(P(B('boldtext'))), saved)
+
+    const kept = world.keep(window, shown)
+
+    expect([kept, nodeOf(window.doc).toJSON(), nodeOf(world.room.doc).toJSON()]).toEqual([true, D(P(B('bold'), ' mine ', B('text'))).toJSON(), D(P(B('bold'), ' mine ', B('text'))).toJSON()])
+  })
+
+  test('a lost own bold on others\' words comes back on exactly those characters', () => {
+    const world = textWorld(P('plain words here'))
+    const window = world.windowOn()
+    const saved = saveOf(world.room.doc)
+    window.set(D(P('plain ', B('words'), ' here')))
+    window.up()
+    const shown = world.opOn(window, D(P('plain words here')), saved)
+
+    const kept = world.keep(window, shown)
+
+    expect([kept, nodeOf(window.doc).toJSON()]).toEqual([true, D(P('plain ', B('words'), ' here')).toJSON()])
+  })
+
+  test('a lost own Enter puts back one paragraph, with the moved text once', () => {
+    const world = textWorld(P('Hello'))
+    const window = world.windowOn()
+    const saved = saveOf(world.room.doc)
+    window.set(D(P('Hello there')))
+    window.set(D(P('Hello'), P(' there')))
+    window.up()
+    const shown = world.opOn(window, D(P('Hello')), saved)
+
+    const kept = world.keep(window, shown)
+
+    expect([kept, nodeOf(window.doc).toJSON(), world.room.text()]).toEqual([true, D(P('Hello'), P(' there')).toJSON(), 'Hello  there'])
+  })
+
+  test('a lost own word inside a paragraph the op removed offers Copy and Use theirs, and nothing goes in', () => {
+    const world = textWorld(P('Keep'), P('Gone'))
+    const window = world.windowOn()
+    const saved = saveOf(world.room.doc)
+    typeAt(window.doc, 1, 4, ' mine')
+    window.up()
+    const shown = world.opOn(window, D(P('Keep')), saved)
+    const before = stateOf(window.doc)
+
+    const kept = world.keep(window, shown)
+
+    expect([!!shown.lost, kept, same(before, stateOf(window.doc)), window.text()]).toEqual([true, false, true, 'Keep'])
+  })
+
+  test('words that no longer fit the schema where they\'d go offer Copy and Use theirs, and the doc is unchanged', () => {
+    const world = textWorld(P('Hello'))
+    const window = world.windowOn()
+    const saved = saveOf(world.room.doc)
+    window.doc.transact(() => window.doc.getXmlFragment('default').insert(1, [new Y.XmlText('stray')]))
+    window.up()
+    const shown = world.opOn(window, doc => doc.getXmlFragment('default').delete(1, 1), saved)
+    const before = stateOf(window.doc)
+
+    const kept = world.keep(window, shown)
+
+    expect([!!shown.lost, kept, same(before, stateOf(window.doc))]).toEqual([true, false, true])
+  })
+
   test('a Restore that removed part of a window\'s words: Keep mine puts back only the removed words, the rest once', () => {
     const world = textWorld(P('Hello'))
     const window = world.windowOn()
@@ -89,6 +226,20 @@ describe('Keep mine as the window\'s own typing', () => {
     const kept = world.keep(window, shown)
 
     expect([kept, window.text(), world.room.text(), putBack]).toEqual([true, 'Hello big world Restored', 'Hello big world Restored', [' world'.length]])
+  })
+
+  test('after Keep mine the window still types under its own editor ID, and its kept words count as its own typing', () => {
+    const world = textWorld(P('Hello'))
+    const window = world.windowOn(100)
+    const saved = saveOf(world.room.doc)
+    window.set(D(P('Hello world')))
+    window.up()
+    const shown = world.opOn(window, D(P('Hello')), saved)
+
+    world.keep(window, shown)
+    typeAt(window.doc, 0, 0, 'Then ')
+
+    expect([window.doc.clientID, window.own.pastBase(saveOf(world.room.doc)), window.text()]).toEqual([100, true, 'Then Hello world'])
   })
 
   test.each([[[0, 1]], [[1, 0]]])('two messages, one queued behind the other: Keep mine on each puts back each one\'s words once, in either order (%j)', (order) => {
@@ -148,7 +299,7 @@ describe('Keep mine as the window\'s own typing', () => {
     window.up()
     const withKeys = (doc: Y.Doc) => {
       const words = copyOf(doc)
-      typeAt(words, 0, 'Hello'.length, ' there', 555)
+      typeAt(words, 0, 'Hello'.length, ' there')
       return words
     }
     const shown = world.opOn(window, D(P('Hello')), saved, withKeys)
@@ -164,15 +315,15 @@ describe('Keep mine as the window\'s own typing', () => {
     world.edit(D(P('Live words')))
     window.down()
     const copy = copyOf(window.doc)
-    const shown = shownOnto(copy, Y.createDeleteSet())
+    const shown = shownLost(copy, Y.createDeleteSet())
     const words = copyOf(copy)
-    typeAt(words, 0, 'Live'.length, ' kept', 555)
+    typeAt(words, 0, 'Live'.length, ' kept')
     const bob = world.windowOn(7001)
     typeAt(bob.doc, 0, 'Live words'.length, ' and Bob\'s')
     bob.up()
     window.down()
 
-    const kept = world.keep(window, { words, onto: shown.onto })
+    const kept = world.keep(window, { words, lost: shown.lost })
 
     expect([kept, window.text(), world.room.text()]).toEqual([true, 'Live kept words and Bob\'s', 'Live kept words and Bob\'s'])
   })
@@ -185,7 +336,7 @@ describe('Keep mine as the window\'s own typing', () => {
     world.edit(D(P('Live')))
     const fresh = world.windowOn(200, world.room.doc, old.own)
     const based = rebase({ last: old.doc, fresh: fresh.doc, own: fresh.own })
-    const shown = shownOnto(based.onto, Y.createDeleteSet())
+    const shown = shownLost(based.onto, Y.createDeleteSet())
 
     const kept = world.keep(fresh, { ...shown, own: based.own })
     const after = stateOf(world.room.doc)
@@ -251,7 +402,25 @@ describe('Keep mine as the window\'s own typing', () => {
     const fresh = world.windowOn(300, rebuilt.doc)
     const before = stateOf(fresh.doc)
 
-    const kept = keepInto(fresh.doc, shown as Keeping, { place, mine: fresh.own.clients, named: new Set([300]) })
+    const kept = keepInto(fresh.doc, shown as Keeping, { fits, named: new Set([300]) })
+
+    expect([kept, same(before, stateOf(fresh.doc))]).toEqual([false, true])
+  })
+
+  test('a text whose history was rebuilt, where the window typed again under the same editor ID, offers Copy and Use theirs', () => {
+    const world = textWorld(P('Hello'))
+    const window = world.windowOn()
+    const saved = saveOf(world.room.doc)
+    window.set(D(P('Hello world')))
+    window.up()
+    const shown = world.opOn(window, D(P('Hello')), saved)
+    const rebuilt = peer(2, undefined, new Y.Doc({ gc: false }))
+    rebuilt.set(D(P('Hello')), 'seed')
+    const fresh = world.windowOn(100, rebuilt.doc)
+    fresh.set(D(P('Hello there and more')))
+    const before = stateOf(fresh.doc)
+
+    const kept = keepInto(fresh.doc, shown as Keeping, { fits, named: new Set([100]) })
 
     expect([kept, same(before, stateOf(fresh.doc))]).toEqual([false, true])
   })
@@ -267,7 +436,7 @@ describe('Keep mine as the window\'s own typing', () => {
       })
       const fresh = world.windowOn(200, world.room.doc, old.own)
       const based = rebase({ last: old.doc, fresh: fresh.doc, own: fresh.own })
-      const shown = shownOnto(based.onto, Y.createDeleteSet())
+      const shown = shownLost(based.onto, Y.createDeleteSet())
       const named = [...ids].slice(0, MAX_EDITOR_IDS - 1)
       const before = stateOf(fresh.doc)
       const kept = world.keep(fresh, { ...shown, own: based.own }, [...named, 200])
