@@ -1,4 +1,4 @@
-// The typed messages between a window, its relay and a text's owner, why a typist's typing is taken out, an op of a kind this version no longer runs, read as retired, the record a hello keeps of each recent Delete, their encoding as text with Yjs bytes in base64, and what a count in one is.
+// The typed messages between a window, its relay and a text's owner, why a typist's typing is taken out, an op of a kind this version no longer runs, read as retired, the record a hello keeps of each recent Delete and of each recent op's save and removals, their encoding as text with Yjs bytes in base64, and what a count in one is.
 export type Operation
   = | { kind: 'publish', iri: string, targetIri: string, at?: string }
     | { kind: 'delete', iri: string, targetIri: string }
@@ -9,6 +9,8 @@ export interface RetiredOp { kind: 'retired' }
 export type RefuseWhy = 'refused' | 'unconfirmed'
 
 export type RequestKind = 'read' | 'rows' | 'write' | 'writeRow' | 'createRow' | 'history'
+
+export interface OpRan { ops: number, saved: Uint8Array, removed: Uint8Array }
 
 export interface DeletedAt { ops: number, opId: string, notice?: string, saved?: Uint8Array, removed?: Uint8Array, undone?: true }
 
@@ -22,7 +24,7 @@ export interface Messages {
   toWindow:
     | { type: 'lock', opId: string, until: number }
     | { type: 'unlock', opId: string, ops: number, changed: boolean, sv: Uint8Array, edit: Uint8Array, base: Uint8Array, takeOut: Uint8Array, prior: Uint8Array, notice?: string, deleted?: boolean }
-    | { type: 'hello', gen: number, ops: number, base: Uint8Array, notice?: string, noticeOp?: string, deletes?: DeletedAt[] }
+    | { type: 'hello', gen: number, ops: number, base: Uint8Array, notice?: string, noticeOp?: string, deletes?: DeletedAt[], ran?: OpRan[] }
     | { type: 'lineage', gen: number }
     | { type: 'go', opId: string }
     | { type: 'fail', opId: string, reason: string }
@@ -46,7 +48,7 @@ export interface Messages {
     | { type: 'left', term: number, server: string, conn: string, room: string, update: Uint8Array }
     | { type: 'refresh', term: number, server: string, iri: string }
     | { type: 'ask', term: number, id: string, server: string, conn: string, room: string }
-    | { type: 'hello', term: number, id: string, gen: number, ops: number, base: Uint8Array, holds: Uint8Array, notice?: string, noticeOp?: string, deletes?: DeletedAt[] }
+    | { type: 'hello', term: number, id: string, gen: number, ops: number, base: Uint8Array, holds: Uint8Array, notice?: string, noticeOp?: string, deletes?: DeletedAt[], ran?: OpRan[] }
     | { type: 'lineage', term: number, room: string, gen: number }
   relay:
     | { type: 'write', term: number, id: string, server: string, conn: string, kind: RequestKind, iri: string, row?: string, published?: boolean, ifMatch?: string, background: boolean, body?: Record<string, unknown>, within?: number, contributors?: string[] }
@@ -55,7 +57,7 @@ export interface Messages {
 
 export type Hop = keyof Messages
 
-type Kind = 'text' | 'count' | 'flag' | 'bytes' | 'texts' | 'counts' | 'textsBy' | 'object' | 'json' | 'request' | 'op' | 'deletes'
+type Kind = 'text' | 'count' | 'flag' | 'bytes' | 'texts' | 'counts' | 'textsBy' | 'object' | 'json' | 'request' | 'op' | 'deletes' | 'ran'
 type Shape = Record<string, Kind | `${Kind}?`>
 
 const shapes: { [H in Hop]: Record<string, Shape> } = {
@@ -69,7 +71,7 @@ const shapes: { [H in Hop]: Record<string, Shape> } = {
   toWindow: {
     lock: { opId: 'text', until: 'count' },
     unlock: { opId: 'text', ops: 'count', changed: 'flag', sv: 'bytes', edit: 'bytes', base: 'bytes', takeOut: 'bytes', prior: 'bytes', notice: 'text?', deleted: 'flag?' },
-    hello: { gen: 'count', ops: 'count', base: 'bytes', notice: 'text?', noticeOp: 'text?', deletes: 'deletes?' },
+    hello: { gen: 'count', ops: 'count', base: 'bytes', notice: 'text?', noticeOp: 'text?', deletes: 'deletes?', ran: 'ran?' },
     lineage: { gen: 'count' },
     go: { opId: 'text' },
     fail: { opId: 'text', reason: 'text' },
@@ -94,7 +96,7 @@ const shapes: { [H in Hop]: Record<string, Shape> } = {
     left: { term: 'count', server: 'text', conn: 'text', room: 'text', update: 'bytes' },
     refresh: { term: 'count', server: 'text', iri: 'text' },
     ask: { term: 'count', id: 'text', server: 'text', conn: 'text', room: 'text' },
-    hello: { term: 'count', id: 'text', gen: 'count', ops: 'count', base: 'bytes', holds: 'bytes', notice: 'text?', noticeOp: 'text?', deletes: 'deletes?' },
+    hello: { term: 'count', id: 'text', gen: 'count', ops: 'count', base: 'bytes', holds: 'bytes', notice: 'text?', noticeOp: 'text?', deletes: 'deletes?', ran: 'ran?' },
     lineage: { term: 'count', room: 'text', gen: 'count' },
   },
   relay: {
@@ -110,6 +112,8 @@ const operations: Record<Operation['kind'], Shape> = {
 }
 
 const deletedAt: Shape = { ops: 'count', opId: 'text', notice: 'text?', saved: 'bytes?', removed: 'bytes?' }
+
+const opRan: Shape = { ops: 'count', saved: 'bytes', removed: 'bytes' }
 
 const REQUESTS: RequestKind[] = ['read', 'rows', 'write', 'writeRow', 'createRow', 'history']
 const BASE64 = /^(?:[A-Z0-9+/]{4})*(?:[A-Z0-9+/]{2}==|[A-Z0-9+/]{3}=)?$/i
@@ -163,6 +167,8 @@ function convert(kind: Kind, value: unknown, sending: boolean): unknown {
       return REQUESTS.includes(value as RequestKind) ? value : refuse()
     case 'deletes':
       return Array.isArray(value) ? value.map(one => isRecord(one) ? fields(deletedAt, one, sending) : refuse()) : refuse()
+    case 'ran':
+      return Array.isArray(value) ? value.map(one => isRecord(one) ? fields(opRan, one, sending) : refuse()) : refuse()
     case 'op': {
       const kind = isRecord(value) ? textOf(value.kind) : refuse()
       if (!Object.hasOwn(operations, kind)) {

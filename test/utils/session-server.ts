@@ -2,7 +2,8 @@
 import * as Y from 'yjs'
 import { Awareness } from 'y-protocols/awareness'
 import { decodeMessage, encodeMessage } from '../../src/runtime/co-editing/protocol'
-import type { DeletedAt, Messages } from '../../src/runtime/co-editing/protocol'
+import type { DeletedAt, Messages, OpRan } from '../../src/runtime/co-editing/protocol'
+import { minus } from '../../src/runtime/co-editing/delete-sets'
 import { parseRoom } from '../../src/runtime/co-editing/room-name'
 import { UNAPPLIED_REASON } from '../../src/runtime/co-editing/shared-text'
 import { D, P, peer, saveOf } from './y-peers'
@@ -80,9 +81,9 @@ export function createSessionServer() {
   const providers: FakeProvider[] = []
   const heard: { room: string, provider: FakeProvider, message: FromWindow }[] = []
   const held = new Map<FakeProvider, (() => void)[]>()
-  const state = { term: 1, ops: 0, gen: 0, notice: undefined as string | undefined, noticeOp: undefined as string | undefined, deletes: [] as DeletedAt[], lost: 0, base: undefined as Uint8Array | undefined }
+  const state = { term: 1, ops: 0, gen: 0, notice: undefined as string | undefined, noticeOp: undefined as string | undefined, deletes: [] as DeletedAt[], ran: [] as OpRan[], lost: 0, base: undefined as Uint8Array | undefined }
   const answer: { hello: (room: Room) => Hello | undefined, flush: (provider: FakeProvider, id: string) => object | undefined, holdJoins: boolean, dropJoins: number, deny: string[], takes: number } = {
-    hello: room => ({ type: 'hello', gen: state.gen, ops: state.ops, base: state.base ?? saveOf(room.owner.doc), ...(state.notice && { notice: state.notice }), ...(state.noticeOp && { noticeOp: state.noticeOp }), ...(state.deletes.length > 0 && { deletes: state.deletes }) }),
+    hello: room => ({ type: 'hello', gen: state.gen, ops: state.ops, base: state.base ?? saveOf(room.owner.doc), ...(state.notice && { notice: state.notice }), ...(state.noticeOp && { noticeOp: state.noticeOp }), ...(state.deletes.length > 0 && { deletes: state.deletes }), ...(state.ran.length > 0 && { ran: state.ran }) }),
     flush: (_, id) => ({ flushed: id, saved: { '@id': '/component/1', '_metadata': { version: 2 } } }),
     holdJoins: false,
     dropJoins: 0,
@@ -314,6 +315,14 @@ export function createSessionServer() {
     ;[...room(name).sessions].filter(session => !only || session === only).forEach(session => session.emit('stateless', { payload }))
   }
 
+  function ranAway(name: string, saved: Uint8Array, change = () => {}) {
+    const doc = room(name).owner.doc
+    const before = Y.snapshot(doc).ds
+    change()
+    state.ran = [...state.ran.filter(one => one.ops !== state.ops), { ops: state.ops, saved: Y.encodeStateVector(Y.decodeSnapshot(saved).sv), removed: Y.encodeSnapshot(Y.createSnapshot(minus(Y.snapshot(doc).ds, before), new Map())) }]
+    state.base = saveOf(doc)
+  }
+
   return {
     fetch,
     asks,
@@ -348,12 +357,19 @@ export function createSessionServer() {
     heard: (name?: string) => heard.filter(entry => !name || entry.room === name).map(entry => entry.message),
     heardFrom: (provider: FakeProvider) => heard.filter(entry => entry.provider === provider).map(entry => entry.message),
     tell,
+    ranAway,
+    opAway(name: string, saved: Uint8Array, change = () => {}) {
+      state.ops++
+      ranAway(name, saved, change)
+    },
     lock(name: string, opId = 'op-1') {
       state.ops++
       tell(name, { type: 'lock', opId, until: Date.now() + 5000 })
     },
     unlock(name: string, { opId = 'op-1', saved, notice, changed = true, takeOut = EMPTY_SNAPSHOT, prior, deleted }: { opId?: string, saved: Uint8Array, notice?: string, changed?: boolean, takeOut?: Uint8Array, prior?: Uint8Array, deleted?: boolean }, only?: FakeProvider) {
       const doc = room(name).owner.doc
+      const was = Y.decodeSnapshot(prior ?? saveOf(doc)).ds
+      state.ran = [...state.ran.filter(one => one.ops !== state.ops), { ops: state.ops, saved: Y.encodeStateVector(Y.decodeSnapshot(saved).sv), removed: Y.encodeSnapshot(Y.createSnapshot(minus(Y.snapshot(doc).ds, was), new Map())) }]
       tell(name, { type: 'unlock', opId, ops: state.ops, changed, sv: Y.encodeStateVector(doc), edit: Y.encodeStateAsUpdate(doc), base: saved, takeOut, prior: prior ?? saveOf(doc), ...(notice && { notice }), ...(deleted && { deleted }) }, only)
     },
     hold(session: FakeProvider) {

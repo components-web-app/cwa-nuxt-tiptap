@@ -1,6 +1,6 @@
 // The contracts between a text's owner and the parts it runs: the room it holds, the version its saves go to, one save, and what an operation may ask of it.
 import type * as Y from 'yjs'
-import type { DeletedAt, Messages, Operation, RefuseWhy } from '../../co-editing/protocol'
+import type { DeletedAt, Messages, Operation, OpRan, RefuseWhy } from '../../co-editing/protocol'
 import type { Answer, ReadRequest } from '../linking/relay-write'
 import type { ApiWrites } from '../saving/api-writes'
 import type { RoomEntry } from '../text/room-entry'
@@ -119,6 +119,7 @@ export interface OwnerCore {
   nextOps: () => Promise<number>
   deletes: () => DeletedAt[]
   deleted: (at: DeletedAt) => void
+  ran: (at: OpRan) => void
   send: (message: OpBody) => void
   room: () => TextRoom
   entry: Pick<RoomEntry, 'edit' | 'editIn'>

@@ -134,6 +134,7 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
 
   const world = {
     clock,
+    ran: () => deletes.ran(),
     doc,
     room,
     api,
@@ -189,6 +190,7 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
     nextOps: () => heard(() => ++state.ops),
     deletes: () => deletes.deletes(),
     deleted: deletes.deleted,
+    ran: deletes.opRan,
     send: message => term.act(() => {
       asked(message.type)
       sent.push(message)

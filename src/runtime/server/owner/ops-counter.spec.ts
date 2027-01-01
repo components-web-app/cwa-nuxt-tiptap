@@ -19,6 +19,16 @@ function redisCounting(start = 0) {
 }
 
 describe('the count of a text\'s operations', () => {
+  test('keeps what each of the latest eight ops removed and the state its save held, once each, oldest first, apart from its Deletes', () => {
+    const counter = createOpsCounter({ redis: redisCounting(), key: 'k' })
+    const bytes = (at: number) => new Uint8Array([at])
+    counter.deleted({ ops: 1, opId: 'op-1' })
+    Array.from({ length: 10 }, (_, at) => counter.opRan({ ops: 10 - at, saved: bytes(at), removed: bytes(at) }))
+    counter.opRan({ ops: 9, saved: bytes(99), removed: bytes(99) })
+
+    expect([counter.ran().map(({ ops, saved }) => [ops, saved[0]]), counter.deletes()]).toEqual([[[3, 7], [4, 6], [5, 5], [6, 4], [7, 3], [8, 2], [9, 99], [10, 0]], [{ ops: 1, opId: 'op-1' }]])
+  })
+
   test('goes up by one for each operation, from Redis', async () => {
     const counter = createOpsCounter({ redis: redisCounting(4), key: 'k' })
 

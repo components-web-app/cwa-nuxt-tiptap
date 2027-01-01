@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
-import type { DeletedAt } from '../../co-editing/protocol'
+import type { DeletedAt, OpRan } from '../../co-editing/protocol'
 import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
 import type { Fresh, Op, OpBody, Pipeline, TextRoom } from './core'
 import { createOwnerSite, LIVE, rowFor } from '../../../../test/utils/owner-site'
@@ -26,18 +26,19 @@ function world({ loaded = true, fresh = { gone: false, iri: '/c/2', draft: true,
   const sent: OpBody[] = []
   const pipeline = { start: vi.fn(), heard: vi.fn(), outside: vi.fn(), gone: vi.fn(), refuse: vi.fn(), open: vi.fn(), stop: vi.fn(), running: false, notice: { text: 'Published', opId: 'op-5' } as Pipeline['notice'] } satisfies Pipeline
   let deletes: DeletedAt[] = []
+  let ran: OpRan[] = []
   let now = 0
   const clock = { now: () => now, after: () => () => {} }
   const people = createPeople({ server: 'a', clock, here: () => [] })
   const claims = createClaims({ server: 'a', clock, people })
   const saves: string[] = []
-  const deps = { now: () => now, room: () => room, term: () => 5, ops: () => 7, deletes: () => deletes, entry: createRoomEntry({ term: { act: effect => effect(), check: () => {} }, origin: 'server' }), people, claims, pipeline, reads: { fresh: vi.fn(async (_iri: string) => fresh) }, changed: vi.fn(), save: vi.fn(async ({ conn }: { conn: string }) => {
+  const deps = { now: () => now, room: () => room, term: () => 5, ops: () => 7, deletes: () => deletes, ran: () => ran, entry: createRoomEntry({ term: { act: effect => effect(), check: () => {} }, origin: 'server' }), people, claims, pipeline, reads: { fresh: vi.fn(async (_iri: string) => fresh) }, changed: vi.fn(), save: vi.fn(async ({ conn }: { conn: string }) => {
     saves.push(`${conn} usable:${people.readers().some(({ conn: held }) => held === conn)}`)
     return 'saved' as const
   }), send: (message: OpBody) => sent.push(message), outranked: vi.fn() }
   const heard = createHeard(deps)
   loaded && heard.loaded()
-  return { heard, sent, pipeline, deleted: (now: DeletedAt[]) => deletes = now, people, claims, deps, saves, later: (ms: number) => (now += ms), room: () => room, load: (next = roomOf()) => {
+  return { heard, sent, pipeline, deleted: (now: DeletedAt[]) => deletes = now, ranNow: (now: OpRan[]) => ran = now, people, claims, deps, saves, later: (ms: number) => (now += ms), room: () => room, load: (next = roomOf()) => {
     room = next
     heard.loaded()
   } }
@@ -69,6 +70,15 @@ describe('what a text\'s owner hears', () => {
     heard.heard(op({ type: 'ask', id: 'w1', server: 'b', conn: 'c1', room: NAME }))
 
     expect(sent).toEqual([{ type: 'hello', id: 'w1', gen: 2, ops: 7, base: Y.encodeSnapshot(room()!.saved.snapshot), holds: Y.encodeSnapshot(Y.snapshot(room()!.doc)), notice: 'Published', noticeOp: 'op-5' }])
+  })
+
+  test('an ask is answered with what each recent op removed and the state its save held, once there was one', () => {
+    const { heard, sent, ranNow } = world()
+    const ran = [{ ops: 6, saved: new Uint8Array([1]), removed: new Uint8Array([2]) }, { ops: 7, saved: new Uint8Array([3]), removed: new Uint8Array([4]) }]
+    ranNow(ran)
+    heard.heard(op({ type: 'ask', id: 'w1', server: 'b', conn: 'c1', room: NAME }))
+
+    expect(sent).toMatchObject([{ type: 'hello', ops: 7, ran }])
   })
 
   test('an ask is answered with the latest Deletes that deleted the draft, each with its op count, op and notice, once there was one', () => {

@@ -36,9 +36,8 @@ async function takenOutWhileAway({ lockReached = false } = {}) {
   }
   server.close(window.provider(), 'cwa:closed')
   await window.settle()
-  server.set(room(), 'Hello')
-  server.state.ops++
-  Object.assign(server.state, { notice: 'Ann\'s unsaved changes were taken out', noticeOp: 'refuse-1', base: server.save(room()) })
+  lockReached ? server.ranAway(room(), server.state.base!, () => server.set(room(), 'Hello')) : server.opAway(room(), server.state.base!, () => server.set(room(), 'Hello'))
+  Object.assign(server.state, { notice: 'Ann\'s unsaved changes were taken out', noticeOp: 'refuse-1' })
   await window.settle(6000)
   server.releaseIds()
   await window.settle(HELLO_MS)
@@ -80,9 +79,8 @@ describe('Keep mine after the rejoin\'s take-out, variants', () => {
     server.issuing.hold = true
     server.close(window.provider(), 'cwa:closed')
     await window.settle()
-    server.set(room(), 'Hello')
-    server.state.ops++
-    Object.assign(server.state, { notice: 'taken out', noticeOp: 'refuse-1', base: server.save(room()) })
+    server.opAway(room(), server.state.base!, () => server.set(room(), 'Hello'))
+    Object.assign(server.state, { notice: 'taken out', noticeOp: 'refuse-1' })
     const hello = server.answer.hello
     helloLate && (server.answer.hello = () => undefined)
     await window.settle(6000)
@@ -125,9 +123,8 @@ describe('Keep mine after the rejoin\'s take-out, the owner never answering the 
     server.issuing.hold = true
     server.close(window.provider(), 'cwa:closed')
     await window.settle()
-    server.set(room(), 'Hello')
-    server.state.ops++
-    Object.assign(server.state, { notice: 'taken out', noticeOp: 'refuse-1', base: server.save(room()) })
+    server.opAway(room(), server.state.base!, () => server.set(room(), 'Hello'))
+    Object.assign(server.state, { notice: 'taken out', noticeOp: 'refuse-1' })
     const hello = server.answer.hello
     server.answer.hello = () => undefined
     await window.settle(6000)
@@ -165,9 +162,8 @@ describe('a window closed as unconfirmed as its tab\'s socket drops and comes ba
     server.close(old, 'cwa:closed')
     server.socket().drop()
     await window.settle(3000)
-    server.set(room(), 'Hello')
-    server.state.ops++
-    Object.assign(server.state, { notice: 'taken out', noticeOp: 'refuse-1', base: server.save(room()) })
+    server.opAway(room(), server.state.base!, () => server.set(room(), 'Hello'))
+    Object.assign(server.state, { notice: 'taken out', noticeOp: 'refuse-1' })
     idFirst && server.releaseIds()
     await window.settle()
     server.socket().back()

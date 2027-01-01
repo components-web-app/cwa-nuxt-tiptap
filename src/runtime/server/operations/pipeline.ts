@@ -1,4 +1,4 @@
-// Runs a text's operations one at a time on its owner, each through the same steps: lock every window and server, cover their typing, save the cut, run the op's action, make its edit, a new HTML first taking out every item past the op's save, keeping what a Delete's edit removed with that Delete, and save it, put it into the room only once saved unless it only takes typing out, and unlock with the edit itself, or with none and the target as it was when its save fails; an outside write of another version than the room's target is read again from the target first, one that is the room's own saved past is no change, the target moving on to it when it is newer, an op whose first save meets a change from outside fails as that change goes in, a refusal goes ahead of every op still waiting, with saves held while it waits, and one heard while an op is locked but before its save is taken into that op, its unlock sending what it took out apart from the base, which fails if its starter was refused, and an op its starter gave up on while queued is dropped; an outside op that takes nothing in goes first again after a wait, with saves held meanwhile while the room's target is already that write's version, and its owner stands down after the last try; an op whose owner's term ends stops at its next step, taking no answer that comes after.
+// Runs a text's operations one at a time on its owner, each through the same steps: lock every window and server, cover their typing, save the cut, run the op's action, make its edit, a new HTML first taking out every item past the op's save, keeping what a Delete's edit removed with that Delete, and save it, put it into the room only once saved unless it only takes typing out, and unlock with the edit itself, recording what it removed and the state its save held, or with none and the target as it was when its save fails; an outside write of another version than the room's target is read again from the target first, one that is the room's own saved past is no change, the target moving on to it when it is newer, an op whose first save meets a change from outside fails as that change goes in, a refusal goes ahead of every op still waiting, with saves held while it waits, and one heard while an op is locked but before its save is taken into that op, its unlock sending what it took out apart from the base, which fails if its starter was refused, and an op its starter gave up on while queued is dropped; an outside op that takes nothing in goes first again after a wait, with saves held meanwhile while the room's target is already that write's version, and its owner stands down after the last try; an op whose owner's term ends stops at its next step, taking no answer that comes after.
 import * as Y from 'yjs'
 import { lackedBy, minus, typedPast } from '../../co-editing/delete-sets'
 import type { Fresh, OwnerCore, Pipeline, Target } from '../owner/core'
@@ -28,9 +28,11 @@ type Outside = Extract<Fresh, { gone: false }>
 
 const joined = (first: Edited | undefined, then: Edited): Edited => first?.changed ? { ...then, changed: true, prior: first.prior } : then
 
+const removedBy = (edited: Edited) => Y.encodeSnapshot(Y.createSnapshot(minus(Y.decodeUpdate(edited.edit).ds, Y.decodeSnapshot(edited.prior).ds), new Map()))
+
 function keptRemoving(core: OwnerCore, opId: string, planned: Edited) {
   const at = core.deletes().find(one => one.opId === opId)
-  at && core.deleted({ ...at, removed: Y.encodeSnapshot(Y.createSnapshot(minus(Y.decodeUpdate(planned.edit).ds, Y.decodeSnapshot(planned.prior).ds), new Map())) })
+  at && core.deleted({ ...at, removed: removedBy(planned) })
 }
 
 const takeOutOf = (taken: Edited | undefined) => Y.encodeSnapshot(Y.createSnapshot(taken?.changed ? lackedBy(taken.state.snapshot.ds, Y.decodeSnapshot(taken.prior).ds) : Y.createDeleteSet(), new Map()))
@@ -240,7 +242,9 @@ export function createPipeline(core: OwnerCore): Pipeline {
     else {
       notice = said ? { text: said, opId: started.opId } : undefined
     }
-    unlock(core, { opId: started.opId, ops, edited: edited ?? joined(taken, applyEdit(core, undefined, from)), base, takeOut: takeOutOf(taken), notice: edited && said, deleted: deletedDraft })
+    const sent = edited ?? joined(taken, applyEdit(core, undefined, from))
+    core.ran({ ops, saved: Y.encodeStateVector(Y.decodeSnapshot(base).sv), removed: removedBy(sent) })
+    unlock(core, { opId: started.opId, ops, edited: sent, base, takeOut: takeOutOf(taken), notice: edited && said, deleted: deletedDraft })
     core.log('unlock', { op: started.opId, kind: started.kind })
     edited && desc.readOnly && core.send({ type: 'gone' })
     return !!edited

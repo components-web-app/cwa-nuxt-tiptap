@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { applyUnlock, deleteDraft, docOf, DRAFT, LIVE, restore, texts } from '../../../../../test/utils/ops-core'
+import { applyUnlock, deleteDraft, docOf, DRAFT, LIVE, publish, restore, texts } from '../../../../../test/utils/ops-core'
 import type { OpsWorld } from '../../../../../test/utils/ops-core'
 import { ready } from '../../../../../test/utils/ops-run'
-import { minus } from '../../../co-editing/delete-sets'
+import { minus, rangesOf } from '../../../co-editing/delete-sets'
 
 function onDraft() {
   const made = ready({ draft: DRAFT, html: '<p>Draft words</p>', servers: ['a', 'b'] })
@@ -381,6 +381,30 @@ describe('restore', () => {
     await world.advance(2000)
 
     expect([Y.encodeStateVector(world.doc), world.retargets, world.writes, unlocked()?.notice]).toEqual([before, [], [], undefined])
+  })
+})
+
+describe('every op', () => {
+  test('keeps at its count the state its save held and what its edit removed, nothing for one that edits nothing', async () => {
+    const { world, unlocked } = ready()
+    world.peers.get('a')!.type('<p>Start typed</p>')
+    world.start(publish())
+    await world.advance(2000)
+    const published = unlocked()!
+    world.onGo = (opId, person) => {
+      world.api.set(LIVE, { ...world.api.get(LIVE)!, version: 2, html: '<p>Earlier</p>' })
+      world.done(opId, true, person)
+    }
+    world.start(restore(), { opId: 'op-2' })
+    await world.advance(2000)
+    const restored = unlocked()!
+    const removedBy = ({ edit, prior }: typeof restored) => Y.encodeSnapshot(Y.createSnapshot(minus(Y.decodeUpdate(edit).ds, Y.decodeSnapshot(prior).ds), new Map()))
+
+    expect(world.ran()).toEqual([
+      { ops: published.ops, saved: Y.encodeStateVector(Y.decodeSnapshot(published.base).sv), removed: Y.encodeSnapshot(Y.emptySnapshot) },
+      { ops: restored.ops, saved: Y.encodeStateVector(Y.decodeSnapshot(restored.base).sv), removed: removedBy(restored) },
+    ])
+    expect(rangesOf(Y.decodeSnapshot(world.ran()[1]!.removed).ds).size).toBeGreaterThan(0)
   })
 })
 

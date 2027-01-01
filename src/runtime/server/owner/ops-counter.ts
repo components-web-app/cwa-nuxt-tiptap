@@ -1,8 +1,9 @@
-// Counts a text's operations: one more for each, from Redis, starting at what Redis or its rows record, whichever is higher, and never twice from this owner, and keeps the latest eight Deletes among them that its rows record or its owner runs, and up to eight undone ones, since the oldest of those when there are eight, each once, oldest first, one undone winning over its other copies, naming only those not undone as run.
-import type { DeletedAt } from '../../co-editing/protocol'
+// Counts a text's operations: one more for each, from Redis, starting at what Redis or its rows record, whichever is higher, and never twice from this owner, keeps what each of the latest eight ops its owner ran removed and the state its save held, apart from its Deletes, and keeps the latest eight Deletes among them that its rows record or its owner runs, and up to eight undone ones, since the oldest of those when there are eight, each once, oldest first, one undone winning over its other copies, naming only those not undone as run.
+import type { DeletedAt, OpRan } from '../../co-editing/protocol'
 import type { Redis } from './ports'
 
 const DELETES_KEPT = 8
+const RAN_KEPT = 8
 
 function newest(known: readonly DeletedAt[], more: readonly DeletedAt[]) {
   const byOp = new Map<string, DeletedAt>()
@@ -19,8 +20,13 @@ function newest(known: readonly DeletedAt[], more: readonly DeletedAt[]) {
 export function createOpsCounter({ redis, key }: { redis: Pick<Redis, 'get' | 'incr'>, key: string }) {
   let last = 0
   let deletes: DeletedAt[] = []
+  let ran: OpRan[] = []
   return {
     ops: () => last,
+    ran: () => ran,
+    opRan(at: OpRan) {
+      ran = [...ran.filter(one => one.ops !== at.ops), at].sort((one, other) => one.ops - other.ops).slice(-RAN_KEPT)
+    },
     deletes: () => deletes.filter(one => !one.undone),
     kept: () => deletes,
     deleted(at: DeletedAt) {

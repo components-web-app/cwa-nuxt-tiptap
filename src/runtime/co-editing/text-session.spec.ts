@@ -283,12 +283,12 @@ describe('a dropped socket', () => {
 
   test('29: a window that drops while an op runs shows its words on rejoin, with the notice', async () => {
     const window = await sessionWindow()
+    const prior = server.save(room())
     window.type('mine ')
     await window.settle()
     server.socket().drop()
-    server.state.ops++
     server.state.notice = 'Restored by Ann'
-    server.set(room(), 'Restored')
+    server.opAway(room(), prior, () => server.set(room(), 'Restored'))
 
     server.socket().back()
     await window.settle()
@@ -325,13 +325,13 @@ describe('a dropped socket', () => {
 
   test('29: a window that drops while its own tab\'s Restore runs shows its words on rejoin, without the notice', async () => {
     const window = await sessionWindow()
+    const prior = server.save(room())
     window.type('mine ')
     await window.settle()
     const opId = await startedHere(window, 'restore')
     server.socket().drop()
-    server.state.ops++
     Object.assign(server.state, { notice: 'Restored by Ann', noticeOp: opId })
-    server.set(room(), 'Restored')
+    server.opAway(room(), prior, () => server.set(room(), 'Restored'))
 
     server.socket().back()
     await window.settle()
@@ -456,6 +456,65 @@ describe('a dropped socket', () => {
     await window.settle()
 
     expect([shown?.keepless ?? !shown, window.text(), server.text(room())]).toEqual([true, after, after])
+  })
+
+  test.each([
+    ['erased', (line: Y.XmlText) => line.delete(0, 5)],
+    ['moved down with an Enter', (line: Y.XmlText) => {
+      line.delete(0, 5)
+      line.insert(0, 'mine\n')
+    }],
+  ])('unsaved words someone else %s while the window was away, with an op run in the same gap, are never put back by a Keep mine', async (_, change) => {
+    const window = await sessionWindow()
+    const prior = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    server.socket().drop()
+    const other = server.typeElsewhere(room(), '')
+    change(((other.doc.getXmlFragment('default').get(0) as Y.XmlElement).get(0) as Y.XmlText))
+    Y.applyUpdate(server.room(room()).owner.doc, Y.encodeStateAsUpdate(other.doc, Y.encodeStateVector(server.room(room()).owner.doc)), 'elsewhere')
+    server.opAway(room(), prior)
+    const after = server.text(room())
+    server.socket().back()
+    await window.settle(HELLO_MS)
+    const shown = window.session.conflict.value
+    shown && !shown.keepless && await window.session.keepMine()
+    await window.settle()
+
+    expect([shown?.keepless ?? !shown, window.text(), server.text(room())]).toEqual([true, after, after])
+  })
+
+  test('unsaved words an op removed while the window was away are shown with Keep mine, which puts them back, when the hello records every op since', async () => {
+    const window = await sessionWindow()
+    const prior = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    server.socket().drop()
+    server.opAway(room(), prior, () => server.set(room(), 'Hello'))
+    server.opAway(room(), server.save(room()))
+    server.socket().back()
+    await window.settle(HELLO_MS)
+    const shown = window.session.conflict.value
+    await window.session.keepMine()
+    await window.settle()
+
+    expect([shown, server.text(room())]).toEqual([{ text: 'mine Hello' }, 'mine Hello'])
+  })
+
+  test('unsaved words gone from the text while the window was away are shown with Copy and Use theirs only, beside typing that never reached the server, when the hello doesn\'t record every op since', async () => {
+    const window = await sessionWindow()
+    const prior = server.save(room())
+    window.type('mine ')
+    await window.settle()
+    server.socket().drop()
+    window.type('more ')
+    server.opAway(room(), prior, () => server.set(room(), 'Hello'))
+    server.opAway(room(), server.save(room()))
+    server.state.ran.shift()
+    server.socket().back()
+    await window.settle(HELLO_MS)
+
+    expect([window.session.conflict.value, window.text()]).toEqual([{ text: 'more mine Hello', keepless: true }, 'Hello'])
   })
 
   test('a rejoin with nothing of its own builds at once, without waiting for the owner', async () => {
@@ -737,12 +796,11 @@ describe('a hello after an op the window never heard the end of', () => {
 
   test('words a rejoin showed are never shown again by a later hello for the op that removed them', async () => {
     const window = await sessionWindow()
+    const prior = server.save(room())
     window.type('mine ')
     await window.settle()
     server.socket().drop()
-    server.state.ops++
-    server.set(room(), 'Hello')
-    server.state.base = server.save(room())
+    server.opAway(room(), prior, () => server.set(room(), 'Hello'))
     server.socket().back()
     await window.settle(HELLO_MS)
     await window.session.useTheirs()
@@ -1213,14 +1271,13 @@ describe('a server closing one session', () => {
 
   test('a window closed to join again, whose unsaved words were taken out while it was away, shows them once it is let in again', async () => {
     const window = await sessionWindow()
+    const prior = server.save(room())
     window.type('mine ')
     await window.settle()
     server.issuing.hold = true
     server.close(window.provider(), 'cwa:closed')
     await window.settle()
-    server.state.ops++
-    server.set(room(), 'Hello')
-    server.state.base = server.save(room())
+    server.opAway(room(), prior, () => server.set(room(), 'Hello'))
     server.releaseIds()
     await window.settle()
 
@@ -2247,8 +2304,7 @@ describe('keys held through a Delete', () => {
     await window.settle()
     window.keys.push('held ')
     server.socket().drop()
-    server.set(room(), 'Live')
-    server.state.base = server.save(room())
+    server.ranAway(room(), prior, () => server.set(room(), 'Live'))
     server.socket().back()
     await window.settle(HELLO_MS)
     return { window, open }

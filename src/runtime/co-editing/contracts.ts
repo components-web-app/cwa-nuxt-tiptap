@@ -4,7 +4,7 @@ import type * as Y from 'yjs'
 import type { Awareness } from 'y-protocols/awareness'
 import type { CwaFieldSaver } from '#cwa/composables/cwa-field-saver'
 import type { Fits } from './keep-onto'
-import type { DeletedAt } from './protocol'
+import type { DeletedAt, OpRan } from './protocol'
 
 export type CwaResource = NonNullable<Parameters<CwaFieldSaver['saved']>[0]>
 
@@ -17,6 +17,7 @@ export interface Hello extends Seen {
   base: Uint8Array
   notice?: string
   deletes?: DeletedAt[]
+  ran?: OpRan[]
 }
 
 export type JoinEnd = 'drop' | 'closed' | 'cut' | 'expired' | 'lineage' | 'alone' | 'unmount' | 'refused' | 'unapplied'

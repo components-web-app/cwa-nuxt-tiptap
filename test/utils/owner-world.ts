@@ -7,7 +7,7 @@ import { EMPTY, HELLO_MS } from '../../src/runtime/co-editing/fence'
 import { COVER_MS, holds, LOCK_EXPIRES_MS } from '../../src/runtime/co-editing/lock'
 import { LEASE_MS } from '../../src/runtime/server/owner/lease'
 import { namesOf } from '../../src/runtime/server/owner/names'
-import { covers, deletedIn, minus, opBetween, opChangeOf, rangesOf, union } from '../../src/runtime/co-editing/delete-sets'
+import { covers, deletedIn, minus, opChangeOf, opsUnheard, rangesOf, union } from '../../src/runtime/co-editing/delete-sets'
 import type { DeleteSet, OpChange } from '../../src/runtime/co-editing/delete-sets'
 import { ownChanges, writtenUnder } from '../../src/runtime/co-editing/own-changes'
 import type { OwnChanges } from '../../src/runtime/co-editing/own-changes'
@@ -496,9 +496,9 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     const own = one.built.own
     const last = held ? copyOf(one.lockCopy ?? one.built.window.doc) : one.built.window.doc
     const lineageKept = !one.owner || !hello || one.owner.gen === hello.gen
-    const unheard = hello && one.owner && lineageKept && hello.ops !== one.owner.ops ? [opBetween(one.base, hello.base)] : []
-    const lost = own.lostBy([...one.missed, ...unheard], last)
-    const erased = hello ? Y.createDeleteSet() : minus(own.lostIn(window.doc, last), lost)
+    const unheard = hello && one.owner && lineageKept && hello.ops !== one.owner.ops ? opsUnheard(last, window.doc, hello.ran ?? [], one.owner.ops, hello.ops) : []
+    const lost = own.lostBy([...one.missed, ...unheard ?? []], last)
+    const erased = hello && unheard ? Y.createDeleteSet() : minus(own.lostIn(window.doc, last), lost)
     const placed = shownLost(one.missed.length ? own.beforeOp(one.missed, last) : last, union([lost, erased]))
     const old = placed.words
     const decided = rejoin({ old, own, seen: one.owner, base: one.base, fresh: window.doc, hello, changed: pending.changed, takeOut: one.takeOut, ops: one.missed, textOf: doc => site.texts.toHtml(doc) ?? '' })

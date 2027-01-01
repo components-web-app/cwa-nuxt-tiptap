@@ -47,16 +47,17 @@ describe('a window\'s hello', () => {
     expect([alice.told('hello'), bob.told('hello')]).toEqual([[{ type: 'hello', gen: 0, ops: 4, base: BASE, notice: 'Published by Ann' }], []])
   })
 
-  test('the owner\'s answer passes on the latest Deletes that deleted the draft and which op left the notice', async () => {
+  test('the owner\'s answer passes on the latest Deletes that deleted the draft, what each recent op removed and which op left the notice', async () => {
     const world = await createRelayWorld()
     const alice = await world.open()
     alice.send({ type: 'hello' })
     await world.advance(0)
     const [ask] = world.of('ask')
 
-    await world.say({ type: 'hello', id: ask!.id, gen: 0, ops: 4, base: BASE, holds: HOLDS, notice: 'Published by Ann', noticeOp: 'op-4', deletes: [{ ops: 3, opId: 'op-3', notice: 'Deleted by Bob' }] }, 7)
+    const ran = [{ ops: 4, saved: BASE, removed: HOLDS }]
+    await world.say({ type: 'hello', id: ask!.id, gen: 0, ops: 4, base: BASE, holds: HOLDS, notice: 'Published by Ann', noticeOp: 'op-4', deletes: [{ ops: 3, opId: 'op-3', notice: 'Deleted by Bob' }], ran }, 7)
 
-    expect(alice.told('hello')).toEqual([{ type: 'hello', gen: 0, ops: 4, base: BASE, notice: 'Published by Ann', noticeOp: 'op-4', deletes: [{ ops: 3, opId: 'op-3', notice: 'Deleted by Bob' }] }])
+    expect(alice.told('hello')).toEqual([{ type: 'hello', gen: 0, ops: 4, base: BASE, notice: 'Published by Ann', noticeOp: 'op-4', deletes: [{ ops: 3, opId: 'op-3', notice: 'Deleted by Bob' }], ran }])
   })
 
   test('an answer to an ask from another server, or one already answered, is told to nobody', async () => {
