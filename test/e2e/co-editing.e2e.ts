@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { START, conflict, control, count, editor, expect, expectEverywhere, field, fieldState, held, holdActions, ladder, networkOf, notice, outcome, plain, releaseActions, restore, stored, test, text, typeWords, version } from './fixtures'
+import { START, conflict, control, copied, copyOnly, count, editor, expect, expectEverywhere, field, fieldState, held, holdActions, ladder, networkOf, notice, outcome, plain, releaseActions, restore, stored, test, text, typeWords, version } from './fixtures'
 import { deliverOnNextKey, expectEditable, heldMessages, lateCaret, publishNow, watch } from './scenarios'
 
 const OLD = '<p>An old version</p>'
@@ -410,15 +410,6 @@ test('keys a window holds through another\'s restore, its connection dropping as
   await expectEverywhere([a, b], ['k1', 'k2', 'b00'])
 })
 
-const KEEPLESS = 'Some of your words can\'t go back in where you typed them. Copy them before you continue.'
-const keepless = (page: Page) => page.getByRole('group', { name: KEEPLESS })
-
-async function copied(page: Page) {
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
-  await page.locator('.cwa-tiptap-conflict').getByRole('button', { name: 'Copy' }).click()
-  return page.evaluate(() => navigator.clipboard.readText())
-}
-
 test('a change from outside that cannot finish while the API fails runs again once the API is back, and shows the typing not saved yet that it removed, offering only Copy and Use theirs when its paragraph is gone', async ({ site, open }) => {
   const [a, b] = [await open(site), await open(site, { user: 'other' })]
   await expectEverywhere([a, b], await typeWords(b, 'b', 2, 'end'))
@@ -432,11 +423,11 @@ test('a change from outside that cannot finish while the API fails runs again on
   await expect(conflict(b)).toHaveAccessibleName(/Changed outside the editor \(by third\)/)
   expect(await copied(b)).toContain('unsaved')
   await b.getByRole('button', { name: 'Keep mine' }).click()
-  await expect(keepless(b)).toBeVisible()
+  await expect(copyOnly(b)).toBeVisible()
   expect(await copied(b)).toContain('unsaved')
-  expect((await keepless(b).getByRole('button').allTextContents()).map(name => name.trim())).toEqual(['Use theirs', 'Copy'])
+  expect((await copyOnly(b).getByRole('button').allTextContents()).map(name => name.trim())).toEqual(['Use theirs', 'Copy'])
   await expect.poll(async () => [await text(a), plain(await stored())], { timeout: 20_000 }).toEqual(['An old version', 'An old version'])
-  await expect(notice(a)).not.toHaveText(/kept their version/)
+  await expect(notice(a).filter({ hasText: 'kept their version' })).toHaveCount(0)
 })
 
 test('a change from outside that rewrites only another paragraph shows the typing not saved yet that it removed, and Keep mine puts it back where it was typed, once, for everyone', async ({ site, open }) => {
@@ -453,7 +444,6 @@ test('a change from outside that rewrites only another paragraph shows the typin
   expect(await copied(b)).toContain('kept1 kept2')
   await b.getByRole('button', { name: 'Keep mine' }).click()
   await expect(conflict(b)).toHaveCount(0)
-  await expect(keepless(b)).toHaveCount(0)
   await expectEverywhere([a, b], ['kept1', 'kept2'], 30_000)
   await expect.poll(async () => [await text(a), await text(b), plain(await stored())], { timeout: 20_000 }).toEqual(['Changed firstLast kept1 kept2', 'Changed firstLast kept1 kept2', 'Changed first Last kept1 kept2'])
   await expectEditable(b)
@@ -549,32 +539,28 @@ test('an API write that changes nothing shows no lock and no notice in any windo
   const states = [...await seen[0]!(), ...await seen[1]!()]
   expect(states.filter(state => !state.editable || state.notices || state.conflict)).toEqual([])
 })
-for (const choice of ['Keep mine', 'Use theirs'] as const) {
-  test(`a window whose messages are held up for over 1.5 s during a restore is shown its words afterwards, read-only, and ${choice} ${choice === 'Keep mine' ? 'puts its version back for everyone' : 'keeps the restore'}`, async ({ site, open }) => {
-    const [a, b] = [await open(site), await open(site, { user: 'other', cuttable: true })]
-    await expectEverywhere([a, b], await typeWords(b, 'b', 2, 'end'))
-    networkOf(b).off()
-    await b.keyboard.type(' offline1 offline2', { delay: 25 })
-    await restore(a, OLD)
-    await expect(outcome(a)).toHaveText('restore done', { timeout: 20_000 })
-    await expect.poll(() => text(a)).toBe('An old version')
-    networkOf(b).on()
+test('a window whose messages are held up for over 1.5 s during a restore that removed the paragraph it typed in is shown its words afterwards, read-only, with why the text changed, Copy holding them and Use theirs keeping the restore', async ({ site, open }) => {
+  const [a, b] = [await open(site), await open(site, { user: 'other', cuttable: true })]
+  await expectEverywhere([a, b], await typeWords(b, 'b', 2, 'end'))
+  networkOf(b).off()
+  await b.keyboard.type(' offline1 offline2', { delay: 25 })
+  await restore(a, OLD)
+  await expect(outcome(a)).toHaveText('restore done', { timeout: 20_000 })
+  await expect.poll(() => text(a)).toBe('An old version')
+  networkOf(b).on()
 
-    await expect(conflict(b)).toBeVisible({ timeout: 40_000 })
-    await expect(field(b)).toHaveAttribute('aria-readonly', 'true')
-    await b.getByRole('button', { name: choice }).click()
-    await expect(conflict(b)).toHaveCount(0)
-    if (choice === 'Keep mine') {
-      await expectEverywhere([a, b], ['b00', 'b01', 'offline1', 'offline2'], 30_000)
-      await expect(notice(a)).toHaveText('other kept their version')
-    }
-    else {
-      await expect.poll(async () => [await text(a), await text(b), await stored()], { timeout: 10_000 }).toEqual(['An old version', 'An old version', OLD])
-    }
-    await expectEditable(b)
-    await expectEverywhere([a, b], await typeWords(b, 'c', 2, 'end'))
-  })
-}
+  await expect(copyOnly(b)).toBeVisible({ timeout: 40_000 })
+  await expect(conflict(b)).toContainText('Restored by admin')
+  await expect(field(b)).toHaveAttribute('aria-readonly', 'true')
+  expect((await conflict(b).getByRole('button').allTextContents()).map(name => name.trim())).toEqual(['Use theirs', 'Copy'])
+  expect(await copied(b)).toContain('offline1 offline2')
+  await b.getByRole('button', { name: 'Use theirs' }).click()
+  await expect(conflict(b)).toHaveCount(0)
+  await expect.poll(async () => [await text(a), await text(b), await stored()], { timeout: 10_000 }).toEqual(['An old version', 'An old version', OLD])
+  await expect(notice(a).filter({ hasText: 'kept their version' })).toHaveCount(0)
+  await expectEditable(b)
+  await expectEverywhere([a, b], await typeWords(b, 'c', 2, 'end'))
+})
 test('a window whose lock goes unanswered shows a loader after 2 s and "Waiting for the server…" after 8 s, holding its keys until it is done', async ({ site, open }) => {
   const [a, b] = [await open(site), await open(site)]
   await expectEverywhere([a, b], await typeWords(b, 'b', 1, 'end'))

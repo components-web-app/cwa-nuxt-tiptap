@@ -99,6 +99,16 @@ export const LOCKED = 'Locked while a change elsewhere runs… What you type is 
 export const held = (page: Page) => page.getByRole('status').filter({ hasText: LOCKED })
 export const notice = (page: Page) => page.locator('.cwa-tiptap-notice')
 export const conflict = (page: Page) => page.getByRole('group', { name: /^This text was changed/ })
+export const copyOnly = (page: Page) => page.getByRole('group', { name: /Some of your words can't go back in where you typed them\. Copy them before you continue\.$/ })
+export async function copied(page: Page) {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.evaluate(() => {
+    let held = ''
+    navigator.clipboard ?? Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => (held = text), readText: async () => held } })
+  })
+  await page.locator('.cwa-tiptap-conflict').getByRole('button', { name: 'Copy' }).click()
+  return page.evaluate(() => navigator.clipboard.readText())
+}
 export const ladder = (page: Page) => page.locator('.cwa-tiptap-waiting')
 export const restore = (page: Page, html: string) => page.evaluate((html) => {
   void (window as unknown as { restore: (html: string) => Promise<void> }).restore(html)
