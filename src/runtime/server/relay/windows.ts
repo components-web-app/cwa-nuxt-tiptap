@@ -1,13 +1,9 @@
-// Hears one window's message on its relay: its lock answer at once, its hello, an action it starts, if it may and any update of its own it sends with it is its own, each after its connection's previous start's access check, telling of one dropped as its check failed or its connection closed meanwhile, or finishes, after that action's own check, and its hint that the page's stored text changed.
-import type { Messages, Operation } from '../../co-editing/protocol'
-import { parseRoom } from '../../co-editing/room-name'
+// Hears one window's message on its relay: its lock answer at once, its hello with the ops it last saw, an action it starts, if it may and the action is one this version runs, each after its connection's previous start's access check, telling of one dropped as its check failed or its connection closed meanwhile, or finishes, after that action's own check, and its hint that the page's stored text changed.
+import type { Messages } from '../../co-editing/protocol'
 import type { OpConnection, RelayOps } from './ops'
 import type { createHellos } from './hello'
-import { ownUpdate } from '../text/update-guard'
 
 export interface Window extends OpConnection { iri: string, canWrite: boolean }
-
-const notOwn = (conn: Window, op: Operation) => op.kind === 'keep' && !!op.own && !(conn.doc && conn.ids && ownUpdate(conn.doc, op.own, conn.ids))
 
 const checks = new WeakMap<Window, { last: Promise<void>, of: Map<string, Promise<void>> }>()
 
@@ -30,9 +26,10 @@ export function hearWindow({ conn, ops, hellos, tell, allowed, dropped, refresh 
     case 'locked':
       return ops.locked(conn, message.opId, message.seen)
     case 'hello':
-      return hellos.ask(conn)
+      return hellos.ask(conn, message.after)
     case 'start': {
-      if (!conn.canWrite || ('room' in message.op && parseRoom(message.op.room)?.iri !== conn.iri) || notOwn(conn, message.op)) {
+      const op = message.op
+      if (!conn.canWrite || op.kind === 'retired') {
         tell(conn.id, { type: 'fail', opId: message.opId, reason: 'refused' })
         return
       }
@@ -41,7 +38,7 @@ export function hearWindow({ conn, ops, hellos, tell, allowed, dropped, refresh 
         if (!conn.open) {
           return dropped()
         }
-        yes ? ops.start(conn, message.opId, message.op) : tell(conn.id, { type: 'fail', opId: message.opId, reason: 'refused' })
+        yes ? ops.start(conn, message.opId, op) : tell(conn.id, { type: 'fail', opId: message.opId, reason: 'refused' })
       }).catch(dropped)
       turn.of.set(message.opId, turn.last)
       return

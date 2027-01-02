@@ -1,8 +1,9 @@
-// Real Yjs documents edited as ProseMirror documents, for specs of what a window's typing leaves in a room: peers, syncing, a save's snapshot, an owner's seed and a doc's words without their history.
+// Real Yjs documents edited as ProseMirror documents, for specs of what a window's typing leaves in a room: peers, syncing, a save's snapshot, an owner's seed and whether a doc reads whole through this schema, and a doc read through it.
 import * as Y from 'yjs'
 import { Schema } from '@tiptap/pm/model'
 import type { Node } from '@tiptap/pm/model'
-import { prosemirrorToYDoc, updateYFragment, yXmlFragmentToProseMirrorRootNode } from '@tiptap/y-tiptap'
+import { updateYFragment, yXmlFragmentToProseMirrorRootNode } from '@tiptap/y-tiptap'
+import { fitsWith } from '../../src/runtime/tiptap/keep-fits'
 
 const FIELD = 'default'
 
@@ -37,9 +38,11 @@ export function sync(a: Peer, b: Peer) {
   Y.applyUpdate(a.doc, Y.encodeStateAsUpdate(b.doc, Y.encodeStateVector(a.doc)), 'sync')
 }
 
-export const saveOf = (doc: Y.Doc) => Y.encodeSnapshot(Y.snapshot(doc))
+export const fits = fitsWith(schema)
 
-export const bareOf = (doc: Y.Doc) => prosemirrorToYDoc(yXmlFragmentToProseMirrorRootNode(doc.getXmlFragment(FIELD), schema), FIELD)
+export const nodeOf = (doc: Y.Doc) => yXmlFragmentToProseMirrorRootNode(doc.getXmlFragment(FIELD), schema)
+
+export const saveOf = (doc: Y.Doc) => Y.encodeSnapshot(Y.snapshot(doc))
 
 export function seed(cut: Uint8Array, node: Node) {
   const scratch = peer(9000, cut)

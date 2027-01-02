@@ -4,7 +4,6 @@ import type { VueWrapper } from '@vue/test-utils'
 import { computed, defineComponent, h, nextTick, ref } from 'vue'
 import type { Ref } from 'vue'
 import type { Editor } from '@tiptap/core'
-import { TextSelection } from '@tiptap/pm/state'
 import { BubbleMenu } from '@tiptap/vue-3/menus'
 import { CwaUiLinkPopover } from '#components'
 import { mockNuxtImport } from '@nuxt/test-utils/runtime'
@@ -285,19 +284,6 @@ describe('CwaTipTapEditor taken off the page and put back on the same text', () 
 
     await vi.waitFor(() => expect(back.getText()).toBe('Helabclo'))
     expect([between, back.view.hasFocus(), back.state.selection.from]).toEqual([true, true, 7])
-  })
-
-  test('keys held while a Keep mine waits for its lock go to the editor put back, once each, in order, at the caret', async () => {
-    const { session, press, takeOff, putBack, ready } = await onAndOff()
-    session.keeping.value = true
-    await nextTick()
-    ;['a', 'b'].forEach(key => press(key))
-
-    await takeOff()
-    await putBack()
-    const back = await ready()
-
-    await vi.waitFor(() => expect(back.getText()).toBe('Helablo'))
   })
 
   test('keys carried to an editor put back whose hello lets typing in as it is built, before it is ready, go in at the caret once it is', async () => {
@@ -660,24 +646,6 @@ describe('CwaTipTapEditor deselected while an operation locks its text', () => {
     expect(whileShown).toBe(false)
   })
 
-  test('while a Keep mine chosen there runs, stays on its text, and leaves once it is answered', async () => {
-    const { wrapper, fake, lock } = await locked()
-    const first = fake.current()!
-    await lock()
-    await wrapper.setProps({ disabled: true })
-    fake.unlock({ conflict: () => ({ text: 'Hello mine' }) })
-    await wait(10)
-
-    fake.session.keeping.value = true
-    fake.session.conflict.value = undefined
-    await wait(10)
-    const whileKeeping = first.ended
-    fake.session.keeping.value = false
-    await vi.waitFor(() => expect(first.endedBy).toBe('alone'))
-
-    expect(whileKeeping).toBe(false)
-  })
-
   test('selected again before the unlock stays on its text, editable, and types the keys held once', async () => {
     const { wrapper, editor, fake, lock, press } = await locked()
     const first = fake.current()!
@@ -977,7 +945,7 @@ describe('CwaTipTapEditor: the conflict message', () => {
     expect([offered, whileOpen, buttons(), editor().isEditable, readOnly(editor())]).toEqual([['Use theirs', 'Copy'], [false, true], [], true, false])
   })
 
-  test.each([['Use theirs', 'useTheirs'], ['Keep mine, at its unlock', 'keepMine']] as const)('keys held for a hello that comes while a conflict message is open are kept, and go in once after %s', async (_, call) => {
+  test.each([['Use theirs', 'useTheirs'], ['Keep mine', 'keepMine']] as const)('keys held for a hello that comes while a conflict message is open are kept, and go in once after %s', async (_, call) => {
     const { editor, wrapper, fake, session, press } = await locked('<p>Hello</p>', 6)
     fake.deps.ports.lockInput()
     press('x')
@@ -988,23 +956,16 @@ describe('CwaTipTapEditor: the conflict message', () => {
     await nextTick()
     const whileOpen = editor().getText()
     vi.mocked(session[call]).mockImplementation(async () => {
-      call === 'keepMine' && (session.keeping.value = true)
       session.conflict.value = undefined
     })
 
     await wrapper.findAll('.cwa-tiptap-conflict-button')[call === 'keepMine' ? 0 : 1]!.trigger('click')
     await wait(10)
-    const beforeUnlock = editor().getText()
-    if (call === 'keepMine') {
-      await fake.lock()
-      fake.unlock()
-      session.keeping.value = false
-    }
-    await wait(10)
+    const closed = editor().getText()
     fake.deps.ports.unlockInput(true)
     await wait(10)
 
-    expect([whileOpen, beforeUnlock, editor().getText()]).toEqual(['Hello', call === 'keepMine' ? 'Hello' : 'Helloxy', 'Helloxy'])
+    expect([whileOpen, closed, editor().getText()]).toEqual(['Hello', 'Helloxy', 'Helloxy'])
   })
 
   test.each([['as it closes', false], ['at the next unlock', true]])('keys held for a hello that comes while a conflict message is open are dropped, never typed into another text, %s, when the field moves to it before the message closes', async (_, unlocks) => {
@@ -1249,60 +1210,23 @@ describe('Keep mine on keys held through someone else\'s Delete', () => {
     })
     await wait(10)
     vi.mocked(session.keepMine).mockImplementation(async () => {
-      session.keeping.value = true
       session.conflict.value = undefined
+      fake.deps.ports.keep(() => {
+        firstText(fake.current()!.doc).insert(15, 'xy')
+        return true
+      })
     })
     await wrapper.findAll('.cwa-tiptap-conflict-button')[0]!.trigger('click')
-    await nextTick()
-    const settle = async () => {
-      fake.lock()
-      await nextTick()
-      fake.unlock({ edit: room => firstText(room).insert(15, 'xy') })
-      session.keeping.value = false
-      await wait(10)
-    }
-    return { ...field, settle }
+    await wait(10)
+    return field
   }
 
-  test('a key typed once it settles goes after the keys it put back, in the doc and the room', async () => {
-    const { editor, settle } = await kept()
-    await settle()
+  test('a key typed after it goes after the keys it put back, in the doc and the room', async () => {
+    const { editor } = await kept()
 
     type(editor, 'z')
 
     expect([editor().getText(), sessions.text(TEXT)]).toEqual(['Intro below it.xyz\n\nalpha1', 'Intro below it.xyz\n\nalpha1'])
-  })
-
-  test('keys typed while it runs go in after the keys it put back', async () => {
-    const { editor, settle } = await kept()
-    const held = type(editor, 'zw')
-
-    await settle()
-
-    expect([held, editor().getText(), sessions.text(TEXT)]).toEqual([[true, true], 'Intro below it.xyzw\n\nalpha1', 'Intro below it.xyzw\n\nalpha1'])
-  })
-
-  test('a click made while it runs keeps its caret', async () => {
-    const { editor, settle } = await kept()
-    editor().commands.setTextSelection(6)
-
-    await settle()
-    type(editor, 'z')
-
-    expect(sessions.text(TEXT)).toBe('Introz below it.xy\n\nalpha1')
-  })
-
-  test.each([
-    ['up to', 6, 16, 'Introzxy\n\nalpha1'],
-    ['on from', 16, 20, 'Intro below it.zpha1'],
-  ])('a selection made %s the caret while it runs is kept', async (_, anchor, head, typed) => {
-    const { editor, settle } = await kept()
-    editor().view.dispatch(editor().state.tr.setSelection(TextSelection.create(editor().state.doc, anchor, head)))
-
-    await settle()
-    type(editor, 'z')
-
-    expect(sessions.text(TEXT)).toBe(typed)
   })
 })
 
@@ -1313,14 +1237,13 @@ test('a key typed once Keep mine puts back the words a change took out goes afte
   fake.unlock({ edit: room => text(room).delete(5, 5), conflict: () => ({ text: 'Hello mine', notice: 'Published by Ann' }) })
   await wait(10)
   vi.mocked(session.keepMine).mockImplementation(async () => {
-    session.keeping.value = true
     session.conflict.value = undefined
+    fake.deps.ports.keep(() => {
+      text(fake.current()!.doc).insert(5, ' mine')
+      return true
+    })
   })
   await wrapper.findAll('.cwa-tiptap-conflict-button')[0]!.trigger('click')
-  await nextTick()
-  await lock()
-  fake.unlock({ edit: room => text(room).insert(5, ' mine') })
-  session.keeping.value = false
   await wait(10)
 
   editor().commands.insertContent('z')

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
 import { ReadFailed } from '../owner/reads'
-import { createOpsWorld, deleteDraft, docOf, DRAFT, htmlOf, LIVE, publish, restore, ROOM, texts } from '../../../../test/utils/ops-core'
+import { createOpsWorld, deleteDraft, docOf, DRAFT, htmlOf, LIVE, publish, restore } from '../../../../test/utils/ops-core'
 import type { OpsWorld } from '../../../../test/utils/ops-core'
 import { createPipeline } from './pipeline'
 import { ready } from '../../../../test/utils/ops-run'
@@ -317,12 +317,6 @@ describe('the action and the queue', () => {
 })
 
 describe('the row an op writes (the row rule, L2)', () => {
-  function keeping(world: OpsWorld, html: string) {
-    const mine = docOf(world.room.saved.y)
-    mine.transact(() => texts.replace(mine, html))
-    world.start({ kind: 'keep', room: ROOM, update: Y.encodeStateAsUpdate(mine), seen: Y.encodeSnapshot(Y.snapshot(world.doc)) }, { server: 'a', conn: 'a1' })
-  }
-
   function restoring(world: OpsWorld) {
     world.onGo = (opId, person) => {
       world.api.set(LIVE, { ...world.api.get(LIVE)!, version: 2, html: '<p>Earlier</p>' })
@@ -418,13 +412,14 @@ describe('the row an op writes (the row rule, L2)', () => {
     expect([world.of('gone').length, world.room.target.iri, world.html()]).toEqual([0, LIVE, '<p>Live</p>'])
   })
 
-  test('an op\'s edit whose save fails writes no row', async () => {
-    const { world } = ready()
+  test('an op\'s edit saved with it, whose save fails, writes no row', async () => {
+    const { world, pipeline } = ready({ stored: html => html.replace('Theirs', 'THEIRS') })
     const rows = watched(world)
-    world.saving = async input => input.html === world.room.saved.html ? 'nothing' : 'failed'
-    keeping(world, '<p>Mine</p>')
-    await world.advance(2000)
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>Theirs</p>' })
+    world.saving = async input => input.edit ? 'failed' : 'nothing'
+    pipeline.outside(outsideAt(2, '<p>Theirs</p>'))
+    await world.advance(1000)
 
-    expect([world.html(), rows]).toEqual(['<p>Start</p>', []])
+    expect([world.html(), world.saves.some(({ input }) => input.edit), rows]).toEqual(['<p>Start</p>', true, []])
   })
 })

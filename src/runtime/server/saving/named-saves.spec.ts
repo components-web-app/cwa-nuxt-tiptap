@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'vitest'
-import * as Y from 'yjs'
 import { decodeMessage } from '../../co-editing/protocol'
 import { createOwnerSite, LIVE, SITE } from '../../../../test/utils/owner-site'
 import type { OwnerSite } from '../../../../test/utils/owner-site'
@@ -123,20 +122,6 @@ describe('whom a save names as having changed the text', () => {
     await site.advance(3000)
 
     expect([cut.map(([, people]) => people), site.writes().slice(from).some(({ request }) => 'x-cwa-contributors' in request.headers), unattributed(logs)]).toEqual([[[userOf('alice'), userOf('bob')].sort()], false, 0])
-  })
-
-  test('Keep mine\'s save names only the person who chose it, and goes as them', async () => {
-    const { site, alice, bob } = await ready()
-    alice.type('alice')
-    await site.advance(3000)
-    const room = site.owner('a')!.room()!
-    const copy = new Y.Doc({ gc: false })
-    Y.applyUpdate(copy, Y.encodeStateAsUpdate(room.doc))
-    copy.transact(() => site.texts.replace(copy, '<p>Kept by Bob</p>'))
-    bob.send({ type: 'start', opId: 'keep-1', op: { kind: 'keep', room: bob.room, update: Y.encodeStateAsUpdate(copy), seen: Y.encodeSnapshot(Y.snapshot(room.doc)) } })
-    await site.advance(5000)
-
-    expect([site.stored(), named(site).slice(-1)]).toEqual(['<p>Kept by Bob</p>', [[userOf('bob'), [userOf('bob')]]]])
   })
 
   test('a refusal\'s save names the others whose typing it holds, never the refused person, and carries no header when nobody else typed', async () => {

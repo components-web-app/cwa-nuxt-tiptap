@@ -1,4 +1,4 @@
-import { LOCKED, START, conflict, control, editor, expect, expectEverywhere, listenRedis, networkOf, outcome, plain, restore, stored, test, text, typeWords, version } from './fixtures'
+import { LOCKED, START, conflict, control, copied, copyOnly, editor, expect, expectEverywhere, listenRedis, networkOf, outcome, plain, restore, stored, test, text, typeWords, version } from './fixtures'
 import { problems, publishNow, typeAtEnd, watch } from './scenarios'
 
 const STATES = '/editor?states'
@@ -49,7 +49,7 @@ test('template: a Publish on one server while someone on the other types crosses
   expect(errors).toEqual([])
 })
 
-test('template: a restore from History on one server, while everything a window on the other sends is lost until it is cut, restores the draft for both, keeps that window\'s word on screen, and once its sends arrive again tells it "Restored by admin", where Keep mine stores its own text with its unsaved word', async ({ linked, open }) => {
+test('template: a restore from History on one server, while everything a window on the other sends is lost until it is cut, restores the draft for both, keeps that window\'s word on screen, and once its sends arrive again tells it "Restored by admin", with its unsaved word in its message and Copy, and Use theirs keeps the restore', async ({ linked, open }) => {
   test.setTimeout(120_000)
   const [a, b] = [await open(linked[0]), await open(linked[1], { user: 'other', cuttable: true })]
   await typeAtEnd(a, ' two words')
@@ -65,11 +65,13 @@ test('template: a restore from History on one server, while everything a window 
   await expect.poll(() => text(a), { timeout: 20_000 }).toBe('An earlier version')
   await expect(editor(b)).toContainText('unsent')
   networkOf(b).on()
-  await expect(conflict(b)).toBeVisible({ timeout: 20_000 })
+  await expect(copyOnly(b)).toBeVisible({ timeout: 20_000 })
   await expect(conflict(b)).toContainText('Restored by admin')
+  expect(await copied(b)).toContain('unsent')
   await expect.poll(() => stored(), { timeout: 10_000 }).toBe(restored)
-  await b.getByRole('button', { name: 'Keep mine' }).click()
-  await expect.poll(() => stored(), { timeout: 20_000 }).toBe('<p>First</p><p>Last two words unsent</p>')
+  await b.getByRole('button', { name: 'Use theirs' }).click()
+  await expect(conflict(b)).toHaveCount(0)
+  await expect.poll(async () => [await text(a), await text(b), await stored()], { timeout: 10_000 }).toEqual(['An earlier version', 'An earlier version', restored])
 })
 
 test('a server killed while both type loses no word that reached the other server, and saving goes on there within 15 s', async ({ linked, open }) => {

@@ -1,11 +1,10 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
 import { roomName } from '../../co-editing/room-name'
-import { createOwnerSite, LIVE, SITE, typeInto } from '../../../../test/utils/owner-site'
+import { createOwnerSite, LIVE, SITE } from '../../../../test/utils/owner-site'
 import type { Call, OwnerSite, Window } from '../../../../test/utils/owner-site'
 import { answersLocks, deleteDraft, heardOn, passing, restore, startOp, untilGo } from '../../../../test/utils/owner-ops'
 import type { HeldMessage } from '../../../../test/utils/fake-redis'
-import type { Operation } from '../../co-editing/protocol'
 
 const ROOM = roomName({ site: SITE, iri: LIVE, field: 'html', gen: 0 })
 const LEASE = `${SITE}:owner:${LIVE}#html`
@@ -97,8 +96,8 @@ describe('a take on a server whose room is already held', () => {
 })
 
 describe('an edit given up on whose write lands late', () => {
-  async function lateLanding(given: (site: OwnerSite) => Promise<unknown>, landedWhen: (site: OwnerSite) => boolean) {
-    const site = await createOwnerSite()
+  async function lateLanding(given: (site: OwnerSite) => Promise<unknown>, landedWhen: (site: OwnerSite) => boolean, stored?: (html: string) => string) {
+    const site = await createOwnerSite({ ...(stored && { stored }) })
     const heard = heardOn(site)
     const alice = await site.open('a', 'alice', { prepare: answersLocks })
     await site.advance(1000)
@@ -122,18 +121,13 @@ describe('an edit given up on whose write lands late', () => {
     expect([landed, outsideOps(heard), converged(site, ['a', 'b'], [alice, bob])]).toEqual([true, [], Array.from({ length: 6 }, () => RESTORED)])
   })
 
-  test('as a full save carrying the op\'s edit, while a second server loads before the read again\'s outside op, leaves every room on the stored HTML once, with nothing doubled', async () => {
+  test('as a full save carrying the op\'s edit, the restored text being one the site stores in another form, while a second server loads before the read again\'s outside op, leaves every room on the stored HTML once, with nothing doubled', async () => {
+    const form = RESTORED.replace('Restored', 'RESTORED')
     const { site, heard, landed, alice, bob } = await lateLanding(async (at) => {
-      const room = at.owner('a')!.room()!
-      const copy = new Y.Doc({ gc: false })
-      Y.applyUpdate(copy, Y.encodeStateAsUpdate(room.doc))
-      copy.transact(() => at.texts.replace(copy, '<p>Kept words</p>'))
-      const keep: Operation = { kind: 'keep', room: ROOM, update: Y.encodeStateAsUpdate(copy), seen: Y.encodeSnapshot(Y.snapshot(room.doc)) }
-      at.fault(call => isSave(call) && JSON.stringify(call.request.body).includes('Kept words'), { delay: 1000, landsAt: 3500 }, 3)
-      await startOp(at, 'a', keep)
-    }, at => at.stored() === '<p>Kept words</p>')
+      await restoring(at, () => at.fault(call => isSave(call) && JSON.stringify(call.request.body).includes('RESTORED'), { delay: 1000, landsAt: 3500 }, 3))
+    }, at => at.stored() === form, html => html.replace('Restored', 'RESTORED'))
 
-    expect([landed, site.stored(), outsideOps(heard), converged(site, ['a', 'b'], [alice, bob])]).toEqual([true, '<p>Kept words</p>', ['Changed outside the editor'], Array.from({ length: 6 }, () => '<p>Kept words</p>')])
+    expect([landed, site.stored(), outsideOps(heard), converged(site, ['a', 'b'], [alice, bob])]).toEqual([true, form, ['Changed outside the editor'], Array.from({ length: 6 }, () => form)])
   })
 })
 
@@ -320,52 +314,6 @@ describe('an owner that stood down after a Delete draft\'s go, with its edit\'s 
     await site.advance(10_000)
 
     expect([drafted, bob.closed, site.owners(), outsideOps(heard), contentWrites(site, from), site.api.draft, converged(site, ['b'], [again])]).toEqual(['<p>Start drafted</p>', 'expired', ['b'], ['Changed outside the editor'], [], undefined, Array.from({ length: 4 }, () => '<p>Start</p>')])
-  })
-})
-
-describe('Keep mine after a Delete seen on rejoining', () => {
-  async function deletedWhileAway() {
-    const site = await createOwnerSite({ publishable: true })
-    const alice = await site.open('a', 'alice', { prepare: answersLocks })
-    await site.advance(1000)
-    alice.type('drafted')
-    await site.advance(3000)
-    const request = await startOp(site, 'a', deleteDraft())
-    await untilGo(site, request)
-    site.api.discard()
-    request.send({ type: 'done', opId: request.opId, ok: true })
-    await site.advance(3000)
-    const away = 2 ** 52 + 77
-    const bob = await site.open('b', 'bob', { prepare: answersLocks, ids: [away] })
-    await site.advance(1000)
-    const typed = new Y.Doc({ gc: false })
-    Y.applyUpdate(typed, Y.encodeStateAsUpdate(bob.doc))
-    const fresh = Y.encodeStateVector(typed)
-    return { site, bob, typed, fresh, away }
-  }
-
-  function keepOwn(window: Window, typed: Y.Doc, fresh: Uint8Array, opId: string) {
-    window.send({ type: 'start', opId, op: { kind: 'keep', room: window.room, update: Y.encodeStateAsUpdate(typed), seen: Y.encodeSnapshot(Y.snapshot(window.doc)), own: Y.encodeStateAsUpdate(typed, fresh), at: 0 } })
-  }
-
-  test('puts in only the window\'s own typing, under its own editor ID, never the deleted draft\'s words', async () => {
-    const { site, bob, typed, fresh, away } = await deletedWhileAway()
-    typed.clientID = away
-    typeInto(typed, 'mine')
-    keepOwn(bob, typed, fresh, 'keep-1')
-    await site.advance(5000)
-
-    expect([site.api.draft?.html, bob.inbox.filter(({ type }) => type === 'fail')]).toEqual(['<p>Start mine</p>', []])
-  })
-
-  test('is refused when its own update holds typing under an editor ID that isn\'t the window\'s', async () => {
-    const { site, bob, typed, fresh } = await deletedWhileAway()
-    typed.clientID = 2 ** 52 + 78
-    typeInto(typed, 'mine')
-    keepOwn(bob, typed, fresh, 'keep-1')
-    await site.advance(5000)
-
-    expect([site.api.draft?.html, bob.inbox.filter(({ type }) => type === 'fail').map(message => 'reason' in message && message.reason)]).toEqual([undefined, ['refused']])
   })
 })
 

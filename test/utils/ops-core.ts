@@ -44,7 +44,8 @@ export function docOf(y: Uint8Array) {
   return doc
 }
 
-export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = true, servers = ['a'] }: { html?: string, draft?: string, publishable?: boolean, servers?: string[] } = {}) {
+export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = true, servers = ['a'], stored }: { html?: string, draft?: string, publishable?: boolean, servers?: string[], stored?: (html: string) => string } = {}) {
+  const siteTexts = stored ? createTexts([{ toStoredHtml: stored }]) : texts
   const clock = createFakeClock(createFakeRedis())
   const doc = new Y.Doc({ gc: false })
   doc.transact(() => texts.replace(doc, html), 'seed')
@@ -56,7 +57,7 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
   const saves: { input: SaveInput, holder?: Holder, html: Html }[] = []
   const retargets: Target[] = []
   const holds: boolean[] = []
-  const credits: { change: Change, user?: string }[] = []
+  const credits: { change: Change }[] = []
   const logs: { event: string, fields?: Record<string, unknown> }[] = []
   const state = { acting: true, ops: 0, typist: { server: 'a', conn: 'a1' } as Holder | undefined, history: 'Ann' as string | undefined, present: [...servers], keyed: [] as string[], stoodDown: false, erased: Y.createDeleteSet() }
   let pipeline: Pipeline | undefined
@@ -134,6 +135,8 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
 
   const world = {
     clock,
+    ran: () => deletes.ran(),
+    finished: () => deletes.finished(),
     doc,
     room,
     api,
@@ -173,22 +176,24 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
       persons.set(opId, person)
       pipeline!.start({ type: 'start', term: 1, server, conn, person, user: user ?? `/_api/_/users/${person}`, opId, op })
     },
-    html: () => texts.toHtml(doc),
+    html: () => siteTexts.toHtml(doc),
     advance: (ms: number) => clock.advance(ms),
   }
 
   const origin = { source: 'owner' }
-  const deletes = createOpsCounter({ redis: { get: async () => null, incr: async () => 0 }, key: 'deletes' })
+  const deletes = createOpsCounter({ redis: { get: async () => null, incr: async () => ++state.ops }, key: 'deletes' })
   const core: OwnerCore = {
     text: room.text,
     server: 'a',
     clock,
-    texts,
+    texts: siteTexts,
     term,
     ops: () => state.ops,
-    nextOps: () => heard(() => ++state.ops),
+    nextOps: () => heard(() => deletes.next()),
     deletes: () => deletes.deletes(),
     deleted: deletes.deleted,
+    ran: deletes.opRan,
+    ended: deletes.opEnded,
     send: message => term.act(() => {
       asked(message.type)
       sent.push(message)
@@ -218,7 +223,9 @@ export function createOpsWorld({ html = '<p>Start</p>', draft, publishable = tru
     }),
     typist: () => state.typist,
     erasedBesides: () => state.erased,
-    credit: (change, user) => credits.push({ change, user }),
+    credit: (change) => {
+      credits.push({ change })
+    },
     fresh: iri => answered('fresh', stop, (): Fresh => {
       const known = api.get(iri)
       return known ? { gone: false, iri, draft: known.draft, version: known.version, html: known.html, row: known.row, item: { '@id': iri, ...(known.draftResource && { draftResource: known.draftResource }) } } : { gone: true }

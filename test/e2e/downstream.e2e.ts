@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { API, LOCKED, START, conflict, control, count, editor, expect, field, fieldState, held, holdActions, networkOf, notice, outcome, plain, releaseActions, restore, stored, test, text, version } from './fixtures'
+import { API, LOCKED, START, conflict, control, copied, copyOnly, count, editor, expect, field, fieldState, held, holdActions, networkOf, notice, outcome, plain, releaseActions, restore, stored, test, text, version } from './fixtures'
 import { hashText } from '../../src/runtime/server/text/hash'
 import { DELETED_DRAFT, deleteDraft, done, edit, everyStored, expectEditable, inOrder, problems, publishNow, typeAtEnd, watch } from './scenarios'
 
@@ -253,23 +253,34 @@ test('keep mine after a Delete by another person, chosen after the window reconn
   expect([await stored(), (await everyStored()).includes('DR4567'), errors]).toEqual(['<p>First mine4567</p><p>Last theirs4567</p>', false, []])
 })
 
-test('a Delete by another person that removes a connected window\'s words no save held, as when its first save met a change from outside, offers that window only Use theirs and Copy, and Use theirs never brings the deleted draft back', async ({ site, open }) => {
-  const [a, b] = [await open(site, { path: STATES, user: 'other' }), await open(site, { path: STATES, cuttable: true })]
-  const errors = [...problems(a, DELETED_DRAFT), ...problems(b, DELETED_DRAFT)]
-  await draftWith(b, 'DR4567')
-  await expect(editor(a)).toContainText('DR4567')
-  networkOf(b).holdNextAck(500, () => control({ outside: '<p>First</p><p>Last DR4567 outside</p>' }))
-  await typeAtEnd(b, ' mine4567', 20, 0)
-  await deleteDraft(a)
-  await expect(version(a)).toHaveText('Live', { timeout: 20_000 })
+for (const answer of ['Use theirs', 'Keep mine'] as const) {
+  test(`a Delete by another person that removes a connected window's words no save held, as when its first save met a change from outside, offers that window Keep mine for its own words, and ${answer} never brings the deleted draft back`, async ({ site, open }) => {
+    const [a, b] = [await open(site, { path: STATES, user: 'other' }), await open(site, { path: STATES, cuttable: true })]
+    const errors = [...problems(a, DELETED_DRAFT), ...problems(b, DELETED_DRAFT)]
+    await draftWith(b, 'DR4567')
+    await expect(editor(a)).toContainText('DR4567')
+    networkOf(b).holdNextAck(500, () => control({ outside: '<p>First</p><p>Last DR4567 outside</p>' }))
+    await typeAtEnd(b, ' mine4567', 20, 0)
+    await deleteDraft(a)
+    await expect(version(a)).toHaveText('Live', { timeout: 20_000 })
 
-  await expect(conflict(b)).toContainText('Deleted by other', { timeout: 20_000 })
-  const buttons = (await conflict(b).getByRole('button').allTextContents()).map(name => name.trim())
-  await b.getByRole('button', { name: 'Use theirs' }).click()
-  await expect.poll(() => Promise.all([text(a), text(b)]), { timeout: 20_000 }).toEqual(['FirstLast', 'FirstLast'])
-  const { log } = await control()
-  expect([buttons, log.filter((line: string) => /PATCH html 412/.test(line)).length > 0, (await everyStored()).includes('DR4567'), errors]).toEqual([['Use theirs', 'Copy'], true, false, []])
-})
+    await expect(conflict(b)).toContainText('Deleted by other', { timeout: 20_000 })
+    const buttons = (await conflict(b).getByRole('button').allTextContents()).map(name => name.trim())
+    await b.getByRole('button', { name: answer }).click()
+    await expect(conflict(b)).toHaveCount(0)
+    if (answer === 'Use theirs') {
+      await expect.poll(() => Promise.all([text(a), text(b)]), { timeout: 20_000 }).toEqual(['FirstLast', 'FirstLast'])
+      const { log } = await control()
+      expect([buttons, log.filter((line: string) => /PATCH html 412/.test(line)).length > 0, (await everyStored()).includes('DR4567'), errors]).toEqual([['Keep mine', 'Use theirs', 'Copy'], true, false, []])
+      return
+    }
+    await expect.poll(async () => (await control()).texts['1'].draft?.html, { timeout: 20_000 }).toBe('<p>First mine4567</p><p>Last</p>')
+    await typeAtEnd(b, ' later4567')
+    await expect.poll(async () => (await control()).texts['1'].draft?.html, { timeout: 20_000 }).toBe('<p>First mine4567</p><p>Last later4567</p>')
+    const { texts, log } = await control()
+    expect([buttons, await text(a), await text(b), texts['1'].live.html, (await everyStored()).includes('DR4567'), log.filter((line: string) => /PATCH html 412/.test(line)).length > 0, await conflict(a).count(), errors]).toEqual([['Keep mine', 'Use theirs', 'Copy'], 'First mine4567Last later4567', 'First mine4567Last later4567', '<p>First</p><p>Last</p>', false, true, 0, []])
+  })
+}
 
 test('keep mine after a Delete seen on rejoining, with some own typing in a paragraph the Delete removed, offers only Use theirs and Copy, and Use theirs leaves the live text with no draft', async ({ site, open }) => {
   const [a, b] = [await open(site, { path: STATES }), await open(site, { path: STATES })]
@@ -837,7 +848,7 @@ for (const answer of Object.keys(SBP_DELETE) as (keyof typeof SBP_DELETE)[]) {
   })
 }
 
-test('sbp delete, Keep mine after the deleter typed at the held caret: keys held at a caret while another window deletes its draft go in before a word the deleter then types at that caret starting with the letter after it, so after Keep mine each person\'s words are whole, once each', async ({ site, open }) => {
+test('sbp delete, Keep mine after the deleter typed at the held caret: keys held at a caret while another window deletes its draft can go after a word the deleter then types at that caret starting with the letter after it, so after Keep mine each person\'s words are whole, once each', async ({ site, open }) => {
   await control({ reset: { drafts: true, live: { html: APART } }, set: { reword: 'none' } })
   const [a, b] = [await open(site, { path: `${STATES}&removaldeselects` }), await open(site, { path: STATES })]
   const errors = [...problems(a, DELETED_DRAFT), ...problems(b, DELETED_DRAFT)]
@@ -865,7 +876,7 @@ test('sbp delete, Keep mine after the deleter typed at the held caret: keys held
   const onceEach = words.map(() => 1)
   await expect.poll(async () => counted(plain(await stored()), words), { timeout: 20_000 }).toEqual(onceEach)
   await a.waitForTimeout(2_000)
-  expect([plain(await stored()), counted(await text(a), words), counted(await text(b), words), await conflict(a).count(), errors]).toEqual(['First line L d01z d02z d03zqa01zast', onceEach, onceEach, 0, []])
+  expect([plain(await stored()), counted(await text(a), words), counted(await text(b), words), await conflict(a).count(), errors]).toEqual(['First line Lqa01zast d01z d02z d03z', onceEach, onceEach, 0, []])
 })
 
 const OWN_DROPS = [['it says the Delete is done', '"type":"done"', false], ['it is told to go', '"type":"go"', true]] as const
@@ -1022,7 +1033,7 @@ test('sbp restore caret: keys another person types at the end of the text while 
   expect([savedFirst + after(final), await text(a), await text(b), !!locked && savedFirst.length <= locked.at && locked.at < (locked.until ?? 0), await conflict(b).count(), errors]).toEqual([typed, final, final, true, 0, []])
 })
 
-test('sbp keep mine: keys held while a change from outside runs are in the conflict message, and Keep mine stores them after the words before, once each, and closes the message for good', async ({ site, open }) => {
+test('sbp keep mine: keys held while a change from outside that removed their paragraph runs are in the conflict message with why, Keep mine then offers only Use theirs and Copy, and Use theirs closes the message for good with no failed save', async ({ site, open }) => {
   const b = await open(site, { path: STATES })
   const errors = problems(b)
   await draftWith(b, 'warm')
@@ -1040,11 +1051,16 @@ test('sbp keep mine: keys held while a change from outside runs are in the confl
   await control({ set: { delay: 0 } })
   await typing
   await b.getByRole('button', { name: 'Keep mine' }).click()
+  await expect(copyOnly(b)).toBeVisible()
+  await expect(conflict(b)).toContainText('Changed outside the editor')
+  const buttons = (await conflict(b).getByRole('button').allTextContents()).map(name => name.trim())
+  const copy = await copied(b)
+  await b.getByRole('button', { name: 'Use theirs' }).click()
 
-  const kept = words.slice(0, shownAt)
-  await expect.poll(() => once(kept), { timeout: 20_000 }).toEqual(kept.map(() => 1))
   await b.waitForTimeout(3_000)
-  expect([shownAt > lockedAt, inOrder(plain(await stored()), kept.map(word => ` ${word}`)), await conflict(b).count(), errors]).toEqual([true, [], 0, []])
+  const heldKeys = words.slice(lockedAt, shownAt)
+  expect([shownAt > lockedAt, buttons, counted(copy, heldKeys), await text(b), await stored(), await conflict(b).count(), await fieldState(b).textContent(), errors]).toEqual([true, ['Use theirs', 'Copy'], heldKeys.map(() => 1), 'Written by the API', '<p>Written by the API</p>', 0, expect.not.stringContaining('error'), []])
+  await expectEditable(b)
 })
 
 test('themes publish with Edit live left on: the publisher typing after its own Publish, its first save making the draft, keeps one editor with the focus and every word once each and in order in the editor and the store', async ({ site, open }) => {

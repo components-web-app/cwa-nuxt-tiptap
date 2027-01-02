@@ -1,10 +1,11 @@
-// Gives a copy of a shared text as it would be with the keys held during a lock typed at this window's caret, and whether they changed it, and a shared text's words without their history.
+// Gives a copy of a shared text, keeping its items, as it would be with the keys held during a lock typed at this window's caret under the copy's own ID, and whether they changed it.
 import { Editor, getSchema } from '@tiptap/core'
 import type { Extensions } from '@tiptap/core'
 import { TextSelection } from '@tiptap/pm/state'
 import type { Node } from '@tiptap/pm/model'
-import { initProseMirrorDoc, prosemirrorToYDoc } from '@tiptap/y-tiptap'
+import { initProseMirrorDoc, updateYFragment } from '@tiptap/y-tiptap'
 import type * as Y from 'yjs'
+import { copyOf } from '../co-editing/copy'
 import { anchorsIn, positionsOf } from './anchors'
 import type { Anchors } from './anchors'
 import { parseOptions } from './extensions'
@@ -23,10 +24,6 @@ export function caretOf(editor: Pick<Editor, 'state'>): HeldCaret {
   return anchorsIn(editor.state, anchor, head) ?? { from: anchor, to: head }
 }
 
-export function bareWords(copy: Y.Doc, extensions: Extensions) {
-  return prosemirrorToYDoc(initProseMirrorDoc(copy.getXmlFragment(FRAGMENT), getSchema(extensions)).doc, FRAGMENT)
-}
-
 export function heldWords(copy: Y.Doc, caret: HeldCaret | undefined, keys: readonly KeyboardEvent[], extensions: Extensions) {
   if (!keys.length) {
     return { words: copy, typed: false }
@@ -41,7 +38,9 @@ export function heldWords(copy: Y.Doc, caret: HeldCaret | undefined, keys: reado
     scratch.view.dispatch(scratch.state.tr.setSelection(TextSelection.create(scratch.state.doc, clamp(anchor), clamp(head ?? anchor))))
     const before = scratch.state.doc
     pressAll(scratch.view, keys)
-    return { words: prosemirrorToYDoc(scratch.state.doc, FRAGMENT), typed: !before.eq(scratch.state.doc) }
+    const words = copyOf(copy)
+    words.transact(() => updateYFragment(words, words.getXmlFragment(FRAGMENT), scratch.state.doc, { mapping: new Map(), isOMark: new Map() }))
+    return { words, typed: !before.eq(scratch.state.doc) }
   }
   finally {
     scratch.destroy()

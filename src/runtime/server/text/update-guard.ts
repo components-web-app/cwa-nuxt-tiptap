@@ -1,4 +1,4 @@
-// Closes a join whose first message shows its doc lacks words the room already holds under its fresh editor ID, and takes a window's update, in the room or in a Keep mine, only if it applies whole in its own transaction: items only under the editor IDs its join's grants name as its own, none waiting for items the room lacks, for a later item of its own ID or in a ring across IDs, and deletes only of items the room holds or the update brings, with what it took kept on the connection for the typing it credits, and whether it came as the sync of a join, whose deletes name all the window knew of, not only its own.
+// Closes a join whose first message shows its doc lacks words the room already holds under its fresh editor ID, and takes a window's update into the room only if it applies whole in its own transaction: items only under the editor IDs its join's grants name as its own, none waiting for items the room lacks, for a later item of its own ID or in a ring across IDs, and deletes only of items the room holds or the update brings, with what it took kept on the connection for the typing it credits, and whether it came as the sync of a join, whose deletes name all the window knew of, not only its own.
 import * as Y from 'yjs'
 import type { Extension } from '@hocuspocus/server'
 import { closeError, SESSION_CLOSES } from '../hooks/closes'
@@ -78,7 +78,7 @@ export function acceptedIfWhole(doc: Y.Doc, update: Uint8Array): Accepted | unde
   return missing || inRing(waits) || deletesAhead ? undefined : { clients: [...new Set(structs.map(struct => struct.id.client))], deletes: ds, synced: false }
 }
 
-export function ownUpdate(doc: Y.Doc, update: Uint8Array, ids: ReadonlySet<number>): Accepted | undefined {
+function ownUpdate(doc: Y.Doc, update: Uint8Array, ids: ReadonlySet<number>): Accepted | undefined {
   const accepted = acceptedIfWhole(doc, update)
   return accepted?.clients.every(client => ids.has(client)) ? accepted : undefined
 }

@@ -7,8 +7,8 @@ import { ready } from '../../../../test/utils/ops-run'
 const entry = (username: string | null, agent?: string) => ({ user: username === null ? null : { username }, agent: agent ? { name: agent } : null })
 
 describe('notice', () => {
-  test('the notices read "Published by X", "Deleted by X", "Restored by X", "X kept their version", "Changed outside the editor (by X)"', () => {
-    expect((['publish', 'delete', 'restore', 'keep', 'outside'] as NoticeKind[]).map(kind => noticeOf(kind, 'Ann'))).toEqual(['Published by Ann', 'Deleted by Ann', 'Restored by Ann', 'Ann kept their version', 'Changed outside the editor (by Ann)'])
+  test('the notices read "Published by X", "Deleted by X", "Restored by X", "Changed outside the editor (by X)"', () => {
+    expect((['publish', 'delete', 'restore', 'outside'] as NoticeKind[]).map(kind => noticeOf(kind, 'Ann'))).toEqual(['Published by Ann', 'Deleted by Ann', 'Restored by Ann', 'Changed outside the editor (by Ann)'])
   })
 
   test('the name is the newest change-history entry\'s, a person\'s or an agent\'s, asked of the published IRI in the background', async () => {
@@ -47,7 +47,7 @@ describe('notice', () => {
   })
 
   test('no notice offers Undo', () => {
-    const kinds: NoticeKind[] = ['publish', 'delete', 'restore', 'keep', 'outside', 'refuse', 'gone']
+    const kinds: NoticeKind[] = ['publish', 'delete', 'restore', 'outside', 'refuse', 'gone']
 
     expect(kinds.flatMap(kind => [noticeOf(kind), noticeOf(kind, 'Ann')]).filter(notice => /undo/i.test(notice))).toEqual([])
   })

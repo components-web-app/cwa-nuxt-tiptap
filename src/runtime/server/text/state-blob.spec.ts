@@ -29,8 +29,8 @@ function signed(fields: Record<string, unknown>, secret = TEST_SECRET) {
   return JSON.stringify({ ...fields, signature: hmac(fields, secret) })
 }
 
-function signedWithDeletes({ deletes, ...fields }: Record<string, unknown>) {
-  return JSON.stringify({ ...fields, deletes, signature: hmac(fields), deletesSignature: hmac({ ...fields, deletes }) })
+function signedWithDeletes({ deletes, ran, ...fields }: Record<string, unknown>) {
+  return JSON.stringify({ ...fields, deletes, ran, signature: hmac(fields), ...(deletes !== undefined && { deletesSignature: hmac({ ...fields, deletes }) }), ...(ran !== undefined && { ranSignature: hmac({ ...fields, ran }) }) })
 }
 
 describe('the blob a version\'s row holds in its state', () => {
@@ -44,6 +44,31 @@ describe('the blob a version\'s row holds in its state', () => {
     const blob = blobOf(update('Hello'), { deletes: DELETES })
 
     expect(decode(encode(blob))).toEqual(blob)
+  })
+
+  test('holds what the last ops removed and the state their saves held, alone or beside Deletes, reads them back, and reads as no blob once they change', () => {
+    const ran = [{ ops: 3, saved: Y.encodeStateVector(new Map([[5, 3]])), removed: Y.encodeSnapshot(Y.emptySnapshot) }]
+    const alone = blobOf(update('Hello'), { ran })
+    const both = blobOf(update('Hello'), { deletes: DELETES, ran })
+    const state = JSON.parse(encode(alone))
+
+    expect([decode(encode(alone)), decode(encode(both)), decode(JSON.stringify({ ...state, ran: [{ ...state.ran[0], ops: 4 }] })), decode(JSON.stringify({ ...state, ran: [{ ops: 3, saved: 'AA==' }] }))]).toEqual([alone, both, undefined, undefined])
+  })
+
+  test('with Deletes and ops\' records, signs its Deletes as a server from before the records were kept does, and the records apart, so that server reads its Deletes', () => {
+    const ran = [{ ops: 3, saved: Y.encodeStateVector(new Map([[5, 3]])), removed: Y.encodeSnapshot(Y.emptySnapshot) }]
+    const { signature, deletesSignature, ranSignature, ran: records, ...rest } = JSON.parse(encode(blobOf(update('A'), { deletes: DELETES, ran })))
+    const { deletes, ...base } = rest
+
+    expect([deletes.length, records.length, signature, deletesSignature, ranSignature]).toEqual([2, 1, hmac(base), hmac(rest), hmac({ ...base, ran: records })])
+  })
+
+  test('with ops\' records but no signature over them, as after a server from before they were kept, reads back without them', () => {
+    const ran = [{ ops: 3, saved: Y.encodeStateVector(new Map([[5, 3]])), removed: Y.encodeSnapshot(Y.emptySnapshot) }]
+    const blob = blobOf(update('Hello'), { deletes: DELETES })
+    const { ranSignature: _, ...unsigned } = JSON.parse(encode({ ...blob, ran }))
+
+    expect(decode(JSON.stringify(unsigned))).toEqual(blob)
   })
 
   test('with no Deletes, holds no field for them and is signed as a blob from before they were kept, which reads back as one', () => {
@@ -65,7 +90,7 @@ describe('the blob a version\'s row holds in its state', () => {
   })
 
   test('a blob of the form these tests build with Deletes reads back, so each refusal below is for its one fault', () => {
-    expect(decode(signedWithDeletes({ ...FIELDS, deletes: [{ ops: 1, opId: 'op-1', saved: 'AQI=', removed: 'AwQ=' }, { ops: 2, opId: 'op-2', undone: true }] }))).toEqual({ ...FIELDS, y: new Uint8Array([0, 0]), deletes: [{ ops: 1, opId: 'op-1', saved: new Uint8Array([1, 2]), removed: new Uint8Array([3, 4]) }, { ops: 2, opId: 'op-2', undone: true }] })
+    expect(decode(signedWithDeletes({ ...FIELDS, deletes: [{ ops: 1, opId: 'op-1', saved: 'AQI=', removed: 'AwQ=' }, { ops: 2, opId: 'op-2', undone: true }], ran: [{ ops: 3, saved: 'AQI=', removed: 'AwQ=' }] }))).toEqual({ ...FIELDS, y: new Uint8Array([0, 0]), deletes: [{ ops: 1, opId: 'op-1', saved: new Uint8Array([1, 2]), removed: new Uint8Array([3, 4]) }, { ops: 2, opId: 'op-2', undone: true }], ran: [{ ops: 3, saved: new Uint8Array([1, 2]), removed: new Uint8Array([3, 4]) }] })
   })
 
   test('holds nothing else beside its signature, so nothing in it can lock a text', () => {
@@ -142,6 +167,10 @@ describe('the blob a version\'s row holds in its state', () => {
     ['no server', signed({ ...FIELDS, server: undefined })],
     ['a negative term', signed({ ...FIELDS, term: -1 })],
     ['an op count that is not whole', signed({ ...FIELDS, ops: 1.5 })],
+    ['ops\' records that are not a list', signedWithDeletes({ ...FIELDS, ran: { ops: 1, saved: 'AQI=', removed: 'AwQ=' } })],
+    ['an op\'s record whose op count is text', signedWithDeletes({ ...FIELDS, ran: [{ ops: '1', saved: 'AQI=', removed: 'AwQ=' }] })],
+    ['an op\'s record whose saved state is not base64', signedWithDeletes({ ...FIELDS, ran: [{ ops: 1, saved: 'not base64!', removed: 'AwQ=' }] })],
+    ['an op\'s record whose removed words are not base64', signedWithDeletes({ ...FIELDS, ran: [{ ops: 1, saved: 'AQI=', removed: 'not base64!' }] })],
     ['Deletes that are not a list', signedWithDeletes({ ...FIELDS, deletes: { ops: 1, opId: 'op-1' } })],
     ['a Delete with no op ID', signedWithDeletes({ ...FIELDS, deletes: [{ ops: 1 }] })],
     ['a Delete whose op count is text', signedWithDeletes({ ...FIELDS, deletes: [{ ops: '1', opId: 'op-1' }] })],

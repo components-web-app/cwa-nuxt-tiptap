@@ -1,8 +1,8 @@
-// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one until a join is let in, which clears the refusal from its saver, and asking again more slowly while it can't be had, each slower wait up to half as long again by its own draw, and saying the server can't be reached after 20 s of that, cleared from its saver once it is reached, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under and, while there is room, of the one its editor still types under, and then of those every own update its messages show, run or hold was typed under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, ending a join that goes 20 s without it and joining again, locks and unlocks with each op, judges a Keep mine by the text its unlock left before the keys held through it go in, takes no notice or Delete from an op its tab started, checks its words at an unlock whose lock never came without unlocking anything, and shows the conflict message when a change lost a window's own words or the room would not take them, or, in place of putting them in, when keys held through a Delete type something, with the text they were typed onto, and, after a Delete, at its unlock or one learned of only at a rejoin, only its own changes go in by Keep mine, so a deleted draft never comes back, and leaves the field saying it was refused or can't reach the server when a message closes, the latter until it is reached again.
+// A field's session on its text: asks the server for an editor ID before each join, read-only if it is refused one until a join is let in, which clears the refusal from its saver, and asking again more slowly while it can't be had, each slower wait up to half as long again by its own draw, and saying the server can't be reached after 20 s of that, cleared from its saver once it is reached, and joins its room under that ID naming the grants of the newest IDs its unsaved words were typed under and, while there is room, of the one its editor still types under, and then of those every own update its messages show, run or hold was typed under, follows its name and whether it is edited alone, rejoins after any end through the fence, holds typing from each build until the owner's hello for that join, asked naming the ops it last saw, ending a join that goes 20 s without it and joining again, locks and unlocks with each op, puts a Keep mine's words back as the window's own typing under the IDs its join names, at once or, while locked or waiting for a hello, at the unlock, each chosen meanwhile in turn, before the keys held through it go in, showing its message again with Copy and Use theirs only when they can't go in there or the text's history was rebuilt, and in place of the window's own message, with Copy only, when the window is refused first, takes no notice or Delete from an op its tab started, checks its words at an unlock whose lock never came without unlocking anything, taking a Delete's heard while a rejoin waits as a Delete, and shows the conflict message when a change lost a window's own words or the room would not take them, or, in place of putting them in, when keys held through a Delete type something, and, after a Delete, at its unlock or one learned of only at a rejoin, only its own changes go in by Keep mine, so a deleted draft never comes back, and leaves the field saying it was refused or can't reach the server when a message closes, the latter until it is reached again.
 import { ref, shallowRef, watch } from 'vue'
 import { WebSocketStatus } from '@hocuspocus/provider'
 import * as Y from 'yjs'
-import type { TextSession, TextSessionDeps } from './contracts'
+import type { Conflict, LockPorts, TextSession, TextSessionDeps } from './contracts'
 import { afterOp, afterUnheld } from './after-op'
 import { useConflict } from './conflict'
 import type { Offer } from './conflict'
@@ -14,10 +14,12 @@ import { awaitHello } from './greeting'
 import { heldOpen } from './held-open'
 import { openJoin } from './join'
 import type { JoinHandlers, OpenJoin } from './join'
+import { keepInto, keysErasing, shownLost } from './keep-onto'
+import type { Fits, Keeping } from './keep-onto'
 import { requestLadder } from './ladder'
 import { writtenUnder } from './own-changes'
 import { windowLock } from './lock'
-import { encodeMessage, MISSED_AN_OP } from './protocol'
+import { encodeMessage } from './protocol'
 import type { Messages } from './protocol'
 import { serverSaves } from './saves'
 import { MAX_EDITOR_IDS, pairOf } from './shared-text'
@@ -48,8 +50,19 @@ function fromOthers(message: ToWindow): ToWindow {
 export function useTextSession(deps: TextSessionDeps): TextSession {
   const random = deps.random ?? Math.random
   let deletedBy: { notice?: string } | undefined
-  let lastDeleted: string | undefined
-  const greeting = awaitHello({ ports: deps.ports, ms: 2 * JOIN_MS, shownAfter: HELLO_MS, unreachable: on => handlers.unreachable(on), expired: join => (join as OpenJoin).end('expired'), takes: askedHeld })
+  const due: Offer[] = []
+  const unlocking: LockPorts = {
+    lockInput: () => deps.ports.lockInput(),
+    held: keysErasing(copy => deps.ports.held(copy)),
+    keep: put => deps.ports.keep(put),
+    unlockInput(replay) {
+      keepDue()
+      deps.ports.unlockInput(replay)
+    },
+    clearUndo: () => deps.ports.clearUndo(),
+    focused: () => deps.ports.focused(),
+  }
+  const greeting = awaitHello({ ports: unlocking, ms: 2 * JOIN_MS, shownAfter: HELLO_MS, unreachable: on => handlers.unreachable(on), expired: join => (join as OpenJoin).end('expired'), takes: askedHeld })
   const ports = greeting.ports
   const joined = shallowRef<OpenJoin>()
   const locked = ref(false)
@@ -62,22 +75,13 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
   const send = (join: OpenJoin, message: Messages['fromWindow']) => join.provider.sendStateless(encodeMessage('fromWindow', message))
   const held = heldOpen({ saves: () => saves, open: on => openJoin(deps.name(), genOf(deps.name()), deps.baseURL, on), joining: () => !!joined.value || !!rejoining })
   const saves = serverSaves({ saver: deps.saver, provider: () => (joined.value?.synced ? joined.value.provider : undefined) ?? held.provider(), reach: held.ask })
-  const conflicts = useConflict({
-    saver: deps.saver,
-    room: () => joined.value && { name: joined.value.name, seen: () => Y.encodeSnapshot(Y.snapshot(joined.value!.doc)), send: message => send(joined.value!, message) },
-    copy: deps.copy ?? (text => navigator.clipboard?.writeText(text)),
-    tookTheirs,
-    started: opId => ladder.begin(`start:${opId}`),
-    ops: () => fence.ops(),
-    bare: deps.ports.bare,
-    rework: words => fence.rework(words, lastDeleted),
-    settled: opId => ladder.end(`start:${opId}`),
-    cleared: statusBack,
-  })
+  const conflicts = useConflict({ saver: deps.saver, copy: deps.copy ?? (text => navigator.clipboard?.writeText(text)), tookTheirs, keep })
+  const show = (shown: Conflict, words: Y.Doc, { lost, own, erased }: Pick<Offer, 'lost' | 'own' | 'erased'> = {}) => conflicts.show(shown, words, { ...(lost && { lost }), ...(own && { own }), ...(erased && { erased }), gen: genOf(deps.name()) })
   const fence = useFence({ deps: { textOf: deps.textOf, ports, build: (join, focus) => {
     deps.build(join, focus)
     greeting.built(join)
-  } }, show: conflicts.show, notice: text => notice.value = text, release, lockedOn: join => !!locks.get(join)?.current.value, keeps: { any: conflicts.keeping, rejoined: doc => conflicts.rejoined(deps.textOf(doc)) }, deleted: deletedWith, deletion: { by: () => deletedBy, taken: () => deletedBy = undefined } })
+  } }, show, notice: text => notice.value = text, release, lockedOn: join => !!locks.get(join)?.current.value, deleted: deletedWith, deletion: { by: () => deletedBy, taken: () => deletedBy = undefined } })
+  const named = new WeakMap<OpenJoin, () => number[]>()
   let wanted = false
   let refusalShown = false
   let unreachableShown = false
@@ -94,15 +98,34 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
       return false
     }
     const copy = copyOf(built.doc)
-    const onto = Y.encodeSnapshot(Y.snapshot(copy))
-    const { text, words, typed } = deps.ports.held(copy)
-    typed && conflicts.show({ text, ...(asking.notice && { notice: asking.notice }) }, words, { onto })
+    const { lost } = shownLost(copy, Y.createDeleteSet())
+    const { text, words, typed, erased } = unlocking.held(copy)
+    typed && show({ text, ...(asking.notice && { notice: asking.notice }) }, words, { lost, ...(erased && { erased }) })
     return typed
   }
 
   function deletedWith(by: string | undefined) {
     deletedBy = { notice: by }
-    lastDeleted = by
+  }
+
+  function keep(offer: Offer) {
+    due.push(offer)
+    keepDue()
+  }
+
+  function keepDue() {
+    const join = joined.value
+    if (!due.length || !join?.synced || join !== fence.built() || locked.value || greeting.waiting()) {
+      return
+    }
+    const failed = due.splice(0).filter(offer => !keepOne(join, offer))
+    failed.length && conflicts.unplaced(failed)
+  }
+
+  function keepOne(join: OpenJoin, offer: Offer) {
+    const keeping: Keeping | undefined = offer.lost && offer.gen === join.gen ? { words: offer.words, lost: offer.lost, ...(offer.own && { own: offer.own }), ...(offer.erased && { erased: offer.erased }) } : undefined
+    const typed = (fits: Fits) => !!keeping && keepInto(join.doc, keeping, { fits, named: new Set(named.get(join)?.() ?? []) })
+    return ports.keep(typed)
   }
 
   function deleting(unlock: Unlock) {
@@ -124,7 +147,8 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
       if (join === joined.value) {
         refusalShown && letBackIn()
         saves.joined()
-        send(join, { type: 'hello' })
+        const after = fence.seenOps()
+        send(join, { type: 'hello', ...(after !== undefined && { after }) })
         fence.synced(join)
       }
     },
@@ -138,7 +162,6 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
           notice.value = undefined
           locked.value = true
           ladder.begin('locked')
-          conflicts.locked(message.opId)
           return locks.get(join)!.heard(message.opId)
         case 'unlock':
           return locks.get(join)!.unlock(message)
@@ -150,11 +173,6 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
         case 'lineage':
           noteGen(join.text, message.gen)
           return join.end('lineage')
-        case 'go':
-          return ladder.end(`start:${message.opId}`)
-        case 'fail':
-          ladder.end(`start:${message.opId}`)
-          return conflicts.failed(message.opId, message.reason === MISSED_AN_OP ? notice.value : undefined, message.reason)
       }
     },
     payload: (join, payload) => join === joined.value ? saves.heard(payload) : held.heard(join, payload),
@@ -174,7 +192,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
         return refuse()
       }
       if (reason === 'unapplied') {
-        built?.own.pastBase(fence.base() ?? EMPTY) && conflicts.show({ text: deps.textOf(built.doc) }, built.doc)
+        built?.own.pastBase(fence.base() ?? EMPTY) && show({ text: deps.textOf(built.doc) }, built.doc, shownLost(built.doc, Y.createDeleteSet()))
         fence.carry()
         return rejoinAfter(true, locked.value)
       }
@@ -224,7 +242,13 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     refused.value = true
     refusalShown = true
     deps.saver().failed(REFUSED_MESSAGE)
-    built?.own.pastBase(fence.base() ?? EMPTY) && conflicts.show({ text: deps.textOf(built.doc), copyOnly: true }, built.doc)
+    const kept = due.splice(0)
+    if (kept.length) {
+      kept.forEach(offer => show({ text: offer.shown.text, copyOnly: true }, offer.words))
+    }
+    else {
+      built?.own.pastBase(fence.base() ?? EMPTY) && show({ text: deps.textOf(built.doc), copyOnly: true }, built.doc)
+    }
     release(false)
   }
 
@@ -289,7 +313,10 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
   function joinAs(text: string, gen: number, issued: IdAnswer, wasLocked: boolean) {
     keepGrant(issued.user, issued.clientId, pairOf(issued))
     fence.meet(text, issued.user)
-    const next = openJoin(text, gen, deps.baseURL, handlers, issued, () => namedIds().flatMap(id => grantOf(issued.user, id) ?? []))
+    let names: number[] | undefined
+    const naming = () => names ??= [issued.clientId, ...namedIds().filter(id => grantOf(issued.user, id))]
+    const next = openJoin(text, gen, deps.baseURL, handlers, issued, () => naming().flatMap(id => grantOf(issued.user, id) ?? []))
+    named.set(next, naming)
     locks.set(next, windowLock({
       doc: next.doc,
       ports,
@@ -310,7 +337,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
   function namedIds() {
     const built = fence.built()
     const written = built ? writtenUnder(built.own, built.doc, fence.base()) : []
-    const kept = conflicts.ownIds().filter(id => !written.includes(id))
+    const kept = conflicts.ownIds(due).filter(id => !written.includes(id))
     return [...written, ...kept].slice(0, MAX_EDITOR_IDS - 1)
   }
 
@@ -319,7 +346,6 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
   }
 
   function afterUnlock(join: OpenJoin, unlock: Unlock, copy: Y.Doc, also: readonly OpChange[]) {
-    ladder.end(`start:${unlock.opId}`)
     deleting(unlock)
     fence.saw(unlock)
     if (fence.unlocked(join, unlock, also)) {
@@ -328,7 +354,6 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     fence.saved(unlock.base)
     locked.value = false
     ladder.end('locked')
-    const kept = deps.textOf(join.doc)
     let offer: Offer | undefined
     const ownOnly = () => {
       offer = fence.offer({ last: copy, fresh: roomAt(join.doc, unlock), own: join.own, ops: [...also, opChangeOf(unlock)], held: true, notice: unlock.notice })
@@ -337,22 +362,19 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     const shown = afterOp({ copy, own: join.own, changed: unlock.changed, sv: unlock.sv, edit: unlock.edit, base: unlock.base, prior: unlock.prior, takeOut: unlock.takeOut, also, ports, ...(unlock.notice && { notice: unlock.notice }), ...(unlock.deleted && { instead: ownOnly }) })
     fence.checked()
     if (offer) {
-      conflicts.show(offer.shown, offer.words, offer)
+      show(offer.shown, offer.words, offer)
     }
     else {
-      shown ? conflicts.show(shown.conflict, shown.words) : notice.value = unlock.notice
+      shown ? show(shown.conflict, shown.words, shown) : notice.value = unlock.notice
     }
-    conflicts.unlocked(unlock.opId, kept)
   }
 
   function checkUnheld(join: OpenJoin, unlock: Unlock, copy: Y.Doc) {
-    ladder.end(`start:${unlock.opId}`)
-    if (fence.unheld(join, unlock)) {
+    if (fence.unheld(join, unlock, () => deleting(unlock))) {
       return
     }
     const shown = afterUnheld({ copy, own: join.own, changed: unlock.changed, edit: unlock.edit, base: unlock.base, prior: unlock.prior, takeOut: unlock.takeOut, ports, ...(unlock.notice && { notice: unlock.notice }) })
-    shown && conflicts.show(shown.conflict, shown.words)
-    conflicts.unlocked(unlock.opId, deps.textOf(join.doc))
+    shown && show(shown.conflict, shown.words, shown)
   }
 
   function leave(reason: 'alone' | 'unmount') {
@@ -377,7 +399,6 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     locked,
     awaiting: greeting.awaiting,
     conflict: conflicts.conflict,
-    keeping: conflicts.running,
     notice,
     refused,
     gone,
@@ -387,6 +408,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
       wanted = true
       if (refused.value) {
         refused.value = false
+        due.length = 0
         conflicts.drop()
         fence.carry()
       }
@@ -395,6 +417,7 @@ export function useTextSession(deps: TextSessionDeps): TextSession {
     disconnect() {
       wanted = false
       leave('unmount')
+      due.length = 0
       conflicts.drop()
       ladder.clear()
       release(false)

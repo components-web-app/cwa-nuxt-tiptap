@@ -12,7 +12,7 @@ import type { OwningServer } from '../../src/runtime/server/owner/server'
 import type { OwnerHooks } from '../../src/runtime/server/owner/owner'
 import type { CloseWhy, RelayHooks } from '../../src/runtime/server/relay/relay'
 import type { ApiFetch, ApiRequest, ApiResponse } from '../../src/runtime/server/owner/ports'
-import type { DeletedAt, Messages } from '../../src/runtime/co-editing/protocol'
+import type { DeletedAt, Messages, OpRan } from '../../src/runtime/co-editing/protocol'
 import { createFakeRedis } from './fake-redis'
 import { createFakeClock, settled } from './fake-clock'
 import { bodyOf, createFakeCwaApi, userOf } from './fake-cwa-api'
@@ -24,7 +24,7 @@ export const SITE = 'example.com'
 export const API_URL = 'https://api.example.com'
 export const LIVE = '/_api/component/html_contents/1'
 
-export interface Call { server: string, url: string, request: ApiRequest, sent: unknown, response?: ApiResponse, at: number }
+export interface Call { server: string, url: string, request: ApiRequest, sent: unknown, response?: ApiResponse, at: number, settled?: boolean }
 
 type Fault = 'lost' | 'hang' | 'lands-late' | number | { delay: number, landsAt?: number, status?: number } | ((call: Call) => ApiResponse | undefined)
 
@@ -63,8 +63,13 @@ export function paragraphs(doc: Y.Doc) {
   return doc.getXmlFragment(FIELD)
 }
 
-export function typeInto(doc: Y.Doc, word: string) {
+export function typeInto(doc: Y.Doc, word: string, after?: { block: number, index: number }) {
   const fragment = paragraphs(doc)
+  const into = after && (fragment.get(after.block) as Y.XmlElement | undefined)?.get(0)
+  if (after && into instanceof Y.XmlText) {
+    doc.transact(() => into.insert(after.index, ` ${word}`))
+    return
+  }
   doc.transact(() => {
     let last = fragment.get(fragment.length - 1) as Y.XmlElement | undefined
     if (!last) {
@@ -86,14 +91,15 @@ export function eraseFrom(doc: Y.Doc, count: number) {
   line && line.length && doc.transact(() => line.delete(Math.max(0, line.length - count), Math.min(count, line.length)))
 }
 
-export function rowFor(words: string[], { gen = 0, term = 1, lineage = 'l-1', server = 'old', ops = 0, deletes, version = 3, signedWith = blobs }: { gen?: number, term?: number, lineage?: string, server?: string, ops?: number, deletes?: DeletedAt[], version?: number, signedWith?: TextBlobs } = {}) {
+export function rowFor(words: string[], { gen = 0, term = 1, lineage = 'l-1', server = 'old', ops = 0, deletes, ran, version = 3, signedWith = blobs }: { gen?: number, term?: number, lineage?: string, server?: string, ops?: number, deletes?: DeletedAt[], ran?: OpRan[], version?: number, signedWith?: TextBlobs } = {}) {
   const doc = new Y.Doc()
   words.forEach(word => typeInto(doc, word))
   const htmlHash = texts.hash(texts.toHtml(doc))
-  return { state: signedWith.encode({ y: Y.encodeStateAsUpdate(doc), gen, lineage, term, server, ops, deletes }, htmlHash), htmlHash, version }
+  return { state: signedWith.encode({ y: Y.encodeStateAsUpdate(doc), gen, lineage, term, server, ops, deletes, ran }, htmlHash), htmlHash, version }
 }
 
-export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () => ({}), relayHooks = () => ({}), unsigned = false, ...options }: FakeApiOptions & { servers?: string[], hooks?: (server: string) => OwnerHooks, relayHooks?: (server: string) => RelayHooks, unsigned?: boolean } = {}) {
+export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () => ({}), relayHooks = () => ({}), unsigned = false, stored, ...options }: FakeApiOptions & { servers?: string[], hooks?: (server: string) => OwnerHooks, relayHooks?: (server: string) => RelayHooks, unsigned?: boolean, stored?: (html: string) => string } = {}) {
+  const siteTexts = stored ? createTexts([{ toStoredHtml: stored }]) : texts
   const redis = createFakeRedis()
   const clock = createFakeClock(redis)
   const fake = createFakeCwaApi({ iri: LIVE, publishable: false, ...options })
@@ -150,6 +156,13 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
     }
     const call: Call = { server, url, request: { ...request, body: bodyOf(request.body) }, sent: request.body, at: clock.now() }
     calls.push(call)
+    const reply = replyTo(call)
+    const settled = () => call.settled = true
+    reply instanceof Promise ? reply.then(settled, settled) : settled()
+    return reply
+  }
+
+  function replyTo(call: Call): ApiResponse | Promise<ApiResponse> {
     const at = faults.findIndex(({ when }) => when(call))
     const fault = at >= 0 ? faults[at]!.fault : undefined
     if (at >= 0 && --faults[at]!.times <= 0) {
@@ -191,7 +204,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
     const owning = await createOwningServer({ site: SITE, server: name, redis: clients[0], subscriber: clients[1], clock: clock.for(name), apiUrl: API_URL, fetch: fetchOf(name), ...(!unsigned && { contributorsKey: createPrivateKey(BUNDLE_PRIVATE_KEY) }), openRoom: async (room: string) => {
       await site.opening(name)
       return rooms.open(room)
-    }, texts, blobs: siteBlobs, origin: { source: 'local' }, lone: false, connectionOf, ownerHooks: () => hooks(name), relayHooks: relayHooks(name), windows })
+    }, texts: siteTexts, blobs: siteBlobs, origin: { source: 'local' }, lone: false, connectionOf, ownerHooks: () => hooks(name), relayHooks: relayHooks(name), windows })
     servers.set(name, { owning, rooms, clients: [...clients, { quit: rooms.close }] })
   }
 
@@ -205,7 +218,7 @@ export async function createOwnerSite({ servers: names = ['a', 'b'], hooks = () 
     fake,
     api: fake.api,
     text,
-    texts,
+    texts: siteTexts,
     calls,
     writes: () => calls.filter(({ request }) => request.method !== 'GET'),
     fault(when: (call: Call) => boolean, fault: Fault, times = 1) {

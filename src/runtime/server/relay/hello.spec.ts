@@ -24,6 +24,17 @@ describe('a window\'s hello', () => {
     expect(world.of('ask').map(({ server, conn, room }) => ({ server, conn, room }))).toEqual([{ server: 'a', conn: alice.id, room: alice.room }])
   })
 
+  test('naming the ops its window saw, is asked of the owner naming them too, and one naming none names none', async () => {
+    const world = await createRelayWorld()
+    const alice = await world.open()
+
+    alice.send({ type: 'hello', after: 4 })
+    alice.send({ type: 'hello' })
+    await world.advance(0)
+
+    expect(world.of('ask').map(ask => 'after' in ask ? ask.after : 'none')).toEqual([4, 'none'])
+  })
+
   test('sent while its join is still being let in, as once it has synced before the relay holds it, is asked once it is in', async () => {
     const world = await createRelayWorld()
     await world.open()
@@ -47,16 +58,17 @@ describe('a window\'s hello', () => {
     expect([alice.told('hello'), bob.told('hello')]).toEqual([[{ type: 'hello', gen: 0, ops: 4, base: BASE, notice: 'Published by Ann' }], []])
   })
 
-  test('the owner\'s answer passes on the latest Deletes that deleted the draft and which op left the notice', async () => {
+  test('the owner\'s answer passes on the latest Deletes that deleted the draft, what each recent op removed and which op left the notice', async () => {
     const world = await createRelayWorld()
     const alice = await world.open()
     alice.send({ type: 'hello' })
     await world.advance(0)
     const [ask] = world.of('ask')
 
-    await world.say({ type: 'hello', id: ask!.id, gen: 0, ops: 4, base: BASE, holds: HOLDS, notice: 'Published by Ann', noticeOp: 'op-4', deletes: [{ ops: 3, opId: 'op-3', notice: 'Deleted by Bob' }] }, 7)
+    const ran = [{ ops: 4, saved: BASE, removed: HOLDS }]
+    await world.say({ type: 'hello', id: ask!.id, gen: 0, ops: 4, base: BASE, holds: HOLDS, notice: 'Published by Ann', noticeOp: 'op-4', deletes: [{ ops: 3, opId: 'op-3', notice: 'Deleted by Bob' }], ran }, 7)
 
-    expect(alice.told('hello')).toEqual([{ type: 'hello', gen: 0, ops: 4, base: BASE, notice: 'Published by Ann', noticeOp: 'op-4', deletes: [{ ops: 3, opId: 'op-3', notice: 'Deleted by Bob' }] }])
+    expect(alice.told('hello')).toEqual([{ type: 'hello', gen: 0, ops: 4, base: BASE, notice: 'Published by Ann', noticeOp: 'op-4', deletes: [{ ops: 3, opId: 'op-3', notice: 'Deleted by Bob' }], ran }])
   })
 
   test('an answer to an ask from another server, or one already answered, is told to nobody', async () => {

@@ -815,24 +815,6 @@ describe('a window\'s update, on the site\'s Hocuspocus', { timeout: 20_000 }, (
 
     expect([mine.document.clientID, room(world).store.clients.has(wide), at.item?.client, Y.decodeRelativePosition(Y.encodeRelativePosition(at)).item?.client, index, mine.closedWith]).toEqual([wide, true, wide, wide, 8, undefined])
   })
-
-  test('Keep mine puts back words typed under editor IDs the server never issued, as the server\'s own edit', async () => {
-    const world = await start()
-    const window = await world.open('session=a')
-    await world.synced(window)
-    window.on('stateless', ({ payload }: { payload: string }) => {
-      const message = JSON.parse(payload) as { type?: string, opId?: string }
-      message.type === 'lock' && window.sendStateless(encodeMessage('fromWindow', { type: 'locked', opId: message.opId!, seen: Y.encodeSnapshot(Y.snapshot(window.document)), sv: Y.encodeStateVector(window.document) }))
-    })
-    const mine = copyAs(4_000_000_001, window.document)
-    words(mine).insert(0, 'kept ')
-
-    window.sendStateless(encodeMessage('fromWindow', { type: 'start', opId: 'op-1', op: { kind: 'keep', room: roomOf(LIVE), update: Y.encodeStateAsUpdate(mine), seen: Y.encodeSnapshot(Y.snapshot(window.document)) } }))
-    await until(() => window.told.some(message => message.type === 'unlock'))
-    await until(() => world.stored() === '<p>kept Start</p>')
-
-    expect([window.closedWith, html(window.document)]).toEqual([undefined, '<p>kept Start</p>'])
-  })
 })
 
 describe('a window\'s caret, on the site\'s Hocuspocus', { timeout: 20_000 }, () => {

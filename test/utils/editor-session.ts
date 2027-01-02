@@ -1,4 +1,4 @@
-// A stand-in for co-editing's useTextSession, as contracts.ts gives it to the editor: rooms by name, joins on fresh copies that sync with their room, each under the editor ID the test gives or a random one, input held from each build until a hello the test can time or give as the editor is built, a step the test gives run as each build is made, and the lock, conflict and notices driven by the test.
+// A stand-in for co-editing's useTextSession, as contracts.ts gives it to the editor: rooms by name, joins on fresh copies that sync with their room, each under the editor ID the test gives or a random one, input held from each build until a hello the test can time or give as the editor is built, a step the test gives run as each build is made, the lock, conflict and notices driven by the test, and an unlock that can show the own words it removed through co-editing's own conflict message, whose Keep mine puts them back through the editor's port.
 import { ref, shallowRef, watch } from 'vue'
 import { vi } from 'vitest'
 import * as Y from 'yjs'
@@ -7,6 +7,10 @@ import { createDocument, getSchema } from '@tiptap/core'
 import { prosemirrorToYXmlFragment, yXmlFragmentToProseMirrorRootNode } from '@tiptap/y-tiptap'
 import { parseOptions, textExtensions } from '../../src/runtime/tiptap/extensions'
 import type { Conflict, Join, JoinEnd, TextSession, TextSessionDeps } from '../../src/runtime/co-editing/contracts'
+import { useConflict } from '../../src/runtime/co-editing/conflict'
+import type { Offer } from '../../src/runtime/co-editing/conflict'
+import { overlap, rangesOf } from '../../src/runtime/co-editing/delete-sets'
+import { keepInto, shownLost } from '../../src/runtime/co-editing/keep-onto'
 
 export const FRAGMENT = 'default'
 const schema = getSchema(textExtensions(true))
@@ -22,6 +26,7 @@ export interface Unlock {
   replay?: boolean
   notice?: string
   conflict?: (join: FakeJoin, copy: Y.Doc) => Conflict
+  lost?: boolean
 }
 
 export interface FakeSession {
@@ -46,7 +51,7 @@ const clientIds: number[] = []
 function roomOf(name: string) {
   let room = rooms.get(name)
   if (!room) {
-    const made = new Y.Doc()
+    const made = new Y.Doc({ gc: false })
     prosemirrorToYXmlFragment(createDocument(seeds[name] ?? '', schema, parseOptions), made.getXmlFragment(FRAGMENT))
     rooms.set(name, made)
     room = made
@@ -71,18 +76,33 @@ function replaceRoom(room: Y.Doc, html: string) {
   }, ELSEWHERE)
 }
 
+function lostIn(copy: Y.Doc, live: Y.Doc) {
+  const typed = Y.createDeleteSet()
+  rangesOf(typed).set(live.clientID, [{ clock: 0, len: Y.getState(copy.store, live.clientID) }])
+  const lost = overlap(typed, Y.snapshot(live).ds)
+  return lost.clients.size ? shownLost(copy, lost) : undefined
+}
+
 function startSession(deps: TextSessionDeps): TextSession {
   const joined = shallowRef<FakeJoin>()
+  const typists = new Set<number>()
+  const keep = (offer: Offer) => {
+    const doc = joined.value?.doc
+    const put = (fits: Parameters<typeof keepInto>[2]['fits']) => !!doc && !!offer.lost && keepInto(doc, { words: offer.words, lost: offer.lost, ...(offer.own && { own: offer.own }), ...(offer.erased && { erased: offer.erased }) }, { fits, named: typists })
+    deps.ports.keep(put) || conflicts.unplaced([offer])
+  }
+  const conflicts = useConflict({ saver: deps.saver, copy: () => {}, tookTheirs: () => {}, keep })
   let connected = false
   let stop: (() => void) | undefined
 
   function join() {
     const name = deps.name()
     const room = roomOf(name)
-    const doc = new Y.Doc()
+    const doc = new Y.Doc({ gc: false })
     const remote = Symbol('room')
     Y.applyUpdate(doc, Y.encodeStateAsUpdate(room), remote)
     clientIds.length && (doc.clientID = clientIds.shift()!)
+    typists.add(doc.clientID)
     const toRoom = (update: Uint8Array, origin: unknown) => origin !== remote && Y.applyUpdate(room, update, doc)
     const fromRoom = (update: Uint8Array, origin: unknown) => origin !== doc && Y.applyUpdate(doc, update, remote)
     doc.on('update', toRoom)
@@ -131,8 +151,7 @@ function startSession(deps: TextSessionDeps): TextSession {
     joined,
     locked: ref(false),
     awaiting: ref(false),
-    conflict: shallowRef(),
-    keeping: ref(false),
+    conflict: conflicts.conflict,
     notice: ref(),
     refused: ref(false),
     gone: ref(false),
@@ -157,8 +176,8 @@ function startSession(deps: TextSessionDeps): TextSession {
       stop?.()
       fake.joins.forEach(made => made.end('unmount'))
     }),
-    keepMine: vi.fn(async () => {}),
-    useTheirs: vi.fn(),
+    keepMine: vi.fn(conflicts.keepMine),
+    useTheirs: vi.fn(conflicts.useTheirs),
     copy: vi.fn(async () => {}),
     flush: vi.fn(async () => false as const),
   }
@@ -173,16 +192,18 @@ function startSession(deps: TextSessionDeps): TextSession {
       deps.ports.lockInput()
       session.locked.value = true
     },
-    unlock({ edit, replay = true, notice, conflict } = {}) {
+    unlock({ edit, replay = true, notice, conflict, lost } = {}) {
       const on = joined.value
-      const copy = new Y.Doc()
+      const copy = new Y.Doc({ gc: false })
       on && Y.applyUpdate(copy, Y.encodeStateAsUpdate(on.doc))
       on && edit?.(roomOf(on.name))
       session.locked.value = false
       deps.ports.clearUndo()
       const shown = on && conflict?.(on, copy)
       shown && (session.conflict.value = shown)
-      deps.ports.unlockInput(replay && !shown)
+      const removed = on && lost ? lostIn(copy, on.doc) : undefined
+      removed && conflicts.show({ text: textOf(removed.words), ...(notice && { notice }) }, removed.words, removed)
+      deps.ports.unlockInput(replay && !shown && !removed)
       session.notice.value = notice
     },
     drop() {

@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'vitest'
 import * as Y from 'yjs'
-import { applyUnlock, deleteDraft, docOf, DRAFT, LIVE, restore, ROOM, texts } from '../../../../../test/utils/ops-core'
+import { applyUnlock, deleteDraft, docOf, DRAFT, LIVE, publish, restore, texts } from '../../../../../test/utils/ops-core'
 import type { OpsWorld } from '../../../../../test/utils/ops-core'
 import { ready } from '../../../../../test/utils/ops-run'
-import { minus } from '../../../co-editing/delete-sets'
+import { minus, rangesOf } from '../../../co-editing/delete-sets'
 
 function onDraft() {
   const made = ready({ draft: DRAFT, html: '<p>Draft words</p>', servers: ['a', 'b'] })
@@ -314,15 +314,6 @@ describe('restore', () => {
     expect([world.html(), applyUnlock(world.peers.get('b')!.doc, unlocked()!), world.room.target.version, unlocked()?.notice]).toEqual(['<p>Earlier</p>', '<p>Earlier</p>', 2, 'Restored by Ann'])
   })
 
-  test('its edit is credited to nobody, though an admin started it', async () => {
-    const { world } = ready({ servers: ['a', 'b'] })
-    restoring(world, LIVE)
-    world.start(restore(), { user: '/_api/users/ann' })
-    await world.advance(2000)
-
-    expect([world.credits.length > 0, world.credits.map(({ user }) => user)]).toEqual([true, world.credits.map(() => undefined)])
-  })
-
   test('a restore naming the published IRI restores the draft that is being edited', async () => {
     const { world } = onDraft()
     restoring(world, DRAFT)
@@ -393,6 +384,94 @@ describe('restore', () => {
   })
 })
 
+describe('every op', () => {
+  test('has no record while it waits for its lock, and is ended only at its unlock', async () => {
+    const { world } = ready()
+    world.onGo = () => {}
+    world.start(restore())
+    await world.advance(500)
+
+    expect([world.of('lock').length, world.ran(), world.finished()]).toEqual([1, [], 0])
+  })
+
+  test('one that fails before its lock goes out is ended with nothing removed and the state saved when it took its count', async () => {
+    const { world } = ready()
+    const saved = Y.encodeStateVector(world.room.saved.snapshot.sv)
+    const send = world.core.send
+    world.core.send = (message) => {
+      if (message.type === 'lock') {
+        throw new Error('Connection is closed.')
+      }
+      send(message)
+    }
+    world.start(restore())
+    await world.advance(500)
+
+    expect([world.of('lock').length, world.ran(), world.finished()]).toEqual([0, [{ ops: 1, saved, removed: Y.encodeSnapshot(Y.emptySnapshot) }], 1])
+  })
+
+  test('is kept with what its edit removed before that edit\'s save, so the row the save writes holds it', async () => {
+    const { world } = ready()
+    const atSave: unknown[] = []
+    const write = world.core.writeRow
+    world.core.writeRow = async (target, y, html) => {
+      atSave.push(world.ran().map(({ ops, removed }) => [ops, rangesOf(Y.decodeSnapshot(removed).ds).size > 0]))
+      return write(target, y, html)
+    }
+    world.peers.get('a')!.type('<p>Start typed</p>')
+    world.onGo = (opId, person) => {
+      world.api.set(LIVE, { ...world.api.get(LIVE)!, version: 2, html: '<p>Other</p>' })
+      world.done(opId, true, person)
+    }
+    world.start(restore())
+    await world.advance(2000)
+
+    expect(atSave).toEqual([[[1, true]]])
+  })
+
+  test('one whose save fails ends with a record of what it truly removed, not the edit it gave up', async () => {
+    const { world } = ready()
+    const atSave: boolean[] = []
+    world.core.writeRow = async () => {
+      atSave.push(world.ran().some(({ removed }) => rangesOf(Y.decodeSnapshot(removed).ds).size > 0))
+      return 'refused' as const
+    }
+    world.peers.get('a')!.type('<p>Start typed</p>')
+    world.onGo = (opId, person) => {
+      world.api.set(LIVE, { ...world.api.get(LIVE)!, version: 2, html: '<p>Other</p>' })
+      world.done(opId, true, person)
+    }
+    world.start(restore())
+    await world.advance(2000)
+
+    const restored = world.ran().find(({ ops }) => ops === 1)!
+
+    expect([atSave[0], rangesOf(Y.decodeSnapshot(restored.removed).ds).size]).toEqual([true, 0])
+  })
+
+  test('keeps at its count the state its save held and what its edit removed, nothing for one that edits nothing', async () => {
+    const { world, unlocked } = ready()
+    world.peers.get('a')!.type('<p>Start typed</p>')
+    world.start(publish())
+    await world.advance(2000)
+    const published = unlocked()!
+    world.onGo = (opId, person) => {
+      world.api.set(LIVE, { ...world.api.get(LIVE)!, version: 2, html: '<p>Earlier</p>' })
+      world.done(opId, true, person)
+    }
+    world.start(restore(), { opId: 'op-2' })
+    await world.advance(2000)
+    const restored = unlocked()!
+    const removedBy = ({ edit, prior }: typeof restored) => Y.encodeSnapshot(Y.createSnapshot(minus(Y.decodeUpdate(edit).ds, Y.decodeSnapshot(prior).ds), new Map()))
+
+    expect(world.ran()).toEqual([
+      { ops: published.ops, saved: Y.encodeStateVector(Y.decodeSnapshot(published.base).sv), removed: Y.encodeSnapshot(Y.emptySnapshot) },
+      { ops: restored.ops, saved: Y.encodeStateVector(Y.decodeSnapshot(restored.base).sv), removed: removedBy(restored) },
+    ])
+    expect(rangesOf(Y.decodeSnapshot(world.ran()[1]!.removed).ds).size).toBeGreaterThan(0)
+  })
+})
+
 describe('outside', () => {
   test('a draft made elsewhere becomes the room\'s text as an edit, with "changed outside", and later saves go to the draft (7)', async () => {
     const { world, pipeline, unlocked } = ready()
@@ -430,6 +509,70 @@ describe('outside', () => {
       { iri: LIVE, draft: false, version: 2 },
       'Changed outside the editor (by Ann)',
     ])
+  })
+
+  test.each([
+    ['a write from outside', (world: OpsWorld, pipeline: ReturnType<typeof ready>['pipeline']) => pipeline.outside(theirs(false, 2, '<p>Start unsaved words again</p>'))],
+    ['a Restore whose cut save the API left without that typing', (world: OpsWorld) => {
+      world.saving = async () => 'nothing'
+      world.onGo = (opId, person) => {
+        world.api.set(LIVE, { ...world.api.get(LIVE)!, version: 2, html: '<p>Start unsaved words again</p>' })
+        world.done(opId, true, person)
+      }
+      world.start(restore())
+    }],
+  ])('%s that writes back some letters of typing past the op\'s save takes that typing out whole and types the new text under its own ID', async (_case, run) => {
+    const { world, pipeline } = ready()
+    const a = world.peers.get('a')!
+    a.type('<p>Start unsaved words</p>')
+    run(world, pipeline)
+    await world.advance(2000)
+    const typed = world.doc.store.clients.get(a.doc.clientID) ?? []
+
+    expect([world.html(), typed.length > 0 && typed.every(item => item.deleted)]).toEqual(['<p>Start unsaved words again</p>', true])
+  })
+
+  test('a Restore of the text the room already holds takes out none of the typing past its save', async () => {
+    const { world } = ready()
+    const a = world.peers.get('a')!
+    a.type('<p>Start unsaved words</p>')
+    world.saving = async () => 'nothing'
+    world.onGo = (opId, person) => {
+      world.api.set(LIVE, { ...world.api.get(LIVE)!, version: 2, html: '<p>Start unsaved words</p>' })
+      world.done(opId, true, person)
+    }
+    world.start(restore())
+    await world.advance(2000)
+    const typed = world.doc.store.clients.get(a.doc.clientID) ?? []
+
+    expect([world.html(), typed.length > 0 && typed.some(item => !item.deleted)]).toEqual(['<p>Start unsaved words</p>', true])
+  })
+
+  test('one the site stores in another form than the API gave it is saved with its edit, for the saver to put into the room with that form in one change', async () => {
+    const { world, pipeline } = ready({ stored: html => html.replace('Theirs', 'THEIRS') })
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>Theirs</p>' })
+    pipeline.outside(theirs(false, 2, '<p>Theirs</p>'))
+    await world.advance(2000)
+    const edit = world.saves.at(-1)?.input.edit
+    const room = docOf(world.room.saved.y)
+
+    expect([world.html(), edit && (Y.applyUpdate(room, edit), texts.toHtml(room))]).toEqual(['<p>THEIRS</p>', '<p>Theirs</p>'])
+  })
+
+  test('one whose save with its edit fails keeps a target that save itself moved to, and the room as it was', async () => {
+    const { world, pipeline } = ready({ stored: html => html.replace('Theirs', 'THEIRS') })
+    world.api.set(LIVE, { draft: false, version: 2, html: '<p>Theirs</p>' })
+    world.saving = async (input) => {
+      if (!input.edit) {
+        return 'nothing'
+      }
+      world.room.target = { ...world.room.target, iri: DRAFT, draft: true }
+      return 'failed'
+    }
+    pipeline.outside(theirs(false, 2, '<p>Theirs</p>'))
+    await world.advance(1000)
+
+    expect([world.html(), world.room.target.iri]).toEqual(['<p>Start</p>', DRAFT])
   })
 
   test('a window whose unsaved words an outside write removed is sent what it needs to show them: they are past the base, in the prior, and gone after the edit (20, the server\'s side)', async () => {
@@ -665,35 +808,6 @@ describe('an op\'s edit goes into the room only once it is saved', () => {
     await world.advance(5000)
 
     expect([failed, world.html(), world.room.target.version]).toEqual([['<p>Start</p>', 1, undefined, ['unsaved']], '<p>Start added</p>', 2])
-  })
-
-  test('a save of the edit carries it, for the saver to put into the room with the API\'s cleaning in one change', async () => {
-    const { world } = ready()
-    const mine = docOf(world.room.saved.y)
-    mine.transact(() => texts.replace(mine, '<p>Mine</p>'))
-    world.start({ kind: 'keep', room: ROOM, update: Y.encodeStateAsUpdate(mine), seen: Y.encodeSnapshot(Y.snapshot(world.doc)) }, { server: 'a', conn: 'a1' })
-    await world.advance(2000)
-    const edit = world.saves.at(-1)?.input.edit
-    const room = docOf(Y.encodeStateAsUpdate(world.doc))
-
-    expect([world.html(), edit && (Y.applyUpdate(room, edit), texts.toHtml(room))]).toEqual(['<p>Mine</p>', '<p>Mine</p>'])
-  })
-
-  test('an edit whose save fails keeps a target the save itself moved to', async () => {
-    const { world } = ready()
-    world.saving = async (input) => {
-      if (input.html === world.room.saved.html) {
-        return 'nothing'
-      }
-      world.room.target = { ...world.room.target, iri: DRAFT, draft: true }
-      return 'failed'
-    }
-    const mine = docOf(world.room.saved.y)
-    mine.transact(() => texts.replace(mine, '<p>Mine</p>'))
-    world.start({ kind: 'keep', room: ROOM, update: Y.encodeStateAsUpdate(mine), seen: Y.encodeSnapshot(Y.snapshot(world.doc)) }, { server: 'a', conn: 'a1' })
-    await world.advance(2000)
-
-    expect([world.html(), world.room.target.iri]).toEqual(['<p>Start</p>', DRAFT])
   })
 })
 

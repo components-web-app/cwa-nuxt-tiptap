@@ -1,10 +1,8 @@
-// Runs a text's operations one at a time on its owner, each through the same steps: lock every window and server, cover their typing, save the cut, run the op's action, make its edit, keeping what a Delete's edit removed with that Delete, and save it, put it into the room only once saved unless it only takes typing out, and unlock with the edit itself, or with none and the target as it was when its save fails; an outside write of another version than the room's target is read again from the target first, one that is the room's own saved past is no change, the target moving on to it when it is newer, a Keep mine decided before the last op's edit reached its window, of a whole text decided before a Delete since, or not started within 8 s of being heard, fails at once, and one whose first save meets a change from outside fails as that change goes in, a refusal goes ahead of every op still waiting, with saves held while it waits, and one heard while an op is locked but before its save is taken into that op, its unlock sending what it took out apart from the base, which fails if its starter was refused, and an op its starter gave up on while queued is dropped; an outside op that takes nothing in goes first again after a wait, with saves held meanwhile while the room's target is already that write's version, and its owner stands down after the last try; an op whose owner's term ends stops at its next step, taking no answer that comes after.
+// Runs a text's operations one at a time on its owner, each through the same steps: lock every window and server, cover their typing, save the cut, run the op's action, make its edit, a new HTML first taking out every item past the op's save, keeping what a Delete's edit removed with that Delete, and save it, put it into the room only once saved unless it only takes typing out, recording, from before its save, the state that save held and what its edit removed, ended at its unlock, or with nothing removed when it stops before its lock, and unlock with the edit itself, or with none and the target as it was when its save fails; an outside write of another version than the room's target is read again from the target first, one that is the room's own saved past is no change, the target moving on to it when it is newer, an op whose first save meets a change from outside fails as that change goes in, a refusal goes ahead of every op still waiting, with saves held while it waits, and one heard while an op is locked but before its save is taken into that op, its unlock sending what it took out apart from the base, which fails if its starter was refused, and an op its starter gave up on while queued is dropped; an outside op that takes nothing in goes first again after a wait, with saves held meanwhile while the room's target is already that write's version, and its owner stands down after the last try; an op whose owner's term ends stops at its next step, taking no answer that comes after.
 import * as Y from 'yjs'
-import { DELETED_SINCE, LATE, MISSED_AN_OP } from '../../co-editing/protocol'
-import { lackedBy, minus } from '../../co-editing/delete-sets'
+import { lackedBy, minus, typedPast } from '../../co-editing/delete-sets'
 import type { Fresh, OwnerCore, Pipeline, Target } from '../owner/core'
 import { latest, ReadFailed, settledRead } from '../owner/reads'
-import type { Holder } from '../saving/proxy'
 import type { Kind, OpContext, OpDescription, Started } from './op'
 import { createQueue } from './queue'
 import { acked, sendLock, waitUntil } from './lock'
@@ -20,21 +18,23 @@ import { deleteDraftOp } from './ops/delete-draft'
 import { restoreOp } from './ops/restore'
 import { pastOfRoom } from '../saving/adopt'
 import { movedOnly, outsideOp } from './ops/outside'
-import { deletedSince, keepOp, missed } from './ops/keep'
 import { refuseOp, withoutStalePutBacks, takeOut } from './ops/refuse'
 import { goneOp } from './ops/gone'
 import { Stopped } from '../owner/term'
 
 const WORK_MS = 30_000
-const KEEP_START_MS = 8000
 
 type Outside = Extract<Fresh, { gone: false }>
 
 const joined = (first: Edited | undefined, then: Edited): Edited => first?.changed ? { ...then, changed: true, prior: first.prior } : then
 
+const NOTHING_REMOVED = Y.encodeSnapshot(Y.emptySnapshot)
+
+const removedBy = (edited: Edited) => Y.encodeSnapshot(Y.createSnapshot(minus(Y.decodeUpdate(edited.edit).ds, Y.decodeSnapshot(edited.prior).ds), new Map()))
+
 function keptRemoving(core: OwnerCore, opId: string, planned: Edited) {
   const at = core.deletes().find(one => one.opId === opId)
-  at && core.deleted({ ...at, removed: Y.encodeSnapshot(Y.createSnapshot(minus(Y.decodeUpdate(planned.edit).ds, Y.decodeSnapshot(planned.prior).ds), new Map())) })
+  at && core.deleted({ ...at, removed: removedBy(planned) })
 }
 
 const takeOutOf = (taken: Edited | undefined) => Y.encodeSnapshot(Y.createSnapshot(taken?.changed ? lackedBy(taken.state.snapshot.ds, Y.decodeSnapshot(taken.prior).ds) : Y.createDeleteSet(), new Map()))
@@ -51,7 +51,7 @@ export interface Run {
   poke: () => void
 }
 
-const OPS: Record<Kind, () => OpDescription> = { publish: publishOp, delete: deleteDraftOp, restore: restoreOp, outside: outsideOp, keep: keepOp, refuse: refuseOp, gone: goneOp }
+const OPS: Record<Kind, () => OpDescription> = { publish: publishOp, delete: deleteDraftOp, restore: restoreOp, outside: outsideOp, refuse: refuseOp, gone: goneOp }
 
 export function createPipeline(core: OwnerCore): Pipeline {
   const queue = createQueue(core.clock)
@@ -69,7 +69,6 @@ export function createPipeline(core: OwnerCore): Pipeline {
   const fail = (started: Started, reason: string) => {
     started.conn && core.send({ type: 'fail', opId: started.opId, reason })
   }
-  const holderFor = (started: Started): Holder | undefined => started.kind === 'keep' && started.server && started.conn ? { server: started.server, conn: started.conn } : core.typist()
 
   function held(fresh: Outside) {
     const { target, saved } = core.room()
@@ -115,15 +114,6 @@ export function createPipeline(core: OwnerCore): Pipeline {
     core.term.check()
     if ((started.kind === 'publish' || started.kind === 'delete') && !core.room().target.publishable) {
       return fail(started, 'not publishable')
-    }
-    if (started.op?.kind === 'keep' && missed(started.op.seen, last)) {
-      return fail(started, MISSED_AN_OP)
-    }
-    if (started.op?.kind === 'keep' && deletedSince(started.op, core.deletes())) {
-      return fail(started, DELETED_SINCE)
-    }
-    if (started.kind === 'keep' && core.clock.now() - (started.heard ?? core.clock.now()) > KEEP_START_MS) {
-      return fail(started, LATE)
     }
     started.refused && withoutStalePutBacks(started.refused, last, loaded)
     if (started.outside) {
@@ -212,11 +202,13 @@ export function createPipeline(core: OwnerCore): Pipeline {
       const folded = !own && current.folded && core.room().target === current.folded.target ? current.folded.fresh : undefined
       core.term.check()
       current.edited = true
-      const planned = (desc.takesOutTyping ? applyEdit : forkEdit)(core, own ?? (folded && { html: folded.html }), from, started.kind === 'keep' && own ? started.user : undefined)
+      const change = own ?? (folded && { html: folded.html })
+      const planned = (desc.takesOutTyping ? applyEdit : forkEdit)(core, change && 'html' in change ? { ...change, strip: typedPast(core.room().doc, Y.decodeSnapshot(base).sv) } : change, from)
       const forked = planned.changed && !desc.takesOutTyping
       desc.deletedDraft?.() && keptRemoving(core, started.opId, planned)
+      core.ran({ ops, saved: Y.encodeStateVector(Y.decodeSnapshot(base).sv), removed: removedBy(joined(taken, planned)) })
       if (planned.changed || taken?.changed || core.room().target !== settled || current.folded) {
-        landed = ['saved', 'nothing'].includes(await saveEdit(core, planned, holderFor(started), forked))
+        landed = ['saved', 'nothing'].includes(await saveEdit(core, planned, core.typist(), forked))
       }
       core.term.check()
       if (forked) {
@@ -243,6 +235,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
     core.term.check()
     reason === 'unsaved' && started.kind !== 'outside' && readAgain(core, addOutside, addGone)
     if (!stopLock || !from) {
+      ops > 0 && core.ended({ ops, saved: Y.encodeStateVector(Y.decodeSnapshot(base).sv), removed: NOTHING_REMOVED })
       fail(started, reason ?? 'failed')
       return false
     }
@@ -252,9 +245,10 @@ export function createPipeline(core: OwnerCore): Pipeline {
     }
     else {
       notice = said ? { text: said, opId: started.opId } : undefined
-      started.kind === 'keep' && (!landed || current.folded) && fail(started, 'unsaved')
     }
-    unlock(core, { opId: started.opId, ops, edited: edited ?? joined(taken, applyEdit(core, undefined, from)), base, takeOut: takeOutOf(taken), notice: edited && said, deleted: deletedDraft })
+    const sent = edited ?? joined(taken, applyEdit(core, undefined, from))
+    core.ended({ ops, saved: Y.encodeStateVector(Y.decodeSnapshot(base).sv), removed: removedBy(sent) })
+    unlock(core, { opId: started.opId, ops, edited: sent, base, takeOut: takeOutOf(taken), notice: edited && said, deleted: deletedDraft })
     core.log('unlock', { op: started.opId, kind: started.kind })
     edited && desc.readOnly && core.send({ type: 'gone' })
     return !!edited
@@ -295,7 +289,7 @@ export function createPipeline(core: OwnerCore): Pipeline {
 
   return {
     start(message) {
-      add({ opId: message.opId, kind: message.op.kind, op: message.op, server: message.server, conn: message.conn, person: message.person, user: message.user, heard: core.clock.now() }, `start ${message.opId}`)
+      add({ opId: message.opId, kind: message.op.kind, op: message.op, server: message.server, conn: message.conn, person: message.person, user: message.user }, `start ${message.opId}`)
     },
     heard(message) {
       const queued = waiting.get(`start ${message.opId}`)

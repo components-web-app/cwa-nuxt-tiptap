@@ -14,7 +14,7 @@ function editor() {
       held = undefined
     }),
     held: vi.fn((words: Y.Doc) => ({ text: '', words, typed: false })),
-    bare: (words: Y.Doc) => words,
+    keep: () => false,
     clearUndo: vi.fn(),
     focused: () => false,
   }

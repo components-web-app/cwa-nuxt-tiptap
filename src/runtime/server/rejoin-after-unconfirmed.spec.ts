@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
 import { decodeMessage, encodeMessage } from '../co-editing/protocol'
 import type { Messages } from '../co-editing/protocol'
-import { fakeApi, roomOf, serve, texts, type, until } from '../../../test/utils/site-collaboration'
+import { fakeApi, LIVE, serve, texts, type, until } from '../../../test/utils/site-collaboration'
 import type { FakeCwaApi } from '../../../test/utils/fake-cwa-api'
 import { TEST_SECRET } from '../../../test/utils/signed-blobs'
 import type { HocuspocusProvider } from '@hocuspocus/provider'
@@ -69,9 +69,7 @@ async function typed(world: Awaited<ReturnType<typeof start>>, cookie = 'session
 
 const told = (window: { told: Messages['toWindow'][] }, type: string) => window.told.filter(message => message.type === type)
 
-function keepFrom(window: HocuspocusProvider, opId: string) {
-  return encodeMessage('fromWindow', { type: 'start', opId, op: { kind: 'keep', room: roomOf(), update: Y.encodeStateAsUpdate(window.document), seen: Y.encodeSnapshot(Y.snapshot(window.document)) } })
-}
+const restoreFrom = (opId: string) => encodeMessage('fromWindow', { type: 'start', opId, op: { kind: 'restore', iri: LIVE, targetIri: LIVE } })
 
 async function answersLocks<W extends HocuspocusProvider>(window: W) {
   window.on('stateless', ({ payload }: { payload: string }) => {
@@ -82,7 +80,7 @@ async function answersLocks<W extends HocuspocusProvider>(window: W) {
 }
 
 describe('a window closed as unconfirmed while the API was down, rejoining once it is back', { timeout: 30_000 }, () => {
-  test.each([['with the other window closed as unconfirmed too', true]])('%s gets its hello, its Keep mine answered, and its typing into the room', async (_, bothDown) => {
+  test.each([['with the other window closed as unconfirmed too', true]])('%s gets its hello, its Restore answered, and its typing into the room', async (_, bothDown) => {
     vi.useFakeTimers({ toFake: ['setInterval', 'Date'] })
     try {
       const world = await start()
@@ -108,13 +106,13 @@ describe('a window closed as unconfirmed while the API was down, rejoining once 
       await until(() => told(back, 'hello').length > 0, 5000).catch(() => {})
       const hello = told(back, 'hello').length
       texts.replace(back.document, '<p>Start one two three four five</p>')
-      back.sendStateless(keepFrom(back, 'keep-1'))
-      await until(() => back.told.some(message => (message.type === 'unlock' || message.type === 'fail') && message.opId === 'keep-1'), 8000).catch(() => {})
-      const answered = back.told.filter(message => 'opId' in message && message.opId === 'keep-1').map(message => message.type)
+      back.sendStateless(restoreFrom('op-1'))
+      await until(() => back.told.some(message => (message.type === 'go' || message.type === 'fail') && message.opId === 'op-1'), 8000).catch(() => {})
+      const answered = back.told.filter(message => 'opId' in message && message.opId === 'op-1').map(message => message.type)
       texts.replace(back.document, '<p>Start one two three four five six</p>')
       await until(() => (texts.toHtml(bobBack.document) ?? '').includes('six'), 5000).catch(() => {})
 
-      expect([alice.closedWith, !!bob.closedWith, hello, answered.includes('unlock') || answered.includes('fail'), texts.toHtml(bobBack.document)]).toEqual(['cwa:closed', bothDown, 1, true, '<p>Start one two three four five six</p>'])
+      expect([alice.closedWith, !!bob.closedWith, hello, answered.includes('go') || answered.includes('fail'), texts.toHtml(bobBack.document)]).toEqual(['cwa:closed', bothDown, 1, true, '<p>Start one two three four five six</p>'])
     }
     finally {
       vi.useRealTimers()

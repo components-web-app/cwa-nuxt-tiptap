@@ -6,6 +6,11 @@ import { createStateBlobs } from '../text/state-blob'
 import { siteBlobs, TEST_TEXT } from '../../../../test/utils/signed-blobs'
 import { createTexts } from '../text/text'
 import { namesOf } from './names'
+import * as Y from 'yjs'
+import { opsUnheard, rangesOf } from '../../co-editing/delete-sets'
+import type { Messages, OpRan } from '../../co-editing/protocol'
+
+type Hello = Extract<Messages['toWindow'], { type: 'hello' }>
 
 const present = vi.hoisted(() => ({ failing: false }))
 
@@ -70,6 +75,92 @@ describe('taking a text', () => {
     await site.advance(1000)
 
     expect(alice.inbox.filter(({ type }) => type === 'hello')).toMatchObject([{ ops: 3, deletes }])
+  })
+
+  test('a new owner keeps the ops\' records its rows hold in the row it fences and answers a hello with them, so a window that was away during one while the text changed server can still keep its words', async () => {
+    const ran = [{ ops: 3, saved: new Uint8Array([0]), removed: new Uint8Array([0, 0]) }]
+    const site = await createOwnerSite({ state: rowFor(['Start'], { term: 4, ops: 3, ran }) })
+    const alice = await site.open('a', 'alice')
+    await site.advance(1000)
+    alice.send({ type: 'hello' })
+    await site.advance(1000)
+
+    expect([alice.inbox.filter(({ type }) => type === 'hello'), site.storedState()?.term, site.storedState()?.ran]).toMatchObject([[{ ops: 3, ran }], 5, ran])
+  })
+
+  test('a Restore\'s record, with what its edit removed, is in the row its save wrote and every save after, and in the hello of the owner that takes the text after a restart', async () => {
+    const site = await createOwnerSite()
+    const alice = await site.open('a', 'alice', { prepare: answersLocks })
+    await site.advance(1000)
+    alice.type('typed')
+    await site.advance(3000)
+    await runOp(site, 'a', restore(), () => {
+      site.api.live = { html: '<p>Restored</p>', version: site.api.live.version + 1 }
+    })
+    await site.advance(3000)
+    const stored = site.storedState()?.ran
+    alice.type('more')
+    await site.advance(3000)
+    const saved = [site.stored(), site.storedState()?.ran]
+    site.redis.restart()
+    await site.advance(30_000)
+    const again = await site.open('a', 'alice', { doc: alice.doc, prepare: answersLocks })
+    await site.advance(1000)
+    again.send({ type: 'hello' })
+    await site.advance(1000)
+    const heard = again.inbox.filter(({ type }) => type === 'hello').map(hello => 'ran' in hello && hello.ran)
+
+    expect([stored?.map(({ ops }) => ops), stored?.[0] && rangesOf(Y.decodeSnapshot(stored[0].removed).ds).size > 0, saved, heard]).toEqual([[1], true, ['<p>Restored more</p>', stored], [stored]])
+  })
+
+  test('a window that left with its words unheard as saved, and was away while a Restore took them out, finds them counted as the Restore\'s in the hello of the owner that takes the text after a restart, so it can keep them', async () => {
+    const site = await createOwnerSite()
+    const alice = await site.open('a', 'alice', { prepare: answersLocks })
+    await site.advance(1000)
+    alice.type('typed')
+    await site.advance(100)
+    alice.close()
+    const last = new Y.Doc()
+    Y.applyUpdate(last, Y.encodeStateAsUpdate(alice.doc))
+    await site.advance(3000)
+    const bob = await site.open('a', 'bob', { prepare: answersLocks })
+    await site.advance(1000)
+    await runOp(site, 'a', restore(), () => {
+      site.api.live = { html: '<p>Restored</p>', version: site.api.live.version + 1 }
+    })
+    await site.advance(3000)
+    bob.close()
+    site.redis.restart()
+    await site.advance(30_000)
+    const again = await site.open('a', 'alice', { doc: alice.doc, prepare: answersLocks })
+    await site.advance(1000)
+    again.send({ type: 'hello' })
+    await site.advance(1000)
+    const hello = again.inbox.find(({ type }) => type === 'hello') as { ops: number, ran?: OpRan[] }
+    const unheard = opsUnheard(last, again.doc, hello.ran ?? [], 0, hello.ops)
+    const typed = Y.decodeUpdate(Y.encodeStateAsUpdate(last)).structs.filter(struct => struct instanceof Y.Item && (struct.content as { str?: string }).str?.includes('typed'))
+
+    expect([site.stored(), hello.ops, unheard?.length, typed.length > 0 && typed.every(struct => Y.isDeleted(unheard![0]!.ds, struct.id))]).toEqual(['<p>Restored</p>', 1, 1, true])
+  })
+
+  test('a hello while an op runs names the ops before it, with none of its records, so the window still counts that op as unheard, and one after it ends names it', async () => {
+    const site = await createOwnerSite()
+    const alice = await site.open('a', 'alice', { prepare: answersLocks })
+    await site.advance(1000)
+    alice.type('typed')
+    await site.advance(3000)
+    const request = await startOp(site, 'a', restore())
+    await untilGo(site, request)
+    site.api.live = { html: '<p>Restored</p>', version: site.api.live.version + 1 }
+    alice.send({ type: 'hello' })
+    await site.advance(500)
+    request.send({ type: 'done', opId: 'op-1', ok: true })
+    await site.advance(1000)
+    alice.send({ type: 'hello' })
+    await site.advance(500)
+    const hellos = (alice.inbox.filter(({ type }) => type === 'hello') as Hello[]).map(hello => [hello.ops, hello.ran?.map(({ ops }) => ops) ?? []])
+
+    expect([site.stored(), hellos]).toEqual(['<p>Restored</p>', [[0, []], [1, [1]]]])
   })
 
   test('a Delete is still named in the hello of the owner that takes the text after a restart, with its op count and notice', async () => {

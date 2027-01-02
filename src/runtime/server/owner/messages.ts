@@ -1,7 +1,7 @@
-// Handles what a text's owner hears from the relays, held from before it takes the lease until its room loads and then in the order heard: operations, claims of typing and their credits, presence, leavers, their last typing put into the room through its room entry, refusals, refresh hints that find the text changed or gone, and hellos asked; any message naming a higher term outranks it, unacted on.
+// Handles what a text's owner hears from the relays, held from before it takes the lease until its room loads and then in the order heard: operations, claims of typing and their credits, presence, leavers, their last typing put into the room through its room entry, refusals, refresh hints that find the text changed or gone, and hellos asked, answered with the ops finished and, of those, the Deletes and the records of ops past the ones the window saw; any message naming a higher term outranks it, unacted on.
 import * as Y from 'yjs'
 import { encodeMessage } from '../../co-editing/protocol'
-import type { DeletedAt } from '../../co-editing/protocol'
+import type { DeletedAt, OpRan } from '../../co-editing/protocol'
 import { createInbox } from '../linking/inbox'
 import type { Holder } from '../saving/proxy'
 import type { RoomEntry } from '../text/room-entry'
@@ -22,6 +22,7 @@ export interface HeardDeps {
   term: () => number
   ops: () => number
   deletes: () => DeletedAt[]
+  ran: () => OpRan[]
   entry: Pick<RoomEntry, 'peer'>
   people: People
   claims: Claims
@@ -70,7 +71,10 @@ export function createHeard(deps: HeardDeps) {
   }
 
   function answer(ask: Ask, room: TextRoom) {
-    stale(room, ask.room) || deps.send({ type: 'hello', id: ask.id, gen: room.gen, ops: deps.ops(), base: Y.encodeSnapshot(room.saved.snapshot), holds: Y.encodeSnapshot(Y.snapshot(room.doc)), ...(pipeline.notice && { notice: pipeline.notice.text, noticeOp: pipeline.notice.opId }), ...(deps.deletes().length > 0 && { deletes: deps.deletes() }) })
+    const ops = deps.ops()
+    const deletes = deps.deletes().filter(one => one.ops <= ops)
+    const ran = deps.ran().filter(one => one.ops <= ops && one.ops > (ask.after ?? 0))
+    stale(room, ask.room) || deps.send({ type: 'hello', id: ask.id, gen: room.gen, ops, base: Y.encodeSnapshot(room.saved.snapshot), holds: Y.encodeSnapshot(Y.snapshot(room.doc)), ...(pipeline.notice && { notice: pipeline.notice.text, noticeOp: pipeline.notice.opId }), ...(deletes.length > 0 && { deletes }), ...(ran.length > 0 && { ran }) })
   }
 
   function heard(message: Op) {
@@ -79,12 +83,14 @@ export function createHeard(deps: HeardDeps) {
       deps.outranked(message.term)
       return
     }
-    if (repeated(message)) {
+    if ((message.type === 'start' && message.op.kind === 'retired') || repeated(message)) {
       return
     }
     switch (message.type) {
-      case 'start':
-        return pipeline.start(message)
+      case 'start': {
+        const { op } = message
+        return op.kind === 'retired' || pipeline.start({ ...message, op })
+      }
       case 'ack':
       case 'done':
         return pipeline.heard(message)

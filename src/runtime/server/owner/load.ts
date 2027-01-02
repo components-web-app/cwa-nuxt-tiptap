@@ -1,6 +1,6 @@
 // Loads a text for a new term: reads what the API stores, with a row on a gen below the one Redis remembers read as unusable, takes a term above every row's, fences each row, seeds a row when none can be used or loads the row another created first, compacts a history over 1 MB, remembers its gen in Redis, and opens the text's one room with it, put in through its room entry, its saved HTML the target's in whatever form the API stored it when the room holds that text, going no further once its term ends and closing a room it opened.
 import * as Y from 'yjs'
-import type { DeletedAt } from '../../co-editing/protocol'
+import type { DeletedAt, OpRan } from '../../co-editing/protocol'
 import { roomName } from '../../co-editing/room-name'
 import type { Written } from '../saving/api-writes'
 import { forkOf } from '../text/fork'
@@ -27,7 +27,7 @@ export interface LoadDeps {
   reads: Reads
   openRoom: OpenRoom
   newLineage: () => string
-  ops: { seen: (ops: number, deletes?: readonly DeletedAt[]) => void, ops: () => number, kept: () => DeletedAt[] }
+  ops: { seen: (ops: number, deletes?: readonly DeletedAt[], ran?: readonly OpRan[]) => void, ops: () => number, kept: () => DeletedAt[], ran: () => OpRan[] }
   gens: { remembered: () => Promise<number>, present: () => Promise<number[]>, remember: (gen: number) => Promise<unknown> }
   raise: (rowTerms: number[]) => Promise<number>
   fence: (iri: string, row: Row, gen?: number) => Promise<Fenced>
@@ -65,7 +65,7 @@ export async function loadText(deps: LoadDeps): Promise<Loaded | NotLoaded> {
   const found: Found = { live: { iri: text.iri, item: live.item as Record<string, unknown> }, liveRow: liveRead.row, liveUnread: liveRead.unread, ...(drafted && { draft: { iri: drafted.iri, item: drafted.item as Record<string, unknown> }, draftRow: draftRead!.row, draftUnread: draftRead!.unread }) }
   const rows = [found.liveRow, found.draftRow].filter((row): row is Row => !!row)
   const term = await deps.raise(rows.map(row => row.term))
-  rows.forEach(row => deps.ops.seen(row.ops, row.deletes))
+  rows.forEach(row => deps.ops.seen(row.ops, row.deletes, row.ran))
   const plan = planLoad({ found, field: text.field, hash: texts.hash, newLineage: deps.newLineage, remembered: floor, present: await deps.gens.present() })
   const loading = 'load' in plan.history ? plan.history.load : undefined
   for (const [iri, row] of [[text.iri, found.liveRow], [drafted?.iri, found.draftRow]] as const) {
@@ -81,7 +81,7 @@ export async function loadText(deps: LoadDeps): Promise<Loaded | NotLoaded> {
   let { gen, lineage } = 'seed' in plan.history ? plan.history.seed : { gen: plan.history.gen, lineage: plan.history.load.lineage }
   let y = loading?.y ?? texts.seed(plan.target.html)
   if ('seed' in plan.history) {
-    const written = await reads.sendRow(plan.target, { y, gen, lineage, term, server, ops: deps.ops.ops(), deletes: deps.ops.kept() }, texts.hash(plan.target.html))
+    const written = await reads.sendRow(plan.target, { y, gen, lineage, term, server, ops: deps.ops.ops(), deletes: deps.ops.kept(), ran: deps.ops.ran() }, texts.hash(plan.target.html))
     const made = reads.writtenRow(written)
     const winner = made ? undefined : await winnerOf(reads, plan.target.iri, written)
     const fenced = winner && await deps.fence(plan.target.iri, winner)

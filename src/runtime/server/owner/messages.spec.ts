@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
-import type { DeletedAt } from '../../co-editing/protocol'
-import { encodeMessage } from '../../co-editing/protocol'
+import type { DeletedAt, OpRan } from '../../co-editing/protocol'
+import { decodeMessage, encodeMessage } from '../../co-editing/protocol'
 import type { Fresh, Op, OpBody, Pipeline, TextRoom } from './core'
 import { createOwnerSite, LIVE, rowFor } from '../../../../test/utils/owner-site'
 import { createClaims } from './unsaved'
@@ -26,18 +26,19 @@ function world({ loaded = true, fresh = { gone: false, iri: '/c/2', draft: true,
   const sent: OpBody[] = []
   const pipeline = { start: vi.fn(), heard: vi.fn(), outside: vi.fn(), gone: vi.fn(), refuse: vi.fn(), open: vi.fn(), stop: vi.fn(), running: false, notice: { text: 'Published', opId: 'op-5' } as Pipeline['notice'] } satisfies Pipeline
   let deletes: DeletedAt[] = []
+  let ran: OpRan[] = []
   let now = 0
   const clock = { now: () => now, after: () => () => {} }
   const people = createPeople({ server: 'a', clock, here: () => [] })
   const claims = createClaims({ server: 'a', clock, people })
   const saves: string[] = []
-  const deps = { now: () => now, room: () => room, term: () => 5, ops: () => 7, deletes: () => deletes, entry: createRoomEntry({ term: { act: effect => effect(), check: () => {} }, origin: 'server' }), people, claims, pipeline, reads: { fresh: vi.fn(async (_iri: string) => fresh) }, changed: vi.fn(), save: vi.fn(async ({ conn }: { conn: string }) => {
+  const deps = { now: () => now, room: () => room, term: () => 5, ops: () => 7, deletes: () => deletes, ran: () => ran, entry: createRoomEntry({ term: { act: effect => effect(), check: () => {} }, origin: 'server' }), people, claims, pipeline, reads: { fresh: vi.fn(async (_iri: string) => fresh) }, changed: vi.fn(), save: vi.fn(async ({ conn }: { conn: string }) => {
     saves.push(`${conn} usable:${people.readers().some(({ conn: held }) => held === conn)}`)
     return 'saved' as const
   }), send: (message: OpBody) => sent.push(message), outranked: vi.fn() }
   const heard = createHeard(deps)
   loaded && heard.loaded()
-  return { heard, sent, pipeline, deleted: (now: DeletedAt[]) => deletes = now, people, claims, deps, saves, later: (ms: number) => (now += ms), room: () => room, load: (next = roomOf()) => {
+  return { heard, sent, pipeline, deleted: (now: DeletedAt[]) => deletes = now, ranNow: (now: OpRan[]) => ran = now, people, claims, deps, saves, later: (ms: number) => (now += ms), room: () => room, load: (next = roomOf()) => {
     room = next
     heard.loaded()
   } }
@@ -69,6 +70,35 @@ describe('what a text\'s owner hears', () => {
     heard.heard(op({ type: 'ask', id: 'w1', server: 'b', conn: 'c1', room: NAME }))
 
     expect(sent).toEqual([{ type: 'hello', id: 'w1', gen: 2, ops: 7, base: Y.encodeSnapshot(room()!.saved.snapshot), holds: Y.encodeSnapshot(Y.snapshot(room()!.doc)), notice: 'Published', noticeOp: 'op-5' }])
+  })
+
+  test('an ask is answered with what each recent op removed and the state its save held, once there was one', () => {
+    const { heard, sent, ranNow } = world()
+    const ran = [{ ops: 6, saved: new Uint8Array([1]), removed: new Uint8Array([2]) }, { ops: 7, saved: new Uint8Array([3]), removed: new Uint8Array([4]) }]
+    ranNow(ran)
+    heard.heard(op({ type: 'ask', id: 'w1', server: 'b', conn: 'c1', room: NAME }))
+
+    expect(sent).toMatchObject([{ type: 'hello', ops: 7, ran }])
+  })
+
+  test('an ask is answered with the records and Deletes of the ops it counts as finished alone, so an op still running is never heard as ended', () => {
+    const { heard, sent, ranNow, deleted } = world()
+    const record = (ops: number) => ({ ops, saved: new Uint8Array([ops]), removed: new Uint8Array([ops]) })
+    ranNow([record(7), record(8)])
+    deleted([{ ops: 6, opId: 'op-6' }, { ops: 8, opId: 'op-8' }])
+    heard.heard(op({ type: 'ask', id: 'w1', server: 'b', conn: 'c1', room: NAME }))
+
+    expect(sent).toMatchObject([{ type: 'hello', ops: 7, ran: [record(7)], deletes: [{ ops: 6, opId: 'op-6' }] }])
+  })
+
+  test('an ask naming the ops its window saw is answered with the records of the ops after them alone', () => {
+    const { heard, sent, ranNow } = world()
+    const record = (ops: number) => ({ ops, saved: new Uint8Array([ops]), removed: new Uint8Array([ops]) })
+    ranNow([record(5), record(6), record(7)])
+    heard.heard(op({ type: 'ask', id: 'w1', server: 'b', conn: 'c1', room: NAME, after: 5 }))
+    heard.heard(op({ type: 'ask', id: 'w2', server: 'b', conn: 'c1', room: NAME, after: 7 }))
+
+    expect([sent[0], 'ran' in sent[1]!]).toMatchObject([{ type: 'hello', ops: 7, ran: [record(6), record(7)] }, false])
   })
 
   test('an ask is answered with the latest Deletes that deleted the draft, each with its op count, op and notice, once there was one', () => {
@@ -339,6 +369,16 @@ describe('what a text\'s owner hears', () => {
     heard.heard(op({ type: 'refused', server: 'b', conn: 'c1', room: 'example.com/c/1#html@1', clientIds: [4], undo: new Uint8Array([1]), seen: new Uint8Array([2]), change: new Uint8Array(), copies: [] }))
 
     expect(pipeline.refuse.mock.calls).toEqual([])
+  })
+
+  test('a start of a kind this owner no longer runs, from an old relay, is never run, and what comes after it still is', () => {
+    const { heard, pipeline } = world()
+    const old = decodeMessage('op', JSON.stringify({ type: 'start', term: 5, opId: 'keep-1', server: 'b', conn: 'c1', person: 'p1', user: '/_api/users/p1', op: { kind: 'keep', room: NAME, update: 'AA==', seen: 'AA==' } }))
+
+    heard.heard(old!)
+    heard.heard(op({ type: 'start', opId: 'o', server: 'b', conn: 'c1', person: 'p1', user: '/_api/users/p1', op: { kind: 'publish', iri: '/c/1', targetIri: '/c/2' } }))
+
+    expect([old?.type, pipeline.start.mock.calls.map(([started]) => started.opId)]).toEqual(['start', ['o']])
   })
 
   test('operations go to the pipeline', () => {
