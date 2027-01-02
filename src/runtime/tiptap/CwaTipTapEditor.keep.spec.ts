@@ -61,10 +61,10 @@ async function kept(html = '<p>Hello there</p>') {
     editor().view.focus()
     await nextTick()
   }
-  const restore = async (edit = restoreOver) => {
+  const restore = async (edit = restoreOver, notice?: string) => {
     fake.lock()
     await nextTick()
-    fake.unlock({ edit, lost: true })
+    fake.unlock({ edit, lost: true, notice })
     await wait(10)
   }
   return { wrapper, editor, fake, session: fake.session, button, held, typeMine, restore }
@@ -136,10 +136,10 @@ describe('CwaTipTapEditor: Keep mine as the window\'s typing', () => {
     expect([after, editor().getText(), sessions.text(TEXT)]).toEqual(['Howdy there mine!', 'Howdy there mine!', 'Howdy there mine!'])
   })
 
-  test('a Keep mine that can\'t go in shows Copy and Use theirs with the sentence to copy them, and no failed status', async () => {
+  test('a Keep mine that can\'t go in shows Copy and Use theirs with why the text changed and the sentence to copy them, and no failed status', async () => {
     const { wrapper, editor, fake, button, typeMine, restore } = await kept()
     await typeMine()
-    await restore()
+    await restore(restoreOver, 'Restored by Ann')
     const live = fake.current()!.doc
     live.transact(() => {
       const fragment = live.getXmlFragment('default')
@@ -154,6 +154,6 @@ describe('CwaTipTapEditor: Keep mine as the window\'s typing', () => {
     await wait(10)
     const buttons = wrapper.findAll('.cwa-tiptap-conflict-button').map(found => found.text())
 
-    expect([buttons, wrapper.find('.cwa-tiptap-conflict-text').text(), saver.calls.filter(call => call[0] === 'failed'), editor().getText()]).toEqual([['Use theirs', 'Copy'], KEEPLESS_MESSAGE, [], 'Other'])
+    expect([buttons, wrapper.find('.cwa-tiptap-conflict-text').text(), saver.calls.filter(call => call[0] === 'failed'), editor().getText()]).toEqual([['Use theirs', 'Copy'], `This text was changed (Restored by Ann) before your last edits were saved. ${KEEPLESS_MESSAGE}`, [], 'Other'])
   })
 })

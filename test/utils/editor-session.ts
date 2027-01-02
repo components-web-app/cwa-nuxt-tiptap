@@ -202,7 +202,7 @@ function startSession(deps: TextSessionDeps): TextSession {
       const shown = on && conflict?.(on, copy)
       shown && (session.conflict.value = shown)
       const removed = on && lost ? lostIn(copy, on.doc) : undefined
-      removed && conflicts.show({ text: textOf(removed.words) }, removed.words, removed)
+      removed && conflicts.show({ text: textOf(removed.words), ...(notice && { notice }) }, removed.words, removed)
       deps.ports.unlockInput(replay && !shown && !removed)
       session.notice.value = notice
     },

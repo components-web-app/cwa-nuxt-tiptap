@@ -1,4 +1,4 @@
-// The words the editor shows under a shared text: held by a lock, changed before a save, with words that can't go back in where they were typed, gone, unreachable or waiting.
+// The words the editor shows under a shared text: held by a lock, changed before a save, and why, with words that can't go back in where they were typed, gone, unreachable or waiting.
 import { KEEPLESS_MESSAGE } from '../co-editing/conflict'
 import type { Conflict } from '../co-editing/contracts'
 
@@ -8,8 +8,6 @@ export const HELD = 'Locked while a change elsewhere runs… What you type is ke
 export const GONE = 'This text was deleted elsewhere.'
 
 export function conflictMessage({ notice, keepless }: Pick<Conflict, 'notice' | 'keepless'>) {
-  if (keepless) {
-    return KEEPLESS_MESSAGE
-  }
-  return notice ? `This text was changed (${notice}) before your last edits were saved.` : 'This text was changed before your last edits were saved.'
+  const changed = notice ? `This text was changed (${notice}) before your last edits were saved.` : 'This text was changed before your last edits were saved.'
+  return keepless ? `${changed} ${KEEPLESS_MESSAGE}` : changed
 }
