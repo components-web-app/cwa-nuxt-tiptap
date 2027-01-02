@@ -1,9 +1,10 @@
 # AGENTS.md
 
-How to work on `@cwa/nuxt-tiptap`, the TipTap rich-text editor for CWA sites. Each rule has its own page; this is the summary.
+How to work on `@cwa/nuxt-tiptap`, the TipTap rich-text editor for CWA sites. Each rule has its own page; this is the summary. The first rule comes before all the others: build on what the libraries below already do.
 
 | Rules | In short |
 |---|---|
+| [Foundations](rules/foundations.md) | Build on Yjs, TipTap, Hocuspocus, Nuxt and `@cwa/nuxt`; never recreate what they already do |
 | [Structure](rules/structure.md) | One entry class per side builds its services; each service is a class in its own folder; private unless a site needs it |
 | [Co-editing](rules/co-editing.md) | Typing merges; only Publish, Delete, Restore, Keep mine and changes from outside cause conflicts; Keep mine is one more change |
 | [Servers](rules/servers.md) | Any server serves anyone through Redis; Redis down is server down; the browser holds changes until a save does |
