@@ -22,6 +22,7 @@ import { rebase } from '../../src/runtime/co-editing/rebase'
 import { seedRandom } from './seeded-random'
 import { fits } from './y-peers'
 import { createOwnerSite, eraseFrom, LIVE, paragraphs, rowFor, typeInto } from './owner-site'
+import { keptAsExpected } from './kept-text'
 import type { Call, OwnerSite, Window, WindowEnd } from './owner-site'
 import { userOf } from './fake-cwa-api'
 
@@ -79,14 +80,12 @@ interface Seen {
   splitWhileRejoining?: Map<string, Set<string> | undefined>
 }
 
-interface Shown { words: string[], doc: Y.Doc, lost?: DeleteSet, own?: Uint8Array, held: string[], erased: DeleteSet, gen: number }
+interface Shown { words: string[], doc: Y.Doc, lost?: DeleteSet, own?: Uint8Array, held: string[], erased: DeleteSet, erasing: string[], gen: number }
 
 interface AdminOp { request: Awaited<ReturnType<OwnerSite['request']>>, opId: string, server: string, kind: 'restore' | 'publish' | 'delete', acted: boolean, finished: boolean, removed?: Set<string> }
 
 const wordsOf = (html: string | null | undefined): string[] => (html ?? '').match(WORD) ?? []
 
-const LETTER = /^[\p{L}\p{M}\p{N}_]+$/u
-const SPACE = /\s/
 const plainOf = (line: Y.XmlText) => line.toDelta().map((op: { insert: unknown }) => typeof op.insert === 'string' ? op.insert : ' ').join('')
 const lineOf = (block: unknown) => block instanceof Y.XmlElement && block.get(0) instanceof Y.XmlText ? block.get(0) as Y.XmlText : undefined
 
@@ -95,32 +94,7 @@ function endsIn(block: unknown, at: number) {
   return [...(line ? plainOf(line) : '').matchAll(/\bw\d+(?= |$)/g)].map(match => ({ block: at, index: match.index + match[0].length }))
 }
 
-function swaps(first: string, second: string, run: string, letters: string, opening: boolean) {
-  return LETTER.test(letters) && first === second && SPACE.test(opening ? run[0]! : run[run.length - 1]!) && !SPACE.test(opening ? run[run.length - 1]! : run[0]!)
-}
-
-function movesAt(want: string, have: string, at: number) {
-  const moves: string[] = []
-  for (let letters = 1; LETTER.test(have.slice(at, at + letters)) || LETTER.test(want.slice(at, at + letters)); letters++) {
-    for (let length = 1; at + letters + length <= want.length; length++) {
-      const run = want.slice(at, at + length)
-      const right = swaps(have.slice(at + letters, at + letters + length), run, run, have.slice(at, at + letters), true) && want.startsWith(have.slice(at, at + letters), at + length)
-      const moved = have.slice(at, at + length)
-      const left = swaps(want.slice(at + letters, at + letters + length), moved, moved, want.slice(at, at + letters), false) && have.startsWith(want.slice(at, at + letters), at + length)
-      ;(right || left) && moves.push(have.slice(0, at + letters + length) + want.slice(at + letters + length))
-    }
-  }
-  return moves
-}
-
-function keptAsExpected(have: string, want: string): boolean {
-  let at = 0
-  while (at < want.length && want[at] === have[at]) {
-    at++
-  }
-  return want === have || (want.length === have.length && movesAt(want, have, at).some(next => keptAsExpected(have, next)))
-}
-
+const countIn = (words: string[], word: string) => words.filter(each => each === word).length
 const keptOf = (one: Seen) => [...one.due, ...one.again].flatMap(({ words }) => words)
 
 function copyOf(doc: Y.Doc) {
@@ -227,7 +201,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   let goneStored: string | null = null
   const unshown: { iri: string, words: string[], server: string, term: number, folding?: Set<string> }[] = []
   const discardBack = new Set<string>()
-  const keptTwice = new Set<string>()
+  const keptTwice = new Map<string, number>()
   const lateBack = new Set<string>()
   const late = new Map<Call, { landsAt: number, removed: Set<string> }>()
   const gapCut = new Map<string, number>()
@@ -454,7 +428,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     one.inputLocked = !!one.greeting
     keepDue(one)
     const held = one.held.splice(0)
-    replay ? held.forEach(key => press(docOf(one)!, key)) : trace?.(`DROPPED ${one.label} ${held.join(',')}`)
+    replay ? held.forEach(key => pressLive(docOf(one)!, key)) : trace?.(`DROPPED ${one.label} ${held.join(',')}`)
   }
 
   function saw(one: Seen, unlock: Unlock, checked = false) {
@@ -520,8 +494,8 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
 
   function showConflict(one: Seen, doc: Y.Doc, held: string[], lost?: DeleteSet, own?: Uint8Array) {
     const before = Y.snapshot(doc).ds
-    held.forEach(key => press(doc, key))
-    const shown = { words: wordsOf(htmlOf(doc)), doc, lost, own, held, erased: minus(Y.snapshot(doc).ds, before), gen: parseRoom((one.built ?? one.carried)?.window.room ?? one.window.room)?.gen ?? 0 }
+    const erasing = held.flatMap(key => press(doc, key) ?? [])
+    const shown = { words: wordsOf(htmlOf(doc)), doc, lost, own, held, erased: minus(Y.snapshot(doc).ds, before), erasing, gen: parseRoom((one.built ?? one.carried)?.window.room ?? one.window.room)?.gen ?? 0 }
     one.conflict ? one.again.push(shown) : one.conflict = shown
     lastAct += ` CONFLICT ${one.label}${lost ? '' : ' keepless'} [${shown.words.join(',')}]`
   }
@@ -676,7 +650,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     }
     else {
       lostSilently(one, own.beforeOp([...also, opChangeOf(unlock)], copy), window.doc, `was unlocked from ${unlock.opId}`)
-      held.forEach(key => press(docOf(one) ?? window.doc, key))
+      held.forEach(key => pressLive(docOf(one) ?? window.doc, key))
     }
   }
 
@@ -705,8 +679,8 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     }
     const after = wordsOf(htmlOf(live))
     const back = after.filter(word => !before.includes(word))
-    const countIn = (words: string[], word: string) => words.filter(each => each === word).length
-    after.forEach(word => countIn(after, word) > countIn(before, word) && before.includes(word) && moved.get(word)?.has(one.label) && keptTwice.add(word))
+    after.forEach(word => countIn(after, word) > countIn(before, word) && before.includes(word) && moved.get(word)?.has(one.label) && keptTwice.set(word, countIn(after, word)))
+    due.erasing.forEach(word => after.includes(word) || erased.add(word))
     const erasedNow = Y.snapshot(live).ds
     const retyped = shownBefore.filter(id => Y.isDeleted(erasedNow, id) && !Y.isDeleted(due.erased, id))
     !keptAsExpected(htmlOf(live) ?? '', expected ?? '') && fail('keep', `${one.label}'s Keep mine gave ${htmlOf(live)}, not the text with its lost words back, ${expected}`)
@@ -743,13 +717,17 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     one.inputLocked ? one.held.push(word) : press(docOf(one)!, word)
   }
 
+  function pressLive(doc: Y.Doc, key: string) {
+    const word = press(doc, key)
+    word && erased.add(word)
+  }
+
   function press(doc: Y.Doc, key: string) {
     if (key === ERASE) {
       const line = lineOf(paragraphs(doc).get(paragraphs(doc).length - 1))
       const last = line && plainOf(line).match(/ w\d+$/)?.[0]
-      last && erased.add(last.trim())
       last && eraseFrom(doc, last.length)
-      return
+      return last?.trim()
     }
     const ends = paragraphs(doc).toArray().flatMap(endsIn)
     const after = ends.length && choose.chance(0.3) ? choose.pick(ends) : undefined
@@ -1172,7 +1150,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     const still = new Set(wordsOf(htmlOf(docOf(one))))
     one.splitWhileRejoining?.forEach((before, word) => still.has(word) && (before ? moved.set(word, before) : moved.delete(word)))
     one.splitWhileRejoining = undefined
-    shown.words.forEach(word => everStored.has(word) || still.has(word) || discarded.add(word))
+    ;[...shown.words, ...shown.erasing].forEach(word => everStored.has(word) || still.has(word) || discarded.add(word))
     lastAct += ` THEIRS ${one.label}`
   }
 
@@ -1356,7 +1334,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     const all = [now, draft()?.html ?? null, ...open().map(one => htmlOf(docOf(one)))]
     all.forEach((html, at) => {
       const list = wordsOf(html)
-      const twice = list.filter((word, index) => list.indexOf(word) !== index && (moved.get(word)?.size ?? 0) < 2 && !discardBack.has(word) && !keptTwice.has(word))
+      const twice = list.filter((word, index) => list.indexOf(word) !== index && (moved.get(word)?.size ?? 0) < 2 && !discardBack.has(word) && countIn(list, word) > (keptTwice.get(word) ?? 1))
       twice.length && fail('I2', `${at === 0 ? 'stored' : at === 1 ? 'the draft' : open()[at - 2]!.label} holds ${twice.join(', ')} twice`)
     })
     for (const version of goneAt === undefined ? [site.api.live, site.api.draft] : []) {
