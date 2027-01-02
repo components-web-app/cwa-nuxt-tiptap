@@ -258,18 +258,15 @@ function putRun(walk: Walk, cursor: Cursor, client: number, run: [number, number
   return true
 }
 
-function settleInside(cursor: Cursor, inPlace: boolean) {
-  for (const [key, span] of cursor.open) {
-    if (span.inside === undefined) {
-      continue
+function settleInside(cursor: Cursor, at: number) {
+  for (const span of cursor.open.values()) {
+    if (at > cursor.index && (span.inside !== undefined || span.from >= cursor.index)) {
+      span.from = at + (span.inside ?? 0)
     }
-    if (inPlace) {
+    else if (at === cursor.index && span.inside !== undefined) {
       span.from += span.inside
-      span.inside = undefined
     }
-    else {
-      cursor.open.delete(key)
-    }
+    span.inside = undefined
   }
 }
 
@@ -285,7 +282,7 @@ function flush(walk: Walk, cursor: Cursor, into: Y.AbstractType<unknown> | Y.Xml
   if (at === undefined || (at > cursor.index && cursor.moved)) {
     return false
   }
-  settleInside(cursor, at === cursor.index)
+  settleInside(cursor, at)
   putAt(cursor, at, insertPieces(into, at, pieces))
   return true
 }
@@ -304,6 +301,8 @@ function passShown(walk: Walk, cursor: Cursor, into: Y.XmlText, item: Y.Item, [s
   if (item.deleted && Y.isDeleted(walk.erased, Y.createID(item.id.client, start))) {
     return erase(cursor, into, stop - start)
   }
+  const others = !inWords(walk, Y.createID(item.id.client, start))
+  others && cursor.open.forEach(span => span.from === cursor.index && (span.from += stop - start))
   advance(cursor, stop - start)
   return true
 }

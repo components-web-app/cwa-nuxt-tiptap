@@ -586,6 +586,49 @@ describe('Keep mine as the window\'s own typing', () => {
     expect([kept, textIn(window.doc).toDelta(), textIn(world.room.doc).toDelta()]).toEqual([true, expected, expected])
   })
 
+  const rewriting = (client: number, from: number, length: number, letter: string) => (doc: Y.Doc) => {
+    const text = textIn(doc)
+    let index = 0
+    for (let item = text._start; item; item = item.right) {
+      if (!item.deleted && !(item.content instanceof Y.ContentFormat)) {
+        item.id.client === client ? text.delete(index, item.length) : index += item.length
+      }
+    }
+    text.format(0, text.length, { bold: null })
+    text.delete(from, length)
+    text.insert(from, letter)
+  }
+
+  test.each([
+    ['moved right, with the room words just after it bolded', 'w8 cat', (x: Y.XmlText) => {
+      x.insert(2, ' w9')
+      x.format(5, 4, { bold: true })
+    }, [1, 1, '8'] as const, [{ insert: 'w8 w9' }, { insert: ' cat', attributes: { bold: true } }]],
+    ['moved right, bolded together with the room words after it', 'w8 cat', (x: Y.XmlText) => {
+      x.insert(2, ' w9')
+      x.format(2, 7, { bold: true })
+    }, [1, 1, '8'] as const, [{ insert: 'w8' }, { insert: ' w9 cat', attributes: { bold: true } }]],
+    ['moved left, with the room words after the word it ran into bolded', 'w2 w5 cat', (x: Y.XmlText) => {
+      x.insert(3, 'w9 ')
+      x.format(8, 4, { bold: true })
+    }, [1, 4, '8'] as const, [{ insert: 'w9 w8' }, { insert: ' cat', attributes: { bold: true } }]],
+    ['in place, with the room letters after a letter the change rewrote bolded', 'w8 cat', (x: Y.XmlText) => {
+      x.insert(0, 'w9 ')
+      x.format(4, 5, { bold: true })
+    }, [0, 1, 'w'] as const, [{ insert: 'w9 w' }, { insert: '8 cat', attributes: { bold: true } }]],
+  ])('a kept stretch %s, keeps the window\'s bold on just the letters it bolded', (_, room, typing, [from, length, letter], expected) => {
+    const world = textWorld(P(room))
+    const window = world.windowOn()
+    const saved = saveOf(world.room.doc)
+    typing(textIn(window.doc))
+    window.up()
+    const shown = world.opOn(window, rewriting(window.doc.clientID, from, length, letter), saved)
+
+    const kept = world.keep(window, shown)
+
+    expect([kept, textIn(window.doc).toDelta(), textIn(world.room.doc).toDelta()]).toEqual([true, expected, expected])
+  })
+
   test('letters typed inside a word a change rewrote offer Copy and Use theirs, and the doc is unchanged', () => {
     const world = textWorld(P('abcd'))
     const window = world.windowOn()
