@@ -2,7 +2,7 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { ShallowRef } from 'vue'
 import type { Editor } from '@tiptap/vue-3'
-import type { EditorButtons } from './buttons'
+import type { EditorButtons } from '../buttons'
 import TextPanel from './TextPanel.vue'
 import { useCwaManagerPanel, useCwaScreen } from '#imports'
 

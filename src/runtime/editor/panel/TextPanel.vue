@@ -90,8 +90,8 @@
 <script lang="ts" setup>
 import { computed, ref, watch } from 'vue'
 import type { Editor } from '@tiptap/vue-3'
-import { BLOCKS, MARKS, press, shown, shows } from './buttons'
-import type { EditorButtons, FormatButton } from './buttons'
+import { BLOCKS, MARKS, press, shown, shows } from '../buttons'
+import type { EditorButtons, FormatButton } from '../buttons'
 import { offeredLanguages } from './languages'
 import { ICONS } from './panel-icons'
 import LinkView from './LinkView.vue'

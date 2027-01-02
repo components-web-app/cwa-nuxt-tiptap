@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { nextTick, shallowRef } from 'vue'
 import { Editor } from '@tiptap/core'
-import { parseOptions, textExtensions } from './extensions'
+import { parseOptions, textExtensions } from '../extensions/extensions'
 import { useMarkPopover } from './mark-popover'
 
 const editors: Editor[] = []
