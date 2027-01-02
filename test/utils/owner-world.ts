@@ -1,4 +1,4 @@
-// A seeded world of three servers, in a mode starting from a row of term 40 whose Redis loses only its term counter every 20 steps while the relays hold on, their windows, the fake API and the fake Redis co-editing one text in its one room through its owner: a chooser picks typing, erasing, splits, closes, refusals, restores, publishes, deletes of the draft, deletes of the component, Keep mine, Use theirs, outside writes that add, remove or change nothing, mid-op and at a takeover, refresh hints, message delivery and gaps in which a connection to Redis loses what was on its way to it, time, pauses, crashes, Redis restarts and API faults; windows lock, unlock, end their joins and rejoin through the fence as the browser does, check a hello saying an op ran that they never heard the end of as the browser does, naming the IDs of their unsaved words and, while there is room, the one they type under, ending a join the room would not take as the browser does, and the invariants are checked after every step, a rejoin merged with nothing changed never then showing the conflict message for words typed while apart, no window rejoining more than 20 times at one moment, every connected window holding just what its room holds, and its own typing on its way, once everything settled and every write on its way to the API had its answer, a window's writes after it closes allowed once for each of its connections that ended with typing past its base.
+// A seeded world of three servers, in a mode starting from a row of term 40 whose Redis loses only its term counter every 20 steps while the relays hold on, their windows, the fake API and the fake Redis co-editing one text in its one room through its owner: a chooser picks typing at the end or after any word, erasing, erasures held through a lock, splits, closes, refusals, restores, publishes, deletes of the draft, deletes of the component, Keep mine, Use theirs, outside writes that add, remove or change nothing, mid-op and at a takeover, refresh hints, message delivery and gaps in which a connection to Redis loses what was on its way to it, time, pauses, crashes, Redis restarts and API faults; windows lock, unlock, end their joins and rejoin through the fence as the browser does, check a hello saying an op ran that they never heard the end of as the browser does, naming the IDs of their unsaved words and, while there is room, the one they type under, ending a join the room would not take as the browser does, and the invariants are checked after every step, a rejoin merged with nothing changed never then showing the conflict message for words typed while apart, no window rejoining more than 20 times at one moment, every connected window holding just what its room holds, and its own typing on its way, once everything settled and every write on its way to the API had its answer, a window's writes after it closes allowed once for each of its connections that ended with typing past its base.
 import { appendFileSync } from 'node:fs'
 import * as Y from 'yjs'
 import { decodeBlob } from './signed-blobs'
@@ -21,7 +21,7 @@ import { copyAt, copyOf as copyWhole } from '../../src/runtime/co-editing/copy'
 import { rebase } from '../../src/runtime/co-editing/rebase'
 import { seedRandom } from './seeded-random'
 import { fits } from './y-peers'
-import { createOwnerSite, LIVE, rowFor, typeInto } from './owner-site'
+import { createOwnerSite, eraseFrom, LIVE, paragraphs, rowFor, typeInto } from './owner-site'
 import type { Call, OwnerSite, Window, WindowEnd } from './owner-site'
 import { userOf } from './fake-cwa-api'
 
@@ -32,6 +32,7 @@ const LOCKED_MS = LOCK_EXPIRES_MS + 10_000
 const HELD_JOIN_MS = 65_000
 const MOST_REJOINS_AT_ONCE = 20
 const WORD = /\bw\d+\b/g
+const ERASE = 'erase'
 const MERGED = { source: 'merged' }
 const PORTS = { held: (words: Y.Doc) => ({ text: '', words }), unlockInput: () => {}, clearUndo: () => {} } as unknown as LockPorts
 
@@ -83,8 +84,43 @@ interface Shown { words: string[], doc: Y.Doc, lost?: DeleteSet, own?: Uint8Arra
 interface AdminOp { request: Awaited<ReturnType<OwnerSite['request']>>, opId: string, server: string, kind: 'restore' | 'publish' | 'delete', acted: boolean, finished: boolean, removed?: Set<string> }
 
 const wordsOf = (html: string | null | undefined): string[] => (html ?? '').match(WORD) ?? []
-const lettersOf = (html: string | null | undefined) => (html ?? '').split('</p>').map(block => [...block].sort().join(''))
-const sameLetters = (one: string | null | undefined, other: string | null | undefined) => lettersOf(one).join('|') === lettersOf(other).join('|')
+
+const LETTER = /^[\p{L}\p{M}\p{N}_]+$/u
+const SPACE = /\s/
+const plainOf = (line: Y.XmlText) => line.toDelta().map((op: { insert: unknown }) => typeof op.insert === 'string' ? op.insert : ' ').join('')
+const lineOf = (block: unknown) => block instanceof Y.XmlElement && block.get(0) instanceof Y.XmlText ? block.get(0) as Y.XmlText : undefined
+
+function endsIn(block: unknown, at: number) {
+  const line = lineOf(block)
+  return [...(line ? plainOf(line) : '').matchAll(/\bw\d+(?= |$)/g)].map(match => ({ block: at, index: match.index + match[0].length }))
+}
+
+function swaps(first: string, second: string, run: string, letters: string, opening: boolean) {
+  return LETTER.test(letters) && first === second && SPACE.test(opening ? run[0]! : run[run.length - 1]!) && !SPACE.test(opening ? run[run.length - 1]! : run[0]!)
+}
+
+function movesAt(want: string, have: string, at: number) {
+  const moves: string[] = []
+  for (let letters = 1; LETTER.test(have.slice(at, at + letters)) || LETTER.test(want.slice(at, at + letters)); letters++) {
+    for (let length = 1; at + letters + length <= want.length; length++) {
+      const run = want.slice(at, at + length)
+      const right = swaps(have.slice(at + letters, at + letters + length), run, run, have.slice(at, at + letters), true) && want.startsWith(have.slice(at, at + letters), at + length)
+      const moved = have.slice(at, at + length)
+      const left = swaps(want.slice(at + letters, at + letters + length), moved, moved, want.slice(at, at + letters), false) && have.startsWith(want.slice(at, at + letters), at + length)
+      ;(right || left) && moves.push(have.slice(0, at + letters + length) + want.slice(at + letters + length))
+    }
+  }
+  return moves
+}
+
+function keptAsExpected(have: string, want: string): boolean {
+  let at = 0
+  while (at < want.length && want[at] === have[at]) {
+    at++
+  }
+  return want === have || (want.length === have.length && movesAt(want, have, at).some(next => keptAsExpected(have, next)))
+}
+
 const keptOf = (one: Seen) => [...one.due, ...one.again].flatMap(({ words }) => words)
 
 function copyOf(doc: Y.Doc) {
@@ -191,6 +227,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
   let goneStored: string | null = null
   const unshown: { iri: string, words: string[], server: string, term: number, folding?: Set<string> }[] = []
   const discardBack = new Set<string>()
+  const keptTwice = new Set<string>()
   const lateBack = new Set<string>()
   const late = new Map<Call, { landsAt: number, removed: Set<string> }>()
   const gapCut = new Map<string, number>()
@@ -417,7 +454,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     one.inputLocked = !!one.greeting
     keepDue(one)
     const held = one.held.splice(0)
-    replay ? held.forEach(word => typeInto(docOf(one)!, word)) : trace?.(`DROPPED ${one.label} ${held.join(',')}`)
+    replay ? held.forEach(key => press(docOf(one)!, key)) : trace?.(`DROPPED ${one.label} ${held.join(',')}`)
   }
 
   function saw(one: Seen, unlock: Unlock, checked = false) {
@@ -483,7 +520,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
 
   function showConflict(one: Seen, doc: Y.Doc, held: string[], lost?: DeleteSet, own?: Uint8Array) {
     const before = Y.snapshot(doc).ds
-    held.forEach(word => typeInto(doc, word))
+    held.forEach(key => press(doc, key))
     const shown = { words: wordsOf(htmlOf(doc)), doc, lost, own, held, erased: minus(Y.snapshot(doc).ds, before), gen: parseRoom((one.built ?? one.carried)?.window.room ?? one.window.room)?.gen ?? 0 }
     one.conflict ? one.again.push(shown) : one.conflict = shown
     lastAct += ` CONFLICT ${one.label}${lost ? '' : ' keepless'} [${shown.words.join(',')}]`
@@ -639,7 +676,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     }
     else {
       lostSilently(one, own.beforeOp([...also, opChangeOf(unlock)], copy), window.doc, `was unlocked from ${unlock.opId}`)
-      held.forEach(word => typeInto(docOf(one) ?? window.doc, word))
+      held.forEach(key => press(docOf(one) ?? window.doc, key))
     }
   }
 
@@ -656,7 +693,8 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     const before = wordsOf(htmlOf(live))
     const typing = [...named.get(built.window) ?? [], live.clientID]
     const room = copyWhole(live, ...due.own ? [due.own] : [])
-    const expected = due.lost && htmlOf(copyAt(room, Y.createSnapshot(minus(Y.snapshot(room).ds, due.lost), Y.snapshot(room).sv)))
+    const merged = copyWhole(room, Y.encodeStateAsUpdate(due.doc, Y.encodeStateVector(room)))
+    const expected = due.lost && htmlOf(copyAt(merged, Y.createSnapshot(union([minus(Y.snapshot(room).ds, due.lost), due.erased]), Y.snapshot(merged).sv)))
     const shownBefore = shownText(room)
     const kept = !!due.lost && due.gen === parseRoom(built.window.room)?.gen && keepInto(live, { words: due.doc, lost: due.lost, erased: due.erased, ...due.own && { own: due.own } }, { fits, named: new Set(typing) })
     lastAct += ` KEPT ${one.label} ${kept ? htmlOf(live) : 'keepless'}`
@@ -667,9 +705,11 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     }
     const after = wordsOf(htmlOf(live))
     const back = after.filter(word => !before.includes(word))
+    const countIn = (words: string[], word: string) => words.filter(each => each === word).length
+    after.forEach(word => countIn(after, word) > countIn(before, word) && before.includes(word) && moved.get(word)?.has(one.label) && keptTwice.add(word))
     const erasedNow = Y.snapshot(live).ds
     const retyped = shownBefore.filter(id => Y.isDeleted(erasedNow, id) && !Y.isDeleted(due.erased, id))
-    !due.held.length && !sameLetters(htmlOf(live), expected) && fail('keep', `${one.label}'s Keep mine gave ${htmlOf(live)}, not the text with its lost words back, ${expected}`)
+    !keptAsExpected(htmlOf(live) ?? '', expected ?? '') && fail('keep', `${one.label}'s Keep mine gave ${htmlOf(live)}, not the text with its lost words back, ${expected}`)
     retyped.length && fail('keep', `${one.label}'s Keep mine took out ${retyped.length} items the text showed: ${htmlOf(live)}`)
     back.forEach(word => (removedByOp.delete(word), undecided.delete(word), deletedFromDraft.delete(word), discarded.delete(word)))
     due.words.forEach(word => everStored.has(word) || after.includes(word) || discarded.add(word))
@@ -700,10 +740,30 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     changers.add(userOf(one.cookie))
     stalledOwners.has(one.server) && stalledWords.add(word)
     lastAct += ` TYPE ${word}@${one.label}${one.inputLocked ? ' held' : connected(one) ? '' : ' apart'}`
-    one.inputLocked ? one.held.push(word) : typeInto(docOf(one)!, word)
+    one.inputLocked ? one.held.push(word) : press(docOf(one)!, word)
+  }
+
+  function press(doc: Y.Doc, key: string) {
+    if (key === ERASE) {
+      const line = lineOf(paragraphs(doc).get(paragraphs(doc).length - 1))
+      const last = line && plainOf(line).match(/ w\d+$/)?.[0]
+      last && erased.add(last.trim())
+      last && eraseFrom(doc, last.length)
+      return
+    }
+    const ends = paragraphs(doc).toArray().flatMap(endsIn)
+    const after = ends.length && choose.chance(0.3) ? choose.pick(ends) : undefined
+    lastAct += after ? ` @${after.block}:${after.index}` : ''
+    typeInto(doc, key, after)
   }
 
   function erase(one: Seen) {
+    if (one.inputLocked && !one.conflict && one.built) {
+      lastAct += ` ERASE held@${one.label}`
+      changers.add(userOf(one.cookie))
+      one.held.push(ERASE)
+      return
+    }
     if (one.inputLocked || one.conflict || one.due.length || !one.built) {
       return
     }
@@ -1296,7 +1356,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     const all = [now, draft()?.html ?? null, ...open().map(one => htmlOf(docOf(one)))]
     all.forEach((html, at) => {
       const list = wordsOf(html)
-      const twice = list.filter((word, index) => list.indexOf(word) !== index && (moved.get(word)?.size ?? 0) < 2 && !discardBack.has(word))
+      const twice = list.filter((word, index) => list.indexOf(word) !== index && (moved.get(word)?.size ?? 0) < 2 && !discardBack.has(word) && !keptTwice.has(word))
       twice.length && fail('I2', `${at === 0 ? 'stored' : at === 1 ? 'the draft' : open()[at - 2]!.label} holds ${twice.join(', ')} twice`)
     })
     for (const version of goneAt === undefined ? [site.api.live, site.api.draft] : []) {

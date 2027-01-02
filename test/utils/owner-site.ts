@@ -63,8 +63,13 @@ export function paragraphs(doc: Y.Doc) {
   return doc.getXmlFragment(FIELD)
 }
 
-export function typeInto(doc: Y.Doc, word: string) {
+export function typeInto(doc: Y.Doc, word: string, after?: { block: number, index: number }) {
   const fragment = paragraphs(doc)
+  const into = after && (fragment.get(after.block) as Y.XmlElement | undefined)?.get(0)
+  if (after && into instanceof Y.XmlText) {
+    doc.transact(() => into.insert(after.index, ` ${word}`))
+    return
+  }
   doc.transact(() => {
     let last = fragment.get(fragment.length - 1) as Y.XmlElement | undefined
     if (!last) {
