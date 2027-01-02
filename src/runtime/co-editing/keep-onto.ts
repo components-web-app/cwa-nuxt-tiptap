@@ -1,4 +1,4 @@
-// Keep mine as the window's own typing: a message's own lost words, as the words shown with them visible, or none when any can't show, and, at Keep mine, worked out on a copy first, any own update the room never got, put in under its own IDs, then, unless the live doc changed meanwhile, the same typing on the live doc as the window's own, under the editor's own ID, of each lost word and held key, typed under the words' own ID, at its place among the items the text shows now, found by item and never by string, with the words' marks and attributes, each stretch of letters put back together that would land against another word's letters, other than the nearest ones beside it in the words that the text keeps, moved across that word to its edge, making only the erasures the held keys made, as the held port gives them, and touching nothing else anyone typed or erased, or nothing at all when a run would land inside another word, when the words hold typing under any other ID the text lacks, as after its history was rebuilt, when anything to put back stands in something the text removed, would land deleted, doesn't fit the schema, or needs an editor ID the join doesn't name.
+// Keep mine as the window's own typing: a message's own lost words, as the words shown with them visible, or none when any can't show, and, at Keep mine, worked out on a copy first, any own update the room never got, put in under its own IDs, then, unless the live doc changed meanwhile, the same typing on the live doc as the window's own, under the editor's own ID, of each lost word and held key, typed under the words' own ID, at its place among the items the text shows now, found by item and never by string, with the words' marks and attributes, each stretch of letters put back together, across its own marks, that would land against another word's letters, other than the nearest ones beside it in the words that the text keeps, moved across that word to its edge, making only the erasures the held keys made, as the held port gives them, and touching nothing else anyone typed or erased, or nothing at all when a run would land inside another word, when the words hold typing under any other ID the text lacks, as after its history was rebuilt, when anything to put back stands in something the text removed, would land deleted, doesn't fit the schema, or needs an editor ID the join doesn't name.
 import * as Y from 'yjs'
 import { copyAt, copyOf } from './copy'
 import { anyDeleted, below, minus, overlap, rangesOf, union } from './delete-sets'
@@ -29,7 +29,7 @@ interface Piece { id: Y.ID, length: number, text?: string, embed?: object, marks
 
 interface Char { id: Y.ID, char: string }
 
-interface Cursor { index: number, moved?: { at: number, length: number }, open: Map<string, { value: unknown, from: number }>, stretch: Piece[] }
+interface Cursor { index: number, moved?: { at: number, length: number }, open: Map<string, { value: unknown, from: number, inside?: number }>, stretch: Piece[] }
 
 type Segment = 'shown' | 'lost' | 'new' | 'gone'
 
@@ -226,6 +226,8 @@ function placeOf(walk: Walk, pieces: Piece[], into: Y.XmlText, at: number) {
   return undefined
 }
 
+const lengthOf = (pieces: Piece[]) => pieces.reduce((sum, piece) => sum + piece.length, 0)
+
 function insertPieces(into: Y.XmlText, at: number, pieces: Piece[]) {
   let index = at
   for (const piece of pieces) {
@@ -256,15 +258,34 @@ function putRun(walk: Walk, cursor: Cursor, client: number, run: [number, number
   return true
 }
 
+function settleInside(cursor: Cursor, inPlace: boolean) {
+  for (const [key, span] of cursor.open) {
+    if (span.inside === undefined) {
+      continue
+    }
+    if (inPlace) {
+      span.from += span.inside
+      span.inside = undefined
+    }
+    else {
+      cursor.open.delete(key)
+    }
+  }
+}
+
 function flush(walk: Walk, cursor: Cursor, into: Y.AbstractType<unknown> | Y.XmlText) {
   const pieces = cursor.stretch.splice(0)
-  if (!pieces.length || !(into instanceof Y.XmlText)) {
+  if (!pieces.length) {
     return true
+  }
+  if (!(into instanceof Y.XmlText)) {
+    return false
   }
   const at = placeOf(walk, pieces, into, cursor.index)
   if (at === undefined || (at > cursor.index && cursor.moved)) {
     return false
   }
+  settleInside(cursor, at === cursor.index)
   putAt(cursor, at, insertPieces(into, at, pieces))
   return true
 }
@@ -347,14 +368,14 @@ function placeIn(walk: Walk, from: Y.AbstractType<unknown>, into: Y.AbstractType
     cursor.open.delete(key)
   }
   for (let item = from._start; item; item = item.right) {
-    if (!(item.content instanceof Y.ContentString || item.content instanceof Y.ContentEmbed || item.content instanceof Y.ContentDeleted) && !flush(walk, cursor, into)) {
+    if (!(item.content instanceof Y.ContentString || item.content instanceof Y.ContentEmbed || item.content instanceof Y.ContentDeleted || (item.content instanceof Y.ContentFormat && putting(walk, item))) && !flush(walk, cursor, into)) {
       return false
     }
     if (item.content instanceof Y.ContentFormat) {
       const { key, value } = item.content
       const bound = shownIn(walk.words, item.id) || (shownKnown(walk, item.id) && !item.deleted)
       bound && close(key)
-      putting(walk, item) && cursor.open.set(key, { value, from: cursor.index })
+      putting(walk, item) && cursor.open.set(key, { value, from: cursor.index, ...(cursor.stretch.length && { inside: lengthOf(cursor.stretch) }) })
       continue
     }
     if (item.content instanceof Y.ContentType) {

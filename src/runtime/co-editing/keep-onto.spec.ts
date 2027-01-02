@@ -561,6 +561,31 @@ describe('Keep mine as the window\'s own typing', () => {
     expect([kept, window.text(), world.room.text()]).toEqual([true, 'w8 w9', 'w8 w9'])
   })
 
+  test.each([
+    ['its last letter', (x: Y.XmlText) => {
+      x.insert(2, ' w')
+      x.insert(4, '9', { bold: true })
+    }, [{ insert: 'w8 w' }, { insert: '9', attributes: { bold: true } }]],
+    ['all its letters', (x: Y.XmlText) => {
+      x.insert(2, ' ')
+      x.insert(3, 'w9', { bold: true })
+    }, [{ insert: 'w8 ' }, { insert: 'w9', attributes: { bold: true } }]],
+  ])('a lost word with %s bold, its end on letters a change kept from another word, goes after that word with its bold', (_, typing, expected) => {
+    const world = textWorld(P('w8'))
+    const window = world.windowOn()
+    const saved = saveOf(world.room.doc)
+    typing(textIn(window.doc))
+    window.up()
+    const shown = world.opOn(window, (doc) => {
+      textIn(doc).delete(1, textIn(doc).length - 1)
+      textIn(doc).insert(1, '8')
+    }, saved)
+
+    const kept = world.keep(window, shown)
+
+    expect([kept, textIn(window.doc).toDelta(), textIn(world.room.doc).toDelta()]).toEqual([true, expected, expected])
+  })
+
   test('letters typed inside a word a change rewrote offer Copy and Use theirs, and the doc is unchanged', () => {
     const world = textWorld(P('abcd'))
     const window = world.windowOn()
