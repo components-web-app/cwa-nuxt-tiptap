@@ -629,6 +629,23 @@ describe('Keep mine as the window\'s own typing', () => {
     expect([kept, textIn(window.doc).toDelta(), textIn(world.room.doc).toDelta()]).toEqual([true, expected, expected])
   })
 
+  test.each([
+    ['the last letter of a room word', 5, 't'],
+    ['a letter inside a room word', 1, '8'],
+  ])('a mark the window put only on %s that a change rewrote isn\'t kept: Keep mine puts the words back and the change\'s letter stays plain', (_, at, letter) => {
+    const world = textWorld(P('w8 cat'))
+    const window = world.windowOn()
+    const saved = saveOf(world.room.doc)
+    textIn(window.doc).insert(6, ' w9', {})
+    textIn(window.doc).format(at, 1, { bold: true })
+    window.up()
+    const shown = world.opOn(window, rewriting(window.doc.clientID, at, 1, letter), saved)
+
+    const kept = world.keep(window, shown)
+
+    expect([kept, textIn(window.doc).toDelta(), textIn(world.room.doc).toDelta()]).toEqual([true, [{ insert: 'w8 cat w9' }], [{ insert: 'w8 cat w9' }]])
+  })
+
   test('letters typed inside a word a change rewrote offer Copy and Use theirs, and the doc is unchanged', () => {
     const world = textWorld(P('abcd'))
     const window = world.windowOn()
