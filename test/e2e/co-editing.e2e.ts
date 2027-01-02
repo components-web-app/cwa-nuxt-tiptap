@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { START, conflict, control, count, editor, expect, expectEverywhere, field, fieldState, held, holdActions, keepingMine, ladder, networkOf, notice, outcome, plain, releaseActions, restore, stored, test, text, typeWords, version } from './fixtures'
+import { START, conflict, control, count, editor, expect, expectEverywhere, field, fieldState, held, holdActions, ladder, networkOf, notice, outcome, plain, releaseActions, restore, stored, test, text, typeWords, version } from './fixtures'
 import { deliverOnNextKey, expectEditable, heldMessages, lateCaret, publishNow, watch } from './scenarios'
 
 const OLD = '<p>An old version</p>'
@@ -410,7 +410,16 @@ test('keys a window holds through another\'s restore, its connection dropping as
   await expectEverywhere([a, b], ['k1', 'k2', 'b00'])
 })
 
-test('a change from outside that cannot finish while the API fails keeps the typing not saved yet, and runs again once the API is back', async ({ site, open }) => {
+const KEEPLESS = 'Some of your words can\'t go back in where you typed them. Copy them before you continue.'
+const keepless = (page: Page) => page.getByRole('group', { name: KEEPLESS })
+
+async function copied(page: Page) {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.locator('.cwa-tiptap-conflict').getByRole('button', { name: 'Copy' }).click()
+  return page.evaluate(() => navigator.clipboard.readText())
+}
+
+test('a change from outside that cannot finish while the API fails runs again once the API is back, and shows the typing not saved yet that it removed, offering only Copy and Use theirs when its paragraph is gone', async ({ site, open }) => {
   const [a, b] = [await open(site), await open(site, { user: 'other' })]
   await expectEverywhere([a, b], await typeWords(b, 'b', 2, 'end'))
   await control({ fail: { mode: 500, ms: 6_000 } })
@@ -421,13 +430,33 @@ test('a change from outside that cannot finish while the API fails keeps the typ
 
   await expect(conflict(b)).toBeVisible({ timeout: 20_000 })
   await expect(conflict(b)).toHaveAccessibleName(/Changed outside the editor \(by third\)/)
+  expect(await copied(b)).toContain('unsaved')
   await b.getByRole('button', { name: 'Keep mine' }).click()
-  await expectEverywhere([a, b], ['b00', 'b01', 'unsaved'], 30_000)
-  await expect(notice(a)).toHaveText('other kept their version')
-  for (const page of [a, b]) {
-    await expect(conflict(page)).toHaveCount(0)
-    await expect(field(page)).not.toHaveAttribute('aria-readonly', 'true')
-  }
+  await expect(keepless(b)).toBeVisible()
+  expect(await copied(b)).toContain('unsaved')
+  expect((await keepless(b).getByRole('button').allTextContents()).map(name => name.trim())).toEqual(['Use theirs', 'Copy'])
+  await expect.poll(async () => [await text(a), plain(await stored())], { timeout: 20_000 }).toEqual(['An old version', 'An old version'])
+  await expect(notice(a)).not.toHaveText(/kept their version/)
+})
+
+test('a change from outside that rewrites only another paragraph shows the typing not saved yet that it removed, and Keep mine puts it back where it was typed, once, for everyone', async ({ site, open }) => {
+  const [a, b] = [await open(site), await open(site, { user: 'other' })]
+  await control({ fail: { mode: 500, ms: 6_000 } })
+  await b.locator('.ProseMirror p').nth(-1).click()
+  await b.keyboard.press('End')
+  await b.keyboard.type(' kept1 kept2', { delay: 25 })
+  await expect.poll(() => text(a), { timeout: 10_000 }).toContain('kept2')
+  await control({ outside: '<p>Changed first</p><p>Last</p>', by: '/_api/users/third' })
+  await expect.poll(async () => (await control()).failing, { timeout: 15_000 }).toBe(false)
+
+  await expect(conflict(b)).toBeVisible({ timeout: 20_000 })
+  expect(await copied(b)).toContain('kept1 kept2')
+  await b.getByRole('button', { name: 'Keep mine' }).click()
+  await expect(conflict(b)).toHaveCount(0)
+  await expect(keepless(b)).toHaveCount(0)
+  await expectEverywhere([a, b], ['kept1', 'kept2'], 30_000)
+  await expect.poll(async () => [await text(a), await text(b), plain(await stored())], { timeout: 20_000 }).toEqual(['Changed firstLast kept1 kept2', 'Changed firstLast kept1 kept2', 'Changed first Last kept1 kept2'])
+  await expectEditable(b)
 })
 
 test('a Publish while two windows type keeps every word they type, published or in the next draft, publishes once and asks nobody anything', async ({ site, open }) => {
@@ -492,20 +521,21 @@ test('a selection dropped elsewhere in a window whose text is locked moves nothi
   await expect.poll(async () => [await text(a), await text(b), await stored()].map(found => [found.includes('Drag me'), found.includes('targetDrag')]), { timeout: 20_000 }).toEqual([[false, true], [false, true], [false, true]])
 })
 
-test('an API write while two people type tells each why the text changed, and keeps every word they typed before it', async ({ site, open }) => {
+test('an API write while two people type tells each why the text changed, and every word they typed before it stays in the text or is shown in their own message', async ({ site, open }) => {
   const [a, b] = [await open(site), await open(site, { user: 'other' })]
-  const keeping = keepingMine([a, b])
   const seen = [await watch(a), await watch(b)]
   const typing = Promise.all([typeWords(a, 'a', 8, 'end', 150), typeWords(b, 'b', 8, 'start', 150)])
   await expect(editor(a)).toContainText('a04')
   await expect(editor(a)).toContainText('b04')
   await control({ outside: '<p>Written by the API</p>' })
-  const typed = (await typing).flatMap(words => words.slice(0, 5))
+  const typed = (await typing).map(words => words.slice(0, 5))
+  await a.waitForTimeout(5_000)
 
-  await expectEverywhere([a, b], typed, 30_000)
-  await keeping()
-  const told = await Promise.all(seen.map(async states => (await states()).some(state => state.notices.includes('Changed outside the editor') || state.conflict)))
-  expect(told).toEqual([true, true])
+  const kept = [await text(a), await text(b), await stored()]
+  const messages = await Promise.all([a, b].map(async page => await page.locator('.cwa-tiptap-conflict').isVisible() ? copied(page) : ''))
+  const unshown = typed.map((words, at) => words.filter(word => !kept.every(found => count(found, word) === 1) && count(messages[at]!, word) === 0))
+  const told = (await Promise.all(seen.map(states => states()))).map(each => each.some(state => state.notices.includes('Changed outside the editor') || state.conflict))
+  expect([unshown, told]).toEqual([[[], []], [true, true]])
 })
 test('an API write that changes nothing shows no lock and no notice in any window', async ({ site, open }) => {
   const [a, b] = [await open(site), await open(site)]
