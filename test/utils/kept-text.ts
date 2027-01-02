@@ -8,7 +8,7 @@ function swaps(first: string, second: string, run: string, letters: string, open
 
 function movesAt(want: string, have: string, at: number) {
   const moves: string[] = []
-  for (let letters = 1; LETTER.test(have.slice(at, at + letters)) || LETTER.test(want.slice(at, at + letters)); letters++) {
+  for (let letters = 1; at + letters <= Math.max(have.length, want.length) && (LETTER.test(have.slice(at, at + letters)) || LETTER.test(want.slice(at, at + letters))); letters++) {
     for (let length = 1; at + letters + length <= want.length; length++) {
       const run = want.slice(at, at + length)
       const right = swaps(have.slice(at + letters, at + letters + length), run, run, have.slice(at, at + letters), true) && want.startsWith(have.slice(at, at + letters), at + length) && !LETTER.test(want[at + length + letters] ?? '')

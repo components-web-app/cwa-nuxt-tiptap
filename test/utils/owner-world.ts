@@ -680,7 +680,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     const after = wordsOf(htmlOf(live))
     const back = after.filter(word => !before.includes(word))
     after.forEach(word => countIn(after, word) > countIn(before, word) && before.includes(word) && moved.get(word)?.has(one.label) && keptTwice.set(word, countIn(after, word)))
-    due.erasing.forEach(word => after.includes(word) || erased.add(word))
+    due.erasing.forEach(word => !after.includes(word) && (before.includes(word) || ownWord(one, word)) && erased.add(word))
     const erasedNow = Y.snapshot(live).ds
     const retyped = shownBefore.filter(id => Y.isDeleted(erasedNow, id) && !Y.isDeleted(due.erased, id))
     !keptAsExpected(htmlOf(live) ?? '', expected ?? '') && fail('keep', `${one.label}'s Keep mine gave ${htmlOf(live)}, not the text with its lost words back, ${expected}`)
@@ -1150,7 +1150,8 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     const still = new Set(wordsOf(htmlOf(docOf(one))))
     one.splitWhileRejoining?.forEach((before, word) => still.has(word) && (before ? moved.set(word, before) : moved.delete(word)))
     one.splitWhileRejoining = undefined
-    ;[...shown.words, ...shown.erasing].forEach(word => everStored.has(word) || still.has(word) || discarded.add(word))
+    const ownErased = shown.erasing.filter(word => ownWord(one, word))
+    ;[...shown.words, ...ownErased].forEach(word => everStored.has(word) || still.has(word) || discarded.add(word))
     lastAct += ` THEIRS ${one.label}`
   }
 
@@ -1326,6 +1327,11 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
     checkedWrites = ownerWrites.length
   }
 
+  function lowerAllowance(word: string, allowed: number, all: (string | null | undefined)[]) {
+    const most = Math.max(...all.map(html => countIn(wordsOf(html), word)))
+    most <= 1 ? keptTwice.delete(word) : most < allowed && keptTwice.set(word, most)
+  }
+
   function check() {
     heldSince = opRunning() ? heldSince ?? site.clock.now() : undefined
     const now = stored()
@@ -1337,6 +1343,7 @@ export async function runOwnerWorld(seed: number, steps = 120, { ops = true, ver
       const twice = list.filter((word, index) => list.indexOf(word) !== index && (moved.get(word)?.size ?? 0) < 2 && !discardBack.has(word) && countIn(list, word) > (keptTwice.get(word) ?? 1))
       twice.length && fail('I2', `${at === 0 ? 'stored' : at === 1 ? 'the draft' : open()[at - 2]!.label} holds ${twice.join(', ')} twice`)
     })
+    keptTwice.forEach((allowed, word) => lowerAllowance(word, allowed, all))
     for (const version of goneAt === undefined ? [site.api.live, site.api.draft] : []) {
       const state = version === site.api.live ? site.api.state : site.api.draftState
       const projected = version && state?.forVersion === version.version && state.htmlHash === site.texts.hash(version.html) && decodeBlob(state.state, state.htmlHash)

@@ -13,6 +13,7 @@ describe('the owner world\'s check of the text a Keep mine gave', () => {
     ['a stretch moved across two words', '<p>w1 w2 w3</p>', '<p> w3w1 w2</p>', false],
     ['a word at the other end of its paragraph', '<p>w1 w2 w9</p>', '<p>w9 w1 w2</p>', false],
     ['a word moved out of its mark', '<p>w1 <strong>w2</strong></p>', '<p>w1 w2</p>', false],
+    ['plain letters swapped at the end of the text', 'ba', 'ab', false],
   ])('%s', (_, have, want, same) => {
     expect(keptAsExpected(have, want)).toBe(same)
   })
